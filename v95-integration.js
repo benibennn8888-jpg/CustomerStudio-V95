@@ -17,6 +17,8 @@ let v95PickerLoaded = false;
 let v95PhotoRowsCache = [];
 let v95CurrentPhotoCode = '';
 let v95PreviewUrl = '';
+let v95LastChangeId = 0;
+const V95_CACHE_VERSION = 2;
 const v95OriginalPersist = persist;
 
 function v95SetAuthStatus(message, isError=false){
@@ -132,21 +134,33 @@ function v95InstallChangeQueue(targetDb){
       pk_json TEXT NOT NULL,
       op TEXT NOT NULL,
       UNIQUE(table_name,pk_json)
-    );`);
+    );
+    CREATE TABLE IF NOT EXISTS _v95_sync_control(
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      suppress INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT OR IGNORE INTO _v95_sync_control(id,suppress) VALUES(1,0);`);
   for(const [table,meta] of Object.entries(V95_TABLES)){
     const pk=meta.pk, ti='"'+table+'"', pi='"'+pk+'"';
     const base='v95q_'+table.replace(/[^a-z0-9_]/gi,'_');
-    targetDb.run(`CREATE TRIGGER IF NOT EXISTS "${base}_i" AFTER INSERT ON ${ti} BEGIN
-      INSERT INTO _v95_change_queue(table_name,pk_json,op) VALUES('${table}',json_quote(NEW.${pi}),'U')
+    // Rebuild triggers with a switch that prevents cloud-applied deltas from
+    // being re-queued as local edits (which would otherwise echo forever).
+    targetDb.run(`DROP TRIGGER IF EXISTS "${base}_i"; DROP TRIGGER IF EXISTS "${base}_u"; DROP TRIGGER IF EXISTS "${base}_d";`);
+    targetDb.run(`CREATE TRIGGER "${base}_i" AFTER INSERT ON ${ti}
+      WHEN COALESCE((SELECT suppress FROM _v95_sync_control WHERE id=1),0)=0
+      BEGIN INSERT INTO _v95_change_queue(table_name,pk_json,op) VALUES('${table}',json_quote(NEW.${pi}),'U')
       ON CONFLICT(table_name,pk_json) DO UPDATE SET op='U'; END;`);
-    targetDb.run(`CREATE TRIGGER IF NOT EXISTS "${base}_u" AFTER UPDATE ON ${ti} BEGIN
+    targetDb.run(`CREATE TRIGGER "${base}_u" AFTER UPDATE ON ${ti}
+      WHEN COALESCE((SELECT suppress FROM _v95_sync_control WHERE id=1),0)=0
+      BEGIN
       INSERT INTO _v95_change_queue(table_name,pk_json,op)
       SELECT '${table}',json_quote(OLD.${pi}),'D' WHERE OLD.${pi} IS NOT NEW.${pi}
       ON CONFLICT(table_name,pk_json) DO UPDATE SET op='D';
       INSERT INTO _v95_change_queue(table_name,pk_json,op) VALUES('${table}',json_quote(NEW.${pi}),'U')
       ON CONFLICT(table_name,pk_json) DO UPDATE SET op='U'; END;`);
-    targetDb.run(`CREATE TRIGGER IF NOT EXISTS "${base}_d" AFTER DELETE ON ${ti} BEGIN
-      INSERT INTO _v95_change_queue(table_name,pk_json,op) VALUES('${table}',json_quote(OLD.${pi}),'D')
+    targetDb.run(`CREATE TRIGGER "${base}_d" AFTER DELETE ON ${ti}
+      WHEN COALESCE((SELECT suppress FROM _v95_sync_control WHERE id=1),0)=0
+      BEGIN INSERT INTO _v95_change_queue(table_name,pk_json,op) VALUES('${table}',json_quote(OLD.${pi}),'D')
       ON CONFLICT(table_name,pk_json) DO UPDATE SET op='D'; END;`);
   }
   v95InstallAutoPersistHooks(targetDb);
@@ -200,8 +214,125 @@ async function v95SyncChanges(){
   })();
   try{return await v95SyncPromise;}finally{v95SyncPromise=null;}
 }
+function v95CacheMetaKey(userId){return `cds_v95_cache_${String(userId||'').replace(/[^a-z0-9_-]/gi,'_')}`;}
+function v95ReadCacheMeta(userId){
+  try{
+    const raw=localStorage.getItem(v95CacheMetaKey(userId));
+    if(!raw)return {version:V95_CACHE_VERSION,userId,lastLogId:0};
+    const meta=JSON.parse(raw);
+    if(meta.userId!==userId||meta.version!==V95_CACHE_VERSION)return {version:V95_CACHE_VERSION,userId,lastLogId:0};
+    return {...meta,lastLogId:Number(meta.lastLogId||0)};
+  }catch(_){return {version:V95_CACHE_VERSION,userId,lastLogId:0};}
+}
+function v95WriteCacheMeta(userId,lastLogId){
+  v95LastChangeId=Number(lastLogId||0);
+  try{localStorage.setItem(v95CacheMetaKey(userId),JSON.stringify({version:V95_CACHE_VERSION,userId,lastLogId:v95LastChangeId,savedAt:new Date().toISOString()}));}catch(e){console.warn('V95 cache checkpoint tidak dapat disimpan:',e);}
+}
+function v95LocalPkValue(table,value){
+  const textKeys=new Set(['customers','sales','pw_range_settings']);
+  if(textKeys.has(table))return String(value);
+  const n=Number(value);return Number.isFinite(n)?n:value;
+}
+function v95PkJson(table,value){return JSON.stringify(v95LocalPkValue(table,value));}
+async function v95TryRestoreLocalCache(userId){
+  let saved=null,cacheDb=null;
+  try{
+    saved=await idbGet();
+    if(!saved)return null;
+    cacheDb=new SQL.Database(new Uint8Array(saved));
+    const names=rowsFromDb(cacheDb,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name);
+    const missing=Object.keys(V95_TABLES).filter(t=>!names.includes(t));
+    if(missing.length)throw new Error('Cache belum lengkap: '+missing.join(', '));
+    const c=Number(rowsFromDb(cacheDb,'SELECT COUNT(*) AS n FROM customers')[0]?.n||0);
+    const a=Number(rowsFromDb(cacheDb,'SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
+    const salesCount=Number(rowsFromDb(cacheDb,'SELECT COUNT(*) AS n FROM sales')[0]?.n||0);
+    // Avoid mistaking an empty/old V94 browser database for a completed V95 cloud cache.
+    if(c<1||a<1||salesCount<1)throw new Error('Cache V95 belum berisi snapshot cloud lengkap.');
+    const meta=v95ReadCacheMeta(userId);
+    return {db:cacheDb,lastLogId:meta.lastLogId,counts:{customers:c,assignments:a,sales:salesCount}};
+  }catch(e){
+    if(cacheDb){try{cacheDb.close()}catch(_){}}
+    console.info('V95 cache lokal belum dapat dipakai; akan mengambil snapshot cloud:',e.message||e);
+    return null;
+  }
+}
+async function v95PullRemoteChanges(fromId=v95LastChangeId){
+  if(!db||!v95Client||!v95Session)return {lastId:Number(fromId||0),applied:0};
+  let cursor=Number(fromId||0),applied=0,pageNo=0;
+  for(;;){
+    const {data:events,error}=await v95Client.from('v95_change_log')
+      .select('id,table_name,pk_value,operation')
+      .eq('owner_id',v95Session.user.id)
+      .gt('id',cursor).order('id',{ascending:true}).range(0,499);
+    if(error)throw new Error('Gagal mengambil perubahan cloud: '+error.message+' (pastikan V95_Cache_Incremental_Sync.sql sudah dijalankan)');
+    if(!events||!events.length)break;
+    cursor=Number(events[events.length-1].id||cursor);
+    const latest=new Map();
+    for(const event of events){
+      if(!V95_TABLES[event.table_name])continue;
+      const key=String(event.table_name)+'|'+String(event.pk_value);
+      latest.set(key,event);
+    }
+    const grouped=new Map();
+    for(const event of latest.values()){
+      if(!grouped.has(event.table_name))grouped.set(event.table_name,[]);
+      grouped.get(event.table_name).push(event);
+    }
+    for(const [table,items] of grouped){
+      const meta=V95_TABLES[table];
+      const localCols=rowsFromDb(db,`PRAGMA table_info("${table}")`).map(x=>x.name);
+      const upserts=items.filter(x=>x.operation!=='D');
+      const deletes=items.filter(x=>x.operation==='D');
+      const fetched=[];
+      for(const chunk of v95Chunks(upserts.map(x=>v95LocalPkValue(table,x.pk_value)),100)){
+        if(!chunk.length)continue;
+        const {data,error}=await v95Client.from(table).select(localCols.join(',')).in(meta.pk,chunk);
+        if(error)throw new Error(`${table} delta: ${error.message}`);
+        if(data?.length)fetched.push(...data);
+      }
+      const found=new Set(fetched.map(r=>String(r[meta.pk])));
+      const deleteKeys=new Set(deletes.map(x=>String(v95LocalPkValue(table,x.pk_value))));
+      for(const item of upserts){
+        const k=String(v95LocalPkValue(table,item.pk_value));
+        if(!found.has(k))deleteKeys.add(k); // row was deleted after its log event
+      }
+      const insertSql=`INSERT OR REPLACE INTO "${table}" (${localCols.map(c=>'"'+c+'"').join(',')}) VALUES (${localCols.map(()=>'?').join(',')})`;
+      const insert=db.prepare(insertSql);
+      const wasHydrating=v95Hydrating;
+      v95Hydrating=true;
+      try{
+        db.run('UPDATE _v95_sync_control SET suppress=1 WHERE id=1');
+        db.run('BEGIN');
+        for(const key of deleteKeys)db.run(`DELETE FROM "${table}" WHERE "${meta.pk}"=?`,[v95LocalPkValue(table,key)]);
+        for(const row of fetched)insert.run(localCols.map(c=>row[c]===undefined?null:row[c]));
+        db.run('COMMIT');
+        db.run('UPDATE _v95_sync_control SET suppress=0 WHERE id=1');
+        applied+=items.length;
+      }catch(e){try{db.run('ROLLBACK')}catch(_){}try{db.run('UPDATE _v95_sync_control SET suppress=0 WHERE id=1')}catch(_){}throw e;}
+      finally{insert.free();v95Hydrating=wasHydrating;}
+    }
+    v95WriteCacheMeta(v95Session.user.id,cursor);
+    await v95OriginalPersist();
+    pageNo++;
+    if(events.length<500)break;
+    await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  v95WriteCacheMeta(v95Session.user.id,cursor);
+  if(applied)console.info(`V95: ${applied.toLocaleString('id-ID')} perubahan cloud diterapkan dari ${pageNo} batch.`);
+  return {lastId:cursor,applied};
+}
+async function v95SyncBothWays(){
+  await v95SyncChanges();
+  const result=await v95PullRemoteChanges(v95LastChangeId);
+  await v95OriginalPersist();
+  v95SetCloudStatus(result.applied?`Online · ${result.applied.toLocaleString('id-ID')} perubahan terbaru diterapkan`:'Online · data lokal dan cloud sudah sinkron',true);
+  return result;
+}
 persist=async function(){
   if(!db)return;
+  // Module afterOpen hooks call persist during startup. Boot itself performs
+  // one deliberate save when needed; avoid exporting the entire 170MB cache twice.
+  if(v95Hydrating)return;
   if(v95AutoPersistTimer){clearTimeout(v95AutoPersistTimer);v95AutoPersistTimer=null;}
   await v95OriginalPersist();
   if(v95CloudReady&&!v95Hydrating){
@@ -215,10 +346,42 @@ async function v95BootSession(session){
   v95ShowAuthWall(true);
   document.getElementById('v95LoginForm').style.display='none';
   document.getElementById('v95LoadProgress').style.display='block';
-  v95SetLoadProgress(2,'Menyiapkan mesin SQLite WASM…');
+  v95SetLoadProgress(2,'Memeriksa cache lokal browser…');
   if(db){try{db.close()}catch(_){}db=null;}
-  const nextDb=new SQL.Database();
+
+  // Restore the previously downloaded 263k+ assignment snapshot from IndexedDB.
+  // This is the normal path on the same browser after its first successful login.
+  const cached=await v95TryRestoreLocalCache(session.user.id);
   try{
+    if(cached){
+      db=cached.db;
+      v95LastChangeId=cached.lastLogId;
+      v95InstallChangeQueue(db);
+      v95SetLoadProgress(58,`Cache lokal siap: ${cached.counts.assignments.toLocaleString('id-ID')} assignment. Menyiapkan modul…`);
+      afterOpen();
+      v95Hydrating=false;
+      v95CloudReady=true;
+      v95SetLoadProgress(78,'Mengirim perubahan lokal dan mengambil perubahan cloud terbaru…');
+      try{
+        await v95SyncChanges();
+        const delta=await v95PullRemoteChanges(v95LastChangeId);
+        v95SetCloudStatus(delta.applied?`Online · cache lokal + ${delta.applied.toLocaleString('id-ID')} perubahan cloud`:'Online · cache lokal sudah terbaru',true);
+      }catch(syncErr){
+        // Keep the usable local snapshot available; the status makes delayed cloud sync visible.
+        v95SetCloudStatus('Cache lokal aktif · sinkronisasi tertunda',false);
+        console.warn('V95 cache opened, cloud delta pending:',syncErr);
+      }
+      v95ShowAuthWall(false);
+      const signOut=document.getElementById('v95SignOut');if(signOut)signOut.disabled=false;
+      const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Cache browser aktif · Supabase menyimpan database utama';
+      const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
+      const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=true;
+      const about=document.getElementById('dbDetails');if(about&&!about.dataset.v95CloudInfo){about.innerHTML+='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> IndexedDB · delta sync</p>';about.dataset.v95CloudInfo='1';}
+      return;
+    }
+
+    // First login on this browser/device: download the full cloud snapshot once.
+    const nextDb=new SQL.Database();
     nextDb.exec(V95_SQLITE_SCHEMA);
     const names=rowsFromDb(nextDb,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name);
     const needed=Object.keys(V95_TABLES);
@@ -232,24 +395,26 @@ async function v95BootSession(session){
     }
     db=nextDb;
     v95InstallChangeQueue(db);
-    v95SetLoadProgress(96,`Data cloud diterima: ${total.toLocaleString('id-ID')} baris dari ${needed.length} tabel. Menyiapkan modul V94…`);
+    v95SetLoadProgress(94,`Snapshot awal selesai: ${total.toLocaleString('id-ID')} baris. Menyiapkan modul V94…`);
     afterOpen();
     await v95OriginalPersist();
     v95Hydrating=false;
     v95CloudReady=true;
-    // Any defaults/schema rows created by V94 module initializers are now pushed to the cloud.
     await v95SyncChanges();
+    // Start at zero so changes made while the initial snapshot was downloading are not missed.
+    const delta=await v95PullRemoteChanges(0);
+    v95WriteCacheMeta(session.user.id,delta.lastId);
+    await v95OriginalPersist();
     v95ShowAuthWall(false);
     const signOut=document.getElementById('v95SignOut');if(signOut)signOut.disabled=false;
-    v95SetCloudStatus('Online · Supabase database aktif',true);
-    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Supabase PostgreSQL aktif · SQLite WASM digunakan sebagai cache/query lokal';
+    v95SetCloudStatus('Online · snapshot cloud tersimpan di cache browser',true);
+    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Supabase PostgreSQL aktif · cache IndexedDB siap untuk pembukaan berikutnya';
     const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
     const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=true;
-    const about=document.getElementById('dbDetails');if(about)about.innerHTML+='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
+    const about=document.getElementById('dbDetails');if(about&&!about.dataset.v95CloudInfo){about.innerHTML+='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> IndexedDB · delta sync</p>';about.dataset.v95CloudInfo='1';}
   }catch(e){
     v95Hydrating=false;v95CloudReady=false;
-    try{nextDb.close()}catch(_){}
-    db=null;
+    if(db){try{db.close()}catch(_){ }db=null;}
     document.getElementById('v95LoginForm').style.display='block';
     document.getElementById('v95LoadProgress').style.display='none';
     v95SetAuthStatus('Gagal menyiapkan database cloud: '+(e.message||String(e))+'\nPeriksa koneksi, RLS, dan struktur tabel. Data Supabase tidak dihapus.',true);
@@ -279,7 +444,7 @@ async function v95Init(){
       }catch(err){document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Login / persiapan database gagal: '+(err.message||err),true);}
       finally{btn.disabled=false;}
     });
-    document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Supabase.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
+    document.getElementById('v95SyncNow').onclick=async()=>{const b=document.getElementById('v95SyncNow');b.disabled=true;try{const r=await v95SyncBothWays();toast(r.applied?`Sinkron selesai. ${r.applied.toLocaleString('id-ID')} perubahan diterima.`:'Sinkron selesai. Data sudah terbaru.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}finally{b.disabled=!v95CloudReady;}};
     document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;await v95Client.auth.signOut();v95CloudReady=false;v95Session=null;v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk memuat database cloud.');};
     const {data,error}=await v95Client.auth.getSession();if(error)throw error;
     if(data.session)await v95BootSession(data.session);
