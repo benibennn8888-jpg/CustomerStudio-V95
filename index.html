@@ -834,7 +834,28 @@ body.sidebar-hidden .main{margin-left:48px!important}
 #pwDetailView .pw-detail-searchline input{flex:1 0 210px;min-width:210px}
 #pwDetailView .pw-detail-searchline select{flex:0 0 auto;min-width:105px;max-width:145px}
 #pwDetailView .pw-detail-searchline button{flex:0 0 auto;white-space:nowrap}
-</style></head>
+</style><style id="v95-release-dashboard-survey-style">
+.v95-active-dashboard .tablewrap{overflow-x:auto}
+.v95-active-dashboard table{width:100%;min-width:720px;border-collapse:collapse;font-size:12px}
+.v95-active-dashboard th,.v95-active-dashboard td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.v95-active-dashboard th:first-child,.v95-active-dashboard td:first-child{text-align:left}
+.v95-active-dashboard thead th{background:#f7f8fb;color:#637089;font-weight:750}
+.v95-quality-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:8px;margin-bottom:0}
+.v95-quality-grid .card{padding:13px}.v95-quality-grid .metric{font-size:22px;font-weight:800;margin-top:7px}
+.v95-survey-date-field{min-height:36px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:white;color:var(--ink)}
+.v95-identity-panel{border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0;background:var(--panel)}
+.v95-identity-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.v95-identity-card{border:1px solid var(--line);border-radius:9px;padding:12px;min-width:0}
+.v95-identity-card img{width:100%;max-height:150px;object-fit:contain;background:#f7f8fb;border-radius:7px}
+.v95-survey-history-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:7px 0}
+.v95-survey-history-row input{min-height:32px;padding:5px 8px}
+#surveyLangganan .filters{display:grid!important;flex-wrap:wrap!important;overflow:visible!important;grid-template-columns:repeat(3,minmax(150px,1fr))}
+#surveyLangganan .filters label{display:flex;flex-direction:column;gap:6px;min-width:0}
+#surveyLangganan .filters>*{min-width:0}
+#v95SurveyExportPreview table{min-width:650px}
+@media(max-width:760px){.v95-quality-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.v95-identity-grid{grid-template-columns:1fr}#surveyLangganan .filters{grid-template-columns:1fr!important}}
+</style>
+</head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
 <nav class="nav">
@@ -849,13 +870,34 @@ body.sidebar-hidden .main{margin-left:48px!important}
 <button data-page="moveRoutePage"><span class="ico">⇄</span>Pindah Rute & Cross Divisi</button>
 <button data-page="pecahWilayah"><span class="ico">⌘</span>Pecah Wilayah</button>
 <button data-page="lpdPage"><span class="ico">▧</span>LPD</button>
+<button data-page="surveyLangganan"><span class="ico">▣</span>Survey Langganan</button>
 <button data-page="about"><span class="ico">⇧</span>Status & Bantuan</button>
 </nav><div class="sidefoot">Supabase Cloud · Google Drive<br>Customer Data Studio V95</div></aside>
 <main class="main">
 <header class="top"><div><div class="eyebrow">Customer data management</div><div class="title" id="pageTitle">Dashboard</div><div class="desc">Ringkasan data customer, sales, dan persebaran wilayah.</div></div>
 <div class="actions"><span class="status" id="dbStatus">Supabase belum terhubung</span><div class="v95-cloud-actions"><button id="v95SyncNow" type="button" title="Kirim perubahan lokal ke Supabase" disabled>↥ Sinkronkan</button><button id="v95SignOut" type="button" disabled>Keluar</button></div><button id="themeBtn">☾ Tema</button></div></header>
 <div class="toolbar"><span id="runtimeStatus" class="muted small">Menyiapkan SQLite WASM…</span></div>
-<section id="dashboard" class="page active"><div class="sectiontitle"><h2>Ringkasan Database</h2><span class="hint">Klik kartu untuk membuka data terkait</span></div><div class="grid" id="metrics"><div class="card">Customer<div class="metric">—</div></div><div class="card">Penugasan DA<div class="metric">—</div></div><div class="card">Master DA<div class="metric">—</div></div><div class="card">Area Cover<div class="metric">—</div></div></div><div class="grid" style="margin-top:12px;grid-template-columns:repeat(2,minmax(0,1fr))"><div class="card"><h3>Customer per Depo</h3><div id="depoStats" class="muted">Buka database untuk melihat ringkasan.</div></div><div class="card"><h3>Customer per Divisi</h3><div id="divStats" class="muted">Buka database untuk melihat ringkasan.</div></div></div>
+<section id="dashboard" class="page active">
+ <div class="sectiontitle"><h2>Ringkasan Database</h2><span class="hint">Klik kartu untuk membuka data terkait</span></div>
+ <div class="grid" id="metrics"><div class="card">Customer<div class="metric">—</div></div><div class="card">Penugasan DA<div class="metric">—</div></div><div class="card">Master DA<div class="metric">—</div></div><div class="card">Area Cover<div class="metric">—</div></div></div>
+ <div class="card v95-active-dashboard" id="v95ActiveDashboard" style="margin-bottom:14px">
+  <div class="sectiontitle"><h2>Rekap Customer Aktif per Depo & Divisi</h2><span class="hint">Single counting · HP/Rute 1–6</span></div>
+  <div class="hint" style="margin-bottom:10px">Customer aktif = status Customer Aktif, digarap DA Aktif sesuai Master Sales, dan HP/Rute 1–6. Divisi: AB2, AB3, AB4, SPC BB; AB23 hanya untuk Depo 2443-PWK. Jumlah per divisi dihitung unik berdasarkan kode customer.</div>
+  <div id="v95ActiveByDepo" class="tablewrap"><div class="muted" style="padding:12px">Menyiapkan rekap…</div></div>
+  <div class="sectiontitle" style="margin-top:18px"><h3>Single Counting per Divisi</h3><span class="hint">Customer unik dalam divisi</span></div>
+  <div id="v95ActiveByDivision" class="tablewrap"></div>
+  <div class="sectiontitle" style="margin-top:18px"><h3>Kelengkapan Data Customer Aktif</h3></div>
+  <div id="v95ActiveQuality" class="grid v95-quality-grid">
+   <div class="card"><div class="kpi-label">Customer aktif unik</div><div class="metric">—</div></div>
+   <div class="card"><div class="kpi-label">No. Identitas kosong</div><div class="metric">—</div></div>
+   <div class="card"><div class="kpi-label">Belum ada foto toko</div><div class="metric">—</div></div>
+   <div class="card"><div class="kpi-label">Belum disurvei</div><div class="metric">—</div></div>
+   <div class="card"><div class="kpi-label">Belum ada foto ATAU belum disurvei</div><div class="metric">—</div></div>
+   <div class="card"><div class="kpi-label">Foto toko belum lengkap (LRR/DLM/CHL/PJG)</div><div class="metric">—</div></div>
+  </div>
+  <div id="v95ActiveDashboardFoot" class="hint" style="margin-top:10px">Rekap memakai data Supabase yang dimuat ke cache SQLite.</div>
+ </div>
+ <div class="grid" style="margin-top:12px;grid-template-columns:repeat(2,minmax(0,1fr))"><div class="card"><h3>Customer per Depo</h3><div id="depoStats" class="muted">Memuat ringkasan…</div></div><div class="card"><h3>Customer per Divisi</h3><div id="divStats" class="muted">Memuat ringkasan…</div></div></div>
 </section>
 <section id="routeRecap" class="page">
  <div class="sectiontitle"><h2>Rekap Jumlah Customer Aktif per DA</h2><div class="actions"><button id="rrSettingsOpen">⚙ Pengaturan</button><button id="rrExport" class="primary">⇩ Export Excel</button><button id="rrReset">Reset Filter</button></div></div>
@@ -1355,6 +1397,34 @@ body.sidebar-hidden .main{margin-left:48px!important}
   </div>
  </div>
 </section>
+<section id="surveyLangganan" class="page">
+ <div class="sectiontitle"><h2>Survey Langganan</h2><span class="hint">Import tanggal survey dan export foto toko berdasarkan tanggal</span></div>
+ <div class="panel">
+  <div class="sectiontitle"><h3>Import Tanggal Survey dari Web Pusat</h3><span class="hint">Untuk mengisi tanggal survey historis</span></div>
+  <div class="notice">File tarikan web pusat harus memiliki kolom kode customer dan tanggal survey. Sistem mendeteksi nama kolom secara otomatis, lalu tetap dapat dikoreksi manual sebelum import.</div>
+  <div class="filters" style="grid-template-columns:repeat(3,minmax(150px,1fr))">
+   <label>File hasil tarikan<input type="file" id="v95SurveyImportFile" accept=".xlsx,.xls,.csv,.txt,.tsv"></label>
+   <label>Sheet<select id="v95SurveySheet" disabled><option value="">Pilih file dahulu</option></select></label>
+   <label>Baris header<select id="v95SurveyHeaderRow" disabled><option value="0">Baris 1</option></select></label>
+   <label>Kolom kode customer<select id="v95SurveyCodeCol" disabled><option value="">Pilih kolom</option></select></label>
+   <label>Kolom tanggal survey<select id="v95SurveyDateCol" disabled><option value="">Pilih kolom</option></select></label>
+  </div>
+  <div id="v95SurveyImportPreview" class="notice">Belum ada file dipilih.</div>
+  <div class="actions"><button type="button" id="v95SurveyImportBtn" class="primary" disabled>Import / Isi Tanggal Survey</button><button type="button" id="v95SurveyTemplateBtn">Unduh Template Excel</button><button type="button" id="v95SurveyClearBtn">Bersihkan</button></div>
+  <div id="v95SurveyImportResult" class="hint" style="margin-top:8px"></div>
+ </div>
+ <div class="panel">
+  <div class="sectiontitle"><h3>Export Foto Toko berdasarkan Tanggal Survey</h3><span class="hint">LRR · DLM · CHL · PJG</span></div>
+  <div class="filters" style="grid-template-columns:minmax(220px,320px) auto auto;align-items:end">
+   <label>Tanggal survey<select id="v95SurveyExportDate"><option value="">Memuat tanggal…</option></select></label>
+   <button type="button" id="v95SurveyRefreshDates">Muat tanggal</button>
+   <button type="button" id="v95SurveyExportZip" class="primary" disabled>Export ZIP Foto + List</button>
+  </div>
+  <div id="v95SurveyExportSummary" class="notice">Pilih tanggal survey.</div>
+  <div id="v95SurveyExportPreview" class="tablewrap"></div>
+  <p class="hint">ZIP berisi folder Foto Toko, daftar customer berformat KODE-NAMA TOKO, dan rekap kategori foto yang belum tersedia. Tanggal yang dipilih menyaring customer; foto yang diambil adalah foto terbaru dari tiap kategori.</p>
+ </div>
+</section>
 <section id="about" class="page"><div class="card"><h2>Status Database</h2><div id="dbDetails" class="muted">Belum ada database aktif.</div><hr style="border:0;border-top:1px solid var(--line);margin:18px 0"><h3>Cara menggunakan</h3><ol><li>Buka file HTML ini menggunakan Chrome atau Edge.</li><li>Klik <b>Buka database SQLite</b>, lalu pilih <b>CustomerStudio_PWK_251126.sqlite</b>.</li><li>Database akan disimpan di penyimpanan browser pada komputer ini. Saat dibuka ulang, aplikasi mencoba memulihkan database otomatis.</li><li>Untuk memindahkan data ke komputer/browser lain, gunakan tombol <b>Backup SQLite</b>.</li></ol><p><b>Catatan teknis:</b> SQLite WASM memproses query di database, sehingga tabel tidak memuat seluruh 113 ribu penugasan ke halaman. Mesin SQLite tetap memuat file database ke memori WASM; hasil pencarian dan tampilan tabel dibatasi per halaman.</p><p class="small muted">Koneksi internet diperlukan saat pertama kali memuat library SQLite WASM, SheetJS/Leaflet (fitur terkait). Data database tersimpan lokal di browser setelah dibuka.</p></div></section>
 </main></div><div id="toast" class="toast" role="status"></div>
 <div id="salesModal" class="modal"><div class="modalbox" style="max-width:720px"><div class="modalhead"><h2 id="salesModalTitle">Tambah Data DA</h2><button type="button" onclick="closeSalesModal()">Tutup</button></div><div class="filters" style="grid-template-columns:repeat(2,minmax(180px,1fr));margin-top:16px"><label>Kode DA<input id="salesFormCode" placeholder="Kode DA"></label><label>Nama DA<input id="salesFormName" placeholder="Nama DA"></label><label>Depo<input id="salesFormDepo" placeholder="Depo"></label><label>Area<input id="salesFormArea" placeholder="Area"></label><label>Team<input id="salesFormTeam" placeholder="Team"></label><label>Divisi<input id="salesFormDiv" placeholder="Divisi"></label><label>Status DA<select id="salesFormStatus"><option value="AKTIF">Aktif</option><option value="TIDAK AKTIF">Tidak Aktif</option></select></label></div><div class="hint" id="salesFormNote" style="margin:10px 0">Isi data DA, lalu simpan.</div><div class="actions" style="justify-content:flex-end"><button type="button" onclick="closeSalesModal()">Batal</button><button type="button" class="primary" id="saveSalesForm">Simpan</button></div></div></div><div id="detailModal" class="modal"><div class="modalbox"><div class="modalhead"><h2 id="detailTitle">Detail Customer</h2><button onclick="closeModal()">Tutup</button></div><div id="detailContent"></div></div></div><div id="pwRawModal" class="pw-raw-modal" role="dialog" aria-modal="true"><div class="pw-raw-box"><div class="pw-raw-head"><b id="pwRawTitle">Detail Data</b><button type="button" id="pwRawClose">Tutup</button></div><pre id="pwRawBody"></pre></div></div>
@@ -1376,6 +1446,7 @@ body.sidebar-hidden .main{margin-left:48px!important}
 </div>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 let SQL=null,db=null,map=null,markers=null,page=0,pageSize=50,lastCustomerQuery='',mapReady=false;const $=id=>document.getElementById(id);
@@ -1545,7 +1616,7 @@ async function importSourceFiles(){
 
 async function openFile(file){if(!SQL)throw Error('SQLite belum siap');$('dbStatus').textContent='Membaca database…';let bytes=new Uint8Array(await file.arrayBuffer());let next=new SQL.Database(bytes);let required=['customers','assignments','sales','area_cover'];let names=rowsFromDb(next,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name);for(let t of required)if(!names.includes(t))throw Error('Tabel '+t+' tidak ditemukan.');if(db)db.close();db=next;await persist();afterOpen()}
 function rowsFromDb(d,s){let st=d.prepare(s),a=[];while(st.step())a.push(st.getAsObject());st.free();return a}
-function afterOpen(){rrFillFilters();rrLoadSettings();rrUpdateLegend();rrRefreshAddDA();rrBuild();const c=val('SELECT COUNT(*) n FROM customers').n,a=val('SELECT COUNT(*) n FROM assignments').n,s=val('SELECT COUNT(*) n FROM sales').n,v=val('SELECT COUNT(*) n FROM area_cover').n;$('backupBtn').disabled=false;$('exportCustomer').disabled=false;if($('exportAllExcel'))$('exportAllExcel').disabled=false;$('dbStatus').innerHTML='<b>Database aktif.</b> '+Number(c).toLocaleString('id-ID')+' customer · '+Number(a).toLocaleString('id-ID')+' penugasan';$('dbDetails').innerHTML=`<p>Customer: <b>${Number(c).toLocaleString('id-ID')}</b></p><p>Penugasan DA: <b>${Number(a).toLocaleString('id-ID')}</b></p><p>Master DA: <b>${Number(s).toLocaleString('id-ID')}</b></p><p>Area Cover: <b>${Number(v).toLocaleString('id-ID')}</b></p><p>Penyimpanan lokal: IndexedDB · cache browser aktif</p>`;fillFilters();refreshScopedFilters('fDepo','fDiv','fTeam','fDA','assignments');refreshRouteWeekFilters('fDepo','fDiv','fTeam','fDA','fHp','fMinggu');refreshScopedFilters('salesDepo','salesDiv',null,'salesDA','sales');refreshScopedFilters('mapDepo','mapDiv',null,'mapDA','assignments');refreshRouteWeekFilters('mapDepo','mapDiv',null,'mapDA','mapHp','mapMinggu');dashboard();loadCustomers();loadSales();loadCover()}
+function afterOpen(){rrFillFilters();rrLoadSettings();rrUpdateLegend();rrRefreshAddDA();rrBuild();const c=val('SELECT COUNT(*) n FROM customers').n,a=val('SELECT COUNT(*) n FROM assignments').n,s=val('SELECT COUNT(*) n FROM sales').n,v=val('SELECT COUNT(*) n FROM area_cover').n;$('backupBtn').disabled=false;$('exportCustomer').disabled=false;if($('exportAllExcel'))$('exportAllExcel').disabled=false;$('dbStatus').innerHTML='<b>Database aktif.</b> '+Number(c).toLocaleString('id-ID')+' customer · '+Number(a).toLocaleString('id-ID')+' penugasan';$('dbDetails').innerHTML=`<p>Customer: <b>${Number(c).toLocaleString('id-ID')}</b></p><p>Penugasan DA: <b>${Number(a).toLocaleString('id-ID')}</b></p><p>Master DA: <b>${Number(s).toLocaleString('id-ID')}</b></p><p>Area Cover: <b>${Number(v).toLocaleString('id-ID')}</b></p><p>Ukuran file saat ini: ${(db.export().length/1048576).toFixed(1)} MB</p>`;fillFilters();refreshScopedFilters('fDepo','fDiv','fTeam','fDA','assignments');refreshRouteWeekFilters('fDepo','fDiv','fTeam','fDA','fHp','fMinggu');refreshScopedFilters('salesDepo','salesDiv',null,'salesDA','sales');refreshScopedFilters('mapDepo','mapDiv',null,'mapDA','assignments');refreshRouteWeekFilters('mapDepo','mapDiv',null,'mapDA','mapHp','mapMinggu');dashboard();loadCustomers();loadSales();loadCover()}
 function fill(id,sql,label){let el=$(id),old=el.value;el.innerHTML='<option value="">'+label+'</option>'+rows(sql).map(r=>`<option value="${esc(r.v)}">${esc(r.v)}</option>`).join('');if([...el.options].some(o=>o.value===old))el.value=old}
 function fillFilters(){fill('fDepo',"SELECT DISTINCT depo v FROM assignments WHERE depo IS NOT NULL AND depo<>'' ORDER BY CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE",'Semua Depo');fill('fDiv',"SELECT DISTINCT divisi v FROM assignments WHERE divisi IS NOT NULL AND divisi<>'' ORDER BY divisi",'Semua Divisi');fill('fTeam',"SELECT DISTINCT team v FROM assignments WHERE team IS NOT NULL AND team<>'' ORDER BY team",'Semua Tim');{let el=$('fDA'),old=el.value;el.innerHTML='<option value="">Semua DA</option>'+rows("SELECT a.da_code,COALESCE(MAX(s.nama_da),MAX(a.nama_da)) nama_da FROM assignments a LEFT JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE WHERE a.da_code IS NOT NULL AND a.da_code<>'' GROUP BY a.da_code ORDER BY COALESCE(MIN(s.display_order),2147483647),COALESCE(MIN(s.rowid),2147483647),a.da_code").map(r=>`<option value="${esc(r.da_code)}">${esc(r.da_code+' — '+(r.nama_da||''))}</option>`).join('');if([...el.options].some(o=>o.value===old))el.value=old;}fill('fHp',"SELECT DISTINCT hp v FROM assignments WHERE hp IS NOT NULL AND hp<>'' ORDER BY CAST(hp AS INTEGER),hp",'Semua Rute/HP');fill('fMinggu',"SELECT DISTINCT minggu v FROM assignments WHERE minggu IS NOT NULL AND minggu<>'' ORDER BY minggu",'Semua Pekan/Minggu');fill('salesDepo','SELECT DISTINCT depo v FROM sales WHERE depo IS NOT NULL ORDER BY CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE','Semua Depo');fill('salesDiv','SELECT DISTINCT divisi v FROM sales WHERE divisi IS NOT NULL ORDER BY divisi','Semua Divisi');{let el=$('salesDA'),old=el.value;el.innerHTML='<option value="">Semua DA</option>'+rows("SELECT da_code,nama_da FROM sales ORDER BY COALESCE(display_order,rowid),rowid").map(r=>`<option value="${esc(r.da_code)}">${esc(r.da_code+' — '+(r.nama_da||''))}</option>`).join('');if([...el.options].some(o=>o.value===old))el.value=old;}fill('coverDepo','SELECT DISTINCT depo v FROM area_cover WHERE depo IS NOT NULL ORDER BY CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE','Semua Depo');for(let id of ['mapDepo','mapDiv']){let src={mapDepo:'fDepo',mapDiv:'fDiv'}[id];$(id).innerHTML=$(src).innerHTML}fill('mapKec',"SELECT DISTINCT kecamatan v FROM customers WHERE kecamatan IS NOT NULL AND kecamatan<>'' ORDER BY kecamatan",'Semua Kecamatan');{let el=$('mapDA'),old=el.value;el.innerHTML='<option value="">Semua DA</option>'+rows("SELECT da_code,nama_da FROM sales ORDER BY COALESCE(display_order,rowid),rowid").map(r=>`<option value="${esc(r.da_code)}">${esc(r.da_code+' — '+(r.nama_da||''))}</option>`).join('');if([...el.options].some(o=>o.value===old))el.value=old;}fill('mapHp',"SELECT DISTINCT hp v FROM assignments WHERE hp IS NOT NULL AND hp<>'' ORDER BY CAST(hp AS INTEGER),hp",'Semua Rute/HP');fill('mapMinggu',"SELECT DISTINCT minggu v FROM assignments WHERE minggu IS NOT NULL AND minggu<>'' ORDER BY minggu",'Semua Pekan/Minggu')}
 function refreshScopedFilters(depoId,divId,teamId,daId,table='assignments'){

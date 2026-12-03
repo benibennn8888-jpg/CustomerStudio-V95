@@ -17,8 +17,6 @@ let v95PickerLoaded = false;
 let v95PhotoRowsCache = [];
 let v95CurrentPhotoCode = '';
 let v95PreviewUrl = '';
-let v95LastChangeId = 0;
-const V95_CACHE_VERSION = 2;
 const v95OriginalPersist = persist;
 
 function v95SetAuthStatus(message, isError=false){
@@ -134,33 +132,21 @@ function v95InstallChangeQueue(targetDb){
       pk_json TEXT NOT NULL,
       op TEXT NOT NULL,
       UNIQUE(table_name,pk_json)
-    );
-    CREATE TABLE IF NOT EXISTS _v95_sync_control(
-      id INTEGER PRIMARY KEY CHECK(id=1),
-      suppress INTEGER NOT NULL DEFAULT 0
-    );
-    INSERT OR IGNORE INTO _v95_sync_control(id,suppress) VALUES(1,0);`);
+    );`);
   for(const [table,meta] of Object.entries(V95_TABLES)){
     const pk=meta.pk, ti='"'+table+'"', pi='"'+pk+'"';
     const base='v95q_'+table.replace(/[^a-z0-9_]/gi,'_');
-    // Rebuild triggers with a switch that prevents cloud-applied deltas from
-    // being re-queued as local edits (which would otherwise echo forever).
-    targetDb.run(`DROP TRIGGER IF EXISTS "${base}_i"; DROP TRIGGER IF EXISTS "${base}_u"; DROP TRIGGER IF EXISTS "${base}_d";`);
-    targetDb.run(`CREATE TRIGGER "${base}_i" AFTER INSERT ON ${ti}
-      WHEN COALESCE((SELECT suppress FROM _v95_sync_control WHERE id=1),0)=0
-      BEGIN INSERT INTO _v95_change_queue(table_name,pk_json,op) VALUES('${table}',json_quote(NEW.${pi}),'U')
+    targetDb.run(`CREATE TRIGGER IF NOT EXISTS "${base}_i" AFTER INSERT ON ${ti} BEGIN
+      INSERT INTO _v95_change_queue(table_name,pk_json,op) VALUES('${table}',json_quote(NEW.${pi}),'U')
       ON CONFLICT(table_name,pk_json) DO UPDATE SET op='U'; END;`);
-    targetDb.run(`CREATE TRIGGER "${base}_u" AFTER UPDATE ON ${ti}
-      WHEN COALESCE((SELECT suppress FROM _v95_sync_control WHERE id=1),0)=0
-      BEGIN
+    targetDb.run(`CREATE TRIGGER IF NOT EXISTS "${base}_u" AFTER UPDATE ON ${ti} BEGIN
       INSERT INTO _v95_change_queue(table_name,pk_json,op)
       SELECT '${table}',json_quote(OLD.${pi}),'D' WHERE OLD.${pi} IS NOT NEW.${pi}
       ON CONFLICT(table_name,pk_json) DO UPDATE SET op='D';
       INSERT INTO _v95_change_queue(table_name,pk_json,op) VALUES('${table}',json_quote(NEW.${pi}),'U')
       ON CONFLICT(table_name,pk_json) DO UPDATE SET op='U'; END;`);
-    targetDb.run(`CREATE TRIGGER "${base}_d" AFTER DELETE ON ${ti}
-      WHEN COALESCE((SELECT suppress FROM _v95_sync_control WHERE id=1),0)=0
-      BEGIN INSERT INTO _v95_change_queue(table_name,pk_json,op) VALUES('${table}',json_quote(OLD.${pi}),'D')
+    targetDb.run(`CREATE TRIGGER IF NOT EXISTS "${base}_d" AFTER DELETE ON ${ti} BEGIN
+      INSERT INTO _v95_change_queue(table_name,pk_json,op) VALUES('${table}',json_quote(OLD.${pi}),'D')
       ON CONFLICT(table_name,pk_json) DO UPDATE SET op='D'; END;`);
   }
   v95InstallAutoPersistHooks(targetDb);
@@ -214,125 +200,8 @@ async function v95SyncChanges(){
   })();
   try{return await v95SyncPromise;}finally{v95SyncPromise=null;}
 }
-function v95CacheMetaKey(userId){return `cds_v95_cache_${String(userId||'').replace(/[^a-z0-9_-]/gi,'_')}`;}
-function v95ReadCacheMeta(userId){
-  try{
-    const raw=localStorage.getItem(v95CacheMetaKey(userId));
-    if(!raw)return {version:V95_CACHE_VERSION,userId,lastLogId:0};
-    const meta=JSON.parse(raw);
-    if(meta.userId!==userId||meta.version!==V95_CACHE_VERSION)return {version:V95_CACHE_VERSION,userId,lastLogId:0};
-    return {...meta,lastLogId:Number(meta.lastLogId||0)};
-  }catch(_){return {version:V95_CACHE_VERSION,userId,lastLogId:0};}
-}
-function v95WriteCacheMeta(userId,lastLogId){
-  v95LastChangeId=Number(lastLogId||0);
-  try{localStorage.setItem(v95CacheMetaKey(userId),JSON.stringify({version:V95_CACHE_VERSION,userId,lastLogId:v95LastChangeId,savedAt:new Date().toISOString()}));}catch(e){console.warn('V95 cache checkpoint tidak dapat disimpan:',e);}
-}
-function v95LocalPkValue(table,value){
-  const textKeys=new Set(['customers','sales','pw_range_settings']);
-  if(textKeys.has(table))return String(value);
-  const n=Number(value);return Number.isFinite(n)?n:value;
-}
-function v95PkJson(table,value){return JSON.stringify(v95LocalPkValue(table,value));}
-async function v95TryRestoreLocalCache(userId){
-  let saved=null,cacheDb=null;
-  try{
-    saved=await idbGet();
-    if(!saved)return null;
-    cacheDb=new SQL.Database(new Uint8Array(saved));
-    const names=rowsFromDb(cacheDb,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name);
-    const missing=Object.keys(V95_TABLES).filter(t=>!names.includes(t));
-    if(missing.length)throw new Error('Cache belum lengkap: '+missing.join(', '));
-    const c=Number(rowsFromDb(cacheDb,'SELECT COUNT(*) AS n FROM customers')[0]?.n||0);
-    const a=Number(rowsFromDb(cacheDb,'SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
-    const salesCount=Number(rowsFromDb(cacheDb,'SELECT COUNT(*) AS n FROM sales')[0]?.n||0);
-    // Avoid mistaking an empty/old V94 browser database for a completed V95 cloud cache.
-    if(c<1||a<1||salesCount<1)throw new Error('Cache V95 belum berisi snapshot cloud lengkap.');
-    const meta=v95ReadCacheMeta(userId);
-    return {db:cacheDb,lastLogId:meta.lastLogId,counts:{customers:c,assignments:a,sales:salesCount}};
-  }catch(e){
-    if(cacheDb){try{cacheDb.close()}catch(_){}}
-    console.info('V95 cache lokal belum dapat dipakai; akan mengambil snapshot cloud:',e.message||e);
-    return null;
-  }
-}
-async function v95PullRemoteChanges(fromId=v95LastChangeId){
-  if(!db||!v95Client||!v95Session)return {lastId:Number(fromId||0),applied:0};
-  let cursor=Number(fromId||0),applied=0,pageNo=0;
-  for(;;){
-    const {data:events,error}=await v95Client.from('v95_change_log')
-      .select('id,table_name,pk_value,operation')
-      .eq('owner_id',v95Session.user.id)
-      .gt('id',cursor).order('id',{ascending:true}).range(0,499);
-    if(error)throw new Error('Gagal mengambil perubahan cloud: '+error.message+' (pastikan V95_Cache_Incremental_Sync.sql sudah dijalankan)');
-    if(!events||!events.length)break;
-    cursor=Number(events[events.length-1].id||cursor);
-    const latest=new Map();
-    for(const event of events){
-      if(!V95_TABLES[event.table_name])continue;
-      const key=String(event.table_name)+'|'+String(event.pk_value);
-      latest.set(key,event);
-    }
-    const grouped=new Map();
-    for(const event of latest.values()){
-      if(!grouped.has(event.table_name))grouped.set(event.table_name,[]);
-      grouped.get(event.table_name).push(event);
-    }
-    for(const [table,items] of grouped){
-      const meta=V95_TABLES[table];
-      const localCols=rowsFromDb(db,`PRAGMA table_info("${table}")`).map(x=>x.name);
-      const upserts=items.filter(x=>x.operation!=='D');
-      const deletes=items.filter(x=>x.operation==='D');
-      const fetched=[];
-      for(const chunk of v95Chunks(upserts.map(x=>v95LocalPkValue(table,x.pk_value)),100)){
-        if(!chunk.length)continue;
-        const {data,error}=await v95Client.from(table).select(localCols.join(',')).in(meta.pk,chunk);
-        if(error)throw new Error(`${table} delta: ${error.message}`);
-        if(data?.length)fetched.push(...data);
-      }
-      const found=new Set(fetched.map(r=>String(r[meta.pk])));
-      const deleteKeys=new Set(deletes.map(x=>String(v95LocalPkValue(table,x.pk_value))));
-      for(const item of upserts){
-        const k=String(v95LocalPkValue(table,item.pk_value));
-        if(!found.has(k))deleteKeys.add(k); // row was deleted after its log event
-      }
-      const insertSql=`INSERT OR REPLACE INTO "${table}" (${localCols.map(c=>'"'+c+'"').join(',')}) VALUES (${localCols.map(()=>'?').join(',')})`;
-      const insert=db.prepare(insertSql);
-      const wasHydrating=v95Hydrating;
-      v95Hydrating=true;
-      try{
-        db.run('UPDATE _v95_sync_control SET suppress=1 WHERE id=1');
-        db.run('BEGIN');
-        for(const key of deleteKeys)db.run(`DELETE FROM "${table}" WHERE "${meta.pk}"=?`,[v95LocalPkValue(table,key)]);
-        for(const row of fetched)insert.run(localCols.map(c=>row[c]===undefined?null:row[c]));
-        db.run('COMMIT');
-        db.run('UPDATE _v95_sync_control SET suppress=0 WHERE id=1');
-        applied+=items.length;
-      }catch(e){try{db.run('ROLLBACK')}catch(_){}try{db.run('UPDATE _v95_sync_control SET suppress=0 WHERE id=1')}catch(_){}throw e;}
-      finally{insert.free();v95Hydrating=wasHydrating;}
-    }
-    v95WriteCacheMeta(v95Session.user.id,cursor);
-    await v95OriginalPersist();
-    pageNo++;
-    if(events.length<500)break;
-    await new Promise(resolve=>setTimeout(resolve,0));
-  }
-  v95WriteCacheMeta(v95Session.user.id,cursor);
-  if(applied)console.info(`V95: ${applied.toLocaleString('id-ID')} perubahan cloud diterapkan dari ${pageNo} batch.`);
-  return {lastId:cursor,applied};
-}
-async function v95SyncBothWays(){
-  await v95SyncChanges();
-  const result=await v95PullRemoteChanges(v95LastChangeId);
-  await v95OriginalPersist();
-  v95SetCloudStatus(result.applied?`Online · ${result.applied.toLocaleString('id-ID')} perubahan terbaru diterapkan`:'Online · data lokal dan cloud sudah sinkron',true);
-  return result;
-}
 persist=async function(){
   if(!db)return;
-  // Module afterOpen hooks call persist during startup. Boot itself performs
-  // one deliberate save when needed; avoid exporting the entire 170MB cache twice.
-  if(v95Hydrating)return;
   if(v95AutoPersistTimer){clearTimeout(v95AutoPersistTimer);v95AutoPersistTimer=null;}
   await v95OriginalPersist();
   if(v95CloudReady&&!v95Hydrating){
@@ -346,42 +215,10 @@ async function v95BootSession(session){
   v95ShowAuthWall(true);
   document.getElementById('v95LoginForm').style.display='none';
   document.getElementById('v95LoadProgress').style.display='block';
-  v95SetLoadProgress(2,'Memeriksa cache lokal browser…');
+  v95SetLoadProgress(2,'Menyiapkan mesin SQLite WASM…');
   if(db){try{db.close()}catch(_){}db=null;}
-
-  // Restore the previously downloaded 263k+ assignment snapshot from IndexedDB.
-  // This is the normal path on the same browser after its first successful login.
-  const cached=await v95TryRestoreLocalCache(session.user.id);
+  const nextDb=new SQL.Database();
   try{
-    if(cached){
-      db=cached.db;
-      v95LastChangeId=cached.lastLogId;
-      v95InstallChangeQueue(db);
-      v95SetLoadProgress(58,`Cache lokal siap: ${cached.counts.assignments.toLocaleString('id-ID')} assignment. Menyiapkan modul…`);
-      afterOpen();
-      v95Hydrating=false;
-      v95CloudReady=true;
-      v95SetLoadProgress(78,'Mengirim perubahan lokal dan mengambil perubahan cloud terbaru…');
-      try{
-        await v95SyncChanges();
-        const delta=await v95PullRemoteChanges(v95LastChangeId);
-        v95SetCloudStatus(delta.applied?`Online · cache lokal + ${delta.applied.toLocaleString('id-ID')} perubahan cloud`:'Online · cache lokal sudah terbaru',true);
-      }catch(syncErr){
-        // Keep the usable local snapshot available; the status makes delayed cloud sync visible.
-        v95SetCloudStatus('Cache lokal aktif · sinkronisasi tertunda',false);
-        console.warn('V95 cache opened, cloud delta pending:',syncErr);
-      }
-      v95ShowAuthWall(false);
-      const signOut=document.getElementById('v95SignOut');if(signOut)signOut.disabled=false;
-      const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Cache browser aktif · Supabase menyimpan database utama';
-      const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
-      const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=true;
-      const about=document.getElementById('dbDetails');if(about&&!about.dataset.v95CloudInfo){about.innerHTML+='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> IndexedDB · delta sync</p>';about.dataset.v95CloudInfo='1';}
-      return;
-    }
-
-    // First login on this browser/device: download the full cloud snapshot once.
-    const nextDb=new SQL.Database();
     nextDb.exec(V95_SQLITE_SCHEMA);
     const names=rowsFromDb(nextDb,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name);
     const needed=Object.keys(V95_TABLES);
@@ -395,26 +232,24 @@ async function v95BootSession(session){
     }
     db=nextDb;
     v95InstallChangeQueue(db);
-    v95SetLoadProgress(94,`Snapshot awal selesai: ${total.toLocaleString('id-ID')} baris. Menyiapkan modul V94…`);
+    v95SetLoadProgress(96,`Data cloud diterima: ${total.toLocaleString('id-ID')} baris dari ${needed.length} tabel. Menyiapkan modul V94…`);
     afterOpen();
     await v95OriginalPersist();
     v95Hydrating=false;
     v95CloudReady=true;
+    // Any defaults/schema rows created by V94 module initializers are now pushed to the cloud.
     await v95SyncChanges();
-    // Start at zero so changes made while the initial snapshot was downloading are not missed.
-    const delta=await v95PullRemoteChanges(0);
-    v95WriteCacheMeta(session.user.id,delta.lastId);
-    await v95OriginalPersist();
     v95ShowAuthWall(false);
     const signOut=document.getElementById('v95SignOut');if(signOut)signOut.disabled=false;
-    v95SetCloudStatus('Online · snapshot cloud tersimpan di cache browser',true);
-    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Supabase PostgreSQL aktif · cache IndexedDB siap untuk pembukaan berikutnya';
+    v95SetCloudStatus('Online · Supabase database aktif',true);
+    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Supabase PostgreSQL aktif · SQLite WASM digunakan sebagai cache/query lokal';
     const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
     const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=true;
-    const about=document.getElementById('dbDetails');if(about&&!about.dataset.v95CloudInfo){about.innerHTML+='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> IndexedDB · delta sync</p>';about.dataset.v95CloudInfo='1';}
+    const about=document.getElementById('dbDetails');if(about)about.innerHTML+='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
   }catch(e){
     v95Hydrating=false;v95CloudReady=false;
-    if(db){try{db.close()}catch(_){ }db=null;}
+    try{nextDb.close()}catch(_){}
+    db=null;
     document.getElementById('v95LoginForm').style.display='block';
     document.getElementById('v95LoadProgress').style.display='none';
     v95SetAuthStatus('Gagal menyiapkan database cloud: '+(e.message||String(e))+'\nPeriksa koneksi, RLS, dan struktur tabel. Data Supabase tidak dihapus.',true);
@@ -444,7 +279,7 @@ async function v95Init(){
       }catch(err){document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Login / persiapan database gagal: '+(err.message||err),true);}
       finally{btn.disabled=false;}
     });
-    document.getElementById('v95SyncNow').onclick=async()=>{const b=document.getElementById('v95SyncNow');b.disabled=true;try{const r=await v95SyncBothWays();toast(r.applied?`Sinkron selesai. ${r.applied.toLocaleString('id-ID')} perubahan diterima.`:'Sinkron selesai. Data sudah terbaru.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}finally{b.disabled=!v95CloudReady;}};
+    document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Supabase.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
     document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;await v95Client.auth.signOut();v95CloudReady=false;v95Session=null;v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk memuat database cloud.');};
     const {data,error}=await v95Client.auth.getSession();if(error)throw error;
     if(data.session)await v95BootSession(data.session);
@@ -542,7 +377,6 @@ async function v95UploadPhoto(code,type){
   const isStore=type==='STORE';
   const fileInput=document.getElementById(isStore?'v95StorePhotoFile':'v95VisitPhotoFile');
   const file=fileInput?.files?.[0];if(!file)throw new Error('Pilih foto terlebih dahulu.');
-  // Obtain token before awaiting compression to preserve the user-gesture authorization flow.
   const token=await v95GetGoogleToken();
   const folderId=await v95GetSetting(isStore?'drive_folder_store':'drive_folder_visit');
   if(!folderId)throw new Error(`Folder ${isStore?'Foto Toko':'Foto Kunjungan'} belum dipilih. Tekan tombol Pilih Folder terlebih dahulu.`);
@@ -550,26 +384,52 @@ async function v95UploadPhoto(code,type){
   const customer=rows('SELECT customer_label FROM customers WHERE customer_code=?',[code])[0]||{};
   const label=v95SafeName(String(customer.customer_label||'').replace(code+'-',''));
   const cat=isStore?document.getElementById('v95PhotoCategory').value:null;
-  const suffix=isStore?`#${cat}`:'#KUNJUNGAN';
-  const fileName=`${code}-${label}${suffix}_${v95FileStamp(photoDate)}.jpg`;
-  const uploaded=await v95DriveUpload(token,folderId,fileName,compressed);
-  const meta={owner_id:v95Session.user.id,customer_code:code,photo_type:type,category:cat,drive_file_id:uploaded.id,file_name:fileName,mime_type:'image/jpeg',file_size_bytes:compressed.size,captured_at:photoDate.toISOString(),notes:isStore?null:(document.getElementById('v95VisitNotes')?.value||'').trim(),is_latest:isStore};
-  try{
-    if(isStore){
-      const {error:updateError}=await v95Client.from('customer_photos').update({is_latest:false}).eq('customer_code',code).eq('photo_type','STORE').eq('category',cat).eq('is_latest',true);
-      if(updateError)throw updateError;
+  const categories=[cat];
+  // If DLM is missing entirely, mirror a new LRR photo once into DLM.
+  if(isStore&&cat==='LRR'){
+    const {data:dlmRows,error:dlmError}=await v95Client.from('customer_photos').select('id').eq('customer_code',code).eq('photo_type','STORE').eq('category','DLM').limit(1);
+    if(dlmError)throw new Error('Gagal memeriksa foto DLM: '+dlmError.message);
+    if(!dlmRows||!dlmRows.length)categories.push('DLM');
+  }
+  const savedNames=[];let mirrorWarning='';
+  for(let i=0;i<categories.length;i++){
+    const targetCat=categories[i];
+    let previousLatest=[];let uploaded=null;
+    try{
+      if(isStore){
+        const {data:prev,error:prevError}=await v95Client.from('customer_photos').select('id').eq('customer_code',code).eq('photo_type','STORE').eq('category',targetCat).eq('is_latest',true);
+        if(prevError)throw prevError;
+        previousLatest=prev||[];
+        if(previousLatest.length){const {error:updateError}=await v95Client.from('customer_photos').update({is_latest:false}).eq('customer_code',code).eq('photo_type','STORE').eq('category',targetCat).eq('is_latest',true);if(updateError)throw updateError;}
+      }
+      const suffix=isStore?`#${targetCat}`:'#KUNJUNGAN';
+      const fileName=`${code}-${label}${suffix}_${v95FileStamp(photoDate)}.jpg`;
+      uploaded=await v95DriveUpload(token,folderId,fileName,compressed);
+      const meta={owner_id:v95Session.user.id,customer_code:code,photo_type:type,category:isStore?targetCat:null,drive_file_id:uploaded.id,file_name:fileName,mime_type:'image/jpeg',file_size_bytes:compressed.size,captured_at:photoDate.toISOString(),notes:isStore?null:(document.getElementById('v95VisitNotes')?.value||'').trim(),is_latest:isStore};
+      const {error:insertError}=await v95Client.from('customer_photos').insert(meta);
+      if(insertError)throw insertError;
+      savedNames.push(fileName);
+    }catch(e){
+      if(uploaded?.id){try{await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(uploaded.id)}`,{method:'DELETE',headers:{Authorization:'Bearer '+token}});}catch(_){}}
+      if(isStore&&previousLatest.length){try{await v95Client.from('customer_photos').update({is_latest:true}).in('id',previousLatest.map(x=>x.id));}catch(_){}}
+      if(i===0)throw new Error('Penyimpanan foto '+(targetCat||'kunjungan')+' gagal: '+(e.message||e));
+      mirrorWarning='Foto LRR berhasil disimpan, tetapi salinan otomatis DLM gagal: '+(e.message||e);
+      break;
     }
-    const {error:insertError}=await v95Client.from('customer_photos').insert(meta);
-    if(insertError)throw insertError;
-  }catch(e){
-    // Avoid an orphaned Drive file when metadata cannot be recorded.
-    try{await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(uploaded.id)}`,{method:'DELETE',headers:{Authorization:'Bearer '+token}});}catch(_){}
-    throw new Error('Foto sudah diunggah ke Drive, tetapi metadata Supabase gagal disimpan: '+(e.message||e));
   }
   fileInput.value='';if(!isStore&&document.getElementById('v95VisitNotes'))document.getElementById('v95VisitNotes').value='';
-  await v95RenderCustomerPhotos(code);
-  return fileName;
+  if(type==='VISIT'){
+    try{await v95UpsertSurveyRecord(code,photoDate.toISOString().slice(0,10),'Foto Kunjungan','Tanggal survey otomatis dari unggahan foto kunjungan.','');}
+    catch(e){mirrorWarning=(mirrorWarning?mirrorWarning+' · ':'')+'Foto kunjungan tersimpan, tetapi tanggal survey gagal dicatat: '+e.message;}
+  }
+  await v95RenderCustomerPhotos(code);if(type==='VISIT')await v95RenderSurveyForCustomer(code);
+  v95DashboardCache.at=0;if(v95CloudReady&&isStore)dashboard();
+  if(mirrorWarning)toast(mirrorWarning);
+  else if(isStore&&cat==='LRR'&&savedNames.length===2)toast('LRR tersimpan dan DLM otomatis dibuat karena sebelumnya belum ada foto DLM.');
+  else if(isStore&&cat==='LRR')toast('LRR tersimpan satu file; foto DLM sudah tersedia.');
+  return savedNames.join(' + ');
 }
+
 async function v95DriveDownload(fileId){
   const token=await v95GetGoogleToken();
   const response=await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,{headers:{Authorization:'Bearer '+token}});
@@ -641,4 +501,294 @@ init=async function(){
 const v95OpenDbButton=document.getElementById('openDbBtn');if(v95OpenDbButton){v95OpenDbButton.disabled=true;v95OpenDbButton.title='Database V95 dimuat dari Supabase';}
 const v95RestoreButton=document.getElementById('restoreBtn');if(v95RestoreButton){v95RestoreButton.disabled=true;v95RestoreButton.title='Pulihkan data cloud melalui Supabase';}
 const v95OpenDbCard=v95OpenDbButton?.closest('.card');if(v95OpenDbCard){const p=v95OpenDbCard.querySelector('p');if(p)p.textContent='Database utama V95 dimuat dari Supabase setelah login. Backup SQLite tetap tersedia sebagai salinan lokal, bukan sumber database utama.';}
+
+const v95RenderCustomerPhotosBeforeRelease=v95RenderCustomerPhotos;
+v95RenderCustomerPhotos=async function(code){await v95RenderCustomerPhotosBeforeRelease(code);try{await v95RenderIdentityPhotos(code);await v95RenderSurveyForCustomer(code);}catch(e){console.warn('Render dokumen/survey:',e.message||e);}};
+const v95BindCustomerPhotosBeforeRelease=v95BindCustomerPhotos;
+v95BindCustomerPhotos=function(code){v95BindCustomerPhotosBeforeRelease(code);v95EnsureCustomerSurveyIdentityUI(code);};
+
+// ---------------- V95 RELEASE: Active dashboard, survey history, identity photos, survey ZIP ----------------
+const V95_ACTIVE_DIVISIONS = ['AB2','AB3','AB4','SPC BB','AB23'];
+const V95_STORE_CATEGORIES = ['LRR','DLM','CHL','PJG'];
+let v95DashboardCache = {at:0, value:null};
+let v95SurveyWorkbook = null;
+let v95SurveyMatrix = [];
+let v95SurveyHeaderIndex = 0;
+let v95SurveyImportName = '';
+
+function v95Esc(value){return esc(String(value??''));}
+function v95FormatNumber(value){return Number(value||0).toLocaleString('id-ID');}
+function v95SurveyParseDate(value){
+  if(value instanceof Date&&!Number.isNaN(value.getTime()))return value.toISOString().slice(0,10);
+  if(typeof value==='number'&&Number.isFinite(value)&&value>15000&&value<90000){return new Date(Date.UTC(1899,11,30)+Math.round(value)*86400000).toISOString().slice(0,10);}
+  const raw=String(value??'').trim();if(!raw)return '';
+  if(/^\d{5}(?:\.0+)?$/.test(raw)){const n=Number(raw);if(n>15000&&n<90000)return new Date(Date.UTC(1899,11,30)+Math.round(n)*86400000).toISOString().slice(0,10);}
+  let m=raw.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);if(m)return `${m[1]}-${String(m[2]).padStart(2,'0')}-${String(m[3]).padStart(2,'0')}`;
+  m=raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);if(m)return `${m[3]}-${String(m[2]).padStart(2,'0')}-${String(m[1]).padStart(2,'0')}`;
+  m=raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2})$/);if(m){const y=Number(m[3]);return `${y>=70?1900+y:2000+y}-${String(m[2]).padStart(2,'0')}-${String(m[1]).padStart(2,'0')}`;}
+  return '';
+}
+function v95SurveyExtractCode(value){const raw=String(value??'').trim().replace(/\.0$/,'');const m=raw.match(/\b\d{8}\b/);return m?m[0]:raw;}
+function v95SurveyNormalizeHeader(value){return String(value??'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[_\-./]+/g,' ').replace(/\s+/g,' ').trim();}
+function v95SurveyGuessCodeHeader(value){const x=v95SurveyNormalizeHeader(value);return ['kode customer','kode toko','kd customer','kd cust','customer code','kode pelanggan','kode langganan'].includes(x)||/(kode|kd) (customer|cust|toko|pelanggan|langganan)/.test(x);}
+function v95SurveyGuessDateHeader(value){const x=v95SurveyNormalizeHeader(value);return ['tanggal survey','tgl survey','tanggal survei','tgl survei','tanggal kunjungan','tgl kunjungan','survey date','visit date'].includes(x)||/(survey|survei|kunjung|visit).*(tanggal|tgl|date)|(tanggal|tgl|date).*(survey|survei|kunjung|visit)/.test(x);}
+async function v95FetchAllSupabaseRows(table,columns,configure){
+  const all=[];let from=0;
+  for(;;){let q=v95Client.from(table).select(columns);if(configure)q=configure(q);if(table==='customer_photos'||table==='customer_survey_history')q=q.order('id',{ascending:true});q=q.range(from,from+999);const {data,error}=await q;if(error)throw new Error(`${table}: ${error.message}`);if(!data?.length)break;all.push(...data);from+=data.length;if(data.length<1000)break;}
+  return all;
+}
+
+async function v95RenderActiveDashboard(force=false){
+  if(!db||!v95Client||!v95Session)return;
+  const host=document.getElementById('v95ActiveByDepo'),divHost=document.getElementById('v95ActiveByDivision'),quality=document.getElementById('v95ActiveQuality');
+  if(!host||!divHost||!quality)return;
+  if(!force&&v95DashboardCache.value&&Date.now()-v95DashboardCache.at<60000){v95PaintActiveDashboard(v95DashboardCache.value);return;}
+  host.innerHTML='<div class="muted" style="padding:12px">Menghitung customer aktif…</div>';
+  try{
+    const activeRows=rows(`SELECT DISTINCT c.customer_code,c.no_identitas,
+      upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,''))) AS depo,
+      upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) AS divisi
+      FROM assignments a
+      JOIN customers c ON c.customer_code=a.customer_code
+      JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
+      WHERE upper(trim(COALESCE(c.status_customer,'')))='AKTIF'
+       AND COALESCE(NULLIF(upper(trim(s.status_da)),''),CASE WHEN upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
+       AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
+       AND (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB4','SPC BB')
+         OR (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))='AB23' AND upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,'')))='2443-PWK'))`);
+    const customers=new Map();
+    const depots=new Map();
+    const divisions=new Map(V95_ACTIVE_DIVISIONS.map(x=>[x,new Set()]));
+    for(const r of activeRows){
+      const code=String(r.customer_code);if(!customers.has(code))customers.set(code,String(r.no_identitas||''));
+      const depo=String(r.depo||'(kosong)');if(!depots.has(depo))depots.set(depo,new Map(V95_ACTIVE_DIVISIONS.map(x=>[x,new Set()])));
+      if(divisions.has(r.divisi)){divisions.get(r.divisi).add(code);depots.get(depo).get(r.divisi).add(code);}
+    }
+    const [photoRows,surveyRows]=await Promise.all([
+      v95FetchAllSupabaseRows('customer_photos','customer_code,photo_type,category,is_latest',q=>q.eq('photo_type','STORE').eq('is_latest',true)),
+      v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date')
+    ]);
+    const photosByCustomer=new Map();
+    for(const p of photoRows){if(!photosByCustomer.has(p.customer_code))photosByCustomer.set(p.customer_code,new Set());if(V95_STORE_CATEGORIES.includes(p.category))photosByCustomer.get(p.customer_code).add(p.category);}
+    const surveyed=new Set(surveyRows.map(x=>String(x.customer_code)));
+    let missingId=0,noPhoto=0,noSurvey=0,noPhotoOrSurvey=0,incomplete=0;
+    for(const [code,nik] of customers){
+      if(!String(nik).trim()||String(nik).trim()==='0')missingId++;
+      const cats=photosByCustomer.get(code)||new Set();
+      const hasAny=cats.size>0,hasAll=V95_STORE_CATEGORIES.every(x=>cats.has(x)),hasSurvey=surveyed.has(code);
+      if(!hasAny)noPhoto++;
+      if(!hasSurvey)noSurvey++;
+      if(!hasAny||!hasSurvey)noPhotoOrSurvey++;
+      if(!hasAll)incomplete++;
+    }
+    const depOrder=['2612-CLC','2613-PWK','2443-PWK'];
+    const depoRows=[...depots.entries()].sort((a,b)=>{const ia=depOrder.indexOf(a[0]),ib=depOrder.indexOf(b[0]);return (ia<0?99:ia)-(ib<0?99:ib)||a[0].localeCompare(b[0]);}).map(([depo,cols])=>({depo,...Object.fromEntries(V95_ACTIVE_DIVISIONS.map(d=>[d,cols.get(d).size])),total:new Set([...cols.values()].flatMap(s=>[...s])).size}));
+    const divRows=V95_ACTIVE_DIVISIONS.map(divisi=>({divisi,total:divisions.get(divisi).size})).filter(x=>x.total>0);
+    const payload={depoRows,divRows,totalUnique:customers.size,missingId,noPhoto,noSurvey,noPhotoOrSurvey,incomplete};
+    v95DashboardCache={at:Date.now(),value:payload};v95PaintActiveDashboard(payload);
+  }catch(e){
+    host.innerHTML=`<div class="notice" style="margin:8px">Gagal membuat rekap: ${v95Esc(e.message||e)}</div>`;
+    divHost.innerHTML='';quality.querySelectorAll('.metric').forEach(x=>x.textContent='—');
+  }
+}
+function v95PaintActiveDashboard(x){
+  const host=document.getElementById('v95ActiveByDepo'),divHost=document.getElementById('v95ActiveByDivision'),quality=document.getElementById('v95ActiveQuality');if(!host||!divHost||!quality)return;
+  host.innerHTML=`<table><thead><tr><th>Depo</th><th>AB2</th><th>AB3</th><th>AB4</th><th>SPC BB</th><th>AB23</th><th>Total customer unik</th></tr></thead><tbody>${x.depoRows.map(r=>`<tr><td>${v95Esc(r.depo)}</td>${V95_ACTIVE_DIVISIONS.map(d=>`<td>${v95FormatNumber(r[d])}</td>`).join('')}<td><b>${v95FormatNumber(r.total)}</b></td></tr>`).join('')||'<tr><td colspan="7">Tidak ada data customer aktif.</td></tr>'}</tbody></table>`;
+  divHost.innerHTML=`<table><thead><tr><th>Divisi</th><th>Customer aktif unik</th></tr></thead><tbody>${x.divRows.map(r=>`<tr><td>${v95Esc(r.divisi)}</td><td><b>${v95FormatNumber(r.total)}</b></td></tr>`).join('')}</tbody></table><div class="notice" style="margin-top:8px"><b>Total single counting seluruh depo/divisi: ${v95FormatNumber(x.totalUnique)} customer.</b> Customer yang muncul pada lebih dari satu divisi hanya dihitung satu kali pada total gabungan.</div>`;
+  const metrics=[['Customer aktif unik',x.totalUnique],['No. Identitas kosong',x.missingId],['Belum ada foto toko',x.noPhoto],['Belum disurvei',x.noSurvey],['Belum ada foto ATAU belum disurvei',x.noPhotoOrSurvey],['Foto toko belum lengkap',x.incomplete]];
+  quality.innerHTML=metrics.map(([label,n])=>`<div class="card"><div class="kpi-label">${label}</div><div class="metric">${v95FormatNumber(n)}</div></div>`).join('');
+  const foot=document.getElementById('v95ActiveDashboardFoot');if(foot)foot.textContent='Aktif = Customer status AKTIF + DA status aktif sesuai Master Sales + HP/Rute 1–6. Divisi AB23 hanya Depo 2443-PWK. Foto dan tanggal survey diambil dari Supabase / Google Drive.';
+}
+const v95DashboardBeforeRelease=dashboard;
+dashboard=function(){v95DashboardBeforeRelease();if(v95Client&&v95Session&&v95CloudReady)v95RenderActiveDashboard().catch(e=>console.warn(e));};
+
+async function v95UpsertSurveyRecord(code,date,source='Input manual',notes='',sourceFile=''){
+  const normalized=v95SurveyParseDate(date);if(!normalized)throw new Error('Tanggal survey tidak valid.');
+  const record={owner_id:v95Session.user.id,customer_code:String(code),survey_date:normalized,survey_source:source,notes:notes||null,source_file:sourceFile||null,updated_at:new Date().toISOString()};
+  const {data,error}=await v95Client.from('customer_survey_history').upsert(record,{onConflict:'owner_id,customer_code,survey_date'}).select('id,customer_code,survey_date,survey_source,notes,created_at,updated_at').single();
+  if(error)throw new Error(error.message);return data;
+}
+async function v95GetSurveyHistory(code){
+  const {data,error}=await v95Client.from('customer_survey_history').select('id,customer_code,survey_date,survey_source,notes,created_at,updated_at').eq('customer_code',String(code)).order('survey_date',{ascending:false});
+  if(error)throw new Error(error.message);return data||[];
+}
+async function v95UpdateSurveyRecord(recordId,code,newDate){
+  const date=v95SurveyParseDate(newDate);if(!date)return alert('Pilih tanggal survey yang valid.');
+  const existing=await v95GetSurveyHistory(code);const collision=existing.find(x=>String(x.survey_date)===date&&String(x.id)!==String(recordId));
+  if(collision){
+    const {error:deleteError}=await v95Client.from('customer_survey_history').delete().eq('id',recordId).eq('customer_code',String(code));
+    if(deleteError){alert('Gagal menggabungkan tanggal survey: '+deleteError.message);return;}
+  }else{
+    const {error}=await v95Client.from('customer_survey_history').update({survey_date:date,updated_at:new Date().toISOString()}).eq('id',recordId).eq('customer_code',String(code));
+    if(error){alert('Gagal mengubah tanggal survey: '+error.message);return;}
+  }
+  await v95RenderSurveyForCustomer(code);v95DashboardCache.at=0;dashboard();toast('Tanggal survey berhasil diperbarui.');
+}
+async function v95SaveManualSurveyDate(code){
+  const input=document.getElementById('v95ManualSurveyDate');const date=v95SurveyParseDate(input?.value);
+  if(!date)return alert('Pilih tanggal survey.');
+  try{
+    const history=await v95GetSurveyHistory(code);
+    if(history.length){await v95UpdateSurveyRecord(history[0].id,code,date);}
+    else{await v95UpsertSurveyRecord(code,date,'Input manual','Tanggal survey diisi dari detail customer.');}
+    await v95RenderSurveyForCustomer(code);v95DashboardCache.at=0;dashboard();toast('Tanggal terakhir survey tersimpan di Supabase.');
+  }catch(e){alert('Gagal menyimpan tanggal survey: '+e.message);}
+}
+window.v95SaveManualSurveyDate=v95SaveManualSurveyDate;
+window.v95UpdateSurveyRecord=v95UpdateSurveyRecord;
+async function v95RenderSurveyForCustomer(code){
+  const dateInput=document.getElementById('v95ManualSurveyDate'),lastLabel=document.getElementById('v95ManualSurveyStatus'),historyHost=document.getElementById('v95CustomerSurveyHistory');
+  if(!dateInput&&!historyHost)return;
+  try{
+    const records=await v95GetSurveyHistory(code);const latest=records[0];
+    if(dateInput)dateInput.value=latest?.survey_date||'';
+    if(lastLabel)lastLabel.textContent=latest?`Terakhir disurvey: ${latest.survey_date} · ${latest.survey_source||'Survey'}`:'Belum ada tanggal survey.';
+    if(historyHost)historyHost.innerHTML=records.length?records.map(r=>`<div class="v95-survey-history-row"><input type="date" value="${v95Esc(r.survey_date)}" aria-label="Tanggal survey ${v95Esc(r.survey_date)}"><span class="small muted">${v95Esc(r.survey_source||'Survey')}${r.notes?' · '+v95Esc(r.notes):''}</span><button type="button" class="tiny" onclick="v95UpdateSurveyRecord(${Number(r.id)},'${v95Esc(code)}',this.parentElement.querySelector('input').value)">Simpan</button></div>`).join(''):'<span class="muted small">Belum ada riwayat tanggal survey.</span>';
+  }catch(e){if(lastLabel)lastLabel.textContent='Gagal memuat tanggal survey: '+e.message;if(historyHost)historyHost.textContent='Riwayat survey belum dapat dimuat: '+e.message;}
+}
+
+function v95EnsureCustomerSurveyIdentityUI(code){
+  const detail=document.getElementById('detailContent');if(!detail)return;
+  if(!document.getElementById('v95SurveyIdentityPanel')){
+    const panel=document.getElementById('v95CustomerPhotoPanel');if(!panel)return;
+    panel.insertAdjacentHTML('afterend',`<section class="v95-identity-panel" id="v95SurveyIdentityPanel">
+      <div class="sectiontitle"><h3>Tanggal Terakhir Disurvey</h3><span class="pill">Supabase</span></div>
+      <div class="v95-manual-survey-row"><input type="date" class="v95-survey-date-field" id="v95ManualSurveyDate"><button type="button" class="primary" id="v95SaveManualSurveyDate">Simpan Tanggal Survey</button><span class="hint" id="v95ManualSurveyStatus">Memuat tanggal survey…</span></div>
+      <details class="v95-photo-history" open style="margin-top:10px"><summary>Riwayat Tanggal Survey</summary><div id="v95CustomerSurveyHistory" class="v95-photo-history-list"></div></details>
+      <div class="sectiontitle" style="margin-top:18px"><h3>Upload Dokumen Identitas Customer</h3><span class="pill">#KTP · #NPWP</span></div>
+      <p class="v95-photo-sub">Foto disimpan di Google Drive privat. Nama file otomatis: KODE-NAMA TOKO#KTP.jpg / #NPWP.jpg.</p>
+      <div class="v95-identity-grid" id="v95IdentityPhotoCards">
+       <div class="v95-identity-card"><b>KTP · #KTP</b><input type="file" id="v95IdentityFile_KTP" accept="image/*" capture="environment"><button type="button" class="primary" id="v95UploadIdentity_KTP">Upload KTP</button><div id="v95IdentityLatest_KTP" class="small muted">Memuat…</div><div id="v95IdentityHistory_KTP"></div></div>
+       <div class="v95-identity-card"><b>NPWP · #NPWP</b><input type="file" id="v95IdentityFile_NPWP" accept="image/*" capture="environment"><button type="button" class="primary" id="v95UploadIdentity_NPWP">Upload NPWP</button><div id="v95IdentityLatest_NPWP" class="small muted">Memuat…</div><div id="v95IdentityHistory_NPWP"></div></div>
+      </div>
+    </section>`);
+  }
+  document.getElementById('v95SaveManualSurveyDate').onclick=()=>v95SaveManualSurveyDate(code);
+  for(const cat of ['KTP','NPWP'])document.getElementById('v95UploadIdentity_'+cat).onclick=async()=>{const b=document.getElementById('v95UploadIdentity_'+cat);b.disabled=true;try{const name=await v95UploadIdentityPhoto(code,cat);toast('Dokumen tersimpan: '+name);}catch(e){alert('Upload '+cat+' gagal: '+e.message);}finally{b.disabled=false;}};
+  const panel=document.getElementById('v95SurveyIdentityPanel');
+  if(!panel.dataset.bound){panel.dataset.bound='1';panel.addEventListener('click',e=>{const b=e.target.closest('[data-v95-view]');if(b)v95PreviewDrivePhoto(b.dataset.v95View,b.dataset.v95Name||'Dokumen customer');});}
+  v95RenderSurveyForCustomer(code).catch(()=>{});v95RenderIdentityPhotos(code).catch(()=>{});
+}
+async function v95RenderIdentityPhotos(code){
+  const hasHost=document.getElementById('v95IdentityLatest_KTP')||document.getElementById('v95IdentityLatest_NPWP');if(!hasHost)return;
+  const {data,error}=await v95Client.from('customer_photos').select('*').eq('customer_code',code).eq('photo_type','IDENTITY').order('captured_at',{ascending:false});if(error)throw error;
+  const identityRows=data||[];
+  for(const cat of ['KTP','NPWP']){
+    const list=identityRows.filter(x=>x.category===cat).sort((a,b)=>new Date(b.captured_at||0)-new Date(a.captured_at||0));
+    const latest=list.find(x=>x.is_latest)||list[0];const host=document.getElementById('v95IdentityLatest_'+cat),history=document.getElementById('v95IdentityHistory_'+cat);if(!host||!history)continue;
+    host.innerHTML=latest?`<p><b>${v95Esc(latest.file_name)}</b></p><small>${v95Esc(v95PhotoDate(latest.captured_at))}</small><br><button type="button" data-v95-view="${v95Esc(latest.drive_file_id)}" data-v95-name="${v95Esc(latest.file_name)}">Lihat ${cat} terbaru</button>`:'<p class="muted small">Belum ada dokumen.</p>';
+    const older=list.filter(x=>x.id!==latest?.id);history.innerHTML=older.length?`<details><summary>Riwayat ${cat} (${older.length})</summary>${older.map(x=>`<div class="v95-photo-history-item"><span>${v95Esc(x.file_name)}<br>${v95Esc(v95PhotoDate(x.captured_at))}</span><button type="button" data-v95-view="${v95Esc(x.drive_file_id)}" data-v95-name="${v95Esc(x.file_name)}">Lihat</button></div>`).join('')}</details>`:'';
+  }
+}
+async function v95UploadIdentityPhoto(code,category){
+  if(!['KTP','NPWP'].includes(category))throw new Error('Kategori identitas tidak valid.');
+  const input=document.getElementById('v95IdentityFile_'+category),file=input?.files?.[0];if(!file)throw new Error('Pilih foto '+category+' terlebih dahulu.');
+  const token=await v95GetGoogleToken();const folderId=await v95GetSetting('drive_folder_store');if(!folderId)throw new Error('Pilih folder Foto Toko terlebih dahulu.');
+  const customer=rows('SELECT customer_label FROM customers WHERE customer_code=?',[code])[0]||{};const label=v95SafeName(String(customer.customer_label||'').replace(code+'-',''));
+  const blob=await v95CompressImage(file),name=`${code}-${label}#${category}.jpg`;
+  const {data:previous,error:previousError}=await v95Client.from('customer_photos').select('id').eq('customer_code',code).eq('photo_type','IDENTITY').eq('category',category).eq('is_latest',true);
+  if(previousError)throw previousError;
+  const oldRows=previous||[];const uploaded=await v95DriveUpload(token,folderId,name,blob);
+  try{
+    if(oldRows.length){const {error:updateError}=await v95Client.from('customer_photos').update({is_latest:false}).eq('customer_code',code).eq('photo_type','IDENTITY').eq('category',category).eq('is_latest',true);if(updateError)throw updateError;}
+    const meta={owner_id:v95Session.user.id,customer_code:code,photo_type:'IDENTITY',category,drive_file_id:uploaded.id,file_name:name,mime_type:'image/jpeg',file_size_bytes:blob.size,captured_at:new Date().toISOString(),notes:null,is_latest:true};
+    const {error:insertError}=await v95Client.from('customer_photos').insert(meta);if(insertError)throw insertError;
+  }catch(e){
+    try{await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(uploaded.id)}`,{method:'DELETE',headers:{Authorization:'Bearer '+token}});}catch(_){}
+    if(oldRows.length){try{await v95Client.from('customer_photos').update({is_latest:true}).in('id',oldRows.map(x=>x.id));}catch(_){}}
+    throw e;
+  }
+  input.value='';await v95RenderCustomerPhotos(code);await v95RenderIdentityPhotos(code);return name;
+}
+
+// Survey Langganan page: Excel/CSV import and photo ZIP export.
+function v95SurveyReadRows(sheetName){if(!v95SurveyWorkbook)return[];const ws=v95SurveyWorkbook.Sheets[sheetName||v95SurveyWorkbook.SheetNames[0]];return ws?XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false}):[];}
+function v95SurveyBuildColumnOptions(){
+  const headers=(v95SurveyMatrix[v95SurveyHeaderIndex]||[]).map((v,i)=>String(v||'').trim()||`Kolom ${i+1}`);
+  const codeIdx=headers.findIndex(v95SurveyGuessCodeHeader),dateIdx=headers.findIndex(v95SurveyGuessDateHeader);
+  const fill=(id,guess)=>{const el=document.getElementById(id);el.innerHTML='<option value="">Pilih kolom</option>'+headers.map((h,i)=>`<option value="${i}">${v95Esc(h)}</option>`).join('');el.disabled=false;el.value=guess>=0?String(guess):'';};
+  fill('v95SurveyCodeCol',codeIdx);fill('v95SurveyDateCol',dateIdx);v95SurveyPreviewImport();
+}
+function v95SurveyPreviewImport(){
+  const host=document.getElementById('v95SurveyImportPreview');if(!host)return;
+  const codeSel=document.getElementById('v95SurveyCodeCol'),dateSel=document.getElementById('v95SurveyDateCol');
+  const ci=codeSel?.value===''?-1:Number(codeSel?.value),di=dateSel?.value===''?-1:Number(dateSel?.value);
+  const header=v95SurveyMatrix[v95SurveyHeaderIndex]||[],sample=v95SurveyMatrix.slice(v95SurveyHeaderIndex+1).filter(r=>r.some(v=>String(v??'').trim())).slice(0,5);
+  host.innerHTML=`Header baris ${v95SurveyHeaderIndex+1} · ${Math.max(0,v95SurveyMatrix.length-v95SurveyHeaderIndex-1).toLocaleString('id-ID')} baris data<br>Kolom kode: <b>${v95Esc(header[ci]||'belum dipilih')}</b> · tanggal: <b>${v95Esc(header[di]||'belum dipilih')}</b><div class="tablewrap" style="margin-top:8px"><table><thead><tr>${header.slice(0,8).map(x=>`<th>${v95Esc(x)}</th>`).join('')}</tr></thead><tbody>${sample.map(r=>`<tr>${r.slice(0,8).map(x=>`<td>${v95Esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  const btn=document.getElementById('v95SurveyImportBtn');if(btn)btn.disabled=!(ci>=0&&di>=0&&ci!==di&&sample.length>0);
+}
+function v95SurveyDetectHeader(){let best={index:0,score:-1};for(let i=0;i<Math.min(20,v95SurveyMatrix.length);i++){const row=v95SurveyMatrix[i]||[];const c=row.some(v95SurveyGuessCodeHeader),d=row.some(v95SurveyGuessDateHeader);const score=(c?2:0)+(d?2:0);if(score>best.score)best={index:i,score};if(score===4)break;}return best.index;}
+async function v95SurveyOnFile(file){
+  if(!file)return;
+  const ext=(file.name.split('.').pop()||'').toLowerCase();v95SurveyImportName=file.name;
+  if(['xlsx','xls'].includes(ext)){v95SurveyWorkbook=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:false,raw:false});}
+  else{const text=await file.text();v95SurveyWorkbook=XLSX.read(text,{type:'string',raw:false});}
+  const sheet=document.getElementById('v95SurveySheet');sheet.innerHTML=v95SurveyWorkbook.SheetNames.map(n=>`<option value="${v95Esc(n)}">${v95Esc(n)}</option>`).join('');sheet.disabled=false;
+  v95SurveyMatrix=v95SurveyReadRows(sheet.value);v95SurveyHeaderIndex=v95SurveyDetectHeader();
+  const headerSel=document.getElementById('v95SurveyHeaderRow');headerSel.innerHTML=v95SurveyMatrix.slice(0,20).map((r,i)=>`<option value="${i}">Baris ${i+1}</option>`).join('');headerSel.disabled=false;headerSel.value=String(v95SurveyHeaderIndex);v95SurveyBuildColumnOptions();
+}
+async function v95SurveyImport(){
+  if(!v95CloudReady)throw new Error('Login ke Supabase terlebih dahulu.');
+  const ci=Number(document.getElementById('v95SurveyCodeCol').value),di=Number(document.getElementById('v95SurveyDateCol').value);if(!(ci>=0&&di>=0&&ci!==di))throw new Error('Pilih kolom kode customer dan tanggal survey.');
+  const known=new Set(rows('SELECT customer_code FROM customers').map(x=>String(x.customer_code)));
+  const out=new Map();let invalid=0,notFound=0,empty=0;
+  for(const row of v95SurveyMatrix.slice(v95SurveyHeaderIndex+1)){
+    const code=v95SurveyExtractCode(row[ci]);if(!code){empty++;continue;}const date=v95SurveyParseDate(row[di]);if(!date){invalid++;continue;}if(!known.has(code)){notFound++;continue;}
+    const key=code+'|'+date;out.set(key,{owner_id:v95Session.user.id,customer_code:code,survey_date:date,survey_source:'Import web pusat',notes:'Diimpor dari hasil tarikan web pusat',source_file:v95SurveyImportName,updated_at:new Date().toISOString()});
+  }
+  const records=[...out.values()];if(!records.length)throw new Error(`Tidak ada baris valid. Kosong: ${empty}; tanggal invalid: ${invalid}; kode tidak ditemukan: ${notFound}.`);
+  let saved=0;
+  for(let i=0;i<records.length;i+=100){const {error}=await v95Client.from('customer_survey_history').upsert(records.slice(i,i+100),{onConflict:'owner_id,customer_code,survey_date'});if(error)throw new Error(`Import berhenti pada batch ${Math.floor(i/100)+1}: ${error.message}`);saved+=Math.min(100,records.length-i);document.getElementById('v95SurveyImportResult').textContent=`Menyimpan ${saved.toLocaleString('id-ID')} / ${records.length.toLocaleString('id-ID')} tanggal survey…`;}
+  document.getElementById('v95SurveyImportResult').textContent=`Selesai: ${saved.toLocaleString('id-ID')} tanggal survey. Kosong: ${empty}; tanggal invalid: ${invalid}; kode tidak ditemukan: ${notFound}.`;
+  toast(`Import tanggal survey selesai: ${saved.toLocaleString('id-ID')} record.`);await v95SurveyRefreshDates();v95DashboardCache.at=0;dashboard();
+}
+async function v95SurveyRefreshDates(){
+  const select=document.getElementById('v95SurveyExportDate');if(!select)return;
+  const rowsSurvey=await v95FetchAllSupabaseRows('customer_survey_history','survey_date');const counts=new Map();rowsSurvey.forEach(r=>{if(r.survey_date)counts.set(r.survey_date,(counts.get(r.survey_date)||0)+1)});
+  const prev=select.value;const list=[...counts.entries()].sort((a,b)=>b[0].localeCompare(a[0]));select.innerHTML='<option value="">Pilih tanggal survey</option>'+list.map(([d,n])=>`<option value="${v95Esc(d)}">${v95Esc(d)} · ${v95FormatNumber(n)} record survey</option>`).join('');if(list.some(x=>x[0]===prev))select.value=prev;else select.value=list[0]?.[0]||'';await v95SurveyPreviewExport();
+}
+async function v95SurveyPreviewExport(){
+  const date=document.getElementById('v95SurveyExportDate')?.value||'',summary=document.getElementById('v95SurveyExportSummary'),host=document.getElementById('v95SurveyExportPreview'),button=document.getElementById('v95SurveyExportZip');if(!date){if(summary)summary.textContent='Belum ada tanggal survey yang dipilih.';if(host)host.innerHTML='';if(button)button.disabled=true;return;}
+  const surveys=await v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date',q=>q.eq('survey_date',date));const codes=[...new Set(surveys.map(x=>String(x.customer_code)))];
+  const photos=[];for(let i=0;i<codes.length;i+=300){const batch=codes.slice(i,i+300);if(!batch.length)continue;const {data,error}=await v95Client.from('customer_photos').select('customer_code,category,file_name,drive_file_id').eq('photo_type','STORE').eq('is_latest',true).in('customer_code',batch);if(error)throw new Error(error.message);photos.push(...(data||[]));}
+  const byCode=new Map();photos.forEach(p=>{if(!byCode.has(p.customer_code))byCode.set(p.customer_code,new Set());byCode.get(p.customer_code).add(p.category)});
+  const labelMap=new Map();for(let i=0;i<codes.length;i+=700){const batch=codes.slice(i,i+700);const names=rows(`SELECT customer_code,customer_label FROM customers WHERE customer_code IN (${batch.map(()=>'?').join(',')})`,batch);names.forEach(x=>labelMap.set(x.customer_code,x.customer_label));}
+  const rowsPreview=codes.slice().sort().map(code=>{const label=String(labelMap.get(code)||code);const display=label.startsWith(code)?label:`${code}-${label}`;const cats=byCode.get(code)||new Set();return {code,display,available:[...cats],missing:V95_STORE_CATEGORIES.filter(c=>!cats.has(c))};});
+  summary.innerHTML=`Tanggal <b>${v95Esc(date)}</b> · <b>${v95FormatNumber(codes.length)}</b> customer · ${v95FormatNumber(rowsPreview.filter(x=>!x.missing.length).length)} customer memiliki empat kategori foto lengkap.`;
+  host.innerHTML=`<table><thead><tr><th>No</th><th>Customer</th><th>Foto tersedia</th><th>Foto kurang</th></tr></thead><tbody>${rowsPreview.slice(0,100).map((x,i)=>`<tr><td>${i+1}</td><td>${v95Esc(x.display)}</td><td>${v95Esc(x.available.join(', ')||'—')}</td><td>${v95Esc(x.missing.join(', ')||'—')}</td></tr>`).join('')}</tbody></table>${rowsPreview.length>100?`<div class="hint" style="padding:8px">Preview 100 dari ${v95FormatNumber(rowsPreview.length)} customer.</div>`:''}`;
+  button.disabled=!codes.length;
+}
+async function v95SurveyExportZip(){
+  const date=document.getElementById('v95SurveyExportDate').value;if(!date)return alert('Pilih tanggal survey.');if(!window.JSZip)return alert('Library ZIP belum termuat. Muat ulang halaman dan periksa koneksi internet.');
+  const surveys=await v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date',q=>q.eq('survey_date',date));const codes=[...new Set(surveys.map(x=>String(x.customer_code)))].sort();if(!codes.length)return alert('Tidak ada customer pada tanggal survey ini.');
+  const allPhotos=[];for(let i=0;i<codes.length;i+=300){const batch=codes.slice(i,i+300);const {data,error}=await v95Client.from('customer_photos').select('customer_code,category,file_name,drive_file_id').eq('photo_type','STORE').eq('is_latest',true).in('customer_code',batch);if(error)throw new Error(error.message);allPhotos.push(...(data||[]));}
+  const photoMap=new Map();allPhotos.forEach(p=>{if(!photoMap.has(p.customer_code))photoMap.set(p.customer_code,new Map());photoMap.get(p.customer_code).set(p.category,p);});
+  const names=new Map();for(let i=0;i<codes.length;i+=700){const batch=codes.slice(i,i+700);rows(`SELECT customer_code,customer_label FROM customers WHERE customer_code IN (${batch.map(()=>'?').join(',')})`,batch).forEach(x=>names.set(x.customer_code,x.customer_label));}
+  const zip=new JSZip(),folder=zip.folder('Foto Toko'),listLines=[],missingLines=[];let downloaded=0,failed=0;
+  async function runLimited(items,limit,task){let next=0;const workers=Array.from({length:Math.min(limit,items.length)},async()=>{while(next<items.length){const i=next++;await task(items[i],i);}});await Promise.all(workers);}
+  const jobs=[];
+  for(const code of codes){const label=String(names.get(code)||code),display=label.startsWith(code)?label:`${code}-${label}`;listLines.push(display);const itemMap=photoMap.get(code)||new Map();const missing=V95_STORE_CATEGORIES.filter(cat=>!itemMap.has(cat));if(missing.length)missingLines.push(`${display}: kurang ${missing.join(', ')}`);for(const cat of V95_STORE_CATEGORIES){const p=itemMap.get(cat);if(p)jobs.push({code,display,cat,p});}}
+  await runLimited(jobs,3,async job=>{try{const blob=await v95DriveDownload(job.p.drive_file_id);const name=job.p.file_name||`${job.display}#${job.cat}.jpg`;folder.file(name,blob);downloaded++;}catch(e){failed++;missingLines.push(`${job.display}: gagal mengunduh ${job.cat} (${e.message})`);}});
+  zip.file(`List_Customer_${date}.txt`,listLines.join('\r\n'));
+  zip.file(`Rekap_Export_${date}.txt`,[`Tanggal survey: ${date}`,`Jumlah customer: ${codes.length}`,`Jumlah foto berhasil diunduh: ${downloaded}`,`Jumlah foto gagal: ${failed}`,'','Foto kategori belum tersedia / gagal:',...(missingLines.length?missingLines:['Semua foto kategori tersedia.'])].join('\r\n'));
+  const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:5}});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`Survey_Langganan_${date}.zip`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);toast(`ZIP selesai: ${v95FormatNumber(codes.length)} customer, ${v95FormatNumber(downloaded)} foto.`);
+}
+function v95SurveyDownloadTemplate(){const data=[['Kode Customer','Tanggal Survey','Keterangan'],['22112233','2026-12-03','Survey dari web pusat']];const ws=XLSX.utils.aoa_to_sheet(data);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Tanggal Survey');XLSX.writeFile(wb,'Template_Import_Tanggal_Survey.xlsx');}
+function v95BindSurveyModule(){
+  const el=id=>document.getElementById(id);if(!el('v95SurveyImportFile'))return;
+  el('v95SurveyImportFile').addEventListener('change',e=>{const file=e.target.files?.[0];if(file)v95SurveyOnFile(file).catch(err=>alert('Gagal membaca file: '+err.message));});
+  el('v95SurveySheet').addEventListener('change',()=>{v95SurveyMatrix=v95SurveyReadRows(el('v95SurveySheet').value);v95SurveyHeaderIndex=v95SurveyDetectHeader();el('v95SurveyHeaderRow').value=String(v95SurveyHeaderIndex);v95SurveyBuildColumnOptions();});
+  el('v95SurveyHeaderRow').addEventListener('change',()=>{v95SurveyHeaderIndex=Number(el('v95SurveyHeaderRow').value)||0;v95SurveyBuildColumnOptions();});
+  ['v95SurveyCodeCol','v95SurveyDateCol'].forEach(id=>el(id).addEventListener('change',v95SurveyPreviewImport));
+  el('v95SurveyImportBtn').addEventListener('click',()=>v95SurveyImport().catch(e=>alert('Import gagal: '+e.message)));
+  el('v95SurveyTemplateBtn').addEventListener('click',v95SurveyDownloadTemplate);
+  el('v95SurveyClearBtn').addEventListener('click',()=>{el('v95SurveyImportFile').value='';el('v95SurveyImportPreview').textContent='Belum ada file dipilih.';el('v95SurveyImportResult').textContent='';el('v95SurveyImportBtn').disabled=true;v95SurveyMatrix=[];v95SurveyWorkbook=null;});
+  el('v95SurveyRefreshDates').addEventListener('click',()=>v95SurveyRefreshDates().catch(e=>alert(e.message)));
+  el('v95SurveyExportDate').addEventListener('change',()=>v95SurveyPreviewExport().catch(e=>alert(e.message)));
+  el('v95SurveyExportZip').addEventListener('click',()=>v95SurveyExportZip().catch(e=>alert('Export ZIP gagal: '+e.message)));
+}
+const v95SetPageBeforeRelease=setPage;
+setPage=function(p){v95SetPageBeforeRelease(p);if(p==='surveyLangganan'){document.getElementById('pageTitle').textContent='Survey Langganan';document.getElementById('pageTitle').nextElementSibling.textContent='Import tanggal survey dari web pusat dan export foto toko berdasarkan tanggal.';if(v95CloudReady)v95SurveyRefreshDates().catch(e=>console.warn(e));}};
+v95BindSurveyModule();
+
 init();
