@@ -3,7 +3,12 @@
    Google Drive stores private image files. Never add secret/service_role credentials here.
 */
 'use strict';
-const V95_CFG = window.CDS_V95_CONFIG || {};
+const V95_RAW_CFG = window.CDS_V95_CONFIG || window.CUSTOMERSTUDIO_CONFIG || window.V95_CONFIG || {};
+// Accept the older Supabase anon-key spelling as well as the current publishable key.
+const V95_CFG = Object.assign({}, V95_RAW_CFG, {
+  SUPABASE_URL: V95_RAW_CFG.SUPABASE_URL || V95_RAW_CFG.supabaseUrl || window.SUPABASE_URL || '',
+  SUPABASE_PUBLISHABLE_KEY: V95_RAW_CFG.SUPABASE_PUBLISHABLE_KEY || V95_RAW_CFG.SUPABASE_ANON_KEY || V95_RAW_CFG.SUPABASE_KEY || V95_RAW_CFG.ANON_KEY || V95_RAW_CFG.supabaseAnonKey || window.SUPABASE_ANON_KEY || ''
+});
 let v95CardThumbUrls = [];
 const v95DriveBlobCache = new Map();
 let v95GoogleIdentityLoadPromise = null;
@@ -49,13 +54,73 @@ function v95ShowAuthWall(show){
   if(wall)wall.classList.toggle('show',!!show);
 }
 function v95ConfigCheck(){
+  // Only Supabase credentials are mandatory for opening the application.
+  // Google Drive credentials are checked when a Drive function is requested.
   const missing=[];
-  if(!/^https:\/\//.test(V95_CFG.SUPABASE_URL||''))missing.push('SUPABASE_URL');
-  if(!V95_CFG.SUPABASE_PUBLISHABLE_KEY||String(V95_CFG.SUPABASE_PUBLISHABLE_KEY).includes('ISI_'))missing.push('SUPABASE_PUBLISHABLE_KEY');
-  if(!V95_CFG.GOOGLE_CLIENT_ID||String(V95_CFG.GOOGLE_CLIENT_ID).includes('ISI_'))missing.push('GOOGLE_CLIENT_ID');
-  if(!V95_CFG.GOOGLE_API_KEY||String(V95_CFG.GOOGLE_API_KEY).includes('ISI_'))missing.push('GOOGLE_API_KEY');
-  if(!V95_CFG.GOOGLE_PROJECT_NUMBER)missing.push('GOOGLE_PROJECT_NUMBER');
+  if(!/^https:\/\//.test(String(V95_CFG.SUPABASE_URL||'')))missing.push('SUPABASE_URL');
+  const key=String(V95_CFG.SUPABASE_PUBLISHABLE_KEY||'').trim();
+  if(!key || /^(ISI_|YOUR_|PASTE_)/i.test(key))missing.push('SUPABASE_PUBLISHABLE_KEY / SUPABASE_ANON_KEY');
   return missing;
+}
+
+function v95LoadScriptWithTimeout(url, timeoutMs=12000){
+  return new Promise((resolve,reject)=>{
+    const script=document.createElement('script');let settled=false;
+    const timer=setTimeout(()=>{if(settled)return;settled=true;script.remove();reject(new Error('Waktu habis memuat library: '+url));},timeoutMs);
+    script.src=url;script.async=true;
+    script.onload=()=>{if(settled)return;settled=true;clearTimeout(timer);resolve();};
+    script.onerror=()=>{if(settled)return;settled=true;clearTimeout(timer);reject(new Error('Gagal mengunduh library: '+url));};
+    document.head.appendChild(script);
+  });
+}
+
+async function v95EnsureSupabaseLibrary(){
+  if(window.supabase?.createClient)return window.supabase;
+  v95SetAuthStatus('Memuat koneksi Supabase…');
+  const urls=[
+    'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',
+    'https://unpkg.com/@supabase/supabase-js@2'
+  ];
+  let lastError=null;
+  for(const url of urls){
+    try{await v95LoadScriptWithTimeout(url,10000);if(window.supabase?.createClient)return window.supabase;}
+    catch(e){lastError=e;}
+  }
+  throw new Error('Library Supabase gagal dimuat dari CDN utama maupun cadangan. '+(lastError?.message||''));
+}
+
+async function v95EnsureSqlReady(){
+  if(SQL)return SQL;
+  v95SetAuthStatus('Memuat mesin database lokal (SQLite)…');
+  if(!window.initSqlJs){
+    const scriptUrls=[
+      'https://cdn.jsdelivr.net/npm/sql.js@1.10.3/dist/sql-wasm.js',
+      'https://unpkg.com/sql.js@1.10.3/dist/sql-wasm.js'
+    ];
+    let loaded=false,lastError=null;
+    for(const url of scriptUrls){
+      try{await v95LoadScriptWithTimeout(url,10000);if(window.initSqlJs){loaded=true;break;}}
+      catch(e){lastError=e;}
+    }
+    if(!loaded&&!window.initSqlJs)throw new Error('Library SQLite tidak berhasil dimuat. Periksa koneksi/CDN. '+(lastError?.message||''));
+  }
+  const wasmBases=[
+    'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/',
+    'https://cdn.jsdelivr.net/npm/sql.js@1.10.3/dist/',
+    'https://unpkg.com/sql.js@1.10.3/dist/'
+  ];
+  let lastError=null;
+  for(const base of wasmBases){
+    v95SetAuthStatus('Menyiapkan SQLite… ('+(wasmBases.indexOf(base)+1)+'/'+wasmBases.length+')');
+    try{
+      SQL=await Promise.race([
+        window.initSqlJs({locateFile:file=>base+file}),
+        new Promise((_,reject)=>setTimeout(()=>reject(new Error('Timeout saat memuat SQLite WASM dari '+base)),12000))
+      ]);
+      return SQL;
+    }catch(e){lastError=e;}
+  }
+  throw new Error('Mesin SQLite tidak dapat dimuat dari CDN utama maupun cadangan. '+(lastError?.message||''));
 }
 async function v95LoadRemoteTable(nextDb, table, index, total){
   const meta=V95_TABLES[table];
@@ -267,34 +332,64 @@ async function v95BootSession(session){
   }
 }
 async function v95Init(){
+  const form=document.getElementById('v95LoginForm');
+  const loginButton=document.getElementById('v95LoginButton');
   try{
-    if(!window.initSqlJs)throw new Error('SQLite WASM belum termuat.');
-    SQL=await initSqlJs({locateFile:f=>'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/'+f});
+    v95SetAuthStatus('Memeriksa konfigurasi Supabase…');
     const missing=v95ConfigCheck();
-    if(missing.length){v95ShowAuthWall(true);v95SetAuthStatus('Konfigurasi belum lengkap: '+missing.join(', ')+'. Isi file v95-config.js terlebih dahulu.',true);return;}
-    if(!window.supabase?.createClient)throw new Error('Supabase JS library belum termuat.');
+    if(missing.length){
+      v95ShowAuthWall(true);
+      v95SetAuthStatus('Konfigurasi belum lengkap: '+missing.join(', ')+'. Periksa file v95-config.js dan pastikan berada satu folder dengan index.html.',true);
+      return;
+    }
+    await v95EnsureSupabaseLibrary();
     v95Client=window.supabase.createClient(V95_CFG.SUPABASE_URL,V95_CFG.SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
-    const form=document.getElementById('v95LoginForm');
-    form.addEventListener('submit',async e=>{
-      e.preventDefault();
-      const email=document.getElementById('v95LoginEmail').value.trim();
-      const password=document.getElementById('v95LoginPassword').value;
-      const btn=document.getElementById('v95LoginButton');btn.disabled=true;
-      v95SetAuthStatus('Memverifikasi akun pemilik…');
-      try{
-        const {data,error}=await v95Client.auth.signInWithPassword({email,password});
-        if(error)throw error;
-        await v95BootSession(data.session);
-      }catch(err){document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Login / persiapan database gagal: '+(err.message||err),true);}
-      finally{btn.disabled=false;}
-    });
-    document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Supabase.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
-    document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;await v95Client.auth.signOut();v95CloudReady=false;v95Session=null;v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk memuat database cloud.');};
-    const {data,error}=await v95Client.auth.getSession();if(error)throw error;
-    if(data.session)await v95BootSession(data.session);
-    else{v95ShowAuthWall(true);v95SetAuthStatus('Masuk menggunakan akun pemilik yang sudah dibuat di Supabase Authentication.');}
-  }catch(e){v95ShowAuthWall(true);v95SetAuthStatus('Inisialisasi V95 gagal: '+(e.message||e),true);console.error(e);}
+
+    if(form && !form.dataset.v95Bound){
+      form.dataset.v95Bound='1';
+      form.addEventListener('submit',async e=>{
+        e.preventDefault();
+        const email=document.getElementById('v95LoginEmail').value.trim();
+        const password=document.getElementById('v95LoginPassword').value;
+        const btn=document.getElementById('v95LoginButton');
+        btn.disabled=true;
+        try{
+          const {data,error}=await v95Client.auth.signInWithPassword({email,password});
+          if(error)throw error;
+          await v95EnsureSqlReady();
+          await v95BootSession(data.session);
+        }catch(err){
+          form.style.display='block';
+          const progress=document.getElementById('v95LoadProgress');if(progress)progress.style.display='none';
+          v95ShowAuthWall(true);
+          v95SetAuthStatus('Login / pemuatan database gagal: '+(err.message||String(err)),true);
+          console.error('V95 login failed:',err);
+        }finally{btn.disabled=false;}
+      });
+    }
+    const syncButton=document.getElementById('v95SyncNow');
+    if(syncButton)syncButton.onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Supabase.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
+    const signOut=document.getElementById('v95SignOut');
+    if(signOut)signOut.onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V96? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;await v95Client.auth.signOut();v95CloudReady=false;v95Session=null;v95ShowAuthWall(true);if(form)form.style.display='block';const progress=document.getElementById('v95LoadProgress');if(progress)progress.style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk memuat database cloud.');};
+
+    v95SetAuthStatus('Memeriksa sesi login Supabase…');
+    const {data,error}=await v95Client.auth.getSession();
+    if(error)throw error;
+    if(data.session){
+      v95SetAuthStatus('Sesi ditemukan. Memuat database lokal…');
+      await v95EnsureSqlReady();
+      await v95BootSession(data.session);
+    }else{
+      v95ShowAuthWall(true);
+      v95SetAuthStatus('Siap login. Masukkan email dan password akun pemilik Supabase.');
+    }
+  }catch(e){
+    v95ShowAuthWall(true);
+    v95SetAuthStatus('Inisialisasi CustomerStudio gagal: '+(e.message||String(e)),true);
+    console.error('V96 startup failed:',e);
+  }
 }
+
 
 // ---------------- Google Drive + private photo history ----------------
 function v95LoadScript(url){return new Promise((resolve,reject)=>{if([...document.scripts].some(s=>s.src===url)){resolve();return;}const s=document.createElement('script');s.src=url;s.async=true;s.onload=resolve;s.onerror=()=>reject(new Error('Gagal memuat '+url));document.head.appendChild(s);});}
@@ -325,6 +420,7 @@ function v95GoogleTokenIsValid(){
 // IMPORTANT: call this synchronously from a real click (customer detail or upload card).
 // Google Identity Services opens the OAuth popup inside this user-gesture call stack.
 function v95RequestGoogleTokenFromGesture(){
+  if(!V95_CFG.GOOGLE_CLIENT_ID || /^(ISI_|YOUR_|PASTE_)/i.test(String(V95_CFG.GOOGLE_CLIENT_ID)))return Promise.reject(new Error('GOOGLE_CLIENT_ID belum diisi pada v95-config.js. Login Supabase tetap dapat digunakan.'));
   if(v95GoogleTokenIsValid())return Promise.resolve(v95GoogleAccessToken);
   if(v95GoogleTokenRequestPromise)return v95GoogleTokenRequestPromise;
   if(!window.google?.accounts?.oauth2){
@@ -362,6 +458,7 @@ async function v95GetGoogleToken(){
   throw new Error('Izin Google Drive belum aktif atau sudah kedaluwarsa. Buka kembali detail customer atau klik tombol Upload untuk mengaktifkan izin Google, lalu ulangi.');
 }
 async function v95LoadPicker(){
+  if(!V95_CFG.GOOGLE_API_KEY || !V95_CFG.GOOGLE_PROJECT_NUMBER)throw new Error('GOOGLE_API_KEY atau GOOGLE_PROJECT_NUMBER belum diisi pada v95-config.js.');
   if(v95PickerLoaded)return;
   await v95LoadScript('https://apis.google.com/js/api.js');
   await new Promise((resolve,reject)=>{try{gapi.load('picker',{callback:resolve,onerror:()=>reject(new Error('Google Picker gagal dimuat'))});}catch(e){reject(e)}});

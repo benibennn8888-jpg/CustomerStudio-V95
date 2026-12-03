@@ -557,7 +557,7 @@ body.dark #lpdPage .lpd-table thead th{
 }
 
 
-/* CustomerStudio V96 online shell */
+/* CustomerStudio V96.1 online shell */
 #v95AuthWall{position:fixed;inset:0;z-index:5000;background:rgba(8,15,29,.88);display:none;align-items:center;justify-content:center;padding:18px}
 #v95AuthWall.show{display:flex}
 .v95-auth-card{width:min(460px,100%);background:#fff;color:#172033;border-radius:18px;padding:26px;box-shadow:0 25px 80px #0005}
@@ -1764,26 +1764,34 @@ body.sidebar-hidden .main{margin-left:48px!important}
 <section id="about" class="page"><div class="card"><h2>Status Database</h2><div id="dbDetails" class="muted">Belum ada database aktif.</div><hr style="border:0;border-top:1px solid var(--line);margin:18px 0"><h3>Cara menggunakan</h3><ol><li>Buka file HTML ini menggunakan Chrome atau Edge.</li><li>Klik <b>Buka database SQLite</b>, lalu pilih <b>CustomerStudio_PWK_251126.sqlite</b>.</li><li>Database akan disimpan di penyimpanan browser pada komputer ini. Saat dibuka ulang, aplikasi mencoba memulihkan database otomatis.</li><li>Untuk memindahkan data ke komputer/browser lain, gunakan tombol <b>Backup SQLite</b>.</li></ol><p><b>Catatan teknis:</b> SQLite WASM memproses query di database, sehingga tabel tidak memuat seluruh 113 ribu penugasan ke halaman. Mesin SQLite tetap memuat file database ke memori WASM; hasil pencarian dan tampilan tabel dibatasi per halaman.</p><p class="small muted">Koneksi internet diperlukan saat pertama kali memuat library SQLite WASM, SheetJS/Leaflet (fitur terkait). Data database tersimpan lokal di browser setelah dibuka.</p></div></section>
 </main></div><div id="toast" class="toast" role="status"></div>
 <div id="salesModal" class="modal"><div class="modalbox" style="max-width:720px"><div class="modalhead"><h2 id="salesModalTitle">Tambah Data DA</h2><button type="button" onclick="closeSalesModal()">Tutup</button></div><div class="filters" style="grid-template-columns:repeat(2,minmax(180px,1fr));margin-top:16px"><label>Kode DA<input id="salesFormCode" placeholder="Kode DA"></label><label>Nama DA<input id="salesFormName" placeholder="Nama DA"></label><label>Depo<input id="salesFormDepo" placeholder="Depo"></label><label>Area<input id="salesFormArea" placeholder="Area"></label><label>Team<input id="salesFormTeam" placeholder="Team"></label><label>Divisi<input id="salesFormDiv" placeholder="Divisi"></label><label>Status DA<select id="salesFormStatus"><option value="AKTIF">Aktif</option><option value="TIDAK AKTIF">Tidak Aktif</option></select></label></div><div class="hint" id="salesFormNote" style="margin:10px 0">Isi data DA, lalu simpan.</div><div class="actions" style="justify-content:flex-end"><button type="button" onclick="closeSalesModal()">Batal</button><button type="button" class="primary" id="saveSalesForm">Simpan</button></div></div></div><div id="detailModal" class="modal"><div class="modalbox"><div class="modalhead"><h2 id="detailTitle">Detail Customer</h2><button onclick="closeModal()">Tutup</button></div><div id="detailContent"></div></div></div><div id="pwRawModal" class="pw-raw-modal" role="dialog" aria-modal="true"><div class="pw-raw-box"><div class="pw-raw-head"><b id="pwRawTitle">Detail Data</b><button type="button" id="pwRawClose">Tutup</button></div><pre id="pwRawBody"></pre></div></div>
-<script src="v95-config.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+window.v96AssetErrors=[];
+window.v96AssetError=function(name){
+  window.v96AssetErrors.push(name);
+  const status=document.getElementById('v95AuthStatus');
+  if(status){status.textContent='Gagal memuat komponen '+name+'. Periksa koneksi internet, izin CDN, dan pastikan file aplikasi tidak dibuka dari preview penyimpanan cloud.';status.style.color='#bd3347';}
+};
+</script>
+<script src="v95-config.js" onerror="window.v96AssetError('v95-config.js')"></script>
+<script async src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" onerror="window.v96AssetError('Supabase JS primary CDN')"></script>
 <div id="v95AuthWall" class="show">
  <div class="v95-auth-card">
   <div class="eyebrow">Customer data management</div>
-  <h2>CustomerStudio V96</h2>
+  <h2>CustomerStudio V96.1</h2>
   <p>Database utama tersimpan di Supabase. Foto toko dan kunjungan disimpan privat di Google Drive.</p>
   <form id="v95LoginForm">
    <label>Email pemilik<input id="v95LoginEmail" type="email" autocomplete="username" required placeholder="Email akun Supabase"></label>
    <label>Password aplikasi<input id="v95LoginPassword" type="password" autocomplete="current-password" required placeholder="Password Supabase Auth"></label>
-   <button type="submit" class="primary" id="v95LoginButton">Masuk ke CustomerStudio V96</button>
+   <button type="submit" class="primary" id="v95LoginButton">Masuk ke CustomerStudio V96.1</button>
   </form>
   <div id="v95AuthStatus" class="v95-auth-status">Memeriksa konfigurasi aplikasi…</div>
   <div id="v95LoadProgress" style="display:none;margin-top:14px"><div class="progress"><span id="v95LoadBar" style="width:0%"></span></div><div id="v95LoadText" class="small muted" style="margin-top:7px">Menyiapkan database cloud…</div></div>
  </div>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" onerror="window.v96AssetError('Excel XLSX')"></script>
+<script async src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" onerror="window.v96AssetError('ExcelJS')"></script>
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" onerror="window.v96AssetError('JSZip')"></script>
+<script async src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" onerror="window.v96AssetError('Leaflet peta')"></script>
 <script>
 let SQL=null,db=null,map=null,markers=null,page=0,pageSize=50,lastCustomerQuery='',mapReady=false;const $=id=>document.getElementById(id);
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -6344,5 +6352,14 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration.js"></script>
+<script>
+window.setTimeout(function(){
+  const status=document.getElementById('v95AuthStatus');
+  if(status && /Memeriksa konfigurasi aplikasi|Memeriksa konfigurasi Supabase/i.test(status.textContent||'')){
+    status.textContent='Aplikasi belum selesai inisialisasi. Pastikan v95-integration.js, v95-config.js, dan koneksi CDN berhasil dimuat; buka DevTools > Console untuk detail jika masalah berlanjut.';
+    status.style.color='#bd3347';
+  }
+},15000);
+</script>
+<script defer src="v95-integration.js" onerror="window.v96AssetError('v95-integration.js')"></script>
 </body></html>
