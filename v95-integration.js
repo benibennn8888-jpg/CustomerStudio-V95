@@ -391,6 +391,23 @@ async function v95Init(){
 }
 
 
+
+// Startup is invoked by index.html's integration-script onload handler.
+// This makes login independent from optional module setup later in this file.
+window.v95StartApplication = function(){
+  if(window.__v95StartPromise) return window.__v95StartPromise;
+  window.__v95StartPromise = Promise.resolve().then(()=>{
+    if(window.__v96InitWrapped && typeof init === 'function') return init();
+    if(typeof v95Init === 'function') return v95Init();
+    throw new Error('Fungsi login Supabase tidak tersedia setelah file integrasi dimuat.');
+  }).catch(error=>{
+    const status=document.getElementById('v95AuthStatus');
+    if(status){status.textContent='Startup gagal: '+(error?.message||String(error));status.style.color='#bd3347';}
+    console.error('CustomerStudio startup bootstrap failed:',error);
+  });
+  return window.__v95StartPromise;
+};
+
 // ---------------- Google Drive + private photo history ----------------
 function v95LoadScript(url){return new Promise((resolve,reject)=>{if([...document.scripts].some(s=>s.src===url)){resolve();return;}const s=document.createElement('script');s.src=url;s.async=true;s.onload=resolve;s.onerror=()=>reject(new Error('Gagal memuat '+url));document.head.appendChild(s);});}
 function v95PreloadGoogleIdentity(){
@@ -2322,8 +2339,6 @@ async function v96ManualSync(){
 }
 const v96OriginalInit=init;
 init=async function(){await v96OriginalInit.apply(this,arguments);const button=document.getElementById('v95SyncNow');if(button)button.onclick=()=>v96ManualSync().catch(e=>{alert('Sinkronisasi gagal: '+e.message);console.error(e);});};
+window.__v96InitWrapped = true;
 window.v96SyncNow=v96ManualSync;
 })();
-
-
-init();

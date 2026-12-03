@@ -1771,6 +1771,25 @@ window.v96AssetError=function(name){
   const status=document.getElementById('v95AuthStatus');
   if(status){status.textContent='Gagal memuat komponen '+name+'. Periksa koneksi internet, izin CDN, dan pastikan file aplikasi tidak dibuka dari preview penyimpanan cloud.';status.style.color='#bd3347';}
 };
+// Capture parse/runtime errors from the integration script (element onerror only
+// reports download failures, not JavaScript exceptions after a successful fetch).
+window.addEventListener('error',function(event){
+  const src=String(event.filename||event.target?.src||'');
+  const msg=String(event.message||'Kesalahan JavaScript tidak diketahui');
+  if(src.includes('v95-integration.js')){
+    const status=document.getElementById('v95AuthStatus');
+    if(status){status.textContent='Error JavaScript pada v95-integration.js: '+msg+(event.lineno?' (baris '+event.lineno+')':'');status.style.color='#bd3347';}
+    console.error('CustomerStudio integration error:',event.error||event);
+  }
+},true);
+window.addEventListener('unhandledrejection',function(event){
+  const status=document.getElementById('v95AuthStatus');
+  const reason=event.reason?.message||String(event.reason||'Promise gagal');
+  if(status && /Memeriksa konfigurasi|Startup/i.test(status.textContent||'')){
+    status.textContent='Proses startup gagal: '+reason;status.style.color='#bd3347';
+  }
+  console.error('CustomerStudio unhandled rejection:',event.reason);
+});
 </script>
 <script src="v95-config.js" onerror="window.v96AssetError('v95-config.js')"></script>
 <script async src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" onerror="window.v96AssetError('Supabase JS primary CDN')"></script>
@@ -6356,10 +6375,12 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 window.setTimeout(function(){
   const status=document.getElementById('v95AuthStatus');
   if(status && /Memeriksa konfigurasi aplikasi|Memeriksa konfigurasi Supabase/i.test(status.textContent||'')){
-    status.textContent='Aplikasi belum selesai inisialisasi. Pastikan v95-integration.js, v95-config.js, dan koneksi CDN berhasil dimuat; buka DevTools > Console untuk detail jika masalah berlanjut.';
+    status.textContent=window.__v95IntegrationLoaded
+      ? 'File integrasi sudah dimuat tetapi login belum mulai. Muat ulang halaman; jika tetap muncul, kirim pesan Console.'
+      : 'File v95-integration.js belum selesai dimuat. Pastikan file ada di folder yang sama dengan index.html dan hosting dapat membacanya.';
     status.style.color='#bd3347';
   }
 },15000);
 </script>
-<script defer src="v95-integration.js" onerror="window.v96AssetError('v95-integration.js')"></script>
+<script defer src="v95-integration.js" onerror="window.v96AssetError('v95-integration.js')" onload="window.__v95IntegrationLoaded=true; if(window.v95StartApplication) window.v95StartApplication(); else { const s=document.getElementById('v95AuthStatus'); if(s){s.textContent='File integrasi berhasil dimuat, tetapi fungsi bootstrap login tidak ditemukan. Periksa versi v95-integration.js.';s.style.color='#bd3347';} }"></script>
 </body></html>
