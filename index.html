@@ -995,6 +995,63 @@ body.sidebar-hidden .main{margin-left:48px!important}
 #v95StorePhotoCards .v95-card-thumb-loading{background:var(--soft,#e8edf4)}
 </style>
 
+
+<style id="v95-field-survey-mobile-style">
+.v95-field-survey-page{max-width:1100px;margin:0 auto;padding-bottom:28px}
+.v95-field-survey-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.v95-field-survey-head h2{font-size:21px;margin:3px 0 5px}
+.v95-field-survey-count{min-width:112px;text-align:center;background:var(--soft);border:1px solid var(--line);padding:10px 14px;border-radius:12px}
+.v95-field-survey-count b{display:block;font-size:20px;color:var(--primary)}
+.v95-field-survey-count span{display:block;font-size:10px;color:var(--muted)}
+.v95-field-survey-page .panel{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:14px;margin:0 0 12px;box-shadow:var(--shadow,none)}
+.v95-field-survey-page .sectiontitle{display:flex;justify-content:space-between;align-items:center;gap:9px;margin-bottom:10px}
+.v95-field-survey-page .sectiontitle h3{margin:0;font-size:15px}
+.v95-field-label{display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:700;color:var(--text);min-width:0}
+.v95-field-label input,.v95-field-label select,.v95-field-search{width:100%;min-width:0;min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--text);font:inherit;font-size:14px;box-sizing:border-box}
+.v95-field-search{min-height:48px;font-size:15px}
+.v95-field-survey-page .hint{font-size:11px;line-height:1.45;color:var(--muted)}
+.v95-field-customer-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:310px;overflow:auto;margin-top:8px}
+.v95-field-customer-choice{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:3px;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--text);min-width:0}
+.v95-field-customer-choice b{font-size:12px;overflow-wrap:anywhere}
+.v95-field-customer-choice span{font-size:10px;color:var(--muted);overflow-wrap:anywhere}
+.v95-field-customer-choice:active{border-color:var(--primary);background:var(--soft)}
+.v95-field-selected{padding:11px;border:1px solid var(--primary);border-radius:10px;background:var(--soft);margin-top:10px}
+.v95-field-selected b{display:block;font-size:14px}
+.v95-field-selected span{display:block;font-size:11px;color:var(--muted);margin-top:3px}
+.v95-field-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.v95-field-save-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
+.v95-field-save-button{min-height:44px;padding:10px 18px}
+.v95-field-photo-note{padding:9px 10px;background:var(--soft);border-radius:8px;color:var(--muted);font-size:11px;line-height:1.5;margin-bottom:10px}
+.v95-field-photo-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.v95-field-photo-card{display:flex;flex-direction:column;min-width:0;padding:8px;border:1px solid var(--line);background:var(--bg);border-radius:10px;gap:5px}
+.v95-field-photo-thumb{display:block;position:relative;width:100%;height:115px;overflow:hidden;border-radius:7px;background:var(--soft);border:0;padding:0}
+.v95-field-photo-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.v95-field-photo-thumb span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:5px;text-align:center;font-size:10px;color:var(--muted)}
+.v95-field-photo-card b{font-size:11px;line-height:1.25;min-height:26px}
+.v95-field-photo-card small{font-size:9px;color:var(--muted);overflow-wrap:anywhere}
+.v95-field-photo-card button.v95-field-upload{width:100%;min-height:38px;padding:7px 5px;margin-top:auto;font-size:10px}
+.v95-field-photo-card input[type=file]{position:absolute!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important}
+.v95-field-photo-state{font-size:10px;color:var(--muted);min-height:14px;overflow-wrap:anywhere}
+.v95-field-survey-footer{font-size:10px;color:var(--muted);line-height:1.5;padding:5px 2px}
+@media(max-width:720px){
+ .v95-field-survey-page{padding:0 2px 24px}
+ .v95-field-survey-head{align-items:flex-start}
+ .v95-field-survey-head h2{font-size:19px}
+ .v95-field-survey-count{min-width:92px;padding:8px}
+ .v95-field-survey-count b{font-size:18px}
+ .v95-field-form-grid{grid-template-columns:1fr}
+ .v95-field-customer-results{grid-template-columns:1fr;max-height:250px}
+ .v95-field-photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .v95-field-photo-thumb{height:125px}
+ .v95-field-survey-page .panel{padding:11px}
+ .v95-field-save-button{width:100%}
+}
+@media(max-width:360px){
+ .v95-field-photo-grid{grid-template-columns:1fr}
+ .v95-field-photo-thumb{height:155px}
+}
+</style>
+
 </head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
@@ -1010,6 +1067,7 @@ body.sidebar-hidden .main{margin-left:48px!important}
 <button data-page="moveRoutePage"><span class="ico">⇄</span>Pindah Rute & Cross Divisi</button>
 <button data-page="pecahWilayah"><span class="ico">⌘</span>Pecah Wilayah</button>
 <button data-page="lpdPage"><span class="ico">▧</span>LPD</button>
+<button data-page="inputSurveyPage"><span class="ico">▣</span>Input Survey</button>
 <button data-page="surveyLangganan"><span class="ico">▣</span>Survey Langganan</button>
 <button data-page="about"><span class="ico">⇧</span>Status & Bantuan</button>
 </nav><div class="sidefoot">Supabase Cloud · Google Drive<br>Customer Data Studio V95</div></aside>
@@ -1537,6 +1595,103 @@ body.sidebar-hidden .main{margin-left:48px!important}
   </div>
  </div>
 </section>
+<section id="inputSurveyPage" class="page v95-field-survey-page">
+ <div class="v95-field-survey-head">
+  <div>
+   <div class="eyebrow">Mobile survey workspace</div>
+   <h2>Input Survey Langganan</h2>
+   <p class="hint">Pilih toko aktif dari database, isi data survey, lalu unggah foto dan dokumen.</p>
+  </div>
+  <div class="v95-field-survey-count">
+   <b id="v95FieldSurveyActiveCount">Memuat…</b>
+   <span>customer aktif unik</span>
+  </div>
+ </div>
+ <div class="panel v95-field-survey-customer-panel">
+  <div class="sectiontitle">
+   <h3>1. Pilih Customer Aktif</h3>
+   <button type="button" id="v95FieldSurveyRefreshCustomers" class="tiny">↻ Perbarui daftar</button>
+  </div>
+  <label class="v95-field-label" for="v95FieldSurveySearch">Cari kode customer / nama toko</label>
+  <input id="v95FieldSurveySearch" class="v95-field-search" type="search" autocomplete="off" placeholder="Ketik kode atau nama toko…">
+  <div id="v95FieldSurveySearchInfo" class="hint">Daftar diambil dari customer Aktif, DA Aktif pada Master Sales, dan rute 1–6.</div>
+  <div id="v95FieldSurveyCustomerResults" class="v95-field-customer-results"></div>
+  <div id="v95FieldSurveySelected" class="v95-field-selected" hidden></div>
+ </div>
+
+ <div id="v95FieldSurveyFormPanel" class="panel v95-field-survey-form-panel" hidden>
+  <div class="sectiontitle"><h3>2. Data Survey</h3><span class="pill">Form survey</span></div>
+  <div class="v95-field-form-grid">
+   <label class="v95-field-label">Kategori Toko
+    <select id="v95FieldStoreCategory" required>
+     <option value="">Pilih kategori toko</option>
+    </select>
+    <small class="hint">Kategori ini sementara berupa contoh. Daftar resmi bisa diganti setelah kamu kirim.</small>
+   </label>
+   <label class="v95-field-label">Tipe Jalan
+    <select id="v95FieldRoadType" required>
+     <option value="">Pilih tipe jalan</option>
+     <option value="Jalan Kaki/Jalan Motor">Jalan Kaki/Jalan Motor</option>
+     <option value="1 Mobil">1 Mobil</option>
+     <option value="2 Mobil">2 Mobil</option>
+    </select>
+   </label>
+   <label class="v95-field-label">Lokasi
+    <select id="v95FieldLocation" required>
+     <option value="">Pilih lokasi</option>
+     <option>SPBU</option>
+     <option>Pemukiman</option>
+     <option>Apartemen</option>
+     <option>Perkantoran</option>
+     <option>Pabrik</option>
+     <option>Sekolah</option>
+     <option>Universitas</option>
+     <option>Tempat Ibadah</option>
+     <option>Rumah Sakit</option>
+     <option>Pasar</option>
+     <option>Mall</option>
+     <option>Tempat Wisata</option>
+     <option>Tempat Olahraga</option>
+     <option>Hotel</option>
+     <option>Pusat Kuliner</option>
+     <option>Lokalisasi</option>
+     <option>Food Court</option>
+     <option>Airport</option>
+     <option>Terminal Bus</option>
+     <option>Pelabuhan</option>
+     <option>Stasiun Kereta</option>
+     <option>Rest Area</option>
+     <option>Pantai</option>
+    </select>
+   </label>
+   <label class="v95-field-label">Input Angka (6 digit)
+    <input id="v95FieldNumberCode" type="text" inputmode="numeric" autocomplete="off" maxlength="6" minlength="6" pattern="[0-9]{6}" placeholder="Contoh: 011000" required>
+    <small class="hint">Disimpan sebagai teks agar angka 0 di depan tidak hilang.</small>
+   </label>
+   <label class="v95-field-label">Tanggal Survey
+    <input id="v95FieldSurveyDate" type="date" required>
+   </label>
+  </div>
+  <div class="v95-field-save-row">
+   <button type="button" class="primary v95-field-save-button" id="v95FieldSurveySave">Simpan Data Survey</button>
+   <span id="v95FieldSurveySaveStatus" class="hint">Simpan data survey sebelum mengunggah foto.</span>
+  </div>
+ </div>
+
+ <div id="v95FieldSurveyPhotosPanel" class="panel v95-field-survey-photos-panel" hidden>
+  <div class="sectiontitle">
+   <div><h3>3. Foto & Dokumen Customer</h3><p class="hint">Foto yang diunggah juga masuk ke detail Data Customer dan Google Drive.</p></div>
+   <span class="pill">6 kategori</span>
+  </div>
+  <div class="v95-field-photo-note">Aturan sama dengan Data Customer: bila hanya upload LRR dan DLM belum ada, foto LRR otomatis disalin sebagai DLM. Jika DLM sudah ada, LRR hanya menghasilkan satu file. Nama file tanpa timestamp.</div>
+  <div id="v95FieldSurveyPhotoCards" class="v95-field-photo-grid"></div>
+  <div id="v95FieldSurveyPhotoStatus" class="hint" style="margin-top:8px"></div>
+ </div>
+ <div class="v95-field-survey-footer">
+  <span>Data survey disimpan di Supabase. Foto disimpan di Google Drive dan metadata-nya dihubungkan ke kode customer.</span>
+ </div>
+</section>
+
 <section id="surveyLangganan" class="page">
  <div class="sectiontitle"><h2>Survey Langganan</h2><span class="hint">Import tanggal survey dan export foto toko berdasarkan tanggal</span></div>
  <div class="panel">
