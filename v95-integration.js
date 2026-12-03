@@ -136,7 +136,12 @@ async function v95LoadRemoteTable(nextDb, table, index, total){
       if(!data||!data.length)break;
       nextDb.run('BEGIN');
       try{
-        for(const row of data)statement.run(cols.map(c=>row[c]===undefined?null:row[c]));
+        for(let rowIndex=0;rowIndex<data.length;rowIndex++){
+          const row=data[rowIndex];
+          statement.run(cols.map(c=>row[c]===undefined?null:row[c]));
+          // Release the main thread every 250 inserted records.
+          if(rowIndex>0 && rowIndex%250===0) await new Promise(resolve=>setTimeout(resolve,0));
+        }
         nextDb.run('COMMIT');
       }catch(e){try{nextDb.run('ROLLBACK')}catch(_){}throw e;}
       loaded+=data.length;
@@ -2341,4 +2346,383 @@ const v96OriginalInit=init;
 init=async function(){await v96OriginalInit.apply(this,arguments);const button=document.getElementById('v95SyncNow');if(button)button.onclick=()=>v96ManualSync().catch(e=>{alert('Sinkronisasi gagal: '+e.message);console.error(e);});};
 window.__v96InitWrapped = true;
 window.v96SyncNow=v96ManualSync;
+
+/* ================= V96.3 LITE PERFORMANCE LAYER =================
+   - Do not eagerly render every module after opening the database.
+   - Load LPD / route-history / Pecah Wilayah tables only when those modules open.
+   - First baseline fetches only core tables when the V96 change-log migration exists.
+   - Dashboard uses the server aggregate RPC and a small cached summary; no large
+     synchronous DISTINCT scan on the browser main thread.
+   - Filter option refreshes are cached and cascade only to dependent filters.
+*/
+let v96LoadingTables = false;
+let v96TableLoadQueue = Promise.resolve();
+let v96LoadedTableNames = new Set();
+let v96DashboardLitePromise = null;
+let v96PendingChangedFilter = '';
+
+function v96SetLoadedTables(target, names){
+  const list=[...new Set((names||[]).filter(x=>V96_TABLES[x]))];
+  target.run("INSERT OR REPLACE INTO _v96_sync_meta(meta_key,meta_value) VALUES('loaded_tables',?)",[JSON.stringify(list)]);
+  return new Set(list);
+}
+function v96ReadLoadedTables(target){
+  try{
+    const row=rowsFromDb(target,"SELECT meta_value FROM _v96_sync_meta WHERE meta_key='loaded_tables'")[0];
+    // V96.2 caches had a full baseline and no loaded_tables marker.
+    if(!row)return new Set(Object.keys(V96_TABLES));
+    const parsed=JSON.parse(row.meta_value||'[]');
+    return new Set(Array.isArray(parsed)?parsed.filter(x=>V96_TABLES[x]):[]);
+  }catch(e){return new Set(Object.keys(V96_TABLES));}
+}
+function v96SetRuntime(message){
+  const el=document.getElementById('runtimeStatus');
+  if(el)el.textContent=message;
+}
+function v96SetCloudUiReady(){
+  v95ShowAuthWall(false);
+  const progress=document.getElementById('v95LoadProgress');if(progress)progress.style.display='none';
+  const login=document.getElementById('v95LoginForm');if(login)login.style.display='none';
+  const signout=document.getElementById('v95SignOut');if(signout)signout.disabled=false;
+  const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
+  const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=true;
+}
+function v96SetDatabaseInfo(){
+  if(!db)return;
+  const c=Number(val('SELECT COUNT(*) n FROM customers').n||0);
+  const a=Number(val('SELECT COUNT(*) n FROM assignments').n||0);
+  const s=Number(val('SELECT COUNT(*) n FROM sales').n||0);
+  const v=Number(val('SELECT COUNT(*) n FROM area_cover').n||0);
+  if($('backupBtn'))$('backupBtn').disabled=false;
+  if($('exportCustomer'))$('exportCustomer').disabled=false;
+  if($('exportAllExcel'))$('exportAllExcel').disabled=false;
+  if($('dbStatus'))$('dbStatus').innerHTML='<b>Database aktif.</b> '+c.toLocaleString('id-ID')+' customer · '+a.toLocaleString('id-ID')+' penugasan';
+  if($('dbDetails'))$('dbDetails').innerHTML=`<p>Customer: <b>${c.toLocaleString('id-ID')}</b></p><p>Penugasan DA: <b>${a.toLocaleString('id-ID')}</b></p><p>Master DA: <b>${s.toLocaleString('id-ID')}</b></p><p>Area Cover: <b>${v.toLocaleString('id-ID')}</b></p><p>Modul tambahan dimuat saat dibuka.</p><p><b>Sumber utama:</b> Supabase Cloud · <b>Cache:</b> SQLite lokal / IndexedDB</p>`;
+}
+
+// Serialize lazy table loads and pause delta application while a table snapshot is replaced.
+async function v96EnsureTables(tableNames){
+  const wanted=[...new Set((tableNames||[]).filter(t=>V96_TABLES[t]))];
+  const task=async()=>{
+    const missing=wanted.filter(t=>!v96LoadedTableNames.has(t));
+    if(!missing.length)return;
+    if(v96DeltaPromise){try{await v96DeltaPromise;}catch(e){console.warn('Menunggu delta sync:',e.message||e);}}
+    v96LoadingTables=true;
+    try{
+      for(let index=0;index<missing.length;index++){
+        const table=missing[index];
+        v96SetRuntime(`Membuka data ${table}…`);
+        const flagTable=rowsFromDb(db,"SELECT name FROM sqlite_master WHERE type='table' AND name='_v96_flags'").length>0;
+        if(flagTable)db.run('UPDATE _v96_flags SET remote_apply=1 WHERE id=1');
+        try{
+          db.run(`DELETE FROM "${table}"`);
+          await v95LoadRemoteTable(db,table,index,missing.length);
+          v96LoadedTableNames.add(table);
+          v96SetLoadedTables(db,v96LoadedTableNames);
+        }finally{
+          if(flagTable)db.run('UPDATE _v96_flags SET remote_apply=0 WHERE id=1');
+        }
+      }
+      // Export once after the module's required tables have all loaded.
+      await v95OriginalPersist();
+    }finally{v96LoadingTables=false;}
+    v96SetRuntime('SQLite lokal aktif · data modul dimuat sesuai kebutuhan');
+    if(v96DeltaEnabled){try{await v96SyncDelta();}catch(e){console.warn('Delta setelah lazy-load:',e.message||e);}}
+  };
+  const run=v96TableLoadQueue.then(task,task);
+  v96TableLoadQueue=run.catch(()=>{});
+  return run;
+}
+
+// Replace the old full-baseline boot. Existing V96.2 caches are preserved as-is;
+// fresh installations download only core data and fetch specialist tables on demand.
+const v96CoreTables=['customers','sales','assignments','area_cover'];
+const v96PecahTables=['pw_area_adjustment_approval','pw_area_history','pw_area_map','pw_exclusions','pw_pw_review','pw_range_settings','pw_records','pw_runs','pw_uploads'];
+const v96AllTableNames=Object.keys(V96_TABLES);
+const v96BootBeforeLite=v95BootSession;
+v95BootSession=async function(session){
+  let candidate=null;
+  try{
+    const saved=await idbGet();
+    if(saved){
+      candidate=new SQL.Database(new Uint8Array(saved));
+      if(v96ValidateCache(candidate)){
+        v96EnsureMeta(candidate);
+        if(v96CacheInitialized(candidate)){
+          if(db){try{db.close();}catch(_){}}
+          db=candidate;candidate=null;
+          v96LoadedTableNames=v96ReadLoadedTables(db);
+          // V96.2 caches are complete. Persist the marker once so they remain complete.
+          v96SetLoadedTables(db,v96LoadedTableNames);
+          v95Session=session;v95Hydrating=false;v95CloudReady=true;v96DeltaEnabled=true;
+          v96InstallGuardedQueue(db,false);
+          v96SetCloudUiReady();
+          v96SetCloudStatus('Online · cache lokal aktif',true);
+          v96SetRuntime('Cache SQLite lokal aktif · menyegarkan perubahan Supabase di latar belakang');
+          afterOpen();
+          await v95OriginalPersist();
+          v96StartSyncWatch();
+          // Network work runs after the page has been painted.
+          setTimeout(()=>{
+            Promise.resolve().then(async()=>{
+              try{
+                await v95SyncChanges();
+                const result=await v96SyncDelta();
+                v95SetCloudStatus('Online · cache tersinkron'+(result.changes?' · '+result.changes+' perubahan':''),true);
+              }catch(e){v95SetCloudStatus('Cache lokal aktif · sinkronisasi tertunda',false);console.warn('V96.3 background sync:',e.message||e);}
+            });
+          },0);
+          return;
+        }
+      }
+    }
+  }catch(e){console.warn('Cache V96.3 tidak dapat dibuka; membuat baseline baru:',e.message||e);}
+  try{candidate?.close();}catch(_){}
+
+  let watermark=null;
+  try{watermark=await v96RemoteMax();}
+  catch(e){
+    // Without the SQL change-log migration, retain the known V96 full-baseline path.
+    console.warn('Migrasi delta V96 belum aktif; memakai baseline kompatibel:',e.message||e);
+    await v96BootBeforeLite(session);
+    if(db){
+      v96EnsureMeta(db);v96LoadedTableNames=new Set(v96AllTableNames);v96SetLoadedTables(db,v96LoadedTableNames);
+      v96InstallGuardedQueue(db,true);v96DeltaEnabled=false;
+      await v95OriginalPersist();
+      v96SetRuntime('Database aktif · jalankan migrasi SQL V96 untuk cache delta');
+    }
+    return;
+  }
+
+  const nextDb=new SQL.Database();
+  try{
+    nextDb.exec(V95_SQLITE_SCHEMA);
+    v95Hydrating=true;v95CloudReady=false;v95Session=session;
+    const progress=document.getElementById('v95LoadProgress');if(progress)progress.style.display='block';
+    const login=document.getElementById('v95LoginForm');if(login)login.style.display='none';
+    v95SetLoadProgress(2,'Menyiapkan database inti CustomerStudio…');
+    let total=0;
+    for(let i=0;i<v96CoreTables.length;i++){
+      const table=v96CoreTables[i];
+      total+=await v95LoadRemoteTable(nextDb,table,i,v96CoreTables.length);
+    }
+    if(db){try{db.close();}catch(_){}}
+    db=nextDb;
+    v96EnsureMeta(db);
+    v96LoadedTableNames=new Set(v96CoreTables);
+    v96SetLoadedTables(db,v96LoadedTableNames);
+    v96SetCursor(watermark);
+    v96InstallGuardedQueue(db,false);
+    v95Hydrating=false;v95CloudReady=true;v96DeltaEnabled=true;
+    v96SetCloudUiReady();
+    v96SetCloudStatus('Online · database inti aktif',true);
+    v96SetRuntime(`Database inti aktif · ${total.toLocaleString('id-ID')} baris · modul tambahan dimuat saat dibuka`);
+    await v95OriginalPersist();
+    afterOpen();
+    v96StartSyncWatch();
+    setTimeout(()=>{
+      Promise.resolve().then(async()=>{
+        try{
+          await v95SyncChanges();
+          const result=await v96SyncDelta();
+          v95SetCloudStatus('Online · database tersinkron'+(result.changes?' · '+result.changes+' perubahan':''),true);
+        }catch(e){v95SetCloudStatus('Database lokal aktif · sinkronisasi tertunda',false);console.warn('V96.3 initial delta:',e.message||e);}
+      });
+    },0);
+  }catch(e){
+    v95Hydrating=false;v95CloudReady=false;v96DeltaEnabled=false;
+    try{nextDb.close();}catch(_){}
+    v95ShowAuthWall(true);
+    const form=document.getElementById('v95LoginForm');if(form)form.style.display='block';
+    const progress=document.getElementById('v95LoadProgress');if(progress)progress.style.display='none';
+    v95SetAuthStatus('Gagal memuat database inti: '+(e.message||String(e)),true);
+    throw e;
+  }
+};
+
+// Do not let delta polling run while a lazily loaded table is being replaced.
+const v96SyncDeltaBeforeLite=v96SyncDelta;
+v96SyncDelta=async function(){
+  if(v96LoadingTables)return {changes:0,paused:true};
+  return v96SyncDeltaBeforeLite.apply(this,arguments);
+};
+
+// Dashboard: paint a tiny local snapshot immediately, then refresh through the
+// server-side RPC. Never scan/iterate 100k+ assignments synchronously in the browser.
+function v96DashboardStorageKey(){return 'customerstudio-v96-dashboard-'+String(v95Session?.user?.id||'guest');}
+function v96ReadDashboardStorage(){
+  try{const raw=localStorage.getItem(v96DashboardStorageKey());if(!raw)return null;const x=JSON.parse(raw);if(!x||!Array.isArray(x.depoRows)||!Array.isArray(x.divRows))return null;return x;}catch(_){return null;}
+}
+function v96ShowDashboardLoading(message){
+  const host=document.getElementById('v95ActiveByDepo');
+  if(host)host.innerHTML=`<div class="muted" style="padding:12px">${v96Esc(message)}</div>`;
+  const d=document.getElementById('v95ActiveByDivision');if(d&&!d.innerHTML.trim())d.innerHTML='<div class="muted">Menunggu ringkasan…</div>';
+}
+v96RenderActiveDashboard=async function(force=false){
+  if(!db||!v95Client||!v95Session)return;
+  const host=document.getElementById('v95ActiveByDepo'),divHost=document.getElementById('v95ActiveByDivision'),quality=document.getElementById('v95ActiveQuality');
+  if(!host||!divHost||!quality)return;
+  if(v96DashboardLitePromise&&!force)return v96DashboardLitePromise;
+  let cached=v96DashboardValue||v96ReadDashboardStorage();
+  if(cached){v96DashboardValue=cached;v95PaintActiveDashboard(cached);}
+  else v96ShowDashboardLoading('Mengambil rekap customer aktif dari Supabase…');
+  if(!force&&cached&&Date.now()-v96DashboardAt<45000)return cached;
+  v96DashboardLitePromise=(async()=>{
+    try{
+      const {data,error}=await v95Client.rpc('v96_dashboard_active_summary');
+      if(error)throw new Error(error.message||'RPC dashboard tidak tersedia');
+      const value=Array.isArray(data)?data[0]:data;
+      if(!value||!Array.isArray(value.depoRows)||!Array.isArray(value.divRows))throw new Error('Format ringkasan dashboard tidak sesuai. Pastikan migrasi SQL V96 sudah dijalankan.');
+      v96DashboardValue=value;v96DashboardAt=Date.now();
+      try{localStorage.setItem(v96DashboardStorageKey(),JSON.stringify(value));}catch(_){ }
+      v95PaintActiveDashboard(value);
+      return value;
+    }catch(e){
+      if(!cached){
+        host.innerHTML=`<div class="notice">Rekap customer aktif belum dapat dimuat: ${v96Esc(e.message||e)}. Periksa migrasi SQL V96 dan koneksi Supabase.</div>`;
+      }else{
+        host.insertAdjacentHTML('beforeend',`<div class="hint">Menampilkan rekap tersimpan. Pembaruan cloud tertunda: ${v96Esc(e.message||e)}</div>`);
+      }
+      console.warn('Dashboard V96.3:',e.message||e);
+      return cached||null;
+    }finally{v96DashboardLitePromise=null;}
+  })();
+  return v96DashboardLitePromise;
+};
+v95RenderActiveDashboard=v96RenderActiveDashboard;
+
+// Lazy module dependency map. Tables outside the core are downloaded only on entry.
+const v96PageTables={
+  importPage:['sales_name_update_log'],
+  moveRoutePage:['move_route_history'],
+  lpdPage:['lpd_records'],
+  pecahWilayah:v96PecahTables
+};
+v96LoadPage=async function(pageId){
+  if(!db)return;
+  try{
+    const required=v96PageTables[pageId]||[];
+    if(required.length)await v96EnsureTables(required);
+    if(!document.getElementById(pageId)?.classList.contains('active'))return;
+    if(pageId==='pecahWilayah')pwEnsureStore();
+    if(pageId==='lpdPage')lpdEnsureStore();
+    v96AddRegionalFilters();v96BindInputSurveyFilters();v96SetFilterStyles();v96BindFilterEvents();v96BindResetControls();
+    v96RefreshCurrentPageFilters(pageId);
+    if(pageId==='dashboard')dashboard();
+    else if(pageId==='customers'){page=0;loadCustomers();}
+    else if(pageId==='sales')loadSales();
+    else if(pageId==='routeRecap'){rrFillFilters();rrLoadSettings();rrUpdateLegend();rrRefreshAddDA();rrBuild();}
+    else if(pageId==='cover')loadCover();
+    else if(pageId==='mapPage'){if(map)setTimeout(()=>map.invalidateSize(true),100);}
+    else if(pageId==='myMapsPage'){if(typeof fillMyMapsFilters==='function')fillMyMapsFilters();}
+    else if(pageId==='moveRoutePage'){if(typeof mvLoadHistory==='function')mvLoadHistory();if(typeof mvRefreshDAOptions==='function')mvRefreshDAOptions();}
+    else if(pageId==='lpdPage'){lpdEnsureStore();lpdRefreshSummary();lpdRender();}
+    else if(pageId==='pecahWilayah'){pwEnsureStore();pwRefreshAll();}
+    else if(pageId==='inputSurveyPage')v95FieldOpenPage();
+    else if(pageId==='surveyLangganan')v95SurveyRefreshDates().catch(e=>console.warn('Survey Langganan:',e.message||e));
+    else if(pageId==='importPage')updateMainImportSelection();
+  }catch(e){
+    console.error('Gagal membuka modul '+pageId+':',e);
+    if(typeof toast==='function')toast('Gagal memuat modul '+pageId+': '+(e.message||e));
+    v96SetRuntime('Modul '+pageId+' gagal dimuat: '+(e.message||e));
+  }
+};
+
+// Replace nested setPage wrappers with one lightweight navigator. Module data is
+// loaded before expensive module rendering begins.
+setPage=function(p){
+  const titles={dashboard:'Dashboard',customers:'Data Customer',importPage:'Import Data',sales:'Master Sales',routeRecap:'Rekap Rute DA',cover:'Area Cover',mapPage:'Peta Persebaran',myMapsPage:'My Maps Generator',moveRoutePage:'Pindah Rute & Cross Divisi',pecahWilayah:'Pecah Wilayah',lpdPage:'LPD',surveyLangganan:'Survey Langganan',inputSurveyPage:'Input Survey',about:'Status & Bantuan'};
+  const subtitles={
+    dashboard:'Ringkasan data customer, sales, dan persebaran wilayah.',
+    customers:'Cari, filter, dan lihat detail setiap customer.',
+    routeRecap:'Rekap penugasan DA berdasarkan rute dan pekan.',
+    pecahWilayah:'Pengolahan usulan, naik turun toko, gabung langganan, dan simulasi perubahan area.',
+    lpdPage:'Pengolahan dan pemantauan data LPD.',
+    inputSurveyPage:'Aplikasi survey customer aktif · tampilan Android / mobile.',
+    surveyLangganan:'Import tanggal survey dari web pusat dan export foto toko berdasarkan tanggal.'
+  };
+  if($('pageTitle'))$('pageTitle').textContent=titles[p]||'Customer Data Studio';
+  if($('pageTitle')?.nextElementSibling)$('pageTitle').nextElementSibling.textContent=subtitles[p]||'Kelola dan analisis data customer.';
+  document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===p));
+  document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===p));
+  setTimeout(()=>v96LoadPage(p),0);
+  if(p==='mapPage')setTimeout(()=>{if(map)map.invalidateSize(true)},250);
+};
+
+// A lightweight afterOpen updates only database totals and the currently visible page.
+afterOpen=function(){
+  if(!db)return;
+  v96SetDatabaseInfo();
+  v96AddRegionalFilters();v96BindInputSurveyFilters();v96SetFilterStyles();v96BindFilterEvents();v96BindResetControls();
+  const active=document.querySelector('.page.active')?.id||'dashboard';
+  if(active==='dashboard')dashboard();
+  else v96LoadPage(active);
+};
+
+// Longer filter cache; on change, only descendants of the changed selector are refreshed.
+pwRenderDetail=function(){return v96OldPwRenderDetail.apply(this,arguments);};
+function v96RefreshOneFilter(group,id){
+  const g=V96_FILTER_GROUPS[group];if(!g||!g.ids.includes(id))return;
+  const filter=v96FilterWhere(group,id),col=V96_COLUMNS[id];
+  try{
+    let list=[];
+    if(id==='coverKec'){
+      const data=rows('SELECT kecamatan1,kecamatan2 FROM area_cover ac '+filter.sql,filter.params);
+      list=[...new Set(data.flatMap(x=>[x.kecamatan1,x.kecamatan2]).map(x=>String(x||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+    }else if(id==='coverDA'){
+      const fields=['cover_ab2','cover_ab3','team_ot_ab2','team_ot_ab3','pilot_ab4'];
+      const data=rows('SELECT '+fields.join(',')+' FROM area_cover ac '+filter.sql,filter.params);const set=new Set();
+      data.forEach(r=>v96ExtractCoverCodes(r).forEach(x=>set.add(x)));list=[...set].sort();
+    }else if(id.endsWith('DACover'))list=v96DaCoverOptionsForGroup(group,filter);
+    else{
+      let sql='SELECT DISTINCT '+col+' AS v FROM '+g.base+' '+filter.sql+(filter.sql?' AND ':' WHERE ')+'trim(COALESCE(CAST('+col+' AS TEXT),\'\'))<>\'\'';
+      if(id==='mmHp')sql+=' AND CAST('+col+' AS INTEGER) BETWEEN 1 AND 6';
+      sql+=' ORDER BY v COLLATE NOCASE LIMIT 3000';
+      list=rows(sql,filter.params).map(x=>x.v);
+    }
+    v96SetSelectOptions(id,v96FilterPlaceholder(id),list);
+  }catch(e){console.warn('V96 filter '+id+':',e.message||e);}
+}
+const v96RefreshGroupBase=v96RefreshFilterGroup;
+document.addEventListener('change',event=>{
+  const id=event.target?.id||'';
+  if(Object.values(V96_FILTER_GROUPS).some(g=>g.ids.includes(id)))v96PendingChangedFilter=id;
+},true);
+v96RefreshFilterGroup=function(group,force=false){
+  const changed=v96PendingChangedFilter;v96PendingChangedFilter='';
+  const ids=V96_FILTER_GROUPS[group]?.ids||[];
+  if(changed&&ids.includes(changed)){
+    const order=V96_FILTER_ORDER[group]||ids;
+    const start=order.indexOf(changed);
+    const descendants=start>=0?order.slice(start+1):[];
+    descendants.forEach(id=>v96RefreshOneFilter(group,id));
+    v96FilterRefreshAt.set(group,Date.now());
+    return;
+  }
+  const last=v96FilterRefreshAt.get(group)||0;
+  if(!force&&Date.now()-last<30000)return;
+  v96RefreshGroupBase(group,true);
+  v96FilterRefreshAt.set(group,Date.now());
+};
+v96RefreshCurrentPageFilters=function(pageId){
+  const group=v96CurrentPageGroup(pageId);
+  if(group)v96RefreshFilterGroup(group,false);
+};
+
+// Debounce background snapshots; edits still sync to Supabase and persist locally,
+// but a burst of keystrokes/updates no longer exports the entire SQLite database repeatedly.
+v95ScheduleAutoPersist=function(statement){
+  const text=String(statement||'').trim();
+  if(!/^(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(text)||/_v95_change_queue/i.test(text))return;
+  if(v95Hydrating||!v95CloudReady||v96LoadingTables||v96ApplyingRemote)return;
+  if(v95LocalTransactionOpen){v95PendingWrite=true;return;}
+  if(v95AutoPersistTimer)clearTimeout(v95AutoPersistTimer);
+  v95AutoPersistTimer=setTimeout(()=>{
+    v95AutoPersistTimer=null;
+    persist().catch(e=>console.warn('V96.3 autosave tertunda:',e.message||e));
+  },4000);
+};
+
+v96SetRuntime('CustomerStudio V96.3 Lite · pemuatan modul sesuai kebutuhan');
+
 })();
