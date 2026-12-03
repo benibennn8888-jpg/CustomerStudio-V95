@@ -34,6 +34,8 @@ function v95SetCloudStatus(message, good=true){
   if(b)b.disabled=!v95CloudReady;
   const out=document.getElementById('v95SignOut');
   if(out)out.disabled=!v95Session;
+  const refresh=document.getElementById('v95RefreshData');
+  if(refresh)refresh.disabled=!v95CloudReady;
 }
 function v95SetLoadProgress(percent, text){
   const box=document.getElementById('v95LoadProgress');
@@ -212,15 +214,71 @@ persist=async function(){
     try{await v95SyncChanges();}catch(e){console.warn('Perubahan tetap tersimpan lokal dan masuk antrean cloud:',e.message||e);}
   }
 };
-async function v95BootSession(session){
-  v95Session=session;
-  v95CloudReady=false;
-  v95Hydrating=true;
-  v95ShowAuthWall(true);
-  document.getElementById('v95LoginForm').style.display='none';
-  document.getElementById('v95LoadProgress').style.display='block';
-  v95SetLoadProgress(2,'Menyiapkan mesin SQLite WASM…');
-  if(db){try{db.close()}catch(_){}db=null;}
+function v95SetOnlineReady(session, assignmentCount, fromCache){
+  v95Hydrating=false;
+  v95CloudReady=true;
+  try{localStorage.setItem('cdsV95CacheOwner',String(session?.user?.id||''));}catch(e){console.warn('Cache owner marker:',e.message||e);}
+  try{localStorage.setItem('cdsV95CacheUpdatedAt',new Date().toISOString());}catch(e){}
+  v95ShowAuthWall(false);
+  const signOut=document.getElementById('v95SignOut');if(signOut)signOut.disabled=false;
+  const refresh=document.getElementById('v95RefreshData');if(refresh)refresh.disabled=false;
+  v95SetCloudStatus(fromCache
+    ?`Online · cache lokal · ${Number(assignmentCount||0).toLocaleString('id-ID')} penugasan`
+    :'Online · Supabase database aktif',true);
+  const runtime=document.getElementById('runtimeStatus');
+  if(runtime)runtime.textContent=fromCache
+    ?'Database dipulihkan dari cache browser. Gunakan “Perbarui data” untuk mengambil perubahan cloud terbaru.'
+    :'Supabase PostgreSQL aktif · SQLite WASM digunakan sebagai cache/query lokal';
+  const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
+  const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=true;
+  const about=document.getElementById('dbDetails');
+  if(about){
+    const tag='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
+    if(!about.innerHTML.includes('Cache browser'))about.innerHTML+=tag;
+  }
+  // These are intentionally non-blocking. Neither is allowed to delay database readiness.
+  v95PreloadGoogleIdentity().catch(e=>console.warn('Google Identity preload:',e.message||e));
+  v95AutoConnectDrive().catch(e=>console.warn('Drive auto-connect:',e.message||e));
+}
+function v95ValidateCachedDatabase(candidate){
+  const names=rowsFromDb(candidate,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name);
+  const missing=Object.keys(V95_TABLES).filter(t=>!names.includes(t));
+  if(missing.length)throw new Error('Cache V95 tidak lengkap: '+missing.join(', '));
+  // Confirm that the core tables have the columns this release queries.
+  const checks={assignments:['assignment_id','customer_code','da_code','hp','depo','kecamatan','kelurahan'],customers:['customer_code','customer_label','status_customer'],sales:['da_code','depo','divisi','status_da'],area_cover:['id','depo']};
+  for(const [table,required] of Object.entries(checks)){
+    const cols=rowsFromDb(candidate,`PRAGMA table_info("${table}")`).map(x=>x.name);
+    const absent=required.filter(c=>!cols.includes(c));
+    if(absent.length)throw new Error(`Cache ${table} tidak kompatibel: ${absent.join(', ')}`);
+  }
+  return Number(rowsFromDb(candidate,'SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
+}
+async function v95TryRestoreLocalCache(session){
+  const currentUser=String(session?.user?.id||'');
+  const owner=String(localStorage.getItem('cdsV95CacheOwner')||'');
+  // A cache already tagged to a different Supabase user must never be reused.
+  if(owner&&owner!==currentUser)return null;
+  if(typeof idbGet!=='function')return null;
+  const saved=await idbGet();
+  if(!saved)return null;
+  let candidate=null;
+  try{
+    candidate=new SQL.Database(new Uint8Array(saved));
+    const assignmentCount=v95ValidateCachedDatabase(candidate);
+    const customersCount=Number(rowsFromDb(candidate,'SELECT COUNT(*) AS n FROM customers')[0]?.n||0);
+    const salesCount=Number(rowsFromDb(candidate,'SELECT COUNT(*) AS n FROM sales')[0]?.n||0);
+    if(!assignmentCount||!customersCount||!salesCount)throw new Error('Cache lama tidak berisi database customer yang lengkap.');
+    // Adopt a valid legacy V95 IndexedDB snapshot once. V95 is configured for
+    // this single-owner workspace; subsequent starts are explicitly user-bound.
+    if(!owner&&currentUser)localStorage.setItem('cdsV95CacheOwner',currentUser);
+    return {database:candidate,assignmentCount};
+  }catch(e){
+    try{candidate?.close()}catch(_){}
+    console.warn('Cache V95 tidak dapat dipakai; akan mengambil baseline cloud:',e.message||e);
+    return null;
+  }
+}
+async function v95FetchFullRemoteDatabase(){
   const nextDb=new SQL.Database();
   try{
     nextDb.exec(V95_SQLITE_SCHEMA);
@@ -230,40 +288,111 @@ async function v95BootSession(session){
     if(missing.length)throw new Error('Skema lokal tidak lengkap: '+missing.join(', '));
     let total=0;
     for(let i=0;i<needed.length;i++){
-      const table=needed[i];
-      const loaded=await v95LoadRemoteTable(nextDb,table,i,needed.length);
+      const loaded=await v95LoadRemoteTable(nextDb,needed[i],i,needed.length);
       total+=loaded;
     }
-    db=nextDb;
+    return {database:nextDb,total};
+  }catch(e){try{nextDb.close()}catch(_){}throw e;}
+}
+async function v95BootSession(session){
+  v95Session=session;
+  v95CloudReady=false;
+  v95Hydrating=true;
+  v95ShowAuthWall(true);
+  document.getElementById('v95LoginForm').style.display='none';
+  document.getElementById('v95LoadProgress').style.display='block';
+  v95SetLoadProgress(2,'Memeriksa cache database lokal…');
+  if(db){try{db.close()}catch(_){}db=null;}
+  try{
+    // Restore the complete SQLite snapshot for this signed-in user. The first
+    // successful cloud load writes this snapshot; later browser opens do not
+    // download the large assignments table again.
+    const cached=await v95TryRestoreLocalCache(session);
+    if(cached){
+      try{
+        db=cached.database;
+        v95InstallChangeQueue(db);
+        v95SetLoadProgress(70,`Memulihkan cache lokal: ${cached.assignmentCount.toLocaleString('id-ID')} penugasan…`);
+        afterOpen();
+        try{await v95OriginalPersist();}catch(e){console.warn('Cache lokal tetap dipakai, tetapi penyimpanan ulang tertunda:',e.message||e);}
+        v95Hydrating=false;
+        v95CloudReady=true;
+        try{await v95SyncChanges();}catch(e){console.warn('Sinkronisasi antrean lokal tertunda:',e.message||e);}
+        v95SetOnlineReady(session,cached.assignmentCount,true);
+        return;
+      }catch(cacheError){
+        console.warn('Cache valid tetapi gagal diinisialisasi; beralih ke baseline cloud:',cacheError.message||cacheError);
+        try{cached.database.close()}catch(_){}
+        if(db===cached.database)db=null;
+        try{localStorage.removeItem('cdsV95CacheOwner')}catch(_){}
+        v95Hydrating=true;v95CloudReady=false;
+      }
+    }
+
+    // No compatible local snapshot (first run, another account, or damaged cache):
+    // perform the one-time full baseline download and save it for future sessions.
+    v95SetLoadProgress(4,'Cache belum tersedia. Mengambil database awal dari Supabase…');
+    const fresh=await v95FetchFullRemoteDatabase();
+    db=fresh.database;
     v95InstallChangeQueue(db);
-    v95SetLoadProgress(96,`Data cloud diterima: ${total.toLocaleString('id-ID')} baris dari ${needed.length} tabel. Menyiapkan modul V94…`);
+    v95SetLoadProgress(96,`Data cloud diterima: ${fresh.total.toLocaleString('id-ID')} baris. Menyiapkan modul V94…`);
     afterOpen();
     await v95OriginalPersist();
     v95Hydrating=false;
     v95CloudReady=true;
-    // Any defaults/schema rows created by V94 module initializers are now pushed to the cloud.
-    await v95SyncChanges();
-    v95ShowAuthWall(false);
-    const signOut=document.getElementById('v95SignOut');if(signOut)signOut.disabled=false;
-    v95SetCloudStatus('Online · Supabase database aktif',true);
-    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Supabase PostgreSQL aktif · SQLite WASM digunakan sebagai cache/query lokal';
-    const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
-    const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=true;
-    const about=document.getElementById('dbDetails');if(about)about.innerHTML+='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
-    // Preload Google Identity Services before any upload/customer-detail click.
-    // The OAuth popup itself is requested only in a direct user click handler.
-    v95PreloadGoogleIdentity().catch(e=>console.warn('Google Identity preload:',e.message||e));
-    // Reuse the Drive folder IDs already saved in Supabase; no folder picker is needed.
-    v95AutoConnectDrive().catch(e=>console.warn('Drive auto-connect:',e.message||e));
+    try{await v95SyncChanges();}catch(e){console.warn('Sinkronisasi awal tertunda:',e.message||e);}
+    const assignmentCount=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
+    v95SetOnlineReady(session,assignmentCount,false);
   }catch(e){
     v95Hydrating=false;v95CloudReady=false;
-    try{nextDb.close()}catch(_){}
+    try{db?.close()}catch(_){}
     db=null;
     document.getElementById('v95LoginForm').style.display='block';
     document.getElementById('v95LoadProgress').style.display='none';
     v95SetAuthStatus('Gagal menyiapkan database cloud: '+(e.message||String(e))+'\nPeriksa koneksi, RLS, dan struktur tabel. Data Supabase tidak dihapus.',true);
     console.error('V95 cloud boot failed:',e);
     throw e;
+  }
+}
+async function v95RefreshCloudDatabase(){
+  if(!v95CloudReady||!v95Session||!v95Client||!db)throw new Error('Database belum siap. Login kembali.');
+  if(!confirm('Perbarui database dari Supabase? Proses ini akan mengunduh ulang assignments dan tabel lainnya satu kali.'))return;
+  const button=document.getElementById('v95RefreshData');
+  const previousDb=db;
+  let nextDb=null;
+  if(button){button.disabled=true;button.textContent='Mengambil data…';}
+  try{
+    v95SetCloudStatus('Menyinkronkan perubahan lokal sebelum refresh…',false);
+    // Flush local writes first so no unsynced edit is overwritten by the pull.
+    await persist();
+    await v95SyncChanges();
+    v95SetCloudStatus('Mengambil database terbaru dari Supabase…',false);
+    const fresh=await v95FetchFullRemoteDatabase();
+    nextDb=fresh.database;
+    v95Hydrating=true;
+    db=nextDb;
+    v95InstallChangeQueue(db);
+    afterOpen();
+    await v95OriginalPersist();
+    try{localStorage.setItem('cdsV95CacheOwner',String(v95Session.user.id));localStorage.setItem('cdsV95CacheUpdatedAt',new Date().toISOString());}catch(e){}
+    v95Hydrating=false;
+    v95CloudReady=true;
+    try{await v95SyncChanges();}catch(e){console.warn('Perubahan pasca-refresh tertunda:',e.message||e);}
+    try{previousDb.close()}catch(_){}
+    const assignmentCount=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
+    v95SetCloudStatus(`Online · data diperbarui · ${assignmentCount.toLocaleString('id-ID')} penugasan`,true);
+    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Database berhasil diperbarui dari Supabase dan disimpan ke cache lokal.';
+    if(document.getElementById('inputSurveyPage')?.classList.contains('active'))v95FieldOpenPage();
+    toast('Database V95 berhasil diperbarui dari Supabase.');
+  }catch(e){
+    v95Hydrating=false;v95CloudReady=true;
+    if(nextDb){try{nextDb.close()}catch(_){} }
+    db=previousDb;
+    v95SetCloudStatus('Refresh gagal · cache sebelumnya tetap digunakan',false);
+    console.error('V95 manual cloud refresh failed:',e);
+    throw e;
+  }finally{
+    if(button){button.disabled=!v95CloudReady;button.textContent='↻ Perbarui data';}
   }
 }
 async function v95Init(){
@@ -289,6 +418,8 @@ async function v95Init(){
       finally{btn.disabled=false;}
     });
     document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Supabase.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
+    const refreshButton=document.getElementById('v95RefreshData');
+    if(refreshButton)refreshButton.onclick=()=>v95RefreshCloudDatabase().catch(e=>alert('Pembaruan database gagal: '+(e.message||e)));
     document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;await v95Client.auth.signOut();v95CloudReady=false;v95Session=null;v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk memuat database cloud.');};
     const {data,error}=await v95Client.auth.getSession();if(error)throw error;
     if(data.session)await v95BootSession(data.session);
@@ -1010,6 +1141,7 @@ const V95_FIELD_SURVEY_LOCATION_OPTIONS = [
  'Pelabuhan','Stasiun Kereta','Rest Area','Pantai'
 ];
 let v95FieldActiveCustomers = [];
+let v95FieldActiveAreas = [];
 let v95FieldSelectedCustomer = null;
 let v95FieldSavedSignature = '';
 let v95FieldPhotoObjectUrls = [];
@@ -1079,7 +1211,7 @@ function v95FieldParseCoordinates(lat,lon,gpsText=''){
  return null;
 }
 function v95FieldBuildUniqueCustomers(){
- const raw=v95FieldActiveQuery(),map=new Map();
+ const raw=v95FieldActiveQuery(),map=new Map(),areaIndex=new Map();
  for(const r of raw){
   const code=String(r.customer_code||'').trim();if(!code)continue;
   let x=map.get(code);
@@ -1097,13 +1229,23 @@ function v95FieldBuildUniqueCustomers(){
   if(kecamatan)x.kecamatans.add(kecamatan);
   if(kelurahan)x.kelurahans.add(kelurahan);
   // Keep the actual Depo-Kecamatan-Kelurahan relationship for cascading filters.
-  const areaKey=JSON.stringify([depo,kecamatan,kelurahan]);
+  const normArea=v=>String(v??'').trim().replace(/\s+/g,' ').toLocaleUpperCase('id-ID');
+  const areaKey=JSON.stringify([normArea(depo),normArea(kecamatan),normArea(kelurahan)]);
   if(!x._coverageKeys.has(areaKey)){
    x._coverageKeys.add(areaKey);
-   x.coverage.push({depo,kecamatan,kelurahan});
+   const coverageRow={depo,kecamatan,kelurahan};
+   x.coverage.push(coverageRow);
+   if(depo){
+    const globalKey=JSON.stringify([normArea(depo),normArea(kecamatan),normArea(kelurahan)]);
+    if(!areaIndex.has(globalKey))areaIndex.set(globalKey,coverageRow);
+   }
   }
   if(x.lat===null||x.lon===null){const point=v95FieldParseCoordinates(r.gps_lat,r.gps_lon,r.gps);if(point){x.lat=point.lat;x.lon=point.lon;}}
  }
+ v95FieldActiveAreas=[...areaIndex.values()].sort((a,b)=>
+  (a.depo||'').localeCompare(b.depo||'','id')||
+  (a.kecamatan||'').localeCompare(b.kecamatan||'','id')||
+  (a.kelurahan||'').localeCompare(b.kelurahan||'','id'));
  return [...map.values()].map(x=>({
   customer_code:x.customer_code,customer_label:x.customer_label,
   depo:[...x.depos].join(', '),divisi:[...x.divisions].join(', '),
@@ -1141,24 +1283,39 @@ function v95FieldFillOneFilter(id,values,placeholder){
  if(clean.includes(previous))el.value=previous;
 }
 function v95FieldAreaRows(customer){
- if(Array.isArray(customer.coverage)&&customer.coverage.length)return customer.coverage;
- // Backward-compatible fallback for any cached/in-memory record without coverage tuples.
- const dep=(customer.depos||[]),kec=(customer.kecamatans||[]),kel=(customer.kelurahans||[]),out=[];
- for(const d of (dep.length?dep:['']))for(const k of (kec.length?kec:['']))for(const l of (kel.length?kel:['']))out.push({depo:d,kecamatan:k,kelurahan:l});
- return out;
+ // Never synthesize a Depo × Kecamatan × Kelurahan Cartesian product.
+ // Each row must come from the same active assignment/DA relation in SQLite.
+ return Array.isArray(customer.coverage)?customer.coverage:[];
 }
+function v95FieldNormAreaValue(value){return String(value??'').trim().replace(/\s+/g,' ').toLocaleUpperCase('id-ID');}
 function v95FieldUpdateCascadingFilters(){
  const depo=document.getElementById('v95FieldFilterDepo')?.value||'';
  const kecEl=document.getElementById('v95FieldFilterKecamatan');
  const kelEl=document.getElementById('v95FieldFilterKelurahan');
- const byDepo=v95FieldActiveCustomers.flatMap(x=>v95FieldAreaRows(x)).filter(a=>!depo||a.depo===depo);
+ const areas=v95FieldActiveAreas.length?v95FieldActiveAreas:v95FieldActiveCustomers.flatMap(x=>v95FieldAreaRows(x));
+ const depoKey=v95FieldNormAreaValue(depo);
+ const byDepo=areas.filter(a=>!depoKey||v95FieldNormAreaValue(a.depo)===depoKey);
  v95FieldFillOneFilter('v95FieldFilterKecamatan',byDepo.map(a=>a.kecamatan),'Semua Kecamatan');
  const kecamatan=kecEl?.value||'';
- const byArea=byDepo.filter(a=>!kecamatan||a.kecamatan===kecamatan);
+ const kecKey=v95FieldNormAreaValue(kecamatan);
+ const byArea=byDepo.filter(a=>!kecKey||v95FieldNormAreaValue(a.kecamatan)===kecKey);
  v95FieldFillOneFilter('v95FieldFilterKelurahan',byArea.map(a=>a.kelurahan),'Semua Kelurahan');
 }
+function v95FieldOnDepoChange(){
+ const kec=document.getElementById('v95FieldFilterKecamatan');
+ const kel=document.getElementById('v95FieldFilterKelurahan');
+ if(kec)kec.value='';if(kel)kel.value='';
+ v95FieldUpdateCascadingFilters();
+ v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
+}
+function v95FieldOnKecamatanChange(){
+ const kel=document.getElementById('v95FieldFilterKelurahan');if(kel)kel.value='';
+ v95FieldUpdateCascadingFilters();
+ v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
+}
 function v95FieldPopulateFilters(){
- v95FieldFillOneFilter('v95FieldFilterDepo',v95FieldActiveCustomers.flatMap(x=>v95FieldAreaRows(x).map(a=>a.depo)),'Semua Depo');
+ const areas=v95FieldActiveAreas.length?v95FieldActiveAreas:v95FieldActiveCustomers.flatMap(x=>v95FieldAreaRows(x));
+ v95FieldFillOneFilter('v95FieldFilterDepo',areas.map(a=>a.depo),'Semua Depo');
  v95FieldUpdateCascadingFilters();
 }
 function v95FieldSelectedFilterValues(){
@@ -1172,10 +1329,14 @@ function v95FieldHaversineKm(a,b){
 function v95FieldFilteredCustomers(searchText=''){
  const q=String(searchText||'').trim().toLowerCase(),f=v95FieldSelectedFilterValues();
  let list=v95FieldActiveCustomers.filter(x=>{
-  const textMatch=!q||[x.customer_code,x.customer_label,x.depo,x.divisi,x.kecamatan,x.kelurahan].some(v=>String(v||'').toLowerCase().includes(q));
-  if(!textMatch)return false;
   const areas=v95FieldAreaRows(x);
-  return areas.some(a=>(!f.depo||a.depo===f.depo)&&(!f.kecamatan||a.kecamatan===f.kecamatan)&&(!f.kelurahan||a.kelurahan===f.kelurahan));
+  const matching=areas.filter(a=>(!f.depo||v95FieldNormAreaValue(a.depo)===v95FieldNormAreaValue(f.depo))&&(!f.kecamatan||v95FieldNormAreaValue(a.kecamatan)===v95FieldNormAreaValue(f.kecamatan))&&(!f.kelurahan||v95FieldNormAreaValue(a.kelurahan)===v95FieldNormAreaValue(f.kelurahan)));
+  if(!matching.length)return false;
+  const matchedText=matching.flatMap(a=>[a.depo,a.kecamatan,a.kelurahan]);
+  const textMatch=!q||[x.customer_code,x.customer_label,x.divisi,...matchedText].some(v=>String(v||'').toLowerCase().includes(q));
+  if(!textMatch)return false;
+  x._matchedCoverage=matching;
+  return true;
  });
  if(v95FieldPhoneGps)list=list.map(x=>({...x,distanceKm:x.lat===null?null:v95FieldHaversineKm(v95FieldPhoneGps,{lat:x.lat,lon:x.lon})})).sort((a,b)=>(a.distanceKm??Infinity)-(b.distanceKm??Infinity));
  return list;
@@ -1185,12 +1346,17 @@ let v95FieldMapRenderTimer=null;
 function v95FieldRenderCustomerResults(searchText=''){
  const host=document.getElementById('v95FieldSurveyCustomerResults');if(!host)return;
  const list=v95FieldFilteredCustomers(searchText),shown=list.slice(0,40);
- host.innerHTML=shown.length?shown.map(x=>`<button type="button" class="v95-field-customer-choice" data-v95-field-customer="${v95Esc(x.customer_code)}">
+ host.innerHTML=shown.length?shown.map(x=>{
+  const matched=x._matchedCoverage?.length?x._matchedCoverage:v95FieldAreaRows(x);
+  const depLabel=[...new Set(matched.map(a=>a.depo).filter(Boolean))].join(', ')||x.depo||'-';
+  const areaLabel=[...new Set(matched.map(a=>[a.kecamatan,a.kelurahan].filter(Boolean).join(' · ')))].filter(Boolean).slice(0,2).join(' / ')||'-';
+  return `<button type="button" class="v95-field-customer-choice" data-v95-field-customer="${v95Esc(x.customer_code)}">
   <b>${v95Esc(x.customer_code)} · ${v95Esc(x.customer_label)}</b>
-  <span>${v95Esc(x.depo||'-')} · ${v95Esc(x.divisi||'-')}</span>
-  <span class="v95-field-area">${v95Esc(x.kecamatan||'-')} · ${v95Esc(x.kelurahan||'-')}</span>
+  <span>${v95Esc(depLabel)} · ${v95Esc(x.divisi||'-')}</span>
+  <span class="v95-field-area">${v95Esc(areaLabel)}</span>
   ${x.distanceKm!==undefined&&x.distanceKm!==null?`<span class="v95-field-distance">${x.distanceKm.toFixed(2)} km dari GPS HP</span>`:''}
- </button>`).join(''):`<div class="notice">${String(searchText||'').trim()||Object.values(v95FieldSelectedFilterValues()).some(Boolean)?'Customer tidak ditemukan sesuai pencarian/filter.':'Tidak ada customer aktif.'}</div>`;
+ </button>`;
+ }).join(''):`<div class="notice">${String(searchText||'').trim()||Object.values(v95FieldSelectedFilterValues()).some(Boolean)?'Customer tidak ditemukan sesuai pencarian/filter.':'Tidak ada customer aktif.'}</div>`;
  if(list.length>40)host.innerHTML+=`<div class="hint" style="grid-column:1/-1">Menampilkan 40 dari ${v95FormatNumber(list.length)} hasil. Persempit filter atau pencarian.</div>`;
  const info=document.getElementById('v95FieldSurveySearchInfo');
  if(info)info.textContent=`${v95FormatNumber(list.length)} customer cocok dari ${v95FormatNumber(v95FieldActiveCustomers.length)} customer aktif unik.${v95FieldPhoneGps?' Diurutkan berdasarkan jarak GPS HP.':''}`;
@@ -1235,7 +1401,7 @@ function v95FieldRenderMap(filteredList=null){
   if(token!==v95FieldMapRenderToken)return;
   const stop=Math.min(index+chunkSize,points.length),chunk=L.layerGroup();
   for(;index<stop;index++){
-   const x=points[index],popup=`<b>${v95Esc(x.customer_code)} · ${v95Esc(x.customer_label)}</b><br>${v95Esc(x.depo||'-')}<br>${v95Esc(x.kecamatan||'-')} · ${v95Esc(x.kelurahan||'-')}<br><button type="button" onclick="v95FieldChooseCustomer('${v95Esc(x.customer_code)}')">Pilih customer</button>`;
+   const x=points[index],matched=x._matchedCoverage?.length?x._matchedCoverage:v95FieldAreaRows(x),areaText=[...new Set(matched.map(a=>[a.depo,a.kecamatan,a.kelurahan].filter(Boolean).join(' · ')))].slice(0,3).join('<br>'),popup=`<b>${v95Esc(x.customer_code)} · ${v95Esc(x.customer_label)}</b><br>${areaText||v95Esc(x.depo||'-')}<br><button type="button" onclick="v95FieldChooseCustomer('${v95Esc(x.customer_code)}')">Pilih customer</button>`;
    // Standard Leaflet location pin, matching the main Peta Persebaran module.
    const marker=L.marker([x.lat,x.lon],{title:`${x.customer_code} · ${x.customer_label}`,alt:`Lokasi ${x.customer_code}`}).bindPopup(popup);
    chunk.addLayer(marker);bounds.push([x.lat,x.lon]);
@@ -1439,8 +1605,8 @@ function v95FieldBind(){
  const el=id=>document.getElementById(id);if(!el('v95FieldSurveySearch'))return;
  el('v95FieldStoreCategory').innerHTML='<option value="">Pilih kategori toko</option>'+V95_FIELD_SURVEY_CATEGORY_OPTIONS.map(x=>`<option value="${v95Esc(x)}">${v95Esc(x)}</option>`).join('');
  el('v95FieldSurveySearch').addEventListener('input',e=>v95FieldRenderCustomerResults(e.target.value));
- el('v95FieldFilterDepo').addEventListener('change',()=>{v95FieldUpdateCascadingFilters();v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value);});
- el('v95FieldFilterKecamatan').addEventListener('change',()=>{v95FieldUpdateCascadingFilters();v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value);});
+ el('v95FieldFilterDepo').addEventListener('change',v95FieldOnDepoChange);
+ el('v95FieldFilterKecamatan').addEventListener('change',v95FieldOnKecamatanChange);
  el('v95FieldFilterKelurahan').addEventListener('change',()=>v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value));
  el('v95FieldToggleMap').addEventListener('click',v95FieldToggleMap);
  el('v95FieldUseGpsForNearby').addEventListener('click',()=>v95FieldCaptureGps('nearby'));
