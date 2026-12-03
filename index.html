@@ -878,15 +878,114 @@ body.sidebar-hidden .main{margin-left:48px!important}
 </style>
 
 
-<style id="v95-photo-cards-visible-hotfix">
-.v95-photo-grid{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.v95-photo-card{display:flex!important;flex-direction:column;min-width:0;min-height:100%;padding:10px;border:1px solid var(--line);border-radius:11px;background:var(--panel)}
-.v95-photo-card .v95-card-latest{margin:7px 0;padding:7px 0;border-top:1px solid var(--line)}
-.v95-photo-card .v95-upload-category-button{display:block!important;visibility:visible!important;opacity:1!important;width:100%;min-height:36px;margin-top:auto}
-.v95-photo-card .v95-card-photo-status{min-height:20px;font-size:11px;color:var(--muted)}
-.v95-photo-card .v95-card-upload-input{position:absolute!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important}
-@media(max-width:900px){.v95-photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:560px){.v95-photo-grid{grid-template-columns:1fr}}
+<style id="v95-drive-photo-six-column-style">
+#v95StorePhotoCards.v95-photo-grid{
+  display:grid!important;
+  grid-template-columns:repeat(6,minmax(0,1fr))!important;
+  gap:8px!important;
+  align-items:stretch;
+}
+#v95StorePhotoCards .v95-photo-card{
+  min-width:0!important;
+  padding:7px!important;
+  border-radius:9px!important;
+  gap:3px!important;
+}
+#v95StorePhotoCards .v95-photo-card b{
+  font-size:11px!important;
+  line-height:1.25;
+  min-height:27px;
+}
+#v95StorePhotoCards .v95-photo-card .v95-card-category-pill{
+  font-size:9px!important;
+  padding:2px 5px!important;
+}
+#v95StorePhotoCards .v95-card-thumb-button{
+  position:relative;
+  display:block;
+  width:100%;
+  height:104px;
+  min-height:104px;
+  padding:0!important;
+  margin:0!important;
+  overflow:hidden;
+  border:0!important;
+  border-radius:7px!important;
+  background:var(--soft,#e8edf4)!important;
+  cursor:zoom-in;
+}
+#v95StorePhotoCards .v95-card-thumb-button img{
+  display:block;
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  aspect-ratio:auto!important;
+  border-radius:7px!important;
+  background:var(--soft,#e8edf4);
+}
+#v95StorePhotoCards .v95-card-thumb-loading{
+  position:absolute;
+  inset:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:4px;
+  text-align:center;
+  color:var(--muted);
+  font-size:10px;
+  background:var(--soft,#e8edf4);
+}
+#v95StorePhotoCards .v95-card-latest{
+  margin:4px 0 2px!important;
+  padding:4px 0 0!important;
+  border-top:1px solid var(--line);
+}
+#v95StorePhotoCards .v95-card-latest b{
+  min-height:0!important;
+  font-size:9px!important;
+  font-weight:500!important;
+}
+#v95StorePhotoCards .v95-card-latest small{
+  display:block;
+  margin-top:3px;
+  font-size:9px!important;
+  line-height:1.2;
+  overflow-wrap:anywhere;
+}
+#v95StorePhotoCards .v95-card-latest [data-v95-view]{
+  margin-top:3px!important;
+  padding:4px!important;
+  font-size:9px!important;
+}
+#v95StorePhotoCards .v95-card-upload-input{
+  position:absolute!important;
+  width:1px!important;
+  height:1px!important;
+  opacity:0!important;
+  pointer-events:none!important;
+}
+#v95StorePhotoCards .v95-upload-category-button{
+  margin-top:auto!important;
+  min-height:30px!important;
+  padding:6px 4px!important;
+  font-size:10px!important;
+}
+.v95-drive-auto-status{
+  margin-top:8px;
+  color:var(--muted);
+  font-size:10px;
+}
+@media(max-width:1200px){
+  #v95StorePhotoCards.v95-photo-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+}
+@media(max-width:760px){
+  #v95StorePhotoCards.v95-photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  #v95StorePhotoCards .v95-card-thumb-button{height:120px;min-height:120px}
+}
+@media(max-width:460px){
+  #v95StorePhotoCards.v95-photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  #v95StorePhotoCards .v95-card-thumb-button{height:100px;min-height:100px}
+}
 </style>
 
 </head>
@@ -1697,7 +1796,7 @@ function showCustomer(code){
    ${[['Kode Customer',c.customer_code],['Status',c.status_customer],['No. Identitas',c.no_identitas],['Alamat',c.alamat],['Kecamatan',c.kecamatan],['Kelurahan',c.kelurahan],['GPS',c.gps]].map(x=>`<div class="kv"><small>${x[0]}</small><b>${esc(x[1])}</b></div>`).join('')}
   </div>
    <section class="v95-photo-panel" id="v95CustomerPhotoPanel" data-customer-code="${esc(code)}">
-    <div class="sectiontitle"><div><h3>Foto & Dokumen Customer</h3><div class="v95-photo-sub">Pilih file melalui tombol masing-masing kartu. Tidak perlu dropdown kategori. Foto lama dipertahankan sebagai riwayat; foto terbaru menjadi foto utama.</div></div><span class="pill">Google Drive</span></div>
+    <div class="sectiontitle"><div><h3>Foto & Dokumen Customer</h3><div class="v95-photo-sub">Upload langsung dari kartu kategori. Foto lama dipertahankan sebagai riwayat; foto terbaru menjadi foto utama.</div></div><span class="pill">Google Drive</span></div>
     <div id="v95StorePhotoCards" class="v95-photo-grid"><div class="muted small">Memuat foto dan dokumen customer…</div></div>
     <details class="v95-photo-history"><summary>Riwayat foto toko</summary><div id="v95StorePhotoHistory" class="v95-photo-history-list"><span class="muted small">Memuat riwayat…</span></div></details>
     <div class="sectiontitle" style="margin-top:18px"><div><h3>Foto Kunjungan</h3><div class="v95-photo-sub">Dokumentasi kunjungan tersimpan berdasarkan tanggal. Tidak menimpa foto sebelumnya.</div></div></div>
@@ -1707,12 +1806,7 @@ function showCustomer(code){
      <button type="button" class="primary" id="v95UploadVisitPhoto">Upload foto kunjungan</button>
     </div>
     <details class="v95-photo-history"><summary>Riwayat kunjungan</summary><div id="v95VisitPhotoHistory" class="v95-photo-history-list"><span class="muted small">Memuat riwayat…</span></div></details>
-    <div class="v95-photo-controls">
-     <button type="button" id="v95ConnectDrive">Hubungkan Google Drive</button>
-     <button type="button" id="v95ChooseStoreFolder">Pilih folder Foto Toko</button>
-     <button type="button" id="v95ChooseVisitFolder">Pilih folder Foto Kunjungan</button>
-    </div>
-    <div id="v95FolderStatus" class="v95-folder-status">Folder Drive belum diperiksa.</div>
+    <div id="v95DriveAutoStatus" class="v95-drive-auto-status">Google Drive akan terhubung otomatis menggunakan folder tersimpan.</div>
     <div id="v95PhotoPreview" class="v95-photo-preview"><button type="button" id="v95ClosePhotoPreview">Tutup foto</button><div id="v95PhotoPreviewName" class="small muted"></div><img id="v95PhotoPreviewImage" alt="Foto customer"></div>
    </section>
    <h3>Penugasan DA (${a.length})</h3>
