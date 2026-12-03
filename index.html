@@ -565,11 +565,14 @@ body.dark #lpdPage .lpd-table thead th{
 .v95-cloud-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.v95-cloud-actions button{padding:8px 10px;font-size:11px}
 .v95-photo-panel{border:1px solid var(--line);border-radius:12px;padding:15px;margin:15px 0;background:var(--panel)}
 .v95-photo-panel h3{margin:0 0 5px}.v95-photo-sub{color:var(--muted);font-size:11px;margin-bottom:12px}
-.v95-photo-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:10px 0}
-.v95-photo-card{border:1px solid var(--line);border-radius:10px;padding:9px;min-width:0;background:var(--bg)}
+.v95-photo-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:10px 0}
+.v95-photo-card{border:1px solid var(--line);border-radius:10px;padding:9px;min-width:0;background:var(--bg);display:flex;flex-direction:column}
 .v95-photo-card img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:7px;background:#e8edf4}
 .v95-photo-card b{display:block;font-size:12px;margin:7px 0 2px}.v95-photo-card small{display:block;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
-.v95-photo-card button{margin-top:7px;width:100%;padding:7px;font-size:11px}
+.v95-photo-card button{margin-top:7px;width:100%;padding:8px;font-size:11px}
+.v95-card-upload-input{position:absolute!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important}
+.v95-card-photo-status{min-height:15px;margin-top:4px;font-size:10px;color:var(--muted);overflow-wrap:anywhere}
+.v95-card-category-pill{display:inline-flex;align-self:flex-start;padding:3px 6px;border-radius:999px;background:var(--soft);font-size:10px;color:var(--muted);margin-top:4px}
 .v95-photo-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .v95-photo-controls label{font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:4px;min-width:130px;flex:1}
 .v95-photo-controls input,.v95-photo-controls select,.v95-photo-controls textarea{width:100%;font-size:12px;padding:8px}
@@ -579,7 +582,7 @@ body.dark #lpdPage .lpd-table thead th{
 .v95-photo-history-item span{min-width:0;overflow-wrap:anywhere}.v95-photo-history-item button{padding:6px 9px;font-size:10px;flex-shrink:0}
 .v95-photo-preview{display:none;margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:10px}.v95-photo-preview.show{display:block}.v95-photo-preview img{max-width:100%;max-height:420px;display:block;margin:8px auto;border-radius:8px}
 .v95-folder-status{font-size:11px;color:var(--muted);margin-top:7px;white-space:pre-wrap}
-@media(max-width:760px){.v95-photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.v95-auth-card{padding:20px}}
+@media(max-width:900px){.v95-photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:560px){.v95-photo-grid{grid-template-columns:1fr}.v95-auth-card{padding:20px}}
 
 </style>
 <style id="mm-result-compact-style">
@@ -855,6 +858,25 @@ body.sidebar-hidden .main{margin-left:48px!important}
 #v95SurveyExportPreview table{min-width:650px}
 @media(max-width:760px){.v95-quality-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.v95-identity-grid{grid-template-columns:1fr}#surveyLangganan .filters{grid-template-columns:1fr!important}}
 </style>
+
+<style id="v95-photo-document-unified-style">
+.v95-photo-card{min-height:100%;gap:3px}
+.v95-photo-card .v95-card-latest{margin-top:5px;padding-top:5px;border-top:1px solid var(--line)}
+.v95-photo-card .v95-card-latest b{font-size:10px;font-weight:600;color:var(--muted)}
+.v95-photo-card .v95-card-latest small{margin-top:5px}
+.v95-photo-card .v95-card-photo-status{min-height:22px;display:flex;align-items:center}
+.v95-photo-card [data-v95-upload-trigger]{margin-top:auto}
+.v95-card-upload-input{position:absolute!important;width:1px!important;height:1px!important;opacity:0!important;overflow:hidden!important;pointer-events:none!important}
+.v95-identity-panel{border:1px solid var(--line);border-radius:12px;padding:15px;margin:12px 0;background:var(--panel)}
+.v95-manual-survey-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.v95-manual-survey-row input[type=date]{min-height:36px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);min-width:180px}
+.v95-survey-history-row{display:grid;grid-template-columns:minmax(150px,190px) minmax(130px,1fr) auto;gap:8px;align-items:center;border-top:1px solid var(--line);padding:7px 0;font-size:11px}
+.v95-survey-history-row input[type=date]{min-height:32px;padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--text)}
+.v95-survey-history-row button{padding:6px 10px}
+@media(max-width:900px){.v95-photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.v95-photo-grid{grid-template-columns:1fr}.v95-survey-history-row{grid-template-columns:1fr auto}.v95-survey-history-row .small{grid-column:1/-1}}
+</style>
+
 </head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
@@ -1663,13 +1685,8 @@ function showCustomer(code){
    ${[['Kode Customer',c.customer_code],['Status',c.status_customer],['No. Identitas',c.no_identitas],['Alamat',c.alamat],['Kecamatan',c.kecamatan],['Kelurahan',c.kelurahan],['GPS',c.gps]].map(x=>`<div class="kv"><small>${x[0]}</small><b>${esc(x[1])}</b></div>`).join('')}
   </div>
    <section class="v95-photo-panel" id="v95CustomerPhotoPanel" data-customer-code="${esc(code)}">
-    <div class="sectiontitle"><div><h3>Foto Kondisi Toko</h3><div class="v95-photo-sub">Empat kategori utama. Foto lama dipertahankan sebagai riwayat; foto terbaru menjadi foto utama.</div></div><span class="pill">Google Drive</span></div>
-    <div id="v95StorePhotoCards" class="v95-photo-grid"><div class="muted small">Memuat foto toko…</div></div>
-    <div class="v95-photo-controls">
-     <label>Kategori foto<select id="v95PhotoCategory"><option value="LRR">Tampak luar · #LRR</option><option value="DLM">Tampak dalam · #DLM</option><option value="CHL">Chiller / Frozen · #CHL</option><option value="PJG">Pajangan · #PJG</option></select></label>
-     <label>Pilih foto toko<input id="v95StorePhotoFile" type="file" accept="image/*" capture="environment"></label>
-     <button type="button" class="primary" id="v95UploadStorePhoto">Upload foto toko</button>
-    </div>
+    <div class="sectiontitle"><div><h3>Foto & Dokumen Customer</h3><div class="v95-photo-sub">Upload langsung dari kartu kategori. Foto lama dipertahankan sebagai riwayat; foto terbaru menjadi foto utama.</div></div><span class="pill">Google Drive</span></div>
+    <div id="v95StorePhotoCards" class="v95-photo-grid"><div class="muted small">Memuat foto dan dokumen customer…</div></div>
     <details class="v95-photo-history"><summary>Riwayat foto toko</summary><div id="v95StorePhotoHistory" class="v95-photo-history-list"><span class="muted small">Memuat riwayat…</span></div></details>
     <div class="sectiontitle" style="margin-top:18px"><div><h3>Foto Kunjungan</h3><div class="v95-photo-sub">Dokumentasi kunjungan tersimpan berdasarkan tanggal. Tidak menimpa foto sebelumnya.</div></div></div>
     <div class="v95-photo-controls">

@@ -373,17 +373,19 @@ async function v95DriveUpload(token,folderId,fileName,blob){
   const response=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,createdTime',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'multipart/related; boundary='+boundary},body});
   const result=await response.json();if(!response.ok)throw new Error(result.error?.message||`Drive upload HTTP ${response.status}`);return result;
 }
-async function v95UploadPhoto(code,type){
+async function v95UploadPhoto(code,type,categoryOverride=null,fileOverride=null){
   const isStore=type==='STORE';
-  const fileInput=document.getElementById(isStore?'v95StorePhotoFile':'v95VisitPhotoFile');
-  const file=fileInput?.files?.[0];if(!file)throw new Error('Pilih foto terlebih dahulu.');
+  const fileInput=isStore?null:document.getElementById('v95VisitPhotoFile');
+  const file=fileOverride||(fileInput?.files?.[0]);
+  if(!file)throw new Error('Pilih foto terlebih dahulu.');
   const token=await v95GetGoogleToken();
   const folderId=await v95GetSetting(isStore?'drive_folder_store':'drive_folder_visit');
   if(!folderId)throw new Error(`Folder ${isStore?'Foto Toko':'Foto Kunjungan'} belum dipilih. Tekan tombol Pilih Folder terlebih dahulu.`);
   const photoDate=new Date();const compressed=await v95CompressImage(file);
   const customer=rows('SELECT customer_label FROM customers WHERE customer_code=?',[code])[0]||{};
   const label=v95SafeName(String(customer.customer_label||'').replace(code+'-',''));
-  const cat=isStore?document.getElementById('v95PhotoCategory').value:null;
+  const cat=isStore?String(categoryOverride||'').toUpperCase():null;
+  if(isStore&&!['LRR','DLM','CHL','PJG'].includes(cat))throw new Error('Kategori foto toko tidak valid.');
   const categories=[cat];
   // If DLM is missing entirely, mirror a new LRR photo once into DLM.
   if(isStore&&cat==='LRR'){
@@ -417,7 +419,8 @@ async function v95UploadPhoto(code,type){
       break;
     }
   }
-  fileInput.value='';if(!isStore&&document.getElementById('v95VisitNotes'))document.getElementById('v95VisitNotes').value='';
+  if(fileInput)fileInput.value='';
+  if(!isStore&&document.getElementById('v95VisitNotes'))document.getElementById('v95VisitNotes').value='';
   if(type==='VISIT'){
     try{await v95UpsertSurveyRecord(code,photoDate.toISOString().slice(0,10),'Foto Kunjungan','Tanggal survey otomatis dari unggahan foto kunjungan.','');}
     catch(e){mirrorWarning=(mirrorWarning?mirrorWarning+' · ':'')+'Foto kunjungan tersimpan, tetapi tanggal survey gagal dicatat: '+e.message;}
@@ -429,7 +432,6 @@ async function v95UploadPhoto(code,type){
   else if(isStore&&cat==='LRR')toast('LRR tersimpan satu file; foto DLM sudah tersedia.');
   return savedNames.join(' + ');
 }
-
 async function v95DriveDownload(fileId){
   const token=await v95GetGoogleToken();
   const response=await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,{headers:{Authorization:'Bearer '+token}});
@@ -457,29 +459,78 @@ async function v95RenderCustomerPhotos(code){
   v95CurrentPhotoCode=code;
   const storeHost=document.getElementById('v95StorePhotoCards');
   if(!storeHost)return;
-  storeHost.innerHTML='<span class="muted small">Memuat metadata foto…</span>';
+  storeHost.innerHTML='<span class="muted small">Memuat foto dan dokumen customer…</span>';
   try{
     const {data,error}=await v95Client.from('customer_photos').select('*').eq('customer_code',code).order('captured_at',{ascending:false});
     if(error)throw error;
     v95PhotoRowsCache=data||[];
-    const categories=[['LRR','Tampak luar'],['DLM','Tampak dalam'],['CHL','Chiller / Frozen'],['PJG','Pajangan']];
-    storeHost.innerHTML=categories.map(([cat,label])=>{
-      const latest=v95PhotoRowsCache.find(x=>x.photo_type==='STORE'&&x.category===cat&&x.is_latest)||v95PhotoRowsCache.find(x=>x.photo_type==='STORE'&&x.category===cat);
-      return `<div class="v95-photo-card"><div style="aspect-ratio:4/3;background:var(--line);border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--muted)">${latest?'Foto tersimpan':'Belum ada foto'}</div><b>${label} · #${cat}</b><small>${latest?esc(v95PhotoDate(latest.captured_at)):'Belum diunggah'}</small>${latest?`<button type="button" data-v95-view="${esc(latest.drive_file_id)}" data-v95-name="${esc(latest.file_name)}">Lihat foto terbaru</button>`:''}</div>`;
+    const categories=[
+      ['LRR','Tampak luar','STORE'],['DLM','Tampak dalam','STORE'],
+      ['CHL','Chiller / Frozen','STORE'],['PJG','Pajangan','STORE'],
+      ['KTP','KTP','IDENTITY'],['NPWP','NPWP','IDENTITY']
+    ];
+    storeHost.innerHTML=categories.map(([cat,label,type])=>{
+      const latest=v95PhotoRowsCache.find(x=>x.photo_type===type&&x.category===cat&&x.is_latest)||v95PhotoRowsCache.find(x=>x.photo_type===type&&x.category===cat);
+      const inputId=`v95CardUpload_${cat}`;
+      const latestBlock=latest
+        ?`<div class="v95-card-latest"><b>${esc(v95PhotoDate(latest.captured_at))}</b><button type="button" data-v95-view="${esc(latest.drive_file_id)}" data-v95-name="${esc(latest.file_name)}">Lihat ${type==='IDENTITY'?'dokumen':'foto'} terbaru</button><small>${esc(latest.file_name)}</small></div>`
+        :`<div class="v95-card-photo-status">Belum diunggah</div>`;
+      const actionLabel=type==='IDENTITY'?`Upload ${cat}`:'Upload / Kamera';
+      return `<article class="v95-photo-card v95-photo-card-${cat.toLowerCase()}">
+        <div style="aspect-ratio:4/3;background:var(--line);border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--muted)">${latest?'File tersimpan':'Belum ada file'}</div>
+        <b>${label} · #${cat}</b><span class="v95-card-category-pill">${type==='IDENTITY'?'Dokumen identitas':'Foto kondisi toko'}</span>
+        ${latestBlock}
+        <input class="v95-card-upload-input" type="file" id="${inputId}" accept="image/*" capture="environment" data-v95-upload-input="${cat}" data-v95-upload-type="${type}">
+        <button type="button" class="primary" data-v95-upload-trigger="${cat}">＋ ${actionLabel}</button>
+        <div class="v95-card-photo-status" id="v95CardStatus_${cat}"></div>
+      </article>`;
     }).join('');
     const storeHist=v95PhotoRowsCache.filter(x=>x.photo_type==='STORE'&&!x.is_latest).sort((a,b)=>new Date(b.captured_at||0)-new Date(a.captured_at||0));
     const visitHist=v95PhotoRowsCache.filter(x=>x.photo_type==='VISIT').sort((a,b)=>new Date(b.captured_at||0)-new Date(a.captured_at||0));
     v95RenderPhotoHistory(storeHist,document.getElementById('v95StorePhotoHistory'));
     v95RenderPhotoHistory(visitHist,document.getElementById('v95VisitPhotoHistory'));
     await v95ShowFolderStatus();
-  }catch(e){storeHost.innerHTML=`<div class="notice">Gagal memuat foto: ${esc(e.message||e)}. Pastikan tabel customer_photos dan app_settings sudah tersedia.</div>`;}
+  }catch(e){storeHost.innerHTML=`<div class="notice">Gagal memuat foto dan dokumen: ${esc(e.message||e)}. Pastikan tabel customer_photos dan app_settings sudah tersedia.</div>`;}
 }
 function v95BindCustomerPhotos(code){
   const panel=document.getElementById('v95CustomerPhotoPanel');if(!panel)return;
   if(v95PreviewUrl){URL.revokeObjectURL(v95PreviewUrl);v95PreviewUrl='';}
   const preview=document.getElementById('v95PhotoPreview');if(preview)preview.classList.remove('show');
   v95RenderCustomerPhotos(code);
-  document.getElementById('v95UploadStorePhoto').onclick=async()=>{const b=document.getElementById('v95UploadStorePhoto');b.disabled=true;try{const name=await v95UploadPhoto(code,'STORE');toast('Foto toko disimpan: '+name);}catch(e){alert('Upload foto toko gagal: '+e.message);}finally{b.disabled=false;}};
+  const cards=document.getElementById('v95StorePhotoCards');
+  if(cards&&!cards.dataset.uploadBound){
+    cards.dataset.uploadBound='1';
+    cards.addEventListener('click',e=>{
+      const trigger=e.target.closest('[data-v95-upload-trigger]');
+      if(!trigger)return;
+      const cat=trigger.dataset.v95UploadTrigger;
+      document.getElementById('v95CardUpload_'+cat)?.click();
+    });
+    cards.addEventListener('change',async e=>{
+      const input=e.target.closest('[data-v95-upload-input]');
+      if(!input||!input.files?.[0])return;
+      const cat=input.dataset.v95UploadInput,type=input.dataset.v95UploadType;
+      const button=cards.querySelector(`[data-v95-upload-trigger="${cat}"]`);
+      const status=document.getElementById('v95CardStatus_'+cat);
+      if(button)button.disabled=true;
+      if(status)status.textContent='Mengunggah…';
+      try{
+        if(type==='IDENTITY'){
+          const name=await v95UploadIdentityPhoto(code,cat,input.files[0]);
+          toast('Dokumen tersimpan: '+name);
+        }else{
+          const name=await v95UploadPhoto(code,'STORE',cat,input.files[0]);
+          toast('Foto toko tersimpan: '+name);
+        }
+      }catch(err){
+        if(status)status.textContent='Gagal: '+(err.message||err);
+        alert('Upload '+cat+' gagal: '+(err.message||err));
+      }finally{
+        if(button)button.disabled=false;
+        input.value='';
+      }
+    });
+  }
   document.getElementById('v95UploadVisitPhoto').onclick=async()=>{const b=document.getElementById('v95UploadVisitPhoto');b.disabled=true;try{const name=await v95UploadPhoto(code,'VISIT');toast('Foto kunjungan disimpan: '+name);}catch(e){alert('Upload foto kunjungan gagal: '+e.message);}finally{b.disabled=false;}};
   document.getElementById('v95ConnectDrive').onclick=async()=>{try{await v95GetGoogleToken();toast('Google Drive berhasil dihubungkan.');await v95ShowFolderStatus();}catch(e){alert('Google Drive belum terhubung: '+e.message);}};
   document.getElementById('v95ChooseStoreFolder').onclick=()=>v95ChooseDriveFolder('STORE').catch(e=>alert(e.message));
@@ -649,40 +700,31 @@ async function v95RenderSurveyForCustomer(code){
 
 function v95EnsureCustomerSurveyIdentityUI(code){
   const detail=document.getElementById('detailContent');if(!detail)return;
-  if(!document.getElementById('v95SurveyIdentityPanel')){
-    const panel=document.getElementById('v95CustomerPhotoPanel');if(!panel)return;
-    panel.insertAdjacentHTML('afterend',`<section class="v95-identity-panel" id="v95SurveyIdentityPanel">
+  const photoPanel=document.getElementById('v95CustomerPhotoPanel');if(!photoPanel)return;
+  let surveyPanel=document.getElementById('v95SurveyIdentityPanel');
+  if(!surveyPanel){
+    photoPanel.insertAdjacentHTML('afterend',`<section class="v95-identity-panel" id="v95SurveyIdentityPanel">
       <div class="sectiontitle"><h3>Tanggal Terakhir Disurvey</h3><span class="pill">Supabase</span></div>
       <div class="v95-manual-survey-row"><input type="date" class="v95-survey-date-field" id="v95ManualSurveyDate"><button type="button" class="primary" id="v95SaveManualSurveyDate">Simpan Tanggal Survey</button><span class="hint" id="v95ManualSurveyStatus">Memuat tanggal survey…</span></div>
       <details class="v95-photo-history" open style="margin-top:10px"><summary>Riwayat Tanggal Survey</summary><div id="v95CustomerSurveyHistory" class="v95-photo-history-list"></div></details>
-      <div class="sectiontitle" style="margin-top:18px"><h3>Upload Dokumen Identitas Customer</h3><span class="pill">#KTP · #NPWP</span></div>
-      <p class="v95-photo-sub">Foto disimpan di Google Drive privat. Nama file otomatis: KODE-NAMA TOKO#KTP.jpg / #NPWP.jpg.</p>
-      <div class="v95-identity-grid" id="v95IdentityPhotoCards">
-       <div class="v95-identity-card"><b>KTP · #KTP</b><input type="file" id="v95IdentityFile_KTP" accept="image/*" capture="environment"><button type="button" class="primary" id="v95UploadIdentity_KTP">Upload KTP</button><div id="v95IdentityLatest_KTP" class="small muted">Memuat…</div><div id="v95IdentityHistory_KTP"></div></div>
-       <div class="v95-identity-card"><b>NPWP · #NPWP</b><input type="file" id="v95IdentityFile_NPWP" accept="image/*" capture="environment"><button type="button" class="primary" id="v95UploadIdentity_NPWP">Upload NPWP</button><div id="v95IdentityLatest_NPWP" class="small muted">Memuat…</div><div id="v95IdentityHistory_NPWP"></div></div>
-      </div>
     </section>`);
+    surveyPanel=document.getElementById('v95SurveyIdentityPanel');
   }
   document.getElementById('v95SaveManualSurveyDate').onclick=()=>v95SaveManualSurveyDate(code);
-  for(const cat of ['KTP','NPWP'])document.getElementById('v95UploadIdentity_'+cat).onclick=async()=>{const b=document.getElementById('v95UploadIdentity_'+cat);b.disabled=true;try{const name=await v95UploadIdentityPhoto(code,cat);toast('Dokumen tersimpan: '+name);}catch(e){alert('Upload '+cat+' gagal: '+e.message);}finally{b.disabled=false;}};
-  const panel=document.getElementById('v95SurveyIdentityPanel');
-  if(!panel.dataset.bound){panel.dataset.bound='1';panel.addEventListener('click',e=>{const b=e.target.closest('[data-v95-view]');if(b)v95PreviewDrivePhoto(b.dataset.v95View,b.dataset.v95Name||'Dokumen customer');});}
-  v95RenderSurveyForCustomer(code).catch(()=>{});v95RenderIdentityPhotos(code).catch(()=>{});
+  if(!surveyPanel.dataset.bound){
+    surveyPanel.dataset.bound='1';
+    surveyPanel.addEventListener('click',e=>{const b=e.target.closest('[data-v95-view]');if(b)v95PreviewDrivePhoto(b.dataset.v95View,b.dataset.v95Name||'Riwayat survey');});
+  }
+  v95RenderSurveyForCustomer(code).catch(()=>{});
 }
 async function v95RenderIdentityPhotos(code){
-  const hasHost=document.getElementById('v95IdentityLatest_KTP')||document.getElementById('v95IdentityLatest_NPWP');if(!hasHost)return;
-  const {data,error}=await v95Client.from('customer_photos').select('*').eq('customer_code',code).eq('photo_type','IDENTITY').order('captured_at',{ascending:false});if(error)throw error;
-  const identityRows=data||[];
-  for(const cat of ['KTP','NPWP']){
-    const list=identityRows.filter(x=>x.category===cat).sort((a,b)=>new Date(b.captured_at||0)-new Date(a.captured_at||0));
-    const latest=list.find(x=>x.is_latest)||list[0];const host=document.getElementById('v95IdentityLatest_'+cat),history=document.getElementById('v95IdentityHistory_'+cat);if(!host||!history)continue;
-    host.innerHTML=latest?`<p><b>${v95Esc(latest.file_name)}</b></p><small>${v95Esc(v95PhotoDate(latest.captured_at))}</small><br><button type="button" data-v95-view="${v95Esc(latest.drive_file_id)}" data-v95-name="${v95Esc(latest.file_name)}">Lihat ${cat} terbaru</button>`:'<p class="muted small">Belum ada dokumen.</p>';
-    const older=list.filter(x=>x.id!==latest?.id);history.innerHTML=older.length?`<details><summary>Riwayat ${cat} (${older.length})</summary>${older.map(x=>`<div class="v95-photo-history-item"><span>${v95Esc(x.file_name)}<br>${v95Esc(v95PhotoDate(x.captured_at))}</span><button type="button" data-v95-view="${v95Esc(x.drive_file_id)}" data-v95-name="${v95Esc(x.file_name)}">Lihat</button></div>`).join('')}</details>`:'';
-  }
+  // Identity thumbnails/history are rendered as two cards inside #v95StorePhotoCards
+  // by v95RenderCustomerPhotos, so they stay grouped with LRR/DLM/CHL/PJG.
+  return;
 }
-async function v95UploadIdentityPhoto(code,category){
+async function v95UploadIdentityPhoto(code,category,fileOverride=null){
   if(!['KTP','NPWP'].includes(category))throw new Error('Kategori identitas tidak valid.');
-  const input=document.getElementById('v95IdentityFile_'+category),file=input?.files?.[0];if(!file)throw new Error('Pilih foto '+category+' terlebih dahulu.');
+  const file=fileOverride;if(!file)throw new Error('Pilih foto '+category+' terlebih dahulu.');
   const token=await v95GetGoogleToken();const folderId=await v95GetSetting('drive_folder_store');if(!folderId)throw new Error('Pilih folder Foto Toko terlebih dahulu.');
   const customer=rows('SELECT customer_label FROM customers WHERE customer_code=?',[code])[0]||{};const label=v95SafeName(String(customer.customer_label||'').replace(code+'-',''));
   const blob=await v95CompressImage(file),name=`${code}-${label}#${category}.jpg`;
@@ -698,7 +740,7 @@ async function v95UploadIdentityPhoto(code,category){
     if(oldRows.length){try{await v95Client.from('customer_photos').update({is_latest:true}).in('id',oldRows.map(x=>x.id));}catch(_){}}
     throw e;
   }
-  input.value='';await v95RenderCustomerPhotos(code);await v95RenderIdentityPhotos(code);return name;
+  await v95RenderCustomerPhotos(code);await v95RenderIdentityPhotos(code);return name;
 }
 
 // Survey Langganan page: Excel/CSV import and photo ZIP export.
