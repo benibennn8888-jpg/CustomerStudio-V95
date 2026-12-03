@@ -246,6 +246,9 @@ async function v95BootSession(session){
     const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
     const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=true;
     const about=document.getElementById('dbDetails');if(about)about.innerHTML+='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
+    // V94 afterOpen() invokes dashboard before v95CloudReady flips to true.
+    // Render the active-customer summary once cloud hydration and authentication are complete.
+    await v95RenderActiveDashboard(true);
   }catch(e){
     v95Hydrating=false;v95CloudReady=false;
     try{nextDb.close()}catch(_){}
@@ -481,7 +484,7 @@ async function v95RenderCustomerPhotos(code){
         <b>${label} · #${cat}</b><span class="v95-card-category-pill">${type==='IDENTITY'?'Dokumen identitas':'Foto kondisi toko'}</span>
         ${latestBlock}
         <input class="v95-card-upload-input" type="file" id="${inputId}" accept="image/*" capture="environment" data-v95-upload-input="${cat}" data-v95-upload-type="${type}">
-        <button type="button" class="primary" data-v95-upload-trigger="${cat}">＋ ${actionLabel}</button>
+        <button type="button" class="primary v95-upload-category-button" data-v95-upload-trigger="${cat}" aria-label="Upload ${label}">＋ ${actionLabel}</button>
         <div class="v95-card-photo-status" id="v95CardStatus_${cat}"></div>
       </article>`;
     }).join('');
@@ -830,7 +833,15 @@ function v95BindSurveyModule(){
   el('v95SurveyExportZip').addEventListener('click',()=>v95SurveyExportZip().catch(e=>alert('Export ZIP gagal: '+e.message)));
 }
 const v95SetPageBeforeRelease=setPage;
-setPage=function(p){v95SetPageBeforeRelease(p);if(p==='surveyLangganan'){document.getElementById('pageTitle').textContent='Survey Langganan';document.getElementById('pageTitle').nextElementSibling.textContent='Import tanggal survey dari web pusat dan export foto toko berdasarkan tanggal.';if(v95CloudReady)v95SurveyRefreshDates().catch(e=>console.warn(e));}};
+setPage=function(p){
+  v95SetPageBeforeRelease(p);
+  if(p==='dashboard'&&v95CloudReady)v95RenderActiveDashboard(true).catch(e=>console.warn('Rekap dashboard:',e));
+  if(p==='surveyLangganan'){
+    document.getElementById('pageTitle').textContent='Survey Langganan';
+    document.getElementById('pageTitle').nextElementSibling.textContent='Import tanggal survey dari web pusat dan export foto toko berdasarkan tanggal.';
+    if(v95CloudReady)v95SurveyRefreshDates().catch(e=>console.warn(e));
+  }
+};
 v95BindSurveyModule();
 
 init();
