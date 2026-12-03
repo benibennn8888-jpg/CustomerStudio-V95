@@ -877,6 +877,18 @@ body.sidebar-hidden .main{margin-left:48px!important}
 @media(max-width:560px){.v95-photo-grid{grid-template-columns:1fr}.v95-survey-history-row{grid-template-columns:1fr auto}.v95-survey-history-row .small{grid-column:1/-1}}
 </style>
 
+
+<style id="v95-photo-cards-visible-hotfix">
+.v95-photo-grid{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.v95-photo-card{display:flex!important;flex-direction:column;min-width:0;min-height:100%;padding:10px;border:1px solid var(--line);border-radius:11px;background:var(--panel)}
+.v95-photo-card .v95-card-latest{margin:7px 0;padding:7px 0;border-top:1px solid var(--line)}
+.v95-photo-card .v95-upload-category-button{display:block!important;visibility:visible!important;opacity:1!important;width:100%;min-height:36px;margin-top:auto}
+.v95-photo-card .v95-card-photo-status{min-height:20px;font-size:11px;color:var(--muted)}
+.v95-photo-card .v95-card-upload-input{position:absolute!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important}
+@media(max-width:900px){.v95-photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.v95-photo-grid{grid-template-columns:1fr}}
+</style>
+
 </head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
@@ -1685,7 +1697,7 @@ function showCustomer(code){
    ${[['Kode Customer',c.customer_code],['Status',c.status_customer],['No. Identitas',c.no_identitas],['Alamat',c.alamat],['Kecamatan',c.kecamatan],['Kelurahan',c.kelurahan],['GPS',c.gps]].map(x=>`<div class="kv"><small>${x[0]}</small><b>${esc(x[1])}</b></div>`).join('')}
   </div>
    <section class="v95-photo-panel" id="v95CustomerPhotoPanel" data-customer-code="${esc(code)}">
-    <div class="sectiontitle"><div><h3>Foto & Dokumen Customer</h3><div class="v95-photo-sub">Upload langsung dari kartu kategori. Foto lama dipertahankan sebagai riwayat; foto terbaru menjadi foto utama.</div></div><span class="pill">Google Drive</span></div>
+    <div class="sectiontitle"><div><h3>Foto & Dokumen Customer</h3><div class="v95-photo-sub">Pilih file melalui tombol masing-masing kartu. Tidak perlu dropdown kategori. Foto lama dipertahankan sebagai riwayat; foto terbaru menjadi foto utama.</div></div><span class="pill">Google Drive</span></div>
     <div id="v95StorePhotoCards" class="v95-photo-grid"><div class="muted small">Memuat foto dan dokumen customer…</div></div>
     <details class="v95-photo-history"><summary>Riwayat foto toko</summary><div id="v95StorePhotoHistory" class="v95-photo-history-list"><span class="muted small">Memuat riwayat…</span></div></details>
     <div class="sectiontitle" style="margin-top:18px"><div><h3>Foto Kunjungan</h3><div class="v95-photo-sub">Dokumentasi kunjungan tersimpan berdasarkan tanggal. Tidak menimpa foto sebelumnya.</div></div></div>
