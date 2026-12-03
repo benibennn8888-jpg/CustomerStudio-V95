@@ -345,13 +345,24 @@ function v96LoadPerformanceLayer(){
     const script=document.createElement('script');
     script.src='v96-performance.js'; script.async=true;
     script.onload=()=>{
-      if(window.__v96PerformanceReady) resolve();
-      else reject(new Error('Lapisan performa V96 gagal diinisialisasi.'));
+      if(window.__v96PerformanceReady) resolve(true);
+      else {
+        const error=new Error('Lapisan performa V96 gagal diinisialisasi.');
+        console.error(error);
+        // Performance enhancements are optional. Preserve the working V95 login/database path.
+        resolve(false);
+      }
     };
-    script.onerror=()=>reject(new Error('Gagal memuat v96-performance.js. Pastikan file berada satu folder dengan index.html.'));
+    script.onerror=()=>{
+      console.error('Gagal memuat v96-performance.js. Beralih ke mode kompatibilitas V95.');
+      resolve(false);
+    };
     document.head.appendChild(script);
   });
-  return v96PerformancePromise;
+  return v96PerformancePromise.catch(error=>{
+    console.error('V96 performance layer fallback:',error);
+    return false;
+  });
 }
 
 async function v95Init(){

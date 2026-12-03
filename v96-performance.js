@@ -684,16 +684,29 @@ rrBuild=function(){
  if($('rrStatus'))$('rrStatus').textContent=`${visible} DA · ${combo} kombinasi DA-Rute-Pekan berisi data sesuai filter wilayah`;
 };
 
-const v96OldPwRenderDetail=pwRenderDetail;
-pwRenderDetail=function(){
- const result=v96OldPwRenderDetail.apply(this,arguments);
- Promise.resolve(result).finally(()=>setTimeout(()=>{v96FilterRefreshAt.delete('pw');v96RefreshFilterGroup('pw',true);},0));
- return result;
-};
+/* Pecah Wilayah / LPD are lazy-loaded. Do not resolve their functions during login.
+   Install the wrappers only after pecah-wilayah.js has actually loaded. */
+function v96InstallPecahHooks(){
+ if(typeof pwRenderDetail==='function' && !pwRenderDetail.__v96Wrapped){
+  const original=pwRenderDetail;
+  const wrapped=function(){
+   const result=original.apply(this,arguments);
+   Promise.resolve(result).finally(()=>setTimeout(()=>{v96FilterRefreshAt.delete('pw');v96RefreshFilterGroup('pw',true);},0));
+   return result;
+  };
+  wrapped.__v96Wrapped=true;
+  pwRenderDetail=wrapped;
+ }
+ if(typeof lpdRefreshFilters==='function' && !lpdRefreshFilters.__v96Wrapped){
+  const original=lpdRefreshFilters;
+  const wrapped=function(){original.apply(this,arguments);v96RefreshFilterGroup('lpd');};
+  wrapped.__v96Wrapped=true;
+  lpdRefreshFilters=wrapped;
+ }
+}
+window.v96PatchPecahHooks=v96InstallPecahHooks;
 
 /* Install regional filters after initial V95 render and after every cache re-open. */
-const v96OldLpdRefreshFilters=lpdRefreshFilters;
-lpdRefreshFilters=function(){v96OldLpdRefreshFilters.apply(this,arguments);v96RefreshFilterGroup('lpd');};
 function v96CurrentPageGroup(pageId){
  return ({customers:'customer',mapPage:'map',myMapsPage:'maps',routeRecap:'route',sales:'sales',cover:'cover',lpdPage:'lpd',pecahWilayah:'pw'})[pageId]||null;
 }
@@ -1023,7 +1036,11 @@ function v96EnsurePecahModule(){
   v96PecahModulePromise = new Promise((resolve,reject)=>{
     const script=document.createElement('script');
     script.src='pecah-wilayah.js'; script.async=true;
-    script.onload=()=>{window.__v96PecahModuleReady=true;resolve();};
+    script.onload=()=>{
+      window.__v96PecahModuleReady=true;
+      try{window.v96PatchPecahHooks?.();}catch(e){console.warn('V96 lazy module hooks:',e);}
+      resolve();
+    };
     script.onerror=()=>reject(new Error('Gagal memuat modul Pecah Wilayah / LPD (pecah-wilayah.js).'));
     document.head.appendChild(script);
   });
@@ -1106,7 +1123,6 @@ afterOpen=function(){
 };
 
 // Longer filter cache; on change, only descendants of the changed selector are refreshed.
-pwRenderDetail=function(){return v96OldPwRenderDetail.apply(this,arguments);};
 function v96RefreshOneFilter(group,id){
   const g=V96_FILTER_GROUPS[group];if(!g||!g.ids.includes(id))return;
   const filter=v96FilterWhere(group,id),col=V96_COLUMNS[id];
@@ -1169,7 +1185,7 @@ v95ScheduleAutoPersist=function(statement){
   },4000);
 };
 
-v96SetRuntime('CustomerStudio V96.3 Lite · pemuatan modul sesuai kebutuhan');
+v96SetRuntime('CustomerStudio V96.5 · lazy hook fix');
 
 })();
 window.__v96PerformanceReady = true;
