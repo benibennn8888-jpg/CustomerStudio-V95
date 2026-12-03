@@ -1073,6 +1073,12 @@ body.sidebar-hidden .main{margin-left:48px!important}
  .v95-field-gps-row{align-items:stretch}
  .v95-field-gps-row button{width:100%;min-height:42px}
 }
+
+/* V95 Survey: auto-visible location map and clear linked-filter affordance */
+.v95-field-map-wrap{display:block}
+.v95-field-map-wrap[hidden]{display:none!important}
+#v95FieldSurveyMap{height:330px}
+@media(max-width:720px){#v95FieldSurveyMap{height:270px}}
 </style>
 
 </head>
@@ -1643,15 +1649,15 @@ body.sidebar-hidden .main{margin-left:48px!important}
    <label class="v95-field-label">Filter Kelurahan<select id="v95FieldFilterKelurahan"><option value="">Semua Kelurahan</option></select></label>
   </div>
   <div class="v95-field-map-tools">
-   <button type="button" id="v95FieldToggleMap">⌖ Tampilkan Peta Titik Toko</button>
+   <button type="button" id="v95FieldToggleMap">⌖ Sembunyikan Peta Titik Toko</button>
    <button type="button" id="v95FieldUseGpsForNearby">◎ Ambil GPS & Urutkan Terdekat</button>
-   <span id="v95FieldNearbyStatus" class="hint">Peta memakai koordinat GPS toko yang sudah ada di database.</span>
+   <span id="v95FieldNearbyStatus" class="hint">Peta titik GPS mengikuti hasil filter Depo, Kecamatan, Kelurahan, dan pencarian. Ikon pin mengikuti Peta Persebaran.</span>
   </div>
   <div id="v95FieldSurveyMapWrap" class="v95-field-map-wrap" hidden>
    <div id="v95FieldSurveyMap" aria-label="Peta titik customer aktif"></div>
    <div id="v95FieldSurveyMapInfo" class="hint">Memuat titik lokasi toko…</div>
   </div>
-  <div id="v95FieldSurveySearchInfo" class="hint">Daftar diambil dari customer Aktif, DA Aktif pada Master Sales, dan rute 1–6.</div>
+  <div id="v95FieldSurveySearchInfo" class="hint">Daftar diambil dari customer Aktif, DA Aktif pada Master Sales, dan rute 1–6. Filter wilayah saling terhubung: Depo → Kecamatan → Kelurahan.</div>
   <div id="v95FieldSurveyCustomerResults" class="v95-field-customer-results"></div>
   <div id="v95FieldSurveySelected" class="v95-field-selected" hidden></div>
  </div>
