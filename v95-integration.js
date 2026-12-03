@@ -4,6 +4,7 @@
 */
 'use strict';
 const V95_CFG = window.CDS_V95_CONFIG || {};
+let v95CardThumbUrls = [];
 const V95_TABLES = {"area_cover":{"pk":"id","order":["id"]},"assignments":{"pk":"assignment_id","order":["assignment_id"]},"customers":{"pk":"customer_code","order":["customer_code"]},"lpd_records":{"pk":"id","order":["id"]},"move_route_history":{"pk":"id","order":["id"]},"pw_area_adjustment_approval":{"pk":"id","order":["id"]},"pw_area_history":{"pk":"id","order":["id"]},"pw_area_map":{"pk":"id","order":["id"]},"pw_exclusions":{"pk":"id","order":["id"]},"pw_pw_review":{"pk":"id","order":["id"]},"pw_range_settings":{"pk":"setting_key","order":["setting_key"]},"pw_records":{"pk":"id","order":["id"]},"pw_runs":{"pk":"id","order":["id"]},"pw_uploads":{"pk":"id","order":["id"]},"sales":{"pk":"da_code","order":["display_order","da_code"]},"sales_name_update_log":{"pk":"id","order":["id"]}};
 const V95_SQLITE_SCHEMA = "CREATE TABLE area_cover(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kecamatan1 TEXT,kecamatan2 TEXT,kode_kec TEXT,podes TEXT,cover_ab2 TEXT,cover_ab3 TEXT,team_ot_ab2 TEXT,team_ot_ab3 TEXT,pilot_ab4 TEXT);\nCREATE TABLE assignments(assignment_id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,customer_label TEXT NOT NULL,da_code TEXT NOT NULL,hp TEXT,hb TEXT,minggu TEXT,depo TEXT,area TEXT,team TEXT,divisi TEXT,nama_da TEXT,urut TEXT,status_customer TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);\nCREATE TABLE customers(customer_code TEXT PRIMARY KEY,customer_label TEXT NOT NULL,status_customer TEXT,no_identitas TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);\nCREATE TABLE lpd_records(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  divkd_customer TEXT,kd_customer TEXT,nama_customer TEXT,tgl_faktur TEXT,\n  nomor_faktur TEXT,nama_da TEXT,kd_da TEXT,divisi TEXT,da_asal TEXT,\n  nama_employee TEXT,tgl_jt TEXT,nilai_faktur TEXT,tgl_bayar TEXT,\n  nilai_pembayaran TEXT,saldo TEXT,intagih TEXT,incancelbayar TEXT,\n  source_file TEXT,imported_at TEXT\n , source_site TEXT, source_depot TEXT, report_date TEXT);\nCREATE TABLE move_route_history(\n  id INTEGER PRIMARY KEY AUTOINCREMENT, process_date TEXT NOT NULL, created_at TEXT NOT NULL,\n  customer_code TEXT NOT NULL, target_da TEXT NOT NULL, target_route TEXT NOT NULL, target_week TEXT NOT NULL,\n  result_json TEXT NOT NULL\n );\nCREATE TABLE pw_area_adjustment_approval(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  assignment_id INTEGER NOT NULL,\n  map_id INTEGER NOT NULL,\n  customer_code TEXT NOT NULL,\n  divisi TEXT NOT NULL,\n  depo TEXT,\n  team TEXT,\n  kecamatan TEXT,\n  da_asis TEXT,\n  da_tobe TEXT,\n  approval_status TEXT NOT NULL DEFAULT 'PENDING',\n  approval_ref TEXT,\n  updated_at TEXT\n );\nCREATE TABLE pw_area_history(id INTEGER PRIMARY KEY AUTOINCREMENT,applied_at TEXT,action TEXT,map_id INTEGER,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe_before TEXT,da_tobe TEXT,bp TEXT);\nCREATE TABLE pw_area_map(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe TEXT,applied_da_tobe TEXT,bp TEXT,ll_value TEXT,active INTEGER DEFAULT 1,source_order INTEGER,updated_at TEXT, kemendagri TEXT);\nCREATE TABLE pw_exclusions(id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,divisi TEXT NOT NULL,active INTEGER DEFAULT 1,note TEXT,created_at TEXT,updated_at TEXT);\nCREATE TABLE pw_pw_review(id INTEGER PRIMARY KEY AUTOINCREMENT,run_id INTEGER,map_id INTEGER,customer_code TEXT,customer_label TEXT,divisi TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,route_asis TEXT,week_asis TEXT,decision TEXT DEFAULT 'PW',exception_scope TEXT DEFAULT 'SEMENTARA',note TEXT,created_at TEXT,updated_at TEXT);\nCREATE TABLE pw_range_settings(setting_key TEXT PRIMARY KEY,b1 INTEGER,b2 INTEGER,b3 INTEGER,updated_at TEXT);\nCREATE TABLE pw_records(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,upload_id INTEGER,source_row INTEGER,customer_code TEXT,customer_label TEXT,customer_tobe_code TEXT,customer_tobe_label TEXT,divisi TEXT,depo TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,rute_tobe TEXT,pekan_tobe TEXT,reason TEXT,status TEXT,raw_json TEXT);\nCREATE TABLE pw_runs(id INTEGER PRIMARY KEY AUTOINCREMENT,created_at TEXT,run_type TEXT,total_candidates INTEGER DEFAULT 0,summary TEXT);\nCREATE TABLE pw_uploads(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,source_name TEXT,sheet_name TEXT,imported_at TEXT,row_count INTEGER DEFAULT 0);\nCREATE TABLE sales(da_code TEXT PRIMARY KEY,depo TEXT,area TEXT,team TEXT,urut TEXT,divisi TEXT,nama_da TEXT,display_order INTEGER, status_da TEXT DEFAULT '');\nCREATE TABLE sales_name_update_log(\n   id INTEGER PRIMARY KEY AUTOINCREMENT,da_code TEXT,old_name TEXT,new_name TEXT,\n   employee_code TEXT,source_file TEXT,report_date TEXT,updated_at TEXT\n  );\nCREATE INDEX idx_assign_customer ON assignments(customer_code);\nCREATE INDEX idx_assign_da ON assignments(da_code);\nCREATE INDEX idx_assign_depo_div ON assignments(depo,divisi);\nCREATE INDEX idx_assignments_pw_customer_div ON assignments(customer_code,divisi);\nCREATE INDEX idx_assignments_pw_route_summary ON assignments(depo,divisi,team,da_code,hp,minggu,kecamatan,customer_code);\nCREATE INDEX idx_assignments_pw_scope ON assignments(depo,divisi,team,hp,da_code,kecamatan,minggu);\nCREATE INDEX idx_customer_kec ON customers(kecamatan);\nCREATE INDEX idx_lpd_customer ON lpd_records(kd_customer);\nCREATE INDEX idx_lpd_customer_div_invoice ON lpd_records(kd_customer,divisi,tgl_faktur,nomor_faktur);\nCREATE INDEX idx_lpd_da ON lpd_records(kd_da);\nCREATE INDEX idx_lpd_da_asal ON lpd_records(da_asal);\nCREATE INDEX idx_lpd_depo_date ON lpd_records(source_depot,tgl_faktur);\nCREATE INDEX idx_lpd_division ON lpd_records(divisi);\nCREATE INDEX idx_lpd_invoice ON lpd_records(nomor_faktur);\nCREATE INDEX idx_lpd_site_invoice ON lpd_records(source_site,nomor_faktur);\nCREATE INDEX idx_pw_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id,customer_code,divisi,da_tobe,approval_status);\nCREATE INDEX idx_pw_area_active_scope ON pw_area_map(active,depo,divisi,team,kec2,id);\nCREATE UNIQUE INDEX idx_pw_area_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id);\nCREATE INDEX idx_pw_area_approval_status ON pw_area_adjustment_approval(approval_status,customer_code,divisi);\nCREATE INDEX idx_pw_area_key ON pw_area_map(divisi,team,kec2);\nCREATE UNIQUE INDEX idx_pw_exclusions_key ON pw_exclusions(customer_code,divisi);\nCREATE INDEX idx_pw_records_customer ON pw_records(customer_code,divisi);\nCREATE INDEX idx_pw_records_lookup_customer_latest ON pw_records(module,customer_code,id DESC);\nCREATE INDEX idx_pw_records_lookup_latest ON pw_records(module,customer_code,divisi,id DESC);\nCREATE INDEX idx_pw_records_module ON pw_records(module);\nCREATE INDEX idx_pw_review_run ON pw_pw_review(run_id,decision);\nCREATE INDEX idx_sales_pw_da_order ON sales(da_code,display_order);";
 let v95Client = null;
@@ -246,9 +247,8 @@ async function v95BootSession(session){
     const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
     const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=true;
     const about=document.getElementById('dbDetails');if(about)about.innerHTML+='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
-    // V94 afterOpen() invokes dashboard before v95CloudReady flips to true.
-    // Render the active-customer summary once cloud hydration and authentication are complete.
-    await v95RenderActiveDashboard(true);
+    // Reuse saved folder IDs and previously granted Drive authorization automatically.
+    v95AutoConnectDrive().catch(e=>console.warn('Drive auto-connect:',e.message||e));
   }catch(e){
     v95Hydrating=false;v95CloudReady=false;
     try{nextDb.close()}catch(_){}
@@ -292,7 +292,7 @@ async function v95Init(){
 
 // ---------------- Google Drive + private photo history ----------------
 function v95LoadScript(url){return new Promise((resolve,reject)=>{if([...document.scripts].some(s=>s.src===url)){resolve();return;}const s=document.createElement('script');s.src=url;s.async=true;s.onload=resolve;s.onerror=()=>reject(new Error('Gagal memuat '+url));document.head.appendChild(s);});}
-async function v95GetGoogleToken(){
+async function v95GetGoogleToken(options={}){
   if(v95GoogleAccessToken&&Date.now()<v95GoogleTokenExpires-60000)return v95GoogleAccessToken;
   await v95LoadScript('https://accounts.google.com/gsi/client');
   return new Promise((resolve,reject)=>{
@@ -308,7 +308,11 @@ async function v95GetGoogleToken(){
       },
       error_callback:err=>reject(new Error(err.message||'Google OAuth gagal'))
     });
-    client.requestAccessToken({prompt: sessionStorage.getItem('v95GoogleConsentDone') === '1' ? '' : 'consent'});
+    // Silent mode reuses the authorization already granted to this app.
+    // A user-initiated upload falls back to the one-time consent prompt if needed.
+    const alreadyConsented=sessionStorage.getItem('v95GoogleConsentDone')==='1';
+    const prompt=options.silent||alreadyConsented?'':'consent';
+    client.requestAccessToken(prompt?{prompt}: {});
   });
 }
 async function v95LoadPicker(){
@@ -327,6 +331,56 @@ async function v95SaveSetting(key,value){
   const {error}=await v95Client.from('app_settings').upsert(row,{onConflict:'setting_key'});
   if(error)throw new Error(error.message);
 }
+async function v95DriveFindOrCreateFolder(token,parentId,name){
+  const q=`'${parentId}' in parents and name='${String(name).replace(/'/g,"\\'")}' and mimeType='application/vnd.google-apps.folder' and trashed=false`;
+  const url='https://www.googleapis.com/drive/v3/files?q='+encodeURIComponent(q)+'&pageSize=20&fields=files(id,name,mimeType,parents)&supportsAllDrives=true&includeItemsFromAllDrives=true';
+  const response=await fetch(url,{headers:{Authorization:'Bearer '+token}});
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error?.message||`Gagal mencari folder ${name} di Google Drive.`);
+  const existing=(result.files||[]).find(x=>x.name===name);
+  if(existing?.id)return existing.id;
+  const create=await fetch('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name',{
+    method:'POST',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({name,mimeType:'application/vnd.google-apps.folder',parents:[parentId],appProperties:{customerstudio:'V95'}})
+  });
+  const created=await create.json();
+  if(!create.ok)throw new Error(created.error?.message||`Gagal membuat folder ${name}.`);
+  return created.id;
+}
+async function v95EnsureDriveFolders(token){
+  const [storedStore,storedVisit]=await Promise.all([
+    v95GetSetting('drive_folder_store'),v95GetSetting('drive_folder_visit')
+  ]);
+  if(storedStore&&storedVisit)return {store:storedStore,visit:storedVisit};
+  const root=String(V95_CFG.DRIVE_ROOT_FOLDER_ID||'').trim();
+  if(!root)throw new Error('Folder utama Google Drive belum disetel di v95-config.js.');
+  const [store,visit]=await Promise.all([
+    storedStore?Promise.resolve(storedStore):v95DriveFindOrCreateFolder(token,root,'Foto Toko'),
+    storedVisit?Promise.resolve(storedVisit):v95DriveFindOrCreateFolder(token,root,'Foto Kunjungan')
+  ]);
+  const saves=[];
+  if(!storedStore)saves.push(v95SaveSetting('drive_folder_store',store));
+  if(!storedVisit)saves.push(v95SaveSetting('drive_folder_visit',visit));
+  await Promise.all(saves);
+  return {store,visit};
+}
+async function v95AutoConnectDrive(){
+  if(!v95CloudReady)return false;
+  const status=document.getElementById('v95DriveAutoStatus');
+  try{
+    const token=await v95GetGoogleToken({silent:true});
+    await v95EnsureDriveFolders(token);
+    if(status)status.textContent='Google Drive terhubung otomatis · folder Foto Toko dan Foto Kunjungan siap.';
+    return true;
+  }catch(e){
+    // Do not stop Supabase login if the browser blocks a silent Google token request.
+    // The next upload action retries OAuth in a user gesture and does not need a separate Connect button.
+    if(status)status.textContent='Folder Drive tersimpan. Izin Google akan diperbarui otomatis saat foto pertama diunggah.';
+    console.warn('Google Drive auto-connect:',e.message||e);
+    return false;
+  }
+}
 async function v95ChooseDriveFolder(kind){
   if(!v95CloudReady)throw new Error('Login Supabase terlebih dahulu.');
   const token=await v95GetGoogleToken();
@@ -343,11 +397,13 @@ async function v95ChooseDriveFolder(kind){
   picker.setVisible(true);
 }
 async function v95ShowFolderStatus(){
-  const el=document.getElementById('v95FolderStatus');if(!el)return;
+  const el=document.getElementById('v95DriveAutoStatus');if(!el)return;
   try{
     const [store,visit]=await Promise.all([v95GetSetting('drive_folder_store'),v95GetSetting('drive_folder_visit')]);
-    el.textContent=`Folder Foto Toko: ${store?'sudah terhubung':'belum dipilih'}\nFolder Foto Kunjungan: ${visit?'sudah terhubung':'belum dipilih'}`;
-  }catch(e){el.textContent=e.message;}
+    el.textContent=store&&visit
+      ?'Google Drive · terhubung otomatis · Foto Toko dan Foto Kunjungan siap.'
+      :'Google Drive akan menyiapkan folder otomatis saat foto pertama diunggah.';
+  }catch(e){el.textContent='Pengaturan Google Drive belum terbaca: '+e.message;}
 }
 function v95FileStamp(date=new Date()){
   const p=n=>String(n).padStart(2,'0');
@@ -382,8 +438,9 @@ async function v95UploadPhoto(code,type,categoryOverride=null,fileOverride=null)
   const file=fileOverride||(fileInput?.files?.[0]);
   if(!file)throw new Error('Pilih foto terlebih dahulu.');
   const token=await v95GetGoogleToken();
-  const folderId=await v95GetSetting(isStore?'drive_folder_store':'drive_folder_visit');
-  if(!folderId)throw new Error(`Folder ${isStore?'Foto Toko':'Foto Kunjungan'} belum dipilih. Tekan tombol Pilih Folder terlebih dahulu.`);
+  const driveFolders=await v95EnsureDriveFolders(token);
+  const folderId=isStore?driveFolders.store:driveFolders.visit;
+  if(!folderId)throw new Error(`Folder ${isStore?'Foto Toko':'Foto Kunjungan'} belum siap di Google Drive.`);
   const photoDate=new Date();const compressed=await v95CompressImage(file);
   const customer=rows('SELECT customer_label FROM customers WHERE customer_code=?',[code])[0]||{};
   const label=v95SafeName(String(customer.customer_label||'').replace(code+'-',''));
@@ -407,8 +464,8 @@ async function v95UploadPhoto(code,type,categoryOverride=null,fileOverride=null)
         previousLatest=prev||[];
         if(previousLatest.length){const {error:updateError}=await v95Client.from('customer_photos').update({is_latest:false}).eq('customer_code',code).eq('photo_type','STORE').eq('category',targetCat).eq('is_latest',true);if(updateError)throw updateError;}
       }
-      const suffix=isStore?`#${targetCat}`:'#KUNJUNGAN';
-      const fileName=`${code}-${label}${suffix}_${v95FileStamp(photoDate)}.jpg`;
+      const suffix=isStore?`#${targetCat}`:`#KUNJUNGAN_${v95FileStamp(photoDate)}`;
+      const fileName=`${code}-${label}${suffix}.jpg`;
       uploaded=await v95DriveUpload(token,folderId,fileName,compressed);
       const meta={owner_id:v95Session.user.id,customer_code:code,photo_type:type,category:isStore?targetCat:null,drive_file_id:uploaded.id,file_name:fileName,mime_type:'image/jpeg',file_size_bytes:compressed.size,captured_at:photoDate.toISOString(),notes:isStore?null:(document.getElementById('v95VisitNotes')?.value||'').trim(),is_latest:isStore};
       const {error:insertError}=await v95Client.from('customer_photos').insert(meta);
@@ -458,8 +515,49 @@ function v95RenderPhotoHistory(items,host){
   if(!host)return;
   host.innerHTML=items.length?items.map(x=>`<div class="v95-photo-history-item"><span><b>${esc(x.file_name)}</b><br>${esc(v95PhotoDate(x.captured_at))}${x.notes?'<br>'+esc(x.notes):''}</span><button type="button" data-v95-view="${esc(x.drive_file_id)}" data-v95-name="${esc(x.file_name)}">Lihat</button></div>`).join(''):'<span class="muted small">Belum ada riwayat foto.</span>';
 }
+function v95ClearCardThumbUrls(){
+  for(const url of v95CardThumbUrls){try{URL.revokeObjectURL(url)}catch(_){}}
+  v95CardThumbUrls=[];
+}
+async function v95LoadCardThumbs(items){
+  const valid=(items||[]).filter(x=>x?.drive_file_id&&x?.category);
+  if(!valid.length)return;
+  try{
+    // First reuse existing Google consent without displaying a permission screen.
+    // If the browser refuses silent renewal, retry normally from the customer-detail
+    // click context; the OAuth consent is only needed the first time.
+    try{await v95GetGoogleToken({silent:true});}
+    catch(_){await v95GetGoogleToken();}
+  }catch(e){
+    for(const item of valid){
+      const label=document.getElementById(`v95ThumbLoading_${item.category}`);
+      if(label)label.textContent='Izin Google Drive belum tersedia.';
+    }
+    return;
+  }
+  // Six thumbnails at most; load in parallel so the detail panel becomes visual quickly.
+  await Promise.all(valid.map(async item=>{
+    const image=document.getElementById(`v95PhotoThumb_${item.category}`);
+    const loading=document.getElementById(`v95ThumbLoading_${item.category}`);
+    if(!image)return;
+    try{
+      const blob=await v95DriveDownload(item.drive_file_id);
+      const url=URL.createObjectURL(blob);
+      v95CardThumbUrls.push(url);
+      if(!document.getElementById(`v95PhotoThumb_${item.category}`)) {URL.revokeObjectURL(url);return;}
+      image.src=url;
+      image.style.display='block';
+      image.onload=()=>{if(loading)loading.style.display='none';};
+      image.onerror=()=>{if(loading){loading.style.display='flex';loading.textContent='Pratinjau tidak dapat ditampilkan.';}};
+    }catch(e){
+      if(loading){loading.style.display='flex';loading.textContent='Gagal memuat foto.';}
+      console.warn('Thumbnail Drive gagal:',item.file_name,e.message||e);
+    }
+  }));
+}
 async function v95RenderCustomerPhotos(code){
   v95CurrentPhotoCode=code;
+  v95ClearCardThumbUrls();
   const storeHost=document.getElementById('v95StorePhotoCards');
   if(!storeHost)return;
   storeHost.innerHTML='<span class="muted small">Memuat foto dan dokumen customer…</span>';
@@ -472,15 +570,26 @@ async function v95RenderCustomerPhotos(code){
       ['CHL','Chiller / Frozen','STORE'],['PJG','Pajangan','STORE'],
       ['KTP','KTP','IDENTITY'],['NPWP','NPWP','IDENTITY']
     ];
+    const latestItems=categories.map(([cat,label,type])=>({
+      category:cat,
+      item:v95PhotoRowsCache.find(x=>x.photo_type===type&&x.category===cat&&x.is_latest)
+        ||v95PhotoRowsCache.find(x=>x.photo_type===type&&x.category===cat)
+    }));
     storeHost.innerHTML=categories.map(([cat,label,type])=>{
-      const latest=v95PhotoRowsCache.find(x=>x.photo_type===type&&x.category===cat&&x.is_latest)||v95PhotoRowsCache.find(x=>x.photo_type===type&&x.category===cat);
+      const latest=latestItems.find(x=>x.category===cat)?.item;
       const inputId=`v95CardUpload_${cat}`;
+      const preview=latest
+        ?`<button type="button" class="v95-card-thumb-button" data-v95-view="${esc(latest.drive_file_id)}" data-v95-name="${esc(latest.file_name)}">
+             <img id="v95PhotoThumb_${cat}" alt="${esc(label)}" style="display:none">
+             <span class="v95-card-thumb-loading" id="v95ThumbLoading_${cat}">Memuat foto…</span>
+           </button>`
+        :`<div class="v95-card-thumb-button" style="display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:10px;cursor:default">Belum ada file</div>`;
       const latestBlock=latest
-        ?`<div class="v95-card-latest"><b>${esc(v95PhotoDate(latest.captured_at))}</b><button type="button" data-v95-view="${esc(latest.drive_file_id)}" data-v95-name="${esc(latest.file_name)}">Lihat ${type==='IDENTITY'?'dokumen':'foto'} terbaru</button><small>${esc(latest.file_name)}</small></div>`
+        ?`<div class="v95-card-latest"><b>${esc(v95PhotoDate(latest.captured_at))}</b><small>${esc(latest.file_name)}</small></div>`
         :`<div class="v95-card-photo-status">Belum diunggah</div>`;
       const actionLabel=type==='IDENTITY'?`Upload ${cat}`:'Upload / Kamera';
       return `<article class="v95-photo-card v95-photo-card-${cat.toLowerCase()}">
-        <div style="aspect-ratio:4/3;background:var(--line);border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--muted)">${latest?'File tersimpan':'Belum ada file'}</div>
+        ${preview}
         <b>${label} · #${cat}</b><span class="v95-card-category-pill">${type==='IDENTITY'?'Dokumen identitas':'Foto kondisi toko'}</span>
         ${latestBlock}
         <input class="v95-card-upload-input" type="file" id="${inputId}" accept="image/*" capture="environment" data-v95-upload-input="${cat}" data-v95-upload-type="${type}">
@@ -488,16 +597,20 @@ async function v95RenderCustomerPhotos(code){
         <div class="v95-card-photo-status" id="v95CardStatus_${cat}"></div>
       </article>`;
     }).join('');
-    const storeHist=v95PhotoRowsCache.filter(x=>x.photo_type==='STORE'&&!x.is_latest).sort((a,b)=>new Date(b.captured_at||0)-new Date(a.captured_at||0));
-    const visitHist=v95PhotoRowsCache.filter(x=>x.photo_type==='VISIT').sort((a,b)=>new Date(b.captured_at||0)-new Date(a.captured_at||0));
+    const storeHist=v95PhotoRowsCache.filter(x=>(x.photo_type==='STORE'||x.photo_type==='IDENTITY')&&!x.is_latest)
+      .sort((a,b)=>new Date(b.captured_at||0)-new Date(a.captured_at||0));
+    const visitHist=v95PhotoRowsCache.filter(x=>x.photo_type==='VISIT')
+      .sort((a,b)=>new Date(b.captured_at||0)-new Date(a.captured_at||0));
     v95RenderPhotoHistory(storeHist,document.getElementById('v95StorePhotoHistory'));
     v95RenderPhotoHistory(visitHist,document.getElementById('v95VisitPhotoHistory'));
+    await v95LoadCardThumbs(latestItems.map(x=>x.item).filter(Boolean));
     await v95ShowFolderStatus();
   }catch(e){storeHost.innerHTML=`<div class="notice">Gagal memuat foto dan dokumen: ${esc(e.message||e)}. Pastikan tabel customer_photos dan app_settings sudah tersedia.</div>`;}
 }
 function v95BindCustomerPhotos(code){
   const panel=document.getElementById('v95CustomerPhotoPanel');if(!panel)return;
   if(v95PreviewUrl){URL.revokeObjectURL(v95PreviewUrl);v95PreviewUrl='';}
+  v95ClearCardThumbUrls();
   const preview=document.getElementById('v95PhotoPreview');if(preview)preview.classList.remove('show');
   v95RenderCustomerPhotos(code);
   const cards=document.getElementById('v95StorePhotoCards');
@@ -535,9 +648,6 @@ function v95BindCustomerPhotos(code){
     });
   }
   document.getElementById('v95UploadVisitPhoto').onclick=async()=>{const b=document.getElementById('v95UploadVisitPhoto');b.disabled=true;try{const name=await v95UploadPhoto(code,'VISIT');toast('Foto kunjungan disimpan: '+name);}catch(e){alert('Upload foto kunjungan gagal: '+e.message);}finally{b.disabled=false;}};
-  document.getElementById('v95ConnectDrive').onclick=async()=>{try{await v95GetGoogleToken();toast('Google Drive berhasil dihubungkan.');await v95ShowFolderStatus();}catch(e){alert('Google Drive belum terhubung: '+e.message);}};
-  document.getElementById('v95ChooseStoreFolder').onclick=()=>v95ChooseDriveFolder('STORE').catch(e=>alert(e.message));
-  document.getElementById('v95ChooseVisitFolder').onclick=()=>v95ChooseDriveFolder('VISIT').catch(e=>alert(e.message));
   document.getElementById('v95ClosePhotoPreview').onclick=()=>{document.getElementById('v95PhotoPreview').classList.remove('show');if(v95PreviewUrl)URL.revokeObjectURL(v95PreviewUrl);v95PreviewUrl='';};
   panel.addEventListener('click',e=>{const b=e.target.closest('[data-v95-view]');if(b)v95PreviewDrivePhoto(b.dataset.v95View,b.dataset.v95Name||'Foto customer');});
 }
@@ -728,7 +838,7 @@ async function v95RenderIdentityPhotos(code){
 async function v95UploadIdentityPhoto(code,category,fileOverride=null){
   if(!['KTP','NPWP'].includes(category))throw new Error('Kategori identitas tidak valid.');
   const file=fileOverride;if(!file)throw new Error('Pilih foto '+category+' terlebih dahulu.');
-  const token=await v95GetGoogleToken();const folderId=await v95GetSetting('drive_folder_store');if(!folderId)throw new Error('Pilih folder Foto Toko terlebih dahulu.');
+  const token=await v95GetGoogleToken();const folders=await v95EnsureDriveFolders(token);const folderId=folders.store;if(!folderId)throw new Error('Folder Foto Toko belum siap di Google Drive.');
   const customer=rows('SELECT customer_label FROM customers WHERE customer_code=?',[code])[0]||{};const label=v95SafeName(String(customer.customer_label||'').replace(code+'-',''));
   const blob=await v95CompressImage(file),name=`${code}-${label}#${category}.jpg`;
   const {data:previous,error:previousError}=await v95Client.from('customer_photos').select('id').eq('customer_code',code).eq('photo_type','IDENTITY').eq('category',category).eq('is_latest',true);
@@ -833,15 +943,7 @@ function v95BindSurveyModule(){
   el('v95SurveyExportZip').addEventListener('click',()=>v95SurveyExportZip().catch(e=>alert('Export ZIP gagal: '+e.message)));
 }
 const v95SetPageBeforeRelease=setPage;
-setPage=function(p){
-  v95SetPageBeforeRelease(p);
-  if(p==='dashboard'&&v95CloudReady)v95RenderActiveDashboard(true).catch(e=>console.warn('Rekap dashboard:',e));
-  if(p==='surveyLangganan'){
-    document.getElementById('pageTitle').textContent='Survey Langganan';
-    document.getElementById('pageTitle').nextElementSibling.textContent='Import tanggal survey dari web pusat dan export foto toko berdasarkan tanggal.';
-    if(v95CloudReady)v95SurveyRefreshDates().catch(e=>console.warn(e));
-  }
-};
+setPage=function(p){v95SetPageBeforeRelease(p);if(p==='surveyLangganan'){document.getElementById('pageTitle').textContent='Survey Langganan';document.getElementById('pageTitle').nextElementSibling.textContent='Import tanggal survey dari web pusat dan export foto toko berdasarkan tanggal.';if(v95CloudReady)v95SurveyRefreshDates().catch(e=>console.warn(e));}};
 v95BindSurveyModule();
 
 init();
