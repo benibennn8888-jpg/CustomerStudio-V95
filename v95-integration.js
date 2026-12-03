@@ -1461,4 +1461,20 @@ setPage=function(p){
 v95BindSurveyModule();
 v95FieldBind();
 
-init();
+// Load V96 before starting Supabase boot so cache-first and filter overrides
+// are installed before the login/session flow begins.
+const v96PerformanceLoader = document.createElement('script');
+v96PerformanceLoader.src = 'v96-performance.js';
+v96PerformanceLoader.onload = () => {
+  Promise.resolve(window.__v96PerformanceReady)
+    .then(() => init())
+    .catch(error => {
+      console.error('V96 gagal dimuat; menjalankan V95 sebagai fallback:', error);
+      init();
+    });
+};
+v96PerformanceLoader.onerror = () => {
+  console.error('File v96-performance.js tidak dapat dimuat; menjalankan V95 sebagai fallback.');
+  init();
+};
+document.head.appendChild(v96PerformanceLoader);
