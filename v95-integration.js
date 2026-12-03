@@ -1001,7 +1001,7 @@ function v95SurveyDownloadTemplate(){const data=[['Kode Customer','Tanggal Surve
 
 // Android-friendly Field Survey module. Uses the same active-customer SQL rules,
 // customer_photos cloud storage, Drive folder settings, and survey date history as V95.
-const V95_FIELD_SURVEY_CATEGORY_OPTIONS = ['Kelontong 100','Kelontong 200','Kelontong 300']; // temporary examples; replace when the official list is supplied
+const V95_FIELD_SURVEY_CATEGORY_OPTIONS = Array.from(new Set(["MT 300", "MT 500", "MT 750", "MT 1jt", "MT 2jt", "Apotek", "Jamu", "Toko Bangunan 1", "Toko Bangunan 2", "Lampu 1", "Lampu 2", "Furniture 1", "Furniture 2", "Perabot", "Elektronik 1", "Elektronik 2", "Konter 1", "Konter 100", "Konter 300", "Foto", "Mainan", "FC 1", "FC 2", "ATK 1", "ATK 2", "Fashion 1", "Fashion 2", "Plastik", "Rombong 1", "Rombong 2", "Trader", "Madura", "Madura 2", "Koperasi", "Warung Sayur", "Warung Kelontong", "Kelontong 100", "Kelontong 200", "Kelontong 300", "Kelontong 500", "Grosir Swalayan 500", "Grosir Swalayan 750", "Grosir Swalayan 1jt", "Grosir Swalayan 5jt", "Grosir Swalayan 10jt", "Grosir Mix 500", "Grosir Mix 750", "Grosir Mix 1jt", "Grosir Mix 2jt", "Grosir Mix 5jt", "Grosir Mix 10jt", "Grosir Makanan 500", "Grosir Makanan 750", "Grosir Makanan 1jt", "Grosir Makanan 2jt", "Grosir Makanan 5jt", "Grosir Minuman 500", "Grosir Minuman 750", "Grosir Minuman 1jt", "Grosir Minuman 2jt", "Grosir Minuman 5jt", "Rumah Makan PR", "Rumah Makan BR", "Rumah Makan MIX", "Tutup"]));
 const V95_FIELD_SURVEY_ROAD_OPTIONS = ['Jalan Kaki/Jalan Motor','1 Mobil','2 Mobil'];
 const V95_FIELD_SURVEY_LOCATION_OPTIONS = [
  'SPBU','Pemukiman','Apartemen','Perkantoran','Pabrik','Sekolah','Universitas',
@@ -1014,6 +1014,10 @@ let v95FieldSelectedCustomer = null;
 let v95FieldSavedSignature = '';
 let v95FieldPhotoObjectUrls = [];
 let v95FieldPhotoMetadata = [];
+let v95FieldMap = null;
+let v95FieldMapMarkers = null;
+let v95FieldPhoneGps = null;
+let v95FieldSurveyGps = null;
 
 function v95FieldLocalToday(){
  const d=new Date(),p=n=>String(n).padStart(2,'0');
@@ -1026,7 +1030,8 @@ function v95FieldSurveySignature(){
   road:document.getElementById('v95FieldRoadType')?.value||'',
   location:document.getElementById('v95FieldLocation')?.value||'',
   number:document.getElementById('v95FieldNumberCode')?.value||'',
-  date:document.getElementById('v95FieldSurveyDate')?.value||''
+  date:document.getElementById('v95FieldSurveyDate')?.value||'',
+  gps:v95FieldSurveyGps?`${v95FieldSurveyGps.lat},${v95FieldSurveyGps.lon},${v95FieldSurveyGps.capturedAt}`:''
  });
 }
 function v95FieldSetStatus(text,isError=false){
@@ -1040,7 +1045,12 @@ function v95FieldClearPhotoUrls(){
 function v95FieldActiveQuery(){
  return rows(`SELECT DISTINCT c.customer_code,c.customer_label,
    upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,''))) AS depo,
-   upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) AS divisi
+   upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) AS divisi,
+   COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'') AS kecamatan,
+   COALESCE(NULLIF(trim(c.kelurahan),''),NULLIF(trim(a.kelurahan),''),'') AS kelurahan,
+   COALESCE(c.gps_lat,a.gps_lat) AS gps_lat,
+   COALESCE(c.gps_lon,a.gps_lon) AS gps_lon,
+   COALESCE(NULLIF(trim(c.gps),''),NULLIF(trim(a.gps),''),'') AS gps
   FROM assignments a
   JOIN customers c ON c.customer_code=a.customer_code
   JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
@@ -1051,6 +1061,23 @@ function v95FieldActiveQuery(){
      OR (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))='AB23' AND upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,'')))='2443-PWK'))
   ORDER BY c.customer_label COLLATE NOCASE,c.customer_code`);
 }
+function v95FieldParseCoordinates(lat,lon,gpsText=''){
+ const a=Number(lat),b=Number(lon);
+ if(Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a)<=90&&Math.abs(b)<=180&&(a!==0||b!==0))return {lat:a,lon:b};
+ const raw=String(gpsText||'').trim();if(!raw)return null;
+ const pair=raw.match(/(-?\d{1,2}(?:[.,]\d+)?)\s*[,; ]+\s*(-?\d{1,3}(?:[.,]\d+)?)/);
+ if(pair){
+  const x=Number(pair[1].replace(',','.')),y=Number(pair[2].replace(',','.'));
+  if(Math.abs(x)<=90&&Math.abs(y)<=180)return {lat:x,lon:y};
+ }
+ const hemi=[...raw.matchAll(/([NSEW])\s*(-?\d{1,3}(?:[.,]\d+)?)/gi)];
+ if(hemi.length>=2){
+  const vals=hemi.slice(0,2).map(m=>({h:m[1].toUpperCase(),v:Number(m[2].replace(',','.'))}));
+  const la=vals.find(x=>x.h==='S'||x.h==='N'),lo=vals.find(x=>x.h==='E'||x.h==='W');
+  if(la&&lo){const y=Math.abs(la.v)*(la.h==='S'?-1:1),x=Math.abs(lo.v)*(lo.h==='W'?-1:1);if(Math.abs(y)<=90&&Math.abs(x)<=180)return {lat:y,lon:x};}
+ }
+ return null;
+}
 function v95FieldBuildUniqueCustomers(){
  const raw=v95FieldActiveQuery(),map=new Map();
  for(const r of raw){
@@ -1059,12 +1086,23 @@ function v95FieldBuildUniqueCustomers(){
   if(!x){
    let label=String(r.customer_label||code).trim();
    label=label.replace(new RegExp('^'+code.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&')+'[-\\s]*','i'),'').trim()||code;
-   x={customer_code:code,customer_label:label,depos:new Set(),divisions:new Set()};map.set(code,x);
+   x={customer_code:code,customer_label:label,depos:new Set(),divisions:new Set(),kecamatans:new Set(),kelurahans:new Set(),lat:null,lon:null};
+   map.set(code,x);
   }
-  if(r.depo)x.depos.add(String(r.depo));
-  if(r.divisi)x.divisions.add(String(r.divisi));
+  if(r.depo)x.depos.add(String(r.depo).trim());
+  if(r.divisi)x.divisions.add(String(r.divisi).trim());
+  if(r.kecamatan)x.kecamatans.add(String(r.kecamatan).trim());
+  if(r.kelurahan)x.kelurahans.add(String(r.kelurahan).trim());
+  if(x.lat===null||x.lon===null){const point=v95FieldParseCoordinates(r.gps_lat,r.gps_lon,r.gps);if(point){x.lat=point.lat;x.lon=point.lon;}}
  }
- return [...map.values()].map(x=>({...x,depo:[...x.depos].join(', '),divisi:[...x.divisions].join(', ')}));
+ return [...map.values()].map(x=>({
+  customer_code:x.customer_code,customer_label:x.customer_label,
+  depo:[...x.depos].join(', '),divisi:[...x.divisions].join(', '),
+  depos:[...x.depos].sort(),divisions:[...x.divisions].sort(),
+  kecamatan:[...x.kecamatans].join(', '),kelurahan:[...x.kelurahans].join(', '),
+  kecamatans:[...x.kecamatans].sort(),kelurahans:[...x.kelurahans].sort(),
+  lat:x.lat,lon:x.lon
+ }));
 }
 async function v95FieldRefreshCustomers(){
  const count=document.getElementById('v95FieldSurveyActiveCount'),info=document.getElementById('v95FieldSurveySearchInfo');
@@ -1074,6 +1112,7 @@ async function v95FieldRefreshCustomers(){
  if(results)results.innerHTML='<div class="muted small">Mengambil customer aktif dari database…</div>';
  try{
   v95FieldActiveCustomers=v95FieldBuildUniqueCustomers();
+  v95FieldPopulateFilters();
   if(count)count.textContent=v95FormatNumber(v95FieldActiveCustomers.length);
   if(info)info.textContent=`Daftar terbaru dari database: status customer Aktif · DA Aktif di Master Sales · HP/Rute 1–6 · ${v95FormatNumber(v95FieldActiveCustomers.length)} kode customer unik.`;
   v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
@@ -1083,19 +1122,99 @@ async function v95FieldRefreshCustomers(){
   if(results)results.innerHTML=`<div class="notice">Gagal mengambil customer: ${v95Esc(e.message||e)}</div>`;
  }
 }
+function v95FieldSelectedFilterValues(){
+ return {depo:document.getElementById('v95FieldFilterDepo')?.value||'',kecamatan:document.getElementById('v95FieldFilterKecamatan')?.value||'',kelurahan:document.getElementById('v95FieldFilterKelurahan')?.value||''};
+}
+function v95FieldFillOneFilter(id,values,placeholder){
+ const el=document.getElementById(id);if(!el)return;
+ const previous=el.value,clean=[...new Set(values.filter(Boolean).map(x=>String(x).trim()))].sort((a,b)=>a.localeCompare(b,'id'));
+ el.innerHTML=`<option value="">${placeholder}</option>`+clean.map(x=>`<option value="${v95Esc(x)}">${v95Esc(x)}</option>`).join('');
+ if(clean.includes(previous))el.value=previous;
+}
+function v95FieldPopulateFilters(){
+ v95FieldFillOneFilter('v95FieldFilterDepo',v95FieldActiveCustomers.flatMap(x=>x.depos||[]),'Semua Depo');
+ v95FieldFillOneFilter('v95FieldFilterKecamatan',v95FieldActiveCustomers.flatMap(x=>x.kecamatans||[]),'Semua Kecamatan');
+ v95FieldFillOneFilter('v95FieldFilterKelurahan',v95FieldActiveCustomers.flatMap(x=>x.kelurahans||[]),'Semua Kelurahan');
+}
+function v95FieldHaversineKm(a,b){
+ const rad=x=>x*Math.PI/180,dLat=rad(b.lat-a.lat),dLon=rad(b.lon-a.lon);
+ const q=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;
+ return 6371*2*Math.atan2(Math.sqrt(q),Math.sqrt(1-q));
+}
+function v95FieldFilteredCustomers(searchText=''){
+ const q=String(searchText||'').trim().toLowerCase(),f=v95FieldSelectedFilterValues();
+ let list=v95FieldActiveCustomers.filter(x=>
+  (!q||[x.customer_code,x.customer_label,x.depo,x.divisi,x.kecamatan,x.kelurahan].some(v=>String(v||'').toLowerCase().includes(q)))&&
+  (!f.depo||(x.depos||[]).includes(f.depo))&&
+  (!f.kecamatan||(x.kecamatans||[]).includes(f.kecamatan))&&
+  (!f.kelurahan||(x.kelurahans||[]).includes(f.kelurahan))
+ );
+ if(v95FieldPhoneGps)list=list.map(x=>({...x,distanceKm:x.lat===null?null:v95FieldHaversineKm(v95FieldPhoneGps,{lat:x.lat,lon:x.lon})})).sort((a,b)=>(a.distanceKm??Infinity)-(b.distanceKm??Infinity));
+ return list;
+}
 function v95FieldRenderCustomerResults(searchText=''){
  const host=document.getElementById('v95FieldSurveyCustomerResults');if(!host)return;
- const q=String(searchText||'').trim().toLowerCase();
- const list=q?v95FieldActiveCustomers.filter(x=>
-  x.customer_code.toLowerCase().includes(q)||x.customer_label.toLowerCase().includes(q)||
-  x.depo.toLowerCase().includes(q)||x.divisi.toLowerCase().includes(q)
- ):v95FieldActiveCustomers;
- const max=40,shown=list.slice(0,max);
+ const list=v95FieldFilteredCustomers(searchText),shown=list.slice(0,40);
  host.innerHTML=shown.length?shown.map(x=>`<button type="button" class="v95-field-customer-choice" data-v95-field-customer="${v95Esc(x.customer_code)}">
-   <b>${v95Esc(x.customer_code)} · ${v95Esc(x.customer_label)}</b>
-   <span>${v95Esc(x.depo||'-')} · ${v95Esc(x.divisi||'-')}</span>
-  </button>`).join(''):`<div class="notice">${q?'Customer tidak ditemukan dalam daftar aktif.':'Tidak ada customer aktif.'}</div>`;
- if(list.length>max)host.innerHTML+=`<div class="hint" style="grid-column:1/-1">Menampilkan 40 dari ${v95FormatNumber(list.length)} hasil. Tambahkan kata pencarian agar lebih spesifik.</div>`;
+  <b>${v95Esc(x.customer_code)} · ${v95Esc(x.customer_label)}</b>
+  <span>${v95Esc(x.depo||'-')} · ${v95Esc(x.divisi||'-')}</span>
+  <span class="v95-field-area">${v95Esc(x.kecamatan||'-')} · ${v95Esc(x.kelurahan||'-')}</span>
+  ${x.distanceKm!==undefined&&x.distanceKm!==null?`<span class="v95-field-distance">${x.distanceKm.toFixed(2)} km dari GPS HP</span>`:''}
+ </button>`).join(''):`<div class="notice">${String(searchText||'').trim()||Object.values(v95FieldSelectedFilterValues()).some(Boolean)?'Customer tidak ditemukan sesuai pencarian/filter.':'Tidak ada customer aktif.'}</div>`;
+ if(list.length>40)host.innerHTML+=`<div class="hint" style="grid-column:1/-1">Menampilkan 40 dari ${v95FormatNumber(list.length)} hasil. Persempit filter atau pencarian.</div>`;
+ const info=document.getElementById('v95FieldSurveySearchInfo');
+ if(info)info.textContent=`${v95FormatNumber(list.length)} customer cocok dari ${v95FormatNumber(v95FieldActiveCustomers.length)} customer aktif unik.${v95FieldPhoneGps?' Diurutkan berdasarkan jarak GPS HP.':''}`;
+ v95FieldRenderMap();
+}
+function v95FieldEnsureMap(){
+ if(v95FieldMap)return true;if(!window.L)return false;
+ const host=document.getElementById('v95FieldSurveyMap');if(!host)return false;
+ v95FieldMap=L.map(host,{preferCanvas:true,zoomControl:true}).setView([-7.45,109.25],10);
+ const primary=L.tileLayer('https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',{subdomains:'abc',maxZoom:20,attribution:'© OpenStreetMap contributors'}).addTo(v95FieldMap);
+ let fallback=false;
+ primary.on('tileerror',()=>{if(fallback)return;fallback=true;if(v95FieldMap.hasLayer(primary))v95FieldMap.removeLayer(primary);L.tileLayer('https://tile.openstreetmap.de/{z}/{x}/{y}.png',{maxZoom:20,attribution:'© OpenStreetMap contributors'}).addTo(v95FieldMap);});
+ v95FieldMapMarkers=L.layerGroup().addTo(v95FieldMap);return true;
+}
+function v95FieldRenderMap(){
+ const wrap=document.getElementById('v95FieldSurveyMapWrap');if(!wrap||wrap.hidden||!v95FieldEnsureMap())return;
+ v95FieldMapMarkers.clearLayers();
+ const list=v95FieldFilteredCustomers(document.getElementById('v95FieldSurveySearch')?.value||''),points=list.filter(x=>Number.isFinite(x.lat)&&Number.isFinite(x.lon)),bounds=[];
+ for(const x of points){
+  const marker=L.circleMarker([x.lat,x.lon],{radius:5,color:'#2457d6',weight:1,fillColor:'#4385ff',fillOpacity:.78}).bindPopup(`<b>${v95Esc(x.customer_code)} · ${v95Esc(x.customer_label)}</b><br>${v95Esc(x.depo||'-')}<br>${v95Esc(x.kecamatan||'-')} · ${v95Esc(x.kelurahan||'-')}<br><button type="button" onclick="v95FieldChooseCustomer('${v95Esc(x.customer_code)}')">Pilih customer</button>`);
+  v95FieldMapMarkers.addLayer(marker);bounds.push([x.lat,x.lon]);
+ }
+ if(v95FieldPhoneGps){v95FieldMapMarkers.addLayer(L.circleMarker([v95FieldPhoneGps.lat,v95FieldPhoneGps.lon],{radius:9,color:'#1463ff',fillColor:'#3d8bff',fillOpacity:.9,weight:3}).bindPopup('Lokasi GPS HP'));bounds.push([v95FieldPhoneGps.lat,v95FieldPhoneGps.lon]);}
+ const info=document.getElementById('v95FieldSurveyMapInfo');
+ if(info)info.textContent=`${points.length.toLocaleString('id-ID')} titik toko tersedia dari ${list.length.toLocaleString('id-ID')} customer hasil filter. ${list.length-points.length?`${(list.length-points.length).toLocaleString('id-ID')} toko belum mempunyai koordinat.`:''}`;
+ if(bounds.length){if(bounds.length===1)v95FieldMap.setView(bounds[0],15);else v95FieldMap.fitBounds(bounds,{padding:[20,20],maxZoom:14});}
+ else v95FieldMap.setView([-7.45,109.25],10);
+ setTimeout(()=>v95FieldMap.invalidateSize(true),80);
+}
+function v95FieldToggleMap(){
+ const wrap=document.getElementById('v95FieldSurveyMapWrap'),button=document.getElementById('v95FieldToggleMap');if(!wrap)return;
+ wrap.hidden=!wrap.hidden;if(button)button.textContent=wrap.hidden?'⌖ Tampilkan Peta Titik Toko':'⌖ Sembunyikan Peta Titik Toko';
+ if(!wrap.hidden){v95FieldRenderMap();setTimeout(()=>v95FieldMap?.invalidateSize(true),120);}
+}
+function v95FieldCaptureGps(target='survey'){
+ const status=document.getElementById(target==='survey'?'v95FieldSurveyGpsStatus':'v95FieldNearbyStatus');
+ if(!navigator.geolocation){if(status)status.textContent='Browser ini tidak menyediakan GPS/geolocation.';return;}
+ if(status)status.textContent='Mengambil koordinat GPS… Izinkan akses lokasi jika diminta.';
+ navigator.geolocation.getCurrentPosition(pos=>{
+  const point={lat:Number(pos.coords.latitude),lon:Number(pos.coords.longitude),accuracy:Number(pos.coords.accuracy||0),capturedAt:new Date().toISOString()};
+  if(target==='survey'){
+   v95FieldSurveyGps=point;v95FieldPhoneGps=point;
+   if(status)status.textContent=`GPS survey: ${point.lat.toFixed(6)}, ${point.lon.toFixed(6)} · akurasi ±${Math.round(point.accuracy)} m`;
+   v95FieldUpdateFormDirty();
+  }else{
+   v95FieldPhoneGps=point;
+   if(status)status.textContent=`GPS aktif: ${point.lat.toFixed(6)}, ${point.lon.toFixed(6)} · akurasi ±${Math.round(point.accuracy)} m. Diurutkan dari toko terdekat.`;
+   v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
+  }
+  v95FieldRenderMap();
+ },err=>{
+  const reasons={1:'Izin lokasi ditolak. Aktifkan izin lokasi untuk CustomerStudio pada pengaturan Chrome.',2:'GPS tidak dapat menentukan lokasi. Pastikan layanan lokasi HP aktif.',3:'Waktu pengambilan GPS habis. Coba di area terbuka.'};
+  if(status)status.textContent=reasons[err.code]||('GPS gagal: '+err.message);
+ },{enableHighAccuracy:true,timeout:20000,maximumAge:5000});
 }
 function v95FieldSetPhotoCardsEnabled(enabled){
  document.querySelectorAll('#v95FieldSurveyPhotoCards [data-v95-field-photo-trigger]').forEach(b=>b.disabled=!enabled);
@@ -1107,12 +1226,14 @@ async function v95FieldChooseCustomer(code){
  if(!selected)return;
  v95FieldSelectedCustomer=selected;
  v95FieldSavedSignature='';
+ v95FieldSurveyGps=null;
+ const gpsStatusOnSelect=document.getElementById('v95FieldSurveyGpsStatus');if(gpsStatusOnSelect)gpsStatusOnSelect.textContent='Belum diambil. Gunakan GPS HP Android saat berada di lokasi toko.';
  const search=document.getElementById('v95FieldSurveySearch');
  const suggestions=document.getElementById('v95FieldSurveyCustomerResults');
  if(search)search.value=`${selected.customer_code} - ${selected.customer_label}`;
  if(suggestions)suggestions.innerHTML='';
  const badge=document.getElementById('v95FieldSurveySelected');
- if(badge){badge.hidden=false;badge.innerHTML=`<b>${v95Esc(selected.customer_code)} · ${v95Esc(selected.customer_label)}</b><span>${v95Esc(selected.depo||'-')} · ${v95Esc(selected.divisi||'-')}</span>`;}
+ if(badge){badge.hidden=false;badge.innerHTML=`<b>${v95Esc(selected.customer_code)} · ${v95Esc(selected.customer_label)}</b><span>${v95Esc(selected.depo||'-')} · ${v95Esc(selected.divisi||'-')}</span><span>${v95Esc(selected.kecamatan||'-')} · ${v95Esc(selected.kelurahan||'-')}</span>${selected.lat!==null&&selected.lon!==null?`<span>GPS toko: ${selected.lat.toFixed(6)}, ${selected.lon.toFixed(6)}</span>`:'<span>Koordinat toko belum tersedia pada database.</span>'}`;}
  const form=document.getElementById('v95FieldSurveyFormPanel'),photos=document.getElementById('v95FieldSurveyPhotosPanel');
  if(form)form.hidden=false;if(photos)photos.hidden=false;
  document.getElementById('v95FieldStoreCategory').value='';
@@ -1149,6 +1270,10 @@ async function v95FieldLoadTodayEntry(){
    document.getElementById('v95FieldRoadType').value=data.road_type||'';
    document.getElementById('v95FieldLocation').value=data.location_type||'';
    document.getElementById('v95FieldNumberCode').value=String(data.number_code||'');
+   if(data.survey_lat!==null&&data.survey_lat!==undefined&&data.survey_lon!==null&&data.survey_lon!==undefined){
+    v95FieldSurveyGps={lat:Number(data.survey_lat),lon:Number(data.survey_lon),accuracy:Number(data.gps_accuracy_m||0),capturedAt:data.gps_captured_at||data.updated_at};
+    const gpsStatus=document.getElementById('v95FieldSurveyGpsStatus');if(gpsStatus)gpsStatus.textContent=`GPS survey tersimpan: ${v95FieldSurveyGps.lat.toFixed(6)}, ${v95FieldSurveyGps.lon.toFixed(6)} · akurasi ±${Math.round(v95FieldSurveyGps.accuracy)} m`;
+   }
    v95FieldSavedSignature=v95FieldSurveySignature();
    v95FieldSetStatus('Data survey tanggal ini sudah tersimpan. Kamu bisa memperbarui atau melanjutkan upload foto.');
    v95FieldSetPhotoCardsEnabled(true);
@@ -1169,7 +1294,12 @@ function v95FieldValidateSurvey(){
  if(!V95_FIELD_SURVEY_LOCATION_OPTIONS.includes(location))throw new Error('Pilih lokasi.');
  if(!/^[0-9]{6}$/.test(number))throw new Error('Input angka harus tepat 6 digit. Angka 0 di depan tetap diperbolehkan.');
  if(!date)throw new Error('Tanggal survey tidak valid.');
- return {customer_code:v95FieldSelectedCustomer.customer_code,survey_date:date,store_category:category,road_type:road,location_type:location,number_code:number};
+ return {
+  customer_code:v95FieldSelectedCustomer.customer_code,survey_date:date,
+  store_category:category,road_type:road,location_type:location,number_code:number,
+  survey_lat:v95FieldSurveyGps?.lat??null,survey_lon:v95FieldSurveyGps?.lon??null,
+  gps_accuracy_m:v95FieldSurveyGps?.accuracy??null,gps_captured_at:v95FieldSurveyGps?.capturedAt??null
+ };
 }
 async function v95FieldSaveSurvey(){
  const button=document.getElementById('v95FieldSurveySave');
@@ -1180,7 +1310,8 @@ async function v95FieldSaveSurvey(){
   const record={owner_id:v95Session.user.id,...data,updated_at:new Date().toISOString()};
   const {error}=await v95Client.from('customer_survey_entries').upsert(record,{onConflict:'owner_id,customer_code,survey_date'});
   if(error)throw new Error('Penyimpanan data survey gagal: '+error.message);
-  const note=`Kategori toko: ${data.store_category}; Tipe jalan: ${data.road_type}; Lokasi: ${data.location_type}; Angka: ${data.number_code}`;
+  const gpsNote=data.survey_lat!==null?`; GPS: ${data.survey_lat},${data.survey_lon}`:'';
+  const note=`Kategori toko: ${data.store_category}; Tipe jalan: ${data.road_type}; Lokasi: ${data.location_type}; Angka: ${data.number_code}${gpsNote}`;
   await v95UpsertSurveyRecord(data.customer_code,data.survey_date,'Input Survey Android',note,'');
   v95FieldSavedSignature=v95FieldSurveySignature();
   v95FieldSetPhotoCardsEnabled(true);
@@ -1243,6 +1374,10 @@ function v95FieldBind(){
  const el=id=>document.getElementById(id);if(!el('v95FieldSurveySearch'))return;
  el('v95FieldStoreCategory').innerHTML='<option value="">Pilih kategori toko</option>'+V95_FIELD_SURVEY_CATEGORY_OPTIONS.map(x=>`<option value="${v95Esc(x)}">${v95Esc(x)}</option>`).join('');
  el('v95FieldSurveySearch').addEventListener('input',e=>v95FieldRenderCustomerResults(e.target.value));
+ ['v95FieldFilterDepo','v95FieldFilterKecamatan','v95FieldFilterKelurahan'].forEach(id=>el(id).addEventListener('change',()=>v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value)));
+ el('v95FieldToggleMap').addEventListener('click',v95FieldToggleMap);
+ el('v95FieldUseGpsForNearby').addEventListener('click',()=>v95FieldCaptureGps('nearby'));
+ el('v95FieldCaptureSurveyGps').addEventListener('click',()=>v95FieldCaptureGps('survey'));
  el('v95FieldSurveyCustomerResults').addEventListener('click',e=>{
   const b=e.target.closest('[data-v95-field-customer]');if(b)v95FieldChooseCustomer(b.dataset.v95FieldCustomer).catch(err=>alert(err.message));
  });

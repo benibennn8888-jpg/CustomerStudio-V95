@@ -1052,6 +1052,29 @@ body.sidebar-hidden .main{margin-left:48px!important}
 }
 </style>
 
+
+<style id="v95-field-survey-filters-map-gps-style">
+.v95-field-filter-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:10px 0}
+.v95-field-filter-grid select{width:100%;min-width:0;min-height:40px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font-size:12px}
+.v95-field-map-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.v95-field-map-tools button,.v95-field-gps-row button{min-height:36px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--soft);color:var(--primary);font-weight:700;font-size:11px}
+.v95-field-map-wrap{border:1px solid var(--line);border-radius:10px;padding:7px;margin:9px 0;background:var(--bg)}
+#v95FieldSurveyMap{height:300px;width:100%;border-radius:8px;z-index:1;background:#e8edf4}
+#v95FieldSurveyMapInfo{padding:6px 3px 1px}
+.v95-field-gps-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--soft);margin-top:3px}
+.v95-field-gps-row b{display:block;font-size:12px}.v95-field-gps-row small{display:block;max-width:520px}
+.v95-field-customer-choice .v95-field-distance{font-weight:700;color:var(--primary)}
+.v95-field-customer-choice .v95-field-area{font-size:10px;color:var(--muted)}
+@media(max-width:720px){
+ .v95-field-filter-grid{grid-template-columns:1fr}
+ .v95-field-map-tools{display:grid;grid-template-columns:1fr}
+ .v95-field-map-tools button{width:100%;min-height:42px}
+ #v95FieldSurveyMap{height:260px}
+ .v95-field-gps-row{align-items:stretch}
+ .v95-field-gps-row button{width:100%;min-height:42px}
+}
+</style>
+
 </head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
@@ -1614,6 +1637,20 @@ body.sidebar-hidden .main{margin-left:48px!important}
   </div>
   <label class="v95-field-label" for="v95FieldSurveySearch">Cari kode customer / nama toko</label>
   <input id="v95FieldSurveySearch" class="v95-field-search" type="search" autocomplete="off" placeholder="Ketik kode atau nama toko…">
+  <div class="v95-field-filter-grid">
+   <label class="v95-field-label">Filter Depo<select id="v95FieldFilterDepo"><option value="">Semua Depo</option></select></label>
+   <label class="v95-field-label">Filter Kecamatan<select id="v95FieldFilterKecamatan"><option value="">Semua Kecamatan</option></select></label>
+   <label class="v95-field-label">Filter Kelurahan<select id="v95FieldFilterKelurahan"><option value="">Semua Kelurahan</option></select></label>
+  </div>
+  <div class="v95-field-map-tools">
+   <button type="button" id="v95FieldToggleMap">⌖ Tampilkan Peta Titik Toko</button>
+   <button type="button" id="v95FieldUseGpsForNearby">◎ Ambil GPS & Urutkan Terdekat</button>
+   <span id="v95FieldNearbyStatus" class="hint">Peta memakai koordinat GPS toko yang sudah ada di database.</span>
+  </div>
+  <div id="v95FieldSurveyMapWrap" class="v95-field-map-wrap" hidden>
+   <div id="v95FieldSurveyMap" aria-label="Peta titik customer aktif"></div>
+   <div id="v95FieldSurveyMapInfo" class="hint">Memuat titik lokasi toko…</div>
+  </div>
   <div id="v95FieldSurveySearchInfo" class="hint">Daftar diambil dari customer Aktif, DA Aktif pada Master Sales, dan rute 1–6.</div>
   <div id="v95FieldSurveyCustomerResults" class="v95-field-customer-results"></div>
   <div id="v95FieldSurveySelected" class="v95-field-selected" hidden></div>
@@ -1626,7 +1663,7 @@ body.sidebar-hidden .main{margin-left:48px!important}
     <select id="v95FieldStoreCategory" required>
      <option value="">Pilih kategori toko</option>
     </select>
-    <small class="hint">Kategori ini sementara berupa contoh. Daftar resmi bisa diganti setelah kamu kirim.</small>
+    <small class="hint">Pilih kategori sesuai klasifikasi toko hasil survey.</small>
    </label>
    <label class="v95-field-label">Tipe Jalan
     <select id="v95FieldRoadType" required>
@@ -1671,6 +1708,10 @@ body.sidebar-hidden .main{margin-left:48px!important}
    <label class="v95-field-label">Tanggal Survey
     <input id="v95FieldSurveyDate" type="date" required>
    </label>
+  </div>
+  <div class="v95-field-gps-row">
+   <div><b>GPS Lokasi Survey</b><small id="v95FieldSurveyGpsStatus" class="hint">Belum diambil. Gunakan GPS HP Android saat berada di lokasi toko.</small></div>
+   <button type="button" id="v95FieldCaptureSurveyGps">◎ Ambil GPS Saat Survey</button>
   </div>
   <div class="v95-field-save-row">
    <button type="button" class="primary v95-field-save-button" id="v95FieldSurveySave">Simpan Data Survey</button>
