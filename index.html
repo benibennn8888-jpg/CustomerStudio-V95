@@ -557,7 +557,7 @@ body.dark #lpdPage .lpd-table thead th{
 }
 
 
-/* CustomerStudio V96.4 Login Light online shell */
+/* CustomerStudio V96.6 Cache-Bust online shell */
 #v95AuthWall{position:fixed;inset:0;z-index:5000;background:rgba(8,15,29,.88);display:none;align-items:center;justify-content:center;padding:18px}
 #v95AuthWall.show{display:flex}
 .v95-auth-card{width:min(460px,100%);background:#fff;color:#172033;border-radius:18px;padding:26px;box-shadow:0 25px 80px #0005}
@@ -1776,9 +1776,9 @@ window.v96AssetError=function(name){
 window.addEventListener('error',function(event){
   const src=String(event.filename||event.target?.src||'');
   const msg=String(event.message||'Kesalahan JavaScript tidak diketahui');
-  if(src.includes('v95-integration.js')){
+  if(src.includes('v95-integration-96.6.js')){
     const status=document.getElementById('v95AuthStatus');
-    if(status){status.textContent='Error JavaScript pada v95-integration.js: '+msg+(event.lineno?' (baris '+event.lineno+')':'');status.style.color='#bd3347';}
+    if(status){status.textContent='Error JavaScript pada v95-integration-96.6.js: '+msg+(event.lineno?' (baris '+event.lineno+')':'');status.style.color='#bd3347';}
     console.error('CustomerStudio integration error:',event.error||event);
   }
 },true);
@@ -1796,12 +1796,12 @@ window.addEventListener('unhandledrejection',function(event){
 <div id="v95AuthWall" class="show">
  <div class="v95-auth-card">
   <div class="eyebrow">Customer data management</div>
-  <h2>CustomerStudio V96.4 Login Light</h2>
+  <h2>CustomerStudio V96.6 Cache-Bust</h2>
   <p>Database utama tersimpan di Supabase. Foto toko dan kunjungan disimpan privat di Google Drive.</p>
   <form id="v95LoginForm">
    <label>Email pemilik<input id="v95LoginEmail" type="email" autocomplete="username" required placeholder="Email akun Supabase"></label>
    <label>Password aplikasi<input id="v95LoginPassword" type="password" autocomplete="current-password" required placeholder="Password Supabase Auth"></label>
-   <button type="submit" class="primary" id="v95LoginButton">Masuk ke CustomerStudio V96.4 Login Light</button>
+   <button type="submit" class="primary" id="v95LoginButton">Masuk ke CustomerStudio V96.6 Cache-Bust</button>
   </form>
   <div id="v95AuthStatus" class="v95-auth-status">Memeriksa konfigurasi aplikasi…</div>
   <div id="v95LoadProgress" style="display:none;margin-top:14px"><div class="progress"><span id="v95LoadBar" style="width:0%"></span></div><div id="v95LoadText" class="small muted" style="margin-top:7px">Menyiapkan database cloud…</div></div>
@@ -1811,7 +1811,7 @@ window.addEventListener('unhandledrejection',function(event){
 <!-- Optional library / heavy module lazy-loaded when needed. -->
 <!-- Optional library / heavy module lazy-loaded when needed. -->
 <!-- Optional library / heavy module lazy-loaded when needed. -->
-<!-- Startup diagnostics are handled by v96-login-bootstrap.js. --><!-- Startup diagnostics are handled by v96-login-bootstrap.js. --><!-- Application code is loaded after successful login. -->
-<!-- Startup diagnostics are handled by v96-login-bootstrap.js. -->
-<script defer src="v96-login-bootstrap.js" onerror="window.v96AssetError('v96-login-bootstrap.js')"></script>
+<!-- Startup diagnostics are handled by v96-login-bootstrap-96.6.js. --><!-- Startup diagnostics are handled by v96-login-bootstrap-96.6.js. --><!-- Application code is loaded after successful login. -->
+<!-- Startup diagnostics are handled by v96-login-bootstrap-96.6.js. -->
+<script defer src="v96-login-bootstrap-96.6.js" onerror="window.v96AssetError('v96-login-bootstrap-96.6.js')"></script>
 </body></html>
