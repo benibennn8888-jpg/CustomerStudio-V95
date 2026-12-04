@@ -584,6 +584,8 @@ body.dark #lpdPage .lpd-table thead th{
 .v95-folder-status{font-size:11px;color:var(--muted);margin-top:7px;white-space:pre-wrap}
 @media(max-width:900px){.v95-photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:560px){.v95-photo-grid{grid-template-columns:1fr}.v95-auth-card{padding:20px}}
 
+.v95-visit-photo-source-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.v95-visit-photo-source-actions button{padding:8px 12px}
 </style>
 <style id="mm-result-compact-style">
 #myMapsPage .mm-result-wrap{overflow-x:hidden}
@@ -1087,6 +1089,14 @@ body.sidebar-hidden .main{margin-left:48px!important}
 #v95SurveyExportPreview .v95-survey-row-actions button{display:inline-flex!important;align-items:center;justify-content:center;min-width:48px;padding:6px 9px!important;font-size:11px!important;font-weight:700;border:1px solid #d5def8;border-radius:7px;background:#edf2ff;color:#294dc2;cursor:pointer;visibility:visible!important;opacity:1!important}
 #v95SurveyExportPreview .v95-survey-row-actions button.danger{background:#fff0f0!important;color:#a52828!important;border-color:#f3caca!important}
 #v95SurveyExportPreview th:last-child,#v95SurveyExportPreview td:last-child{min-width:122px;width:122px;white-space:nowrap}
+</style>
+<style id="v95-camera-gallery-source-style">
+.v95-field-photo-input{position:absolute!important;width:1px!important;height:1px!important;opacity:0!important;overflow:hidden!important;pointer-events:none!important}
+.v95-photo-source-actions,.v95-field-photo-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.v95-photo-source-actions button,.v95-field-photo-actions button{flex:1 1 90px;min-width:0;font-size:11px;padding:8px 7px}
+.v95-field-photo-actions button:disabled{opacity:.5;cursor:not-allowed}
+.v95-visit-photo-source-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.v95-visit-photo-source-actions button{padding:8px 12px}
 </style>
 </head>
 <body><div class="app">
@@ -2046,9 +2056,14 @@ function showCustomer(code){
     <details class="v95-photo-history"><summary>Riwayat foto toko</summary><div id="v95StorePhotoHistory" class="v95-photo-history-list"><span class="muted small">Memuat riwayat…</span></div></details>
     <div class="sectiontitle" style="margin-top:18px"><div><h3>Foto Kunjungan</h3><div class="v95-photo-sub">Dokumentasi kunjungan tersimpan berdasarkan tanggal. Tidak menimpa foto sebelumnya.</div></div></div>
     <div class="v95-photo-controls">
-     <label>Foto kunjungan<input id="v95VisitPhotoFile" type="file" accept="image/*" capture="environment"></label>
+     <div class="v95-visit-photo-source-actions">
+      <input class="v95-field-photo-input" id="v95VisitPhotoFile_camera" type="file" accept="image/*" capture="environment" data-v95-visit-file="camera">
+      <input class="v95-field-photo-input" id="v95VisitPhotoFile_gallery" type="file" accept="image/*" data-v95-visit-file="gallery">
+      <button type="button" class="primary" data-v95-visit-photo-trigger="camera">📷 Ambil dari Kamera</button>
+      <button type="button" data-v95-visit-photo-trigger="gallery">▣ Pilih dari Galeri</button>
+     </div>
      <label>Keterangan<textarea id="v95VisitNotes" rows="2" placeholder="Catatan singkat kunjungan"></textarea></label>
-     <button type="button" class="primary" id="v95UploadVisitPhoto">Upload foto kunjungan</button>
+     <div id="v95VisitPhotoStatus" class="small muted" aria-live="polite"></div>
     </div>
     <details class="v95-photo-history"><summary>Riwayat kunjungan</summary><div id="v95VisitPhotoHistory" class="v95-photo-history-list"><span class="muted small">Memuat riwayat…</span></div></details>
     <div id="v95DriveAutoStatus" class="v95-drive-auto-status">Google Drive akan terhubung otomatis menggunakan folder tersimpan.</div>
@@ -6386,5 +6401,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-survey-persistent-problem-actions-last-20261204.js?v=2026120405"></script>
+<script src="v95-integration-camera-gallery-20261204.js?v=2026120406"></script>
 </body></html>
