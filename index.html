@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=0.5, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
-<title>Customer Data Studio V95 — Survey Status Filter</title>
+<title>Customer Data Studio V95 — Survey Status Filter Enabled</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
 :root{--bg:#f4f6fa;--panel:#fff;--ink:#172033;--muted:#718096;--line:#e7ebf2;--blue:#315efb;--nav:#121b31;--green:#12a878;--red:#dc5353;--shadow:0 8px 28px #1720330b}
@@ -1665,7 +1665,7 @@ body.sidebar-hidden .main{margin-left:48px!important}
    <label class="v95-field-label">Filter Kecamatan<select id="v95FieldFilterKecamatan"><option value="">Semua Kecamatan</option></select></label>
    <label class="v95-field-label">Filter Kelurahan<select id="v95FieldFilterKelurahan"><option value="">Semua Kelurahan</option></select></label>
    <label class="v95-field-label">Status Survey
-    <select id="v95FieldSurveyStatusFilter" disabled>
+    <select id="v95FieldSurveyStatusFilter" >
      <option value="all">Semua Status</option>
      <option value="surveyed">Sudah Survey</option>
      <option value="unsurveyed">Belum Survey</option>
@@ -6409,5 +6409,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-camera-gallery-status-filter-20261204.js?v=2026120407"></script>
+<script src="v95-integration-survey-status-filter-enabled-20261204.js?v=2026120410"></script>
 </body></html>
