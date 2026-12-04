@@ -1798,6 +1798,15 @@ body.sidebar-hidden .main{margin-left:48px!important}
   <div id="v95SurveyImportResult" class="hint" style="margin-top:8px"></div>
  </div>
  <div class="panel">
+  <div class="sectiontitle"><h3>Foto Lama dari Google Drive</h3><span class="hint">Indeks sekali, tanpa upload ulang</span></div>
+  <div class="notice">Foto yang pernah diunggah langsung ke Google Drive belum otomatis tampil karena belum memiliki metadata di Supabase. Fitur ini memindai folder Foto Toko, mengenali nama KODE-NAMA#KATEGORI.jpg atau .jpeg, lalu mendaftarkan metadata agar foto muncul di Data Customer, Input Survey, dan Export Foto.</div>
+  <div class="actions" style="margin-top:10px;flex-wrap:wrap">
+   <button type="button" id="v95SurveyChooseLegacyDriveFolder">Pilih Folder Foto Toko</button>
+   <button type="button" id="v95SurveyIndexLegacyDriveBtn" class="primary">Indeks Foto Lama dari Google Drive</button>
+  </div>
+  <div id="v95SurveyIndexLegacyDriveStatus" class="hint" style="margin-top:8px">Pilih folder yang berisi foto lama, lalu jalankan indeks. JPG dan JPEG didukung.</div>
+ </div>
+ <div class="panel">
   <div class="sectiontitle"><h3>Export Foto Toko berdasarkan Tanggal Survey</h3><span class="hint">LRR · DLM · CHL · PJG</span></div>
   <div class="filters" style="grid-template-columns:minmax(220px,320px) auto auto;align-items:end">
    <label>Tanggal survey<select id="v95SurveyExportDate"><option value="">Memuat tanggal…</option></select></label>
@@ -6409,5 +6418,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-edit-survey-photo-upload-20261204.js?v=202612041405"></script>
+<script src="v95-integration-drive-legacy-photo-index-20261204.js?v=202612041455"></script>
 </body></html>
