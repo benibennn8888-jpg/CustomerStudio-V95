@@ -1270,7 +1270,7 @@ body.sidebar-hidden .main{margin-left:48px!important}
   </div>
  </div>
 </section>
-<section id="customers" class="page"><div class="sectiontitle"><h2>Data Customer & Penugasan</h2><div class="actions"><button id="exportCustomer" disabled>Ekspor hasil ke CSV</button><button id="exportAllExcel" class="primary" disabled>⇩ Export semua data (.xlsx)</button></div></div><div id="exportAllProgress" class="card" style="display:none;margin-bottom:12px"><b id="exportAllLabel">Menyiapkan export…</b><div class="progress" style="margin-top:8px"><span id="exportAllBar" style="width:0%"></span></div><div id="exportAllInfo" class="hint" style="margin-top:6px">Semua penugasan akan diekspor tanpa mengikuti filter tabel.</div></div><div class="filters customer-filters"><input id="q" placeholder="⌕  Cari kode, nama toko, alamat, DA…"><select id="fDepo"><option value="">Semua Depo</option></select><select id="fDiv"><option value="">Semua Divisi</option></select><select id="fTeam"><option value="">Semua Tim</option></select><select id="fDA"><option value="">Semua DA</option></select><select id="fKecamatan"><option value="">Semua Kecamatan</option></select><select id="fKelurahan"><option value="">Semua Kelurahan</option></select><select id="fHp"><option value="">Semua Rute/HP</option></select><select id="fMinggu"><option value="">Semua Pekan/Minggu</option></select><select id="fStatus"><option value="">Semua Status</option><option value="aktif">Customer Aktif</option><option value="tidak_aktif">Customer Tidak Aktif (HP 7)</option><option value="tampungan">Customer Tampungan</option></select><button type="button" id="resetFilters">Reset filter</button></div><div class="toolbar"><span id="filterSummary" class="hint grow">Gunakan pencarian dan filter untuk menyaring data.</span><label class="hint">Baris <select id="pageSize"><option>25</option><option>50</option><option selected>100</option><option>200</option></select></label></div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama Toko</th><th>Kecamatan</th><th>Kelurahan</th><th>Kode DA</th><th>Nama DA</th><th>Depo</th><th>Divisi</th><th>HP</th><th>Minggu</th><th>GPS</th></tr></thead><tbody id="customerRows"><tr><td colspan="11" class="muted">Database belum dibuka.</td></tr></tbody></table></div><div class="pager"><span id="customerInfo" class="muted">—</span><div class="actions"><button id="prevPage">Sebelumnya</button><button id="nextPage">Berikutnya</button></div></div></section>
+<section id="customers" class="page"><div class="sectiontitle"><h2>Data Customer & Penugasan</h2><div class="actions"><button id="exportCustomer" disabled>Ekspor hasil ke CSV</button><button id="exportAllExcel" class="primary" disabled>⇩ Export semua data (.xlsx)</button></div></div><div id="exportAllProgress" class="card" style="display:none;margin-bottom:12px"><b id="exportAllLabel">Menyiapkan export…</b><div class="progress" style="margin-top:8px"><span id="exportAllBar" style="width:0%"></span></div><div id="exportAllInfo" class="hint" style="margin-top:6px">Semua penugasan akan diekspor tanpa mengikuti filter tabel.</div></div><div class="filters customer-filters"><input id="q" placeholder="⌕  Cari kode, nama toko, alamat, DA…"><select id="fDepo"><option value="">Semua Depo</option></select><select id="fDiv"><option value="">Semua Divisi</option></select><select id="fTeam"><option value="">Semua Tim</option></select><select id="fDA"><option value="">Semua DA</option></select><select id="fKecamatan"><option value="">Semua Kecamatan</option></select><select id="fKelurahan"><option value="">Semua Kelurahan</option></select><select id="fHp"><option value="">Semua Rute/HP</option></select><select id="fMinggu"><option value="">Semua Pekan/Minggu</option></select><select id="fStatus"><option value="">Semua Status</option><option value="aktif">Customer Aktif</option><option value="tidak_aktif">Customer Tidak Aktif (HP 7)</option><option value="tampungan">Customer Tampungan</option></select><button type="button" id="resetFilters">Reset filter</button></div><div class="toolbar"><span id="filterSummary" class="hint grow">Gunakan pencarian dan filter untuk menyaring data.</span><label class="hint">Baris <select id="pageSize"><option>25</option><option selected>50</option><option>100</option><option>200</option></select></label></div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama Toko</th><th>Kecamatan</th><th>Kelurahan</th><th>Kode DA</th><th>Nama DA</th><th>Depo</th><th>Divisi</th><th>HP</th><th>Minggu</th><th>GPS</th></tr></thead><tbody id="customerRows"><tr><td colspan="11" class="muted">Database belum dibuka.</td></tr></tbody></table></div><div class="pager"><span id="customerInfo" class="muted">—</span><div class="actions"><button id="prevPage">Sebelumnya</button><button id="nextPage">Berikutnya</button></div></div></section>
 <section id="importPage" class="page"><div class="sectiontitle"><h2>Import Data Mentah</h2><span class="hint">TXT + Excel → SQLite otomatis</span></div>
 <div class="card" id="lpdRawImportPanel" style="margin-top:12px">
  <div class="sectiontitle"><h3>IMPORT DATA LPD — TEXT FILE AR025</h3><span class="status">Tempat Import LPD</span></div>
@@ -1441,7 +1441,7 @@ body.sidebar-hidden .main{margin-left:48px!important}
    <div class="lpd-filter-field"><label for="lpdFilterDiv">Divisi</label><select id="lpdFilterDiv"><option value="">Semua Divisi</option></select></div>
    <div class="lpd-filter-field"><label for="lpdFilterDAAsal">DA Asal</label><select id="lpdFilterDAAsal"><option value="">Semua DA Asal</option></select></div>
    <div class="lpd-filter-date"><label>Tanggal Faktur</label><div><input id="lpdDateFrom" type="date" aria-label="Tanggal faktur mulai"><span>s/d</span><input id="lpdDateTo" type="date" aria-label="Tanggal faktur akhir"></div></div>
-   <div class="lpd-filter-actions"><label class="hint">Baris <select id="lpdPageSize"><option>25</option><option>50</option><option selected>100</option><option>200</option></select></label><button type="button" id="lpdReset">Reset Filter</button></div>
+   <div class="lpd-filter-actions"><label class="hint">Baris <select id="lpdPageSize"><option>25</option><option selected>50</option><option>100</option><option>200</option></select></label><button type="button" id="lpdReset">Reset Filter</button></div>
   </div>
   <div class="toolbar" style="justify-content:space-between;margin:4px 0 8px">
    <span class="hint" id="lpdPageInfo">Belum ada data LPD.</span>
@@ -1942,7 +1942,7 @@ body.sidebar-hidden .main{margin-left:48px!important}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-let SQL=null,db=null,map=null,markers=null,page=0,pageSize=100,lastCustomerQuery='',mapReady=false;const $=id=>document.getElementById(id);
+let SQL=null,db=null,map=null,markers=null,page=0,pageSize=50,lastCustomerQuery='',mapReady=false;const $=id=>document.getElementById(id);
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function rows(sql,params=[]){if(!db)return[];const st=db.prepare(sql);st.bind(params);let a=[];while(st.step())a.push(st.getAsObject());st.free();return a}function val(sql,p=[]){return rows(sql,p)[0]||{}}
 function idbOpen(){return new Promise((res,rej)=>{let r=indexedDB.open('CustomerStudioSQLite',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}async function idbSet(bytes){let x=await idbOpen();await new Promise((res,rej)=>{let t=x.transaction('files','readwrite');t.objectStore('files').put(bytes,'main');t.oncomplete=res;t.onerror=()=>rej(t.error)});x.close()}async function idbGet(){let x=await idbOpen();let v=await new Promise((res,rej)=>{let r=x.transaction('files').objectStore('files').get('main');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});x.close();return v}async function persist(){if(!db)return;const bytes=db.export();await idbSet(bytes);$('dbStatus').innerHTML='<b>Database aktif dan tersimpan lokal di browser.</b>'}
@@ -2156,11 +2156,30 @@ function refreshRouteWeekFilters(depoId,divId,teamId,daId,hpId,weekId){
  const oldWeek=$(weekId).value;setFilterOptions(weekId,'Semua Pekan/Minggu',weekRows,weekRows.some(x=>x.v===oldWeek)?oldWeek:'');
 }
 function dashboard(){let c=val('SELECT COUNT(*) n FROM customers').n,a=val('SELECT COUNT(*) n FROM assignments').n,s=val('SELECT COUNT(*) n FROM sales').n,v=val('SELECT COUNT(*) n FROM area_cover').n;$('metrics').innerHTML=[[c,'Customer'],[a,'Penugasan DA'],[s,'Master DA'],[v,'Area Cover']].map((x,i)=>`<div class="card kpi" role="button" tabindex="0" onclick="setPage(['customers','customers','sales','cover'][${i}])"><div class="kpi-label">${x[1]}</div><div class="metric">${Number(x[0]).toLocaleString('id-ID')}</div><div class="hint">Lihat detail →</div></div>`).join('');$('depoStats').innerHTML=rows('SELECT depo,COUNT(*) n FROM assignments GROUP BY depo ORDER BY n DESC').map(r=>`<p>${esc(r.depo||'(kosong)')} <b style="float:right">${Number(r.n).toLocaleString('id-ID')}</b></p>`).join('');$('divStats').innerHTML=rows('SELECT divisi,COUNT(*) n FROM assignments GROUP BY divisi ORDER BY n DESC').map(r=>`<p>${esc(r.divisi||'(kosong)')} <b style="float:right">${Number(r.n).toLocaleString('id-ID')}</b></p>`).join('')}
+function v95CustomerDistrictParts(value){
+ let s=String(value??'').trim().replace(/\s+/g,' ');
+ if(!s)return {code:'',name:''};
+ const m=s.match(/^(\d+)\s*[-.]\s*(.+)$/);
+ let code=m?m[1]:'';
+ const name=(m?m[2]:s).trim().replace(/\s+/g,' ');
+ // Codes in some customer records are zero-padded to three digits.
+ // Convert only 0xx to xx; do not guess/rewrite other numeric codes.
+ if(/^0\d{2}$/.test(code))code=code.slice(1);
+ return {code,name};
+}
+function v95CustomerDistrictDisplay(value){
+ const p=v95CustomerDistrictParts(value);
+ return p.code?`${p.code}-${p.name}`:p.name;
+}
 function v95NormCustomerDistrict(value){
- let s=String(value??'').trim();
- if(!s)return '';
- s=s.replace(/^\s*\d+\s*[-.]\s*/,'');
- return s.replace(/\s+/g,' ').trim().toUpperCase();
+ return v95CustomerDistrictParts(value).name.toUpperCase();
+}
+function v95CustomerDistrictSqlParts(rawExpr){
+ const sep=`CASE WHEN instr(${rawExpr},'-')>0 THEN instr(${rawExpr},'-') ELSE instr(${rawExpr},'.') END`;
+ const prefix=`trim(substr(${rawExpr},1,${sep}-1))`;
+ const canonical=`upper(trim(CASE WHEN ${prefix} GLOB '0[0-9][0-9]' THEN substr(${rawExpr},2) ELSE ${rawExpr} END))`;
+ const name=`upper(trim(CASE WHEN ${sep}>0 AND ${prefix} GLOB '[0-9]*' THEN substr(${rawExpr},${sep}+1) ELSE ${rawExpr} END))`;
+ return {canonical,name};
 }
 function v95NormCustomerAreaValue(value){return String(value??'').trim().replace(/\s+/g,' ').toUpperCase()}
 function v95CustomerCoverFields(divisi='',team=''){
@@ -2189,8 +2208,9 @@ function v95CustomerScopedDAData(state,includeDistrict=''){
  if(state.team){w.push('upper(trim(COALESCE(NULLIF(trim(a.team),\'\'),NULLIF(trim(s.team),\'\'),\'\')))=upper(trim(?))');p.push(state.team)}
  if(includeDistrict){
   const districtValue="COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')";
-  const districtExpr=`upper(trim(CASE WHEN instr(${districtValue},'-')>0 AND trim(substr(${districtValue},1,instr(${districtValue},'-')-1)) GLOB '[0-9]*' THEN substr(${districtValue},instr(${districtValue},'-')+1) ELSE ${districtValue} END))`;
-  w.push(districtExpr+'=?');p.push(includeDistrict);
+  const districtParts=v95CustomerDistrictSqlParts(districtValue);
+  w.push('('+districtParts.canonical+'=? OR '+districtParts.name+'=?)');
+  p.push(v95CustomerDistrictDisplay(includeDistrict).toUpperCase(),v95NormCustomerDistrict(includeDistrict));
  }
  const where=w.length?'WHERE '+w.join(' AND '):'';
  return rows(`SELECT a.da_code v,COALESCE(MAX(NULLIF(trim(s.nama_da),'')),MAX(NULLIF(trim(a.nama_da),'')),'') nama_da,
@@ -2219,10 +2239,17 @@ function v95CustomerDistrictOptions(state){
  const daRows=v95CustomerScopedDAData(state);
  const coverRows=v95CustomerAreaCoverRows(state,daRows);
  const map=new Map();
- for(const r of coverRows){for(const raw of [r.kecamatan1,r.kecamatan2]){
-  const key=v95NormCustomerDistrict(raw);if(key&&!map.has(key))map.set(key,String(raw).trim());
- }}
- if(map.size)return [...map.entries()].map(([v,label])=>({v,label})).sort((a,b)=>a.label.localeCompare(b.label,'id'));
+ const addDistrict=(raw)=>{
+  const key=v95NormCustomerDistrict(raw);
+  if(!key)return;
+  const label=v95CustomerDistrictDisplay(raw);
+  const score=/^\d{2}-/.test(label)?0:/^\d{3}-/.test(label)?1:2;
+  const prior=map.get(key);
+  if(!prior||score<prior.score)map.set(key,{label,score});
+ };
+ for(const r of coverRows){for(const raw of [r.kecamatan1,r.kecamatan2])addDistrict(raw);}
+ if(map.size)return [...map.entries()].map(([name,x])=>({v:x.label,label:x.label,name}))
+  .sort((a,b)=>a.label.localeCompare(b.label,'id'));
  const w=[],p=[];
  if(state.depo){w.push('upper(trim(COALESCE(NULLIF(trim(a.depo),\'\'),NULLIF(trim(s.depo),\'\'),\'\')))=upper(trim(?))');p.push(state.depo)}
  if(state.divisi){w.push('upper(trim(COALESCE(NULLIF(trim(a.divisi),\'\'),NULLIF(trim(s.divisi),\'\'),\'\')))=upper(trim(?))');p.push(state.divisi)}
@@ -2232,8 +2259,9 @@ function v95CustomerDistrictOptions(state){
  const actual=rows(`SELECT DISTINCT COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),'')) v
   FROM assignments a JOIN customers c USING(customer_code) LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))
   ${where}${where?' AND':'WHERE'} COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')<>''`,p);
- const fallback=new Map();for(const r of actual){const k=v95NormCustomerDistrict(r.v);if(k&&!fallback.has(k))fallback.set(k,String(r.v).trim())}
- return [...fallback.entries()].map(([v,label])=>({v,label})).sort((a,b)=>a.label.localeCompare(b.label,'id'));
+ for(const r of actual)addDistrict(r.v);
+ return [...map.entries()].map(([name,x])=>({v:x.label,label:x.label,name}))
+  .sort((a,b)=>a.label.localeCompare(b.label,'id'));
 }
 function v95CustomerKelurahanOptions(state){
  const w=[],p=[];
@@ -2241,7 +2269,12 @@ function v95CustomerKelurahanOptions(state){
  if(state.divisi){w.push('upper(trim(COALESCE(NULLIF(trim(a.divisi),\'\'),NULLIF(trim(s.divisi),\'\'),\'\')))=upper(trim(?))');p.push(state.divisi)}
  if(state.team){w.push('upper(trim(COALESCE(NULLIF(trim(a.team),\'\'),NULLIF(trim(s.team),\'\'),\'\')))=upper(trim(?))');p.push(state.team)}
  if(state.da){w.push('upper(trim(a.da_code))=upper(trim(?))');p.push(state.da)}
- if(state.kecamatan){const districtValue="COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')";const e=`upper(trim(CASE WHEN instr(${districtValue},'-')>0 AND trim(substr(${districtValue},1,instr(${districtValue},'-')-1)) GLOB '[0-9]*' THEN substr(${districtValue},instr(${districtValue},'-')+1) ELSE ${districtValue} END))`;w.push(e+'=?');p.push(state.kecamatan)}
+ if(state.kecamatan){
+  const districtValue="COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')";
+  const districtParts=v95CustomerDistrictSqlParts(districtValue);
+  w.push('('+districtParts.canonical+'=? OR '+districtParts.name+'=?)');
+  p.push(v95CustomerDistrictDisplay(state.kecamatan).toUpperCase(),v95NormCustomerDistrict(state.kecamatan));
+ }
  const where=w.length?'WHERE '+w.join(' AND '):'';
  const data=rows(`SELECT DISTINCT COALESCE(NULLIF(trim(c.kelurahan),''),NULLIF(trim(a.kelurahan),'')) v
   FROM assignments a JOIN customers c USING(customer_code) LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))
@@ -2254,7 +2287,7 @@ function v95RefreshCustomerDAByArea(){
  if(!state.kecamatan)return;
  const base=v95CustomerScopedDAData({...state,kecamatan:'',kelurahan:''});
  const cover=rows('SELECT depo,kecamatan1,kecamatan2,cover_ab2,cover_ab3,team_ot_ab2,team_ot_ab3,pilot_ab4 FROM area_cover')
-  .filter(r=>(!state.depo||v95NormCustomerAreaValue(r.depo)===v95NormCustomerAreaValue(state.depo))&&[r.kecamatan1,r.kecamatan2].some(k=>v95NormCustomerDistrict(k)===state.kecamatan));
+  .filter(r=>(!state.depo||v95NormCustomerAreaValue(r.depo)===v95NormCustomerAreaValue(state.depo))&&[r.kecamatan1,r.kecamatan2].some(k=>v95NormCustomerDistrict(k)===v95NormCustomerDistrict(state.kecamatan)));
  const allowed=new Set();
  for(const d of base){const fields=v95CustomerCoverFields(state.divisi||d.divisi_key,state.team||d.team_key);if(cover.some(r=>fields.some(f=>v95CustomerCoverCellHasDA(r[f],d.v))))allowed.add(v95NormCustomerAreaValue(d.v))}
  let filtered=allowed.size?base.filter(d=>allowed.has(v95NormCustomerAreaValue(d.v))):v95CustomerScopedDAData(state,state.kecamatan);
@@ -2272,8 +2305,13 @@ function v95RefreshCustomerLinkedFilters(narrowDA=false){
  const kelurahan=v95CustomerKelurahanOptions(state),kel=$('fKelurahan'),oldKel=kel?.value||'';
  setFilterOptions('fKelurahan','Semua Kelurahan',kelurahan,kelurahan.some(x=>x.v===oldKel)?oldKel:'');
 }
-function customerWhere(includeStatus=true){let q=$('q').value.trim(),p=[],w=[];if(q){w.push('(c.customer_code LIKE ? OR c.customer_label LIKE ? OR c.alamat LIKE ? OR c.kecamatan LIKE ? OR a.da_code LIKE ? OR a.nama_da LIKE ?)');p.push(...Array(6).fill('%'+q+'%'))}for(let [id,col] of [['fDepo','a.depo'],['fDiv','a.divisi'],['fTeam','a.team'],['fDA','a.da_code'],['fHp','a.hp'],['fMinggu','a.minggu']])if($(id).value){w.push(col+'=?');p.push($(id).value)}if($('fKecamatan')?.value){const districtValue="COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')";const e=`upper(trim(CASE WHEN instr(${districtValue},'-')>0 AND trim(substr(${districtValue},1,instr(${districtValue},'-')-1)) GLOB '[0-9]*' THEN substr(${districtValue},instr(${districtValue},'-')+1) ELSE ${districtValue} END))`;w.push(e+'=?');p.push($('fKecamatan').value)}if($('fKelurahan')?.value){w.push("upper(trim(COALESCE(NULLIF(trim(c.kelurahan),''),NULLIF(trim(a.kelurahan),''),'')))=?");p.push($('fKelurahan').value)}if(includeStatus&&$('fStatus')?.value){const st=$('fStatus').value,eligible="upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')";if(st==='aktif')w.push(`${eligible} AND CAST(trim(a.hp) AS INTEGER) BETWEEN 1 AND 6`);else if(st==='tidak_aktif')w.push(`${eligible} AND CAST(trim(a.hp) AS INTEGER)=7`);else if(st==='tampungan')w.push(`NOT ${eligible}`)}return {where:w.length?'WHERE '+w.join(' AND '):'',params:p}}
-function loadCustomers(){if(!db)return;let base=customerWhere(false),{where,params}=customerWhere();let total=val(`SELECT COUNT(*) n FROM assignments a JOIN customers c USING(customer_code) ${where}`,params).n;let eligible="upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')";let activeN=val(`SELECT COUNT(DISTINCT c.customer_code) n FROM assignments a JOIN customers c USING(customer_code) ${base.where}${base.where?' AND':'WHERE'} ${eligible} AND CAST(trim(a.hp) AS INTEGER) BETWEEN 1 AND 6`,base.params).n;let route7N=val(`SELECT COUNT(DISTINCT c.customer_code) n FROM assignments a JOIN customers c USING(customer_code) ${base.where}${base.where?' AND':'WHERE'} ${eligible} AND CAST(trim(a.hp) AS INTEGER)=7`,base.params).n;let data=rows(`WITH filtered AS (SELECT c.customer_code,c.customer_label,c.kecamatan,c.kelurahan,a.da_code,COALESCE(NULLIF(trim(a.nama_da),''),s.nama_da) AS nama_da,COALESCE(NULLIF(trim(a.depo),''),s.depo) AS depo,COALESCE(NULLIF(trim(a.divisi),''),s.divisi) AS divisi,a.hp,a.minggu,c.gps,COUNT(*) OVER(PARTITION BY COALESCE(NULLIF(trim(a.depo),''),s.depo),COALESCE(NULLIF(trim(a.divisi),''),s.divisi),a.da_code,a.hp,a.minggu,c.kecamatan) kec_count,COALESCE(s.rowid,2147483647) sales_order FROM assignments a JOIN customers c USING(customer_code) LEFT JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE ${where}) SELECT * FROM filtered ORDER BY CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE,CASE upper(trim(divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 WHEN 'HGT' THEN 5 ELSE 6 END,sales_order,CAST(trim(hp) AS INTEGER),hp,CASE WHEN minggu GLOB '[0-9]*' THEN CAST(minggu AS INTEGER) ELSE 999 END,minggu,kec_count DESC,kecamatan COLLATE NOCASE,customer_code LIMIT ? OFFSET ?`,[...params,pageSize,page*pageSize]);$('customerRows').innerHTML=data.map(r=>`<tr><td><a class="link" onclick="showCustomer('${esc(r.customer_code)}')">${esc(r.customer_code)}</a></td><td>${esc(r.customer_label.replace(r.customer_code+'-',''))}</td><td>${esc(r.kecamatan)}</td><td>${esc(r.kelurahan)}</td><td>${esc(r.da_code)}</td><td>${esc(r.nama_da)}</td><td>${esc(r.depo)}</td><td>${esc(r.divisi)}</td><td>${esc(r.hp)}</td><td>${esc(r.minggu)}</td><td>${r.gps?`<a class="link" target="_blank" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.gps)}">Buka peta</a>`:'-'}</td></tr>`).join('')||'<tr><td colspan="11">Tidak ada data.</td></tr>';$('customerInfo').textContent=`Menampilkan ${total? page*pageSize+1:0}–${Math.min((page+1)*pageSize,total)} dari ${Number(total).toLocaleString('id-ID')} penugasan`;$('filterSummary').textContent=`${Number(total).toLocaleString('id-ID')} hasil · Aktif (${Number(activeN).toLocaleString('id-ID')} customer) · Rute 7 (${Number(route7N).toLocaleString('id-ID')} customer) · ${[...['fDepo','fDiv','fTeam','fDA','fKecamatan','fKelurahan','fHp','fMinggu','fStatus'].filter(id=>$(id).value).map(id=>$(id).selectedOptions[0].text),$('q').value?`kata: ${$('q').value}`:null].filter(Boolean).join(' · ')||'Tanpa filter'}`; $('prevPage').disabled=page===0;$('nextPage').disabled=(page+1)*pageSize>=total;lastCustomerQuery=JSON.stringify({where,params})}
+function customerWhere(includeStatus=true){let q=$('q').value.trim(),p=[],w=[];if(q){w.push('(c.customer_code LIKE ? OR c.customer_label LIKE ? OR c.alamat LIKE ? OR c.kecamatan LIKE ? OR a.da_code LIKE ? OR a.nama_da LIKE ?)');p.push(...Array(6).fill('%'+q+'%'))}for(let [id,col] of [['fDepo','a.depo'],['fDiv','a.divisi'],['fTeam','a.team'],['fDA','a.da_code'],['fHp','a.hp'],['fMinggu','a.minggu']])if($(id).value){w.push(col+'=?');p.push($(id).value)}if($('fKecamatan')?.value){
+ const districtValue="COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')";
+ const districtParts=v95CustomerDistrictSqlParts(districtValue);
+ w.push('('+districtParts.canonical+'=? OR '+districtParts.name+'=?)');
+ p.push(v95CustomerDistrictDisplay($('fKecamatan').value).toUpperCase(),v95NormCustomerDistrict($('fKecamatan').value));
+ }if($('fKelurahan')?.value){w.push("upper(trim(COALESCE(NULLIF(trim(c.kelurahan),''),NULLIF(trim(a.kelurahan),''),'')))=?");p.push($('fKelurahan').value)}if(includeStatus&&$('fStatus')?.value){const st=$('fStatus').value,eligible="upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')";if(st==='aktif')w.push(`${eligible} AND CAST(trim(a.hp) AS INTEGER) BETWEEN 1 AND 6`);else if(st==='tidak_aktif')w.push(`${eligible} AND CAST(trim(a.hp) AS INTEGER)=7`);else if(st==='tampungan')w.push(`NOT ${eligible}`)}return {where:w.length?'WHERE '+w.join(' AND '):'',params:p}}
+function loadCustomers(){if(!db)return;let base=customerWhere(false),{where,params}=customerWhere();let total=val(`SELECT COUNT(*) n FROM assignments a JOIN customers c USING(customer_code) ${where}`,params).n;let eligible="upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')";let activeN=val(`SELECT COUNT(DISTINCT c.customer_code) n FROM assignments a JOIN customers c USING(customer_code) ${base.where}${base.where?' AND':'WHERE'} ${eligible} AND CAST(trim(a.hp) AS INTEGER) BETWEEN 1 AND 6`,base.params).n;let route7N=val(`SELECT COUNT(DISTINCT c.customer_code) n FROM assignments a JOIN customers c USING(customer_code) ${base.where}${base.where?' AND':'WHERE'} ${eligible} AND CAST(trim(a.hp) AS INTEGER)=7`,base.params).n;let data=rows(`WITH filtered AS (SELECT c.customer_code,c.customer_label,c.kecamatan,c.kelurahan,a.da_code,COALESCE(NULLIF(trim(a.nama_da),''),s.nama_da) AS nama_da,COALESCE(NULLIF(trim(a.depo),''),s.depo) AS depo,COALESCE(NULLIF(trim(a.divisi),''),s.divisi) AS divisi,a.hp,a.minggu,c.gps,COUNT(*) OVER(PARTITION BY COALESCE(NULLIF(trim(a.depo),''),s.depo),COALESCE(NULLIF(trim(a.divisi),''),s.divisi),a.da_code,a.hp,a.minggu,c.kecamatan) kec_count,COALESCE(s.rowid,2147483647) sales_order FROM assignments a JOIN customers c USING(customer_code) LEFT JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE ${where}) SELECT * FROM filtered ORDER BY CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE,CASE upper(trim(divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 WHEN 'HGT' THEN 5 ELSE 6 END,sales_order,CAST(trim(hp) AS INTEGER),hp,CASE WHEN minggu GLOB '[0-9]*' THEN CAST(minggu AS INTEGER) ELSE 999 END,minggu,kec_count DESC,kecamatan COLLATE NOCASE,customer_code LIMIT ? OFFSET ?`,[...params,pageSize,page*pageSize]);$('customerRows').innerHTML=data.map(r=>`<tr><td><a class="link" onclick="showCustomer('${esc(r.customer_code)}')">${esc(r.customer_code)}</a></td><td>${esc(r.customer_label.replace(r.customer_code+'-',''))}</td><td>${esc(v95CustomerDistrictDisplay(r.kecamatan))}</td><td>${esc(r.kelurahan)}</td><td>${esc(r.da_code)}</td><td>${esc(r.nama_da)}</td><td>${esc(r.depo)}</td><td>${esc(r.divisi)}</td><td>${esc(r.hp)}</td><td>${esc(r.minggu)}</td><td>${r.gps?`<a class="link" target="_blank" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.gps)}">Buka peta</a>`:'-'}</td></tr>`).join('')||'<tr><td colspan="11">Tidak ada data.</td></tr>';$('customerInfo').textContent=`Menampilkan ${total? page*pageSize+1:0}–${Math.min((page+1)*pageSize,total)} dari ${Number(total).toLocaleString('id-ID')} penugasan`;$('filterSummary').textContent=`${Number(total).toLocaleString('id-ID')} hasil · Aktif (${Number(activeN).toLocaleString('id-ID')} customer) · Rute 7 (${Number(route7N).toLocaleString('id-ID')} customer) · ${[...['fDepo','fDiv','fTeam','fDA','fKecamatan','fKelurahan','fHp','fMinggu','fStatus'].filter(id=>$(id).value).map(id=>$(id).selectedOptions[0].text),$('q').value?`kata: ${$('q').value}`:null].filter(Boolean).join(' · ')||'Tanpa filter'}`; $('prevPage').disabled=page===0;$('nextPage').disabled=(page+1)*pageSize>=total;lastCustomerQuery=JSON.stringify({where,params})}
 function showCustomer(code){
  const c=rows('SELECT * FROM customers WHERE customer_code=?',[code])[0];
  const a=rows('SELECT * FROM assignments WHERE customer_code=? ORDER BY CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE,divisi,da_code',[code]);
@@ -6634,5 +6672,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-customer-progressive-100-20261204.js?v=202612041600"></script>
+<script src="v95-integration-customer-50-two-digit-district-20261204.js?v=202612041900"></script>
 </body></html>
