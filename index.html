@@ -1243,6 +1243,25 @@ body.sidebar-hidden .main{margin-left:48px!important}
 #v95ProblemProposalEditForm textarea{width:100%;min-height:76px}
 @media(max-width:760px){#v95ProblemProposalRekapPanel .filters{grid-template-columns:1fr 1fr!important}#v95ProblemProposalRekapPanel .filters label:first-child{grid-column:1/-1}#v95ProblemProposalRekapPanel .filters button{width:100%}}
 </style>
+
+<style id="v95-input-survey-tool-buttons-style">
+.v95-tool-launcher{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;margin:8px 0 14px;border:1px solid var(--line);border-radius:11px;background:var(--panel)}
+.v95-tool-launcher-copy{display:flex;flex-direction:column;gap:2px;min-width:180px;flex:1}
+.v95-tool-launcher-copy b{font-size:12px;color:var(--ink)}
+.v95-tool-launcher-copy span{font-size:10px;color:var(--muted)}
+.v95-tool-launcher-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.v95-tool-launch-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--soft,var(--panel));color:var(--ink);font-size:11px;font-weight:700;white-space:nowrap}
+.v95-tool-launch-button:hover{border-color:var(--blue);color:var(--blue)}
+.v95-tool-launch-button span{font-size:14px}
+.v95-tool-popup{display:none!important}
+.v95-tool-popup.v95-tool-popup-open{display:block!important;position:fixed!important;z-index:1301!important;top:max(12px,3vh)!important;left:50%!important;transform:translateX(-50%)!important;width:min(760px,calc(100vw - 24px))!important;max-width:760px!important;max-height:94vh!important;overflow-y:auto!important;overscroll-behavior:contain!important;margin:0!important;box-shadow:0 22px 70px #07132955!important}
+.v95-tool-backdrop{position:fixed;inset:0;background:rgba(10,18,33,.62);z-index:1300;backdrop-filter:blur(2px)}
+.v95-tool-backdrop[hidden]{display:none!important}
+.v95-tool-close{flex:0 0 auto;white-space:nowrap}
+body.v95-tools-modal-open{overflow:hidden}
+@media(max-width:620px){.v95-tool-launcher{align-items:stretch}.v95-tool-launcher-copy{flex-basis:100%}.v95-tool-launcher-actions{display:grid;grid-template-columns:1fr 1fr;width:100%}.v95-tool-launch-button{white-space:normal;line-height:1.3;padding:9px 7px;font-size:10px}.v95-tool-popup.v95-tool-popup-open{top:max(10px,env(safe-area-inset-top))!important;width:calc(100vw - 16px)!important;max-height:calc(100dvh - 20px)!important;padding:12px!important}.v95-tool-popup .sectiontitle{align-items:flex-start}.v95-tool-close{padding:7px 9px;font-size:10px}}
+</style>
+
 </head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
@@ -1798,10 +1817,18 @@ body.sidebar-hidden .main{margin-left:48px!important}
    <span>customer aktif unik</span>
   </div>
  </div>
- <section class="panel v95-problem-proposal-tool" id="v95ProblemProposalTool">
+ <div class="v95-tool-launcher" aria-label="Tools tambahan Input Survey">
+  <div class="v95-tool-launcher-copy"><b>Tools tambahan</b><span>Buka hanya saat diperlukan agar tampilan utama tetap fokus pada Input Survey Langganan.</span></div>
+  <div class="v95-tool-launcher-actions">
+   <button type="button" class="v95-tool-launch-button" data-v95-open-tool="v95ProblemProposalTool" aria-controls="v95ProblemProposalTool" aria-haspopup="dialog" aria-expanded="false"><span aria-hidden="true">⚑</span> Usulan Toko Bermasalah</button>
+   <button type="button" class="v95-tool-launch-button" data-v95-open-tool="v95KtpUpdateTool" aria-controls="v95KtpUpdateTool" aria-haspopup="dialog" aria-expanded="false"><span aria-hidden="true">▣</span> Update KTP &amp; NPWP</button>
+  </div>
+ </div>
+ <div id="v95InputSurveyToolsBackdrop" class="v95-tool-backdrop" hidden></div>
+ <section class="panel v95-problem-proposal-tool v95-tool-popup" id="v95ProblemProposalTool" role="dialog" aria-modal="true" aria-labelledby="v95ProblemProposalToolTitle" aria-hidden="true">
   <div class="sectiontitle">
-   <div><h3>Tool Usulan Toko Bermasalah</h3><p class="hint">Ajukan toko bermasalah dengan keterangan, alasan tambahan (opsional), dan satu foto toko.</p></div>
-   <span class="pill">Google Drive</span>
+   <div><h3 id="v95ProblemProposalToolTitle">Tool Usulan Toko Bermasalah</h3><p class="hint">Ajukan toko bermasalah dengan keterangan, alasan tambahan (opsional), dan satu foto toko.</p></div>
+   <button type="button" class="tiny v95-tool-close" data-v95-close-tool="v95ProblemProposalTool">Tutup ✕</button>
   </div>
   <label class="v95-field-label" for="v95ProblemSearch">Cari Customer</label>
   <input id="v95ProblemSearch" class="v95-field-search" type="search" autocomplete="off" placeholder="Ketik kode customer atau nama toko…">
@@ -1842,10 +1869,10 @@ body.sidebar-hidden .main{margin-left:48px!important}
   </div>
   <div class="hint" style="margin-top:9px">Foto diunggah ke folder Google Drive <b>Toko Bermasalah</b> dengan nama file sesuai kode customer, misalnya <b>22112233.jpg</b>. Data usulan tersimpan di Supabase.</div>
  </section>
- <section class="panel v95-ktp-update-tool" id="v95KtpUpdateTool">
+ <section class="panel v95-ktp-update-tool v95-tool-popup" id="v95KtpUpdateTool" role="dialog" aria-modal="true" aria-labelledby="v95KtpUpdateToolTitle" aria-hidden="true">
   <div class="sectiontitle">
-   <div><h3>Tool Update KTP &amp; NPWP</h3><p class="hint">Cari customer, lalu unggah foto KTP dan/atau NPWP. Tidak perlu mengisi atau menyimpan form survey.</p></div>
-   <span class="pill">Google Drive</span>
+   <div><h3 id="v95KtpUpdateToolTitle">Tool Update KTP &amp; NPWP</h3><p class="hint">Cari customer, lalu unggah foto KTP dan/atau NPWP. Tidak perlu mengisi atau menyimpan form survey.</p></div>
+   <button type="button" class="tiny v95-tool-close" data-v95-close-tool="v95KtpUpdateTool">Tutup ✕</button>
   </div>
   <label class="v95-field-label" for="v95KtpUpdateSearch">Cari Customer</label>
   <input id="v95KtpUpdateSearch" class="v95-field-search" type="search" autocomplete="off" placeholder="Ketik kode customer atau nama toko…">
@@ -6809,5 +6836,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-customer-no-kelurahan-lighter-ktp-problem-proposal-20261204.js?v=20261204-da-rekap-1"></script>
+<script src="v95-integration-input-survey-tool-buttons-20261204.js?v=20261204-input-survey-tool-buttons-1"></script>
 </body></html>
