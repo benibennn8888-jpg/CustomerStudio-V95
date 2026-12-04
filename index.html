@@ -1873,7 +1873,7 @@ body.v95-tools-modal-open{overflow:hidden}
     </label>
    </div>
    <div class="v95-problem-photo-card">
-    <b>Foto Toko <span class="required">*</span></b>
+    <b>Foto Toko <span class="hint">(Opsional)</span></b>
     <div class="v95-problem-photo-preview" id="v95ProblemPhotoPreview"><span id="v95ProblemPhotoPlaceholder">Belum ada foto yang dipilih</span><img id="v95ProblemPhotoImage" alt="Pratinjau foto toko bermasalah"></div>
     <div id="v95ProblemPhotoName" class="hint">Pilih satu foto toko.</div>
     <input id="v95ProblemPhotoCamera" class="v95-problem-file-input" type="file" accept="image/*" capture="environment">
@@ -1919,37 +1919,37 @@ body.v95-tools-modal-open{overflow:hidden}
    <div class="v95-lb-fields">
     <label>Depo <span class="required">*</span><select id="v95LbDepot" required><option value="">Pilih Depo…</option><option value="2612-CLC">2612-CLC</option><option value="2613-PWK">2613-PWK</option></select><small class="hint">Pilihan Depo menentukan daftar DA aktif yang tersedia.</small></label>
     <label>Nama Toko <span class="required">*</span><input id="v95LbShopName" type="text" maxlength="180" required placeholder="Nama toko baru"></label>
-    <label>Alamat <span class="required">*</span><textarea id="v95LbAddress" rows="2" maxlength="500" required placeholder="Alamat lengkap toko"></textarea></label>
+    <label>Alamat <span class="hint">(Opsional)</span><textarea id="v95LbAddress" rows="2" maxlength="500" placeholder="Alamat toko (boleh dikosongkan)"></textarea></label>
     <label>Kecamatan <span class="required">*</span><select id="v95LbDistrict" required><option value="">Memuat kecamatan Area Cover…</option></select><small class="hint">Diambil dari Area Cover, menggunakan kode kecamatan dua digit, misalnya 02-DAYEUHLUHUR.</small></label>
     <label>DA <span class="required">*</span><select id="v95LbDA" required><option value="">Memuat DA aktif…</option></select></label>
     <label>Tanggal <span class="required">*</span><input id="v95LbDate" type="date" required></label>
    </div>
    <div class="v95-lb-photo-section">
-    <div class="sectiontitle"><h4>Foto dan Dokumen</h4><span class="hint">Foto Toko, KTP, NPWP, dan Spesimen wajib dilengkapi</span></div>
+    <div class="sectiontitle"><h4>Foto dan Dokumen</h4><span class="hint">Semua foto opsional — unggah yang tersedia saja</span></div>
     <div class="v95-lb-photo-grid">
      <div class="v95-lb-photo-card" data-lb-card="LRR">
-      <b>Foto Toko <span class="required">*</span></b><small>Nama file: Foto Nama Toko#LRR.jpg</small>
+      <b>Foto Toko <span class="hint">(Opsional)</span></b><small>Nama file: Foto Nama Toko#LRR.jpg</small>
       <div class="v95-lb-photo-preview"><span id="v95LbPlaceholderLRR">Belum ada foto</span><img id="v95LbPreviewLRR" alt="Pratinjau Foto Toko"></div>
       <div id="v95LbNameLRR" class="hint">Belum dipilih</div>
       <input id="v95LbCameraLRR" class="v95-lb-file" type="file" accept="image/*" capture="environment"><input id="v95LbGalleryLRR" class="v95-lb-file" type="file" accept="image/*">
       <div class="v95-lb-photo-actions"><button type="button" data-v95-lb-pick="LRR-camera">📷 Kamera</button><button type="button" data-v95-lb-pick="LRR-gallery">Galeri</button></div>
      </div>
      <div class="v95-lb-photo-card" data-lb-card="KTP">
-      <b>Foto KTP <span class="required">*</span></b><small>Nama file: Foto Nama Toko#KTP.jpg</small>
+      <b>Foto KTP <span class="hint">(Opsional)</span></b><small>Nama file: Foto Nama Toko#KTP.jpg</small>
       <div class="v95-lb-photo-preview"><span id="v95LbPlaceholderKTP">Belum ada foto</span><img id="v95LbPreviewKTP" alt="Pratinjau Foto KTP"></div>
       <div id="v95LbNameKTP" class="hint">Belum dipilih</div>
       <input id="v95LbCameraKTP" class="v95-lb-file" type="file" accept="image/*" capture="environment"><input id="v95LbGalleryKTP" class="v95-lb-file" type="file" accept="image/*">
       <div class="v95-lb-photo-actions"><button type="button" data-v95-lb-pick="KTP-camera">📷 Kamera</button><button type="button" data-v95-lb-pick="KTP-gallery">Galeri</button></div>
      </div>
      <div class="v95-lb-photo-card" data-lb-card="NPWP">
-      <b>Foto NPWP <span class="required">*</span></b><small>Nama file: Foto Nama Toko#NPWP.jpg</small>
+      <b>Foto NPWP <span class="hint">(Opsional)</span></b><small>Nama file: Foto Nama Toko#NPWP.jpg</small>
       <div class="v95-lb-photo-preview"><span id="v95LbPlaceholderNPWP">Belum ada foto</span><img id="v95LbPreviewNPWP" alt="Pratinjau Foto NPWP"></div>
       <div id="v95LbNameNPWP" class="hint">Belum dipilih</div>
       <input id="v95LbCameraNPWP" class="v95-lb-file" type="file" accept="image/*" capture="environment"><input id="v95LbGalleryNPWP" class="v95-lb-file" type="file" accept="image/*">
       <div class="v95-lb-photo-actions"><button type="button" data-v95-lb-pick="NPWP-camera">📷 Kamera</button><button type="button" data-v95-lb-pick="NPWP-gallery">Galeri</button></div>
      </div>
      <div class="v95-lb-photo-card" data-lb-card="SPC">
-      <b>Foto Spesimen <span class="required">*</span></b><small>Nama file: Foto Nama Toko#SPC.jpg</small>
+      <b>Foto Spesimen <span class="hint">(Opsional)</span></b><small>Nama file: Foto Nama Toko#SPC.jpg</small>
       <div class="v95-lb-photo-preview"><span id="v95LbPlaceholderSPC">Belum ada foto</span><img id="v95LbPreviewSPC" alt="Pratinjau Foto Spesimen"></div>
       <div id="v95LbNameSPC" class="hint">Belum dipilih</div>
       <input id="v95LbCameraSPC" class="v95-lb-file" type="file" accept="image/*" capture="environment"><input id="v95LbGallerySPC" class="v95-lb-file" type="file" accept="image/*">
@@ -1957,7 +1957,7 @@ body.v95-tools-modal-open{overflow:hidden}
      </div>
     </div>
    </div>
-   <div class="v95-lb-submit-row"><span id="v95LbSubmitStatus" class="hint" aria-live="polite">Semua empat foto wajib dipilih sebelum menyimpan.</span><button type="submit" id="v95LbSubmit" class="primary">Simpan Data LB</button></div>
+   <div class="v95-lb-submit-row"><span id="v95LbSubmitStatus" class="hint" aria-live="polite">Alamat dan semua foto bersifat opsional. Lengkapi data utama untuk menyimpan LB.</span><button type="submit" id="v95LbSubmit" class="primary">Simpan Data LB</button></div>
   </form>
  </section>
  <div class="panel v95-field-survey-customer-panel">
@@ -6920,5 +6920,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-input-survey-lb-entry-depo-20261205.js?v=20261205-lb-entry-depo-1"></script>
+<script src="v95-integration-input-survey-lb-entry-depo-optional-address-photos-20261205.js?v=20261205-lb-entry-optional-2"></script>
 </body></html>
