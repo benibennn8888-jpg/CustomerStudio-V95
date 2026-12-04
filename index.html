@@ -1178,6 +1178,32 @@ body.sidebar-hidden .main{margin-left:48px!important}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
 })();
 </script>
+<style id="v95-ktp-update-tool-style">
+.v95-ktp-update-tool{margin-bottom:12px}
+.v95-ktp-update-tool .sectiontitle{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.v95-ktp-update-tool .sectiontitle h3{margin:0 0 4px;font-size:15px}
+.v95-ktp-update-tool .sectiontitle p{margin:0}
+.v95-ktp-update-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px;max-height:260px;overflow:auto}
+.v95-ktp-customer-result{display:block;text-align:left;width:100%;min-width:0;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--ink);cursor:pointer}
+.v95-ktp-customer-result:hover{border-color:var(--primary);background:var(--soft)}
+.v95-ktp-customer-result b{display:block;font-size:12px;overflow-wrap:anywhere}
+.v95-ktp-customer-result small{display:block;margin-top:3px;color:var(--muted);font-size:10px;line-height:1.4}
+.v95-ktp-update-selected{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.v95-ktp-update-selected-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.v95-ktp-update-selected-head b{display:block;font-size:13px}
+.v95-ktp-update-selected-head small{display:block;margin-top:3px}
+.v95-ktp-update-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.v95-ktp-doc-card{border:1px solid var(--line);border-radius:10px;padding:11px;background:var(--panel);min-width:0}
+.v95-ktp-doc-card b{display:block;font-size:13px;margin-bottom:4px}
+.v95-ktp-doc-preview{height:110px;border:1px dashed var(--line);border-radius:8px;background:var(--soft);display:flex;align-items:center;justify-content:center;overflow:hidden;margin:7px 0;color:var(--muted);font-size:11px;text-align:center;padding:8px}
+.v95-ktp-doc-preview img{width:100%;height:100%;object-fit:contain;display:none;cursor:zoom-in}
+.v95-ktp-doc-file{font-size:10px;color:var(--muted);line-height:1.4;overflow-wrap:anywhere;min-height:28px}
+.v95-ktp-doc-input{display:none!important}
+.v95-ktp-doc-actions{display:flex;gap:6px;margin-top:8px}
+.v95-ktp-doc-actions button{flex:1;min-width:0;padding:8px 6px;font-size:11px}
+.v95-ktp-doc-status{display:block;min-height:16px;margin-top:6px;font-size:10px;color:var(--muted);overflow-wrap:anywhere}
+@media(max-width:650px){.v95-ktp-update-results{grid-template-columns:1fr;max-height:220px}.v95-ktp-update-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.v95-ktp-doc-preview{height:92px}.v95-ktp-doc-actions{flex-direction:column}.v95-ktp-update-selected-head{align-items:flex-start}}
+</style>
 </head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
@@ -1733,6 +1759,25 @@ body.sidebar-hidden .main{margin-left:48px!important}
    <span>customer aktif unik</span>
   </div>
  </div>
+ <section class="panel v95-ktp-update-tool" id="v95KtpUpdateTool">
+  <div class="sectiontitle">
+   <div><h3>Tool Update KTP &amp; NPWP</h3><p class="hint">Cari customer, lalu unggah foto KTP dan/atau NPWP. Tidak perlu mengisi atau menyimpan form survey.</p></div>
+   <span class="pill">Google Drive</span>
+  </div>
+  <label class="v95-field-label" for="v95KtpUpdateSearch">Cari Customer</label>
+  <input id="v95KtpUpdateSearch" class="v95-field-search" type="search" autocomplete="off" placeholder="Ketik kode customer atau nama toko…">
+  <div id="v95KtpUpdateSearchInfo" class="hint" style="margin-top:6px">Masukkan minimal 2 karakter untuk mencari seluruh master customer.</div>
+  <div id="v95KtpUpdateResults" class="v95-ktp-update-results" aria-live="polite"></div>
+  <div id="v95KtpUpdateSelected" class="v95-ktp-update-selected" hidden>
+   <div class="v95-ktp-update-selected-head">
+    <div><b id="v95KtpUpdateCustomerName">Customer belum dipilih</b><small id="v95KtpUpdateCustomerMeta" class="hint"></small></div>
+    <button type="button" class="tiny" id="v95KtpUpdateChangeCustomer">Ganti Customer</button>
+   </div>
+   <div id="v95KtpUpdateCards" class="v95-ktp-update-cards"></div>
+   <div id="v95KtpUpdateStatus" class="hint" style="margin-top:9px" aria-live="polite">Pilih Kamera atau Galeri pada kartu KTP/NPWP.</div>
+  </div>
+  <div class="hint" style="margin-top:9px">File masuk ke folder Google Drive <b>Foto Toko</b> yang sama dengan foto LRR, DLM, CHL, dan PJG. Dokumen terbaru otomatis menjadi tampilan utama; file lama tetap tersimpan sebagai riwayat.</div>
+ </section>
  <div class="panel v95-field-survey-customer-panel">
   <div class="sectiontitle">
    <h3>1. Pilih Customer Aktif</h3>
@@ -6652,5 +6697,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-customer-no-kelurahan-lighter-20261204.js?v=202612042130"></script>
+<script src="v95-integration-customer-no-kelurahan-lighter-ktp-update-20261204.js?v=202612041730"></script>
 </body></html>
