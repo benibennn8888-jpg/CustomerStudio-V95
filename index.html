@@ -1081,6 +1081,13 @@ body.sidebar-hidden .main{margin-left:48px!important}
 @media(max-width:720px){#v95FieldSurveyMap{height:270px}}
 </style>
 
+
+<style id="v95SurveyRowActionsVisible">
+#v95SurveyExportPreview .v95-survey-row-actions{display:flex;gap:5px;align-items:center;flex-wrap:nowrap;min-width:112px;white-space:nowrap}
+#v95SurveyExportPreview .v95-survey-row-actions button{display:inline-flex!important;align-items:center;justify-content:center;min-width:48px;padding:6px 9px!important;font-size:11px!important;font-weight:700;border:1px solid #d5def8;border-radius:7px;background:#edf2ff;color:#294dc2;cursor:pointer;visibility:visible!important;opacity:1!important}
+#v95SurveyExportPreview .v95-survey-row-actions button.danger{background:#fff0f0!important;color:#a52828!important;border-color:#f3caca!important}
+#v95SurveyExportPreview th:nth-child(3),#v95SurveyExportPreview td:nth-child(3){min-width:122px;width:122px}
+</style>
 </head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
@@ -6362,5 +6369,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration.js"></script>
+<script src="v95-integration-survey-actions-20261204.js?v=2026120401"></script>
 </body></html>
