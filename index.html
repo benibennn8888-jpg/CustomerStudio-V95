@@ -1234,6 +1234,15 @@ body.sidebar-hidden .main{margin-left:48px!important}
 .v95-problem-proposal-tool .required{color:var(--danger,#c43c4e)}
 @media(max-width:650px){.v95-problem-search-results{grid-template-columns:1fr;max-height:200px}.v95-problem-form-grid{grid-template-columns:1fr}.v95-problem-photo-preview{height:125px}.v95-problem-submit-row{align-items:stretch;flex-direction:column}.v95-problem-submit-row button{width:100%}.v95-problem-selected-head{align-items:flex-start}}
 </style>
+
+<style id="v95-problem-proposal-recap-styles">
+#v95ProblemProposalRekapTable table{min-width:1000px}
+#v95ProblemProposalRekapTable th,#v95ProblemProposalRekapTable td{white-space:normal;vertical-align:top}
+.v95-problem-rekap-actions{display:flex;gap:5px;flex-wrap:nowrap}
+.v95-problem-rekap-actions button{padding:5px 8px;font-size:11px;min-width:48px}
+#v95ProblemProposalEditForm textarea{width:100%;min-height:76px}
+@media(max-width:760px){#v95ProblemProposalRekapPanel .filters{grid-template-columns:1fr 1fr!important}#v95ProblemProposalRekapPanel .filters label:first-child{grid-column:1/-1}#v95ProblemProposalRekapPanel .filters button{width:100%}}
+</style>
 </head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
@@ -1804,6 +1813,9 @@ body.sidebar-hidden .main{margin-left:48px!important}
     <button type="button" class="tiny" id="v95ProblemChangeCustomer">Ganti Customer</button>
    </div>
    <div class="v95-problem-form-grid">
+    <label class="v95-field-label" for="v95ProblemDA">Kode DA Usulan <span class="required">*</span>
+     <select id="v95ProblemDA" required><option value="">Memuat DA aktif…</option></select>
+    </label>
     <label class="v95-field-label" for="v95ProblemReason">Keterangan <span class="required">*</span>
      <select id="v95ProblemReason" required><option value="">Pilih keterangan toko bermasalah…</option></select>
     </label>
@@ -2036,9 +2048,38 @@ body.sidebar-hidden .main{margin-left:48px!important}
   <div id="v95SurveyExportPreview" class="tablewrap"></div>
   <p class="hint">ZIP berisi folder Foto Toko, daftar customer berformat KODE-NAMA TOKO, dan rekap kategori foto yang belum tersedia. Tanggal yang dipilih menyaring customer; foto yang diambil adalah foto terbaru dari tiap kategori.</p>
  </div>
+ <div class="panel" id="v95ProblemProposalRekapPanel">
+  <div class="sectiontitle"><h3>Rekap Usulan Toko Bermasalah</h3><span class="hint">Daftar usulan, edit/hapus, dan export foto + Excel</span></div>
+  <div class="filters" style="grid-template-columns:minmax(220px,2fr) minmax(145px,1fr) minmax(145px,1fr) auto auto;align-items:end">
+   <label>Cari customer / DA / keterangan<input id="v95ProblemRekapSearch" type="search" placeholder="Kode customer, nama toko, kode DA…"></label>
+   <label>Dari tanggal<input id="v95ProblemRekapFrom" type="date"></label>
+   <label>Sampai tanggal<input id="v95ProblemRekapTo" type="date"></label>
+   <button type="button" id="v95ProblemRekapLoad">Muat Rekap</button>
+   <button type="button" class="primary" id="v95ProblemRekapExport" disabled>Export ZIP Foto + Excel</button>
+  </div>
+  <div id="v95ProblemRekapStatus" class="notice">Klik Muat Rekap untuk mengambil usulan dari Supabase.</div>
+  <div id="v95ProblemRekapTable" class="tablewrap"></div>
+  <p class="hint">Sheet utama Excel menggunakan 21 kolom persis seperti <b>LL Update.xlsx</b>. Rincian usulan berada di sheet kedua. Foto di dalam ZIP menggunakan nama <b>kode_customer.jpg</b>.</p>
+ </div>
 </section>
 <section id="about" class="page"><div class="card"><h2>Status Database</h2><div id="dbDetails" class="muted">Belum ada database aktif.</div><hr style="border:0;border-top:1px solid var(--line);margin:18px 0"><h3>Cara menggunakan</h3><ol><li>Buka file HTML ini menggunakan Chrome atau Edge.</li><li>Klik <b>Buka database SQLite</b>, lalu pilih <b>CustomerStudio_PWK_251126.sqlite</b>.</li><li>Database akan disimpan di penyimpanan browser pada komputer ini. Saat dibuka ulang, aplikasi mencoba memulihkan database otomatis.</li><li>Untuk memindahkan data ke komputer/browser lain, gunakan tombol <b>Backup SQLite</b>.</li></ol><p><b>Catatan teknis:</b> SQLite WASM memproses query di database, sehingga tabel tidak memuat seluruh 113 ribu penugasan ke halaman. Mesin SQLite tetap memuat file database ke memori WASM; hasil pencarian dan tampilan tabel dibatasi per halaman.</p><p class="small muted">Koneksi internet diperlukan saat pertama kali memuat library SQLite WASM, SheetJS/Leaflet (fitur terkait). Data database tersimpan lokal di browser setelah dibuka.</p></div></section>
 </main></div><div id="toast" class="toast" role="status"></div>
+<div id="v95ProblemProposalEditModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="v95ProblemProposalEditTitle">
+ <div class="modalbox" style="max-width:720px">
+  <div class="modalhead"><div><h2 id="v95ProblemProposalEditTitle">Edit Usulan Toko Bermasalah</h2><div id="v95ProblemProposalEditCustomer" class="hint"></div></div><button type="button" id="v95ProblemProposalEditClose">Tutup</button></div>
+  <form id="v95ProblemProposalEditForm">
+   <div class="filters" style="grid-template-columns:repeat(2,minmax(180px,1fr));margin-top:14px">
+    <label>Kode DA Usulan<select id="v95ProblemProposalEditDA" required><option value="">Memuat DA aktif…</option></select></label>
+    <label>Keterangan<select id="v95ProblemProposalEditReason" required></select></label>
+    <label style="grid-column:1/-1">Alasan lainnya (opsional)<textarea id="v95ProblemProposalEditOther" rows="3" maxlength="1000" placeholder="Tambahkan penjelasan…"></textarea></label>
+    <label style="grid-column:1/-1">Ganti foto toko (opsional)<input id="v95ProblemProposalEditPhoto" type="file" accept="image/*"></label>
+   </div>
+   <div id="v95ProblemProposalEditPhotoName" class="hint">Foto lama tetap digunakan bila tidak memilih foto pengganti.</div>
+   <div id="v95ProblemProposalEditStatus" class="hint" style="margin:10px 0"></div>
+   <div class="actions" style="justify-content:flex-end"><button type="button" id="v95ProblemProposalEditCancel">Batal</button><button type="submit" class="primary" id="v95ProblemProposalEditSave">Simpan Perubahan</button></div>
+  </form>
+ </div>
+</div>
 <div id="salesModal" class="modal"><div class="modalbox" style="max-width:720px"><div class="modalhead"><h2 id="salesModalTitle">Tambah Data DA</h2><button type="button" onclick="closeSalesModal()">Tutup</button></div><div class="filters" style="grid-template-columns:repeat(2,minmax(180px,1fr));margin-top:16px"><label>Kode DA<input id="salesFormCode" placeholder="Kode DA"></label><label>Nama DA<input id="salesFormName" placeholder="Nama DA"></label><label>Depo<input id="salesFormDepo" placeholder="Depo"></label><label>Area<input id="salesFormArea" placeholder="Area"></label><label>Team<input id="salesFormTeam" placeholder="Team"></label><label>Divisi<input id="salesFormDiv" placeholder="Divisi"></label><label>Status DA<select id="salesFormStatus"><option value="AKTIF">Aktif</option><option value="TIDAK AKTIF">Tidak Aktif</option></select></label></div><div class="hint" id="salesFormNote" style="margin:10px 0">Isi data DA, lalu simpan.</div><div class="actions" style="justify-content:flex-end"><button type="button" onclick="closeSalesModal()">Batal</button><button type="button" class="primary" id="saveSalesForm">Simpan</button></div></div></div><div id="detailModal" class="modal"><div class="modalbox"><div class="modalhead"><h2 id="detailTitle">Detail Customer</h2><button onclick="closeModal()">Tutup</button></div><div id="detailContent"></div></div></div><div id="pwRawModal" class="pw-raw-modal" role="dialog" aria-modal="true"><div class="pw-raw-box"><div class="pw-raw-head"><b id="pwRawTitle">Detail Data</b><button type="button" id="pwRawClose">Tutup</button></div><pre id="pwRawBody"></pre></div></div>
 <script src="v95-config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -6768,5 +6809,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-customer-no-kelurahan-lighter-ktp-problem-proposal-20261204.js?v=202612041900"></script>
+<script src="v95-integration-customer-no-kelurahan-lighter-ktp-problem-proposal-20261204.js?v=20261204-da-rekap-1"></script>
 </body></html>
