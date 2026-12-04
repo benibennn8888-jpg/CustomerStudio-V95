@@ -1797,6 +1797,29 @@ body.sidebar-hidden .main{margin-left:48px!important}
   <div class="actions"><button type="button" id="v95SurveyImportBtn" class="primary" disabled>Import / Isi Tanggal Survey</button><button type="button" id="v95SurveyTemplateBtn">Unduh Template Excel</button><button type="button" id="v95SurveyClearBtn">Bersihkan</button></div>
   <div id="v95SurveyImportResult" class="hint" style="margin-top:8px"></div>
  </div>
+ <div class="panel" id="v95BulkSurveyImportPanel">
+  <div class="sectiontitle"><h3>Import Hasil Input Survey dari Excel</h3><span class="hint">Isi banyak customer sekaligus · tidak perlu edit satu per satu</span></div>
+  <div class="notice">Gunakan Excel hasil survey yang berisi kode customer, tanggal survey, kategori toko, tipe jalan, lokasi, input angka 6 digit, dan (bila ada) toko bermasalah. Kolom dapat dipetakan manual sebelum import. Jika data customer dan tanggal yang sama sudah ada, hasil import akan memperbaruinya.</div>
+  <div class="filters" style="grid-template-columns:repeat(3,minmax(160px,1fr));margin-top:10px">
+   <label>File Excel hasil survey<input type="file" id="v95BulkSurveyFile" accept=".xlsx,.xls,.csv,.txt,.tsv"></label>
+   <label>Sheet<select id="v95BulkSurveySheet" disabled><option value="">Pilih file dahulu</option></select></label>
+   <label>Baris header<select id="v95BulkSurveyHeader" disabled><option value="0">Baris 1</option></select></label>
+   <label>Kolom kode customer<select id="v95BulkSurveyCodeCol" disabled><option value="">Pilih kolom</option></select></label>
+   <label>Kolom tanggal survey<select id="v95BulkSurveyDateCol" disabled><option value="">Pilih kolom</option></select></label>
+   <label>Kolom kategori toko<select id="v95BulkSurveyCategoryCol" disabled><option value="">Pilih kolom</option></select></label>
+   <label>Kolom tipe jalan<select id="v95BulkSurveyRoadCol" disabled><option value="">Pilih kolom</option></select></label>
+   <label>Kolom lokasi<select id="v95BulkSurveyLocationCol" disabled><option value="">Pilih kolom</option></select></label>
+   <label>Kolom input angka 6 digit<select id="v95BulkSurveyNumberCol" disabled><option value="">Pilih kolom</option></select></label>
+   <label>Kolom toko bermasalah (opsional)<select id="v95BulkSurveyProblemCol" disabled><option value="">Tidak ada / kosong</option></select></label>
+  </div>
+  <div id="v95BulkSurveyPreview" class="notice">Pilih file Excel untuk membaca sheet dan memetakan kolom.</div>
+  <div class="actions" style="flex-wrap:wrap">
+   <button type="button" id="v95BulkSurveyImportBtn" class="primary" disabled>Import Hasil Survey</button>
+   <button type="button" id="v95BulkSurveyTemplateBtn">Unduh Template Import Hasil Survey</button>
+   <button type="button" id="v95BulkSurveyClearBtn">Bersihkan</button>
+  </div>
+  <div id="v95BulkSurveyResult" class="hint" style="margin-top:8px"></div>
+ </div>
  <div class="panel">
   <div class="sectiontitle"><h3>Foto Lama dari Google Drive</h3><span class="hint">Indeks sekali, tanpa upload ulang</span></div>
   <div class="notice">Foto yang pernah diunggah langsung ke Google Drive belum otomatis tampil karena belum memiliki metadata di Supabase. Fitur ini memindai folder Foto Toko, mengenali nama KODE-NAMA#KATEGORI.jpg atau .jpeg, lalu mendaftarkan metadata agar foto muncul di Data Customer, Input Survey, dan Export Foto.</div>
@@ -6418,5 +6441,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-edit-survey-photo-thumbnails-20261204.js?v=202612041700"></script>
+<script src="v95-integration-survey-excel-import-drive-photo-reindex-20261204.js?v=202612041830"></script>
 </body></html>
