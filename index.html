@@ -1283,6 +1283,18 @@ body.v95-tools-modal-open{overflow:hidden}
 @media(max-width:620px){.v95-tool-launcher{align-items:stretch}.v95-tool-launcher-copy{flex-basis:100%}.v95-tool-launcher-actions{display:grid;grid-template-columns:1fr 1fr;width:100%}.v95-tool-launch-button{white-space:normal;line-height:1.3;padding:9px 7px;font-size:10px}.v95-tool-popup.v95-tool-popup-open{top:max(10px,env(safe-area-inset-top))!important;width:calc(100vw - 16px)!important;max-height:calc(100dvh - 20px)!important;padding:12px!important}.v95-tool-popup .sectiontitle{align-items:flex-start}.v95-tool-close{padding:7px 9px;font-size:10px}}
 </style>
 
+
+<style id="v95-survey-langganan-utility-buttons-style">
+.v95-survey-utility-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px;padding:10px 12px;background:var(--card,#fff);border:1px solid var(--line,#e4e7ec);border-radius:12px}
+.v95-survey-utility-toolbar button{font-size:12px;padding:8px 13px;border-radius:8px}
+.v95-survey-utility-backdrop{display:none;position:fixed;inset:0;background:rgba(15,23,42,.52);z-index:10040}
+.v95-survey-utility-backdrop.is-open{display:block}
+.v95-survey-utility-panel{display:none!important;position:fixed!important;left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;width:min(1160px,calc(100vw - 30px))!important;max-width:1160px!important;max-height:86vh!important;overflow:auto!important;margin:0!important;z-index:10041!important;box-shadow:0 22px 70px rgba(0,0,0,.25)!important;background:var(--card,#fff)!important}
+.v95-survey-utility-panel.is-open{display:block!important}
+.v95-survey-utility-panel>.sectiontitle{position:sticky;top:-1px;z-index:2;background:var(--card,#fff);padding:8px 0;border-bottom:1px solid var(--line,#e4e7ec)}
+.v95-survey-utility-close{white-space:nowrap;align-self:flex-start}
+@media(max-width:650px){.v95-survey-utility-toolbar{display:grid;grid-template-columns:1fr 1fr}.v95-survey-utility-toolbar button{width:100%;min-height:38px}.v95-survey-utility-panel{width:calc(100vw - 16px)!important;max-height:92vh!important;padding:12px!important}.v95-survey-utility-panel>.sectiontitle{gap:8px}}
+</style>
 </head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
@@ -2089,9 +2101,17 @@ body.v95-tools-modal-open{overflow:hidden}
 </section>
 
 <section id="surveyLangganan" class="page">
- <div class="sectiontitle"><h2>Survey Langganan</h2><span class="hint">Import tanggal survey dan export foto toko berdasarkan tanggal</span></div>
- <div class="panel">
-  <div class="sectiontitle"><h3>Import Tanggal Survey dari Web Pusat</h3><span class="hint">Untuk mengisi tanggal survey historis</span></div>
+ <div class="sectiontitle"><h2>Survey Langganan</h2><span class="hint">Rekap hasil survey langganan dan export foto berdasarkan tanggal</span></div>
+ <div class="v95-survey-utility-toolbar" aria-label="Tools tambahan Survey Langganan">
+  <button type="button" data-v95-survey-utility-open="v95SurveyDateImportPanel">Import Tanggal Survey</button>
+  <button type="button" data-v95-survey-utility-open="v95BulkSurveyImportPanel">Import Hasil Input Survey</button>
+  <button type="button" data-v95-survey-utility-open="v95LegacyPhotoPanel">Foto Lama</button>
+  <button type="button" data-v95-survey-utility-open="v95ProblemProposalRekapPanel">Toko Bermasalah</button>
+  <button type="button" data-v95-survey-utility-open="v95LbRekapPanel">Data Langganan Baru</button>
+ </div>
+ <div id="v95SurveyUtilityBackdrop" class="v95-survey-utility-backdrop" aria-hidden="true"></div>
+ <div class="panel v95-survey-utility-panel" id="v95SurveyDateImportPanel" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="v95SurveyDateImportTitle">
+  <div class="sectiontitle"><div><h3 id="v95SurveyDateImportTitle">Import Tanggal Survey dari Web Pusat</h3><span class="hint">Untuk mengisi tanggal survey historis</span></div><button type="button" class="tiny v95-survey-utility-close" data-v95-survey-utility-close>Tutup ✕</button></div>
   <div class="notice">File tarikan web pusat harus memiliki kolom kode customer dan tanggal survey. Sistem mendeteksi nama kolom secara otomatis, lalu tetap dapat dikoreksi manual sebelum import.</div>
   <div class="filters" style="grid-template-columns:repeat(3,minmax(150px,1fr))">
    <label>File hasil tarikan<input type="file" id="v95SurveyImportFile" accept=".xlsx,.xls,.csv,.txt,.tsv"></label>
@@ -2104,8 +2124,8 @@ body.v95-tools-modal-open{overflow:hidden}
   <div class="actions"><button type="button" id="v95SurveyImportBtn" class="primary" disabled>Import / Isi Tanggal Survey</button><button type="button" id="v95SurveyTemplateBtn">Unduh Template Excel</button><button type="button" id="v95SurveyClearBtn">Bersihkan</button></div>
   <div id="v95SurveyImportResult" class="hint" style="margin-top:8px"></div>
  </div>
- <div class="panel" id="v95BulkSurveyImportPanel">
-  <div class="sectiontitle"><h3>Import Hasil Input Survey dari Excel</h3><span class="hint">Isi banyak customer sekaligus · tidak perlu edit satu per satu</span></div>
+ <div class="panel v95-survey-utility-panel" id="v95BulkSurveyImportPanel" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="v95BulkSurveyImportTitle">
+  <div class="sectiontitle"><div><h3 id="v95BulkSurveyImportTitle">Import Hasil Input Survey dari Excel</h3><span class="hint">Isi banyak customer sekaligus · tidak perlu edit satu per satu</span></div><button type="button" class="tiny v95-survey-utility-close" data-v95-survey-utility-close>Tutup ✕</button></div>
   <div class="notice">Gunakan Excel hasil survey yang berisi kode customer, tanggal survey, kategori toko, tipe jalan, lokasi, input angka 6 digit, dan (bila ada) toko bermasalah. Kolom dapat dipetakan manual sebelum import. Jika data customer dan tanggal yang sama sudah ada, hasil import akan memperbaruinya.</div>
   <div class="filters" style="grid-template-columns:repeat(3,minmax(160px,1fr));margin-top:10px">
    <label>File Excel hasil survey<input type="file" id="v95BulkSurveyFile" accept=".xlsx,.xls,.csv,.txt,.tsv"></label>
@@ -2127,8 +2147,8 @@ body.v95-tools-modal-open{overflow:hidden}
   </div>
   <div id="v95BulkSurveyResult" class="hint" style="margin-top:8px"></div>
  </div>
- <div class="panel">
-  <div class="sectiontitle"><h3>Foto Lama dari Google Drive</h3><span class="hint">Indeks sekali, tanpa upload ulang</span></div>
+ <div class="panel v95-survey-utility-panel" id="v95LegacyPhotoPanel" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="v95LegacyPhotoTitle">
+  <div class="sectiontitle"><div><h3 id="v95LegacyPhotoTitle">Foto Lama dari Google Drive</h3><span class="hint">Indeks sekali, tanpa upload ulang</span></div><button type="button" class="tiny v95-survey-utility-close" data-v95-survey-utility-close>Tutup ✕</button></div>
   <div class="notice">Foto yang pernah diunggah langsung ke Google Drive belum otomatis tampil karena belum memiliki metadata di Supabase. Fitur ini memindai folder Foto Toko, mengenali nama KODE-NAMA#KATEGORI.jpg atau .jpeg, lalu mendaftarkan metadata agar foto muncul di Data Customer, Input Survey, dan Export Foto.</div>
   <div class="actions" style="margin-top:10px;flex-wrap:wrap">
    <button type="button" id="v95SurveyChooseLegacyDriveFolder">Pilih Folder Foto Toko</button>
@@ -2147,8 +2167,8 @@ body.v95-tools-modal-open{overflow:hidden}
   <div id="v95SurveyExportPreview" class="tablewrap"></div>
   <p class="hint">ZIP berisi folder Foto Toko, daftar customer berformat KODE-NAMA TOKO, dan rekap kategori foto yang belum tersedia. Tanggal yang dipilih menyaring customer; foto yang diambil adalah foto terbaru dari tiap kategori.</p>
  </div>
- <div class="panel" id="v95ProblemProposalRekapPanel">
-  <div class="sectiontitle"><h3>Rekap Usulan Toko Bermasalah</h3><span class="hint">Daftar usulan, edit/hapus, dan export foto + Excel</span></div>
+ <div class="panel v95-survey-utility-panel" id="v95ProblemProposalRekapPanel" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="v95ProblemProposalRekapTitle">
+  <div class="sectiontitle"><div><h3 id="v95ProblemProposalRekapTitle">Rekap Usulan Toko Bermasalah</h3><span class="hint">Daftar usulan, edit/hapus, dan export foto + Excel</span></div><button type="button" class="tiny v95-survey-utility-close" data-v95-survey-utility-close>Tutup ✕</button></div>
   <div class="filters" style="grid-template-columns:minmax(220px,2fr) minmax(145px,1fr) minmax(145px,1fr) auto auto;align-items:end">
    <label>Cari customer / DA / keterangan<input id="v95ProblemRekapSearch" type="search" placeholder="Kode customer, nama toko, kode DA…"></label>
    <label>Dari tanggal<input id="v95ProblemRekapFrom" type="date"></label>
@@ -2160,8 +2180,8 @@ body.v95-tools-modal-open{overflow:hidden}
   <div id="v95ProblemRekapTable" class="tablewrap"></div>
   <p class="hint">Sheet utama Excel menggunakan 21 kolom persis seperti <b>LL Update.xlsx</b>. Rincian usulan berada di sheet kedua. Foto di dalam ZIP menggunakan nama <b>kode_customer.jpg</b>.</p>
  </div>
- <div class="panel" id="v95LbRekapPanel">
-  <div class="sectiontitle"><h3>Rekap Input Data Langganan Baru (LB)</h3><span class="hint">Data LB, daftar foto, dan export per tanggal input</span></div>
+ <div class="panel v95-survey-utility-panel" id="v95LbRekapPanel" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="v95LbRekapTitle">
+  <div class="sectiontitle"><div><h3 id="v95LbRekapTitle">Rekap Input Data Langganan Baru (LB)</h3><span class="hint">Data LB, daftar foto, dan export per tanggal input</span></div><button type="button" class="tiny v95-survey-utility-close" data-v95-survey-utility-close>Tutup ✕</button></div>
   <div class="filters v95-lb-recap-filters">
    <label>Tanggal Input LB<select id="v95LbExportDate"><option value="">Memuat tanggal…</option></select></label>
    <button type="button" id="v95LbRefreshDates">Muat Tanggal</button>
@@ -6920,5 +6940,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-input-survey-lb-entry-depo-optional-address-photos-20261205.js?v=20261205-lb-entry-optional-2"></script>
+<script src="v95-integration-survey-langganan-tools-time-order-20261205.js?v=20261205-survey-tool-buttons-time-order-1"></script>
 </body></html>
