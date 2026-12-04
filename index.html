@@ -1204,6 +1204,36 @@ body.sidebar-hidden .main{margin-left:48px!important}
 .v95-ktp-doc-status{display:block;min-height:16px;margin-top:6px;font-size:10px;color:var(--muted);overflow-wrap:anywhere}
 @media(max-width:650px){.v95-ktp-update-results{grid-template-columns:1fr;max-height:220px}.v95-ktp-update-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.v95-ktp-doc-preview{height:92px}.v95-ktp-doc-actions{flex-direction:column}.v95-ktp-update-selected-head{align-items:flex-start}}
 </style>
+<style id="v95-problem-proposal-style">
+.v95-problem-proposal-tool{margin-bottom:12px}
+.v95-problem-proposal-tool .sectiontitle{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.v95-problem-proposal-tool .sectiontitle h3{margin:0 0 4px;font-size:15px}
+.v95-problem-proposal-tool .sectiontitle p{margin:0}
+.v95-problem-search-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px;max-height:240px;overflow:auto}
+.v95-problem-search-results .v95-ktp-customer-result{display:block;text-align:left;width:100%;min-width:0;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--ink);cursor:pointer}
+.v95-problem-search-results .v95-ktp-customer-result:hover{border-color:var(--primary);background:var(--soft)}
+.v95-problem-search-results b{display:block;font-size:12px;overflow-wrap:anywhere}
+.v95-problem-search-results small{display:block;margin-top:3px;color:var(--muted);font-size:10px;line-height:1.4}
+.v95-problem-selected{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.v95-problem-selected-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.v95-problem-selected-head b{display:block;font-size:13px}
+.v95-problem-selected-head small{display:block;margin-top:3px}
+.v95-problem-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.v95-problem-form-grid textarea{width:100%;box-sizing:border-box;min-height:76px;resize:vertical;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);padding:9px;font:inherit;font-size:12px}
+.v95-problem-form-grid select{width:100%;margin-top:5px}
+.v95-problem-photo-card{border:1px solid var(--line);border-radius:10px;padding:11px;margin-top:12px;background:var(--panel)}
+.v95-problem-photo-card>b{display:block;font-size:13px}
+.v95-problem-photo-preview{height:150px;border:1px dashed var(--line);border-radius:8px;background:var(--soft);display:flex;align-items:center;justify-content:center;overflow:hidden;margin:8px 0;color:var(--muted);font-size:11px;text-align:center;padding:8px}
+.v95-problem-photo-preview img{max-width:100%;max-height:100%;object-fit:contain;display:none}
+.v95-problem-file-input{display:none!important}
+.v95-problem-photo-actions{display:flex;gap:7px;margin-top:8px;flex-wrap:wrap}
+.v95-problem-photo-actions button{flex:1;min-width:95px;padding:8px 10px;font-size:11px}
+.v95-problem-submit-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}
+.v95-problem-submit-row #v95ProblemSubmitStatus{min-width:0;overflow-wrap:anywhere}
+.v95-problem-submit-row button{min-width:145px}
+.v95-problem-proposal-tool .required{color:var(--danger,#c43c4e)}
+@media(max-width:650px){.v95-problem-search-results{grid-template-columns:1fr;max-height:200px}.v95-problem-form-grid{grid-template-columns:1fr}.v95-problem-photo-preview{height:125px}.v95-problem-submit-row{align-items:stretch;flex-direction:column}.v95-problem-submit-row button{width:100%}.v95-problem-selected-head{align-items:flex-start}}
+</style>
 </head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
@@ -1759,6 +1789,47 @@ body.sidebar-hidden .main{margin-left:48px!important}
    <span>customer aktif unik</span>
   </div>
  </div>
+ <section class="panel v95-problem-proposal-tool" id="v95ProblemProposalTool">
+  <div class="sectiontitle">
+   <div><h3>Tool Usulan Toko Bermasalah</h3><p class="hint">Ajukan toko bermasalah dengan keterangan, alasan tambahan (opsional), dan satu foto toko.</p></div>
+   <span class="pill">Google Drive</span>
+  </div>
+  <label class="v95-field-label" for="v95ProblemSearch">Cari Customer</label>
+  <input id="v95ProblemSearch" class="v95-field-search" type="search" autocomplete="off" placeholder="Ketik kode customer atau nama toko…">
+  <div id="v95ProblemSearchInfo" class="hint" style="margin-top:6px">Masukkan minimal 2 karakter untuk mencari customer.</div>
+  <div id="v95ProblemSearchResults" class="v95-problem-search-results" aria-live="polite"></div>
+  <div id="v95ProblemSelected" class="v95-problem-selected" hidden>
+   <div class="v95-problem-selected-head">
+    <div><b id="v95ProblemCustomerName">Customer belum dipilih</b><small id="v95ProblemCustomerMeta" class="hint"></small></div>
+    <button type="button" class="tiny" id="v95ProblemChangeCustomer">Ganti Customer</button>
+   </div>
+   <div class="v95-problem-form-grid">
+    <label class="v95-field-label" for="v95ProblemReason">Keterangan <span class="required">*</span>
+     <select id="v95ProblemReason" required><option value="">Pilih keterangan toko bermasalah…</option></select>
+    </label>
+    <label class="v95-field-label" for="v95ProblemOtherReason">Alasan lainnya <span class="hint">(opsional)</span>
+     <textarea id="v95ProblemOtherReason" rows="3" maxlength="1000" placeholder="Tambahkan penjelasan jika diperlukan…"></textarea>
+    </label>
+   </div>
+   <div class="v95-problem-photo-card">
+    <b>Foto Toko <span class="required">*</span></b>
+    <div class="v95-problem-photo-preview" id="v95ProblemPhotoPreview"><span id="v95ProblemPhotoPlaceholder">Belum ada foto yang dipilih</span><img id="v95ProblemPhotoImage" alt="Pratinjau foto toko bermasalah"></div>
+    <div id="v95ProblemPhotoName" class="hint">Pilih satu foto toko.</div>
+    <input id="v95ProblemPhotoCamera" class="v95-problem-file-input" type="file" accept="image/*" capture="environment">
+    <input id="v95ProblemPhotoGallery" class="v95-problem-file-input" type="file" accept="image/*">
+    <div class="v95-problem-photo-actions">
+     <button type="button" class="primary" data-v95-problem-pick="camera">📷 Kamera</button>
+     <button type="button" data-v95-problem-pick="gallery">▣ Galeri</button>
+     <button type="button" id="v95ProblemClearPhoto">Hapus Foto</button>
+    </div>
+   </div>
+   <div class="v95-problem-submit-row">
+    <span id="v95ProblemSubmitStatus" class="hint" aria-live="polite">Foto akan disimpan sebagai kode_customer.jpg.</span>
+    <button type="button" id="v95ProblemSubmit" class="primary">Kirim Usulan</button>
+   </div>
+  </div>
+  <div class="hint" style="margin-top:9px">Foto diunggah ke folder Google Drive <b>Toko Bermasalah</b> dengan nama file sesuai kode customer, misalnya <b>22112233.jpg</b>. Data usulan tersimpan di Supabase.</div>
+ </section>
  <section class="panel v95-ktp-update-tool" id="v95KtpUpdateTool">
   <div class="sectiontitle">
    <div><h3>Tool Update KTP &amp; NPWP</h3><p class="hint">Cari customer, lalu unggah foto KTP dan/atau NPWP. Tidak perlu mengisi atau menyimpan form survey.</p></div>
@@ -6697,5 +6768,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-customer-no-kelurahan-lighter-ktp-update-20261204.js?v=202612041730"></script>
+<script src="v95-integration-customer-no-kelurahan-lighter-ktp-problem-proposal-20261204.js?v=202612041900"></script>
 </body></html>
