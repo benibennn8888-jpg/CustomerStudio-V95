@@ -1,0 +1,4332 @@
+/* CustomerStudio V95 cloud bridge.
+   Supabase is the canonical database; SQLite WASM is a local query/cache engine.
+   Google Drive stores private image files. Never add secret/service_role credentials here.
+*/
+'use strict';
+const V95_CFG = window.CDS_V95_CONFIG || {};
+let v95CardThumbUrls = [];
+const v95DriveBlobCache = new Map();
+const v95SurveyEditPhotoThumbUrls = [];
+let v95GoogleIdentityLoadPromise = null;
+let v95GoogleTokenRequestPromise = null;
+let v95GoogleDriveReadTokenRequestPromise = null;
+const V95_TABLES = {"area_cover":{"pk":"id","order":["id"]},"assignments":{"pk":"assignment_id","order":["assignment_id"]},"customers":{"pk":"customer_code","order":["customer_code"]},"lpd_records":{"pk":"id","order":["id"]},"move_route_history":{"pk":"id","order":["id"]},"pw_area_adjustment_approval":{"pk":"id","order":["id"]},"pw_area_history":{"pk":"id","order":["id"]},"pw_area_map":{"pk":"id","order":["id"]},"pw_exclusions":{"pk":"id","order":["id"]},"pw_pw_review":{"pk":"id","order":["id"]},"pw_range_settings":{"pk":"setting_key","order":["setting_key"]},"pw_records":{"pk":"id","order":["id"]},"pw_runs":{"pk":"id","order":["id"]},"pw_uploads":{"pk":"id","order":["id"]},"sales":{"pk":"da_code","order":["display_order","da_code"]},"sales_name_update_log":{"pk":"id","order":["id"]}};
+const V95_SQLITE_SCHEMA = "CREATE TABLE area_cover(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kecamatan1 TEXT,kecamatan2 TEXT,kode_kec TEXT,podes TEXT,cover_ab2 TEXT,cover_ab3 TEXT,team_ot_ab2 TEXT,team_ot_ab3 TEXT,pilot_ab4 TEXT);\nCREATE TABLE assignments(assignment_id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,customer_label TEXT NOT NULL,da_code TEXT NOT NULL,hp TEXT,hb TEXT,minggu TEXT,depo TEXT,area TEXT,team TEXT,divisi TEXT,nama_da TEXT,urut TEXT,status_customer TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);\nCREATE TABLE customers(customer_code TEXT PRIMARY KEY,customer_label TEXT NOT NULL,status_customer TEXT,no_identitas TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);\nCREATE TABLE lpd_records(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  divkd_customer TEXT,kd_customer TEXT,nama_customer TEXT,tgl_faktur TEXT,\n  nomor_faktur TEXT,nama_da TEXT,kd_da TEXT,divisi TEXT,da_asal TEXT,\n  nama_employee TEXT,tgl_jt TEXT,nilai_faktur TEXT,tgl_bayar TEXT,\n  nilai_pembayaran TEXT,saldo TEXT,intagih TEXT,incancelbayar TEXT,\n  source_file TEXT,imported_at TEXT\n , source_site TEXT, source_depot TEXT, report_date TEXT);\nCREATE TABLE move_route_history(\n  id INTEGER PRIMARY KEY AUTOINCREMENT, process_date TEXT NOT NULL, created_at TEXT NOT NULL,\n  customer_code TEXT NOT NULL, target_da TEXT NOT NULL, target_route TEXT NOT NULL, target_week TEXT NOT NULL,\n  result_json TEXT NOT NULL\n );\nCREATE TABLE pw_area_adjustment_approval(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  assignment_id INTEGER NOT NULL,\n  map_id INTEGER NOT NULL,\n  customer_code TEXT NOT NULL,\n  divisi TEXT NOT NULL,\n  depo TEXT,\n  team TEXT,\n  kecamatan TEXT,\n  da_asis TEXT,\n  da_tobe TEXT,\n  approval_status TEXT NOT NULL DEFAULT 'PENDING',\n  approval_ref TEXT,\n  updated_at TEXT\n );\nCREATE TABLE pw_area_history(id INTEGER PRIMARY KEY AUTOINCREMENT,applied_at TEXT,action TEXT,map_id INTEGER,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe_before TEXT,da_tobe TEXT,bp TEXT);\nCREATE TABLE pw_area_map(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe TEXT,applied_da_tobe TEXT,bp TEXT,ll_value TEXT,active INTEGER DEFAULT 1,source_order INTEGER,updated_at TEXT, kemendagri TEXT);\nCREATE TABLE pw_exclusions(id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,divisi TEXT NOT NULL,active INTEGER DEFAULT 1,note TEXT,created_at TEXT,updated_at TEXT);\nCREATE TABLE pw_pw_review(id INTEGER PRIMARY KEY AUTOINCREMENT,run_id INTEGER,map_id INTEGER,customer_code TEXT,customer_label TEXT,divisi TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,route_asis TEXT,week_asis TEXT,decision TEXT DEFAULT 'PW',exception_scope TEXT DEFAULT 'SEMENTARA',note TEXT,created_at TEXT,updated_at TEXT);\nCREATE TABLE pw_range_settings(setting_key TEXT PRIMARY KEY,b1 INTEGER,b2 INTEGER,b3 INTEGER,updated_at TEXT);\nCREATE TABLE pw_records(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,upload_id INTEGER,source_row INTEGER,customer_code TEXT,customer_label TEXT,customer_tobe_code TEXT,customer_tobe_label TEXT,divisi TEXT,depo TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,rute_tobe TEXT,pekan_tobe TEXT,reason TEXT,status TEXT,raw_json TEXT);\nCREATE TABLE pw_runs(id INTEGER PRIMARY KEY AUTOINCREMENT,created_at TEXT,run_type TEXT,total_candidates INTEGER DEFAULT 0,summary TEXT);\nCREATE TABLE pw_uploads(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,source_name TEXT,sheet_name TEXT,imported_at TEXT,row_count INTEGER DEFAULT 0);\nCREATE TABLE sales(da_code TEXT PRIMARY KEY,depo TEXT,area TEXT,team TEXT,urut TEXT,divisi TEXT,nama_da TEXT,display_order INTEGER, status_da TEXT DEFAULT '');\nCREATE TABLE sales_name_update_log(\n   id INTEGER PRIMARY KEY AUTOINCREMENT,da_code TEXT,old_name TEXT,new_name TEXT,\n   employee_code TEXT,source_file TEXT,report_date TEXT,updated_at TEXT\n  );\nCREATE INDEX idx_assign_customer ON assignments(customer_code);\nCREATE INDEX idx_assign_da ON assignments(da_code);\nCREATE INDEX idx_assign_depo_div ON assignments(depo,divisi);\nCREATE INDEX idx_assignments_pw_customer_div ON assignments(customer_code,divisi);\nCREATE INDEX idx_assignments_pw_route_summary ON assignments(depo,divisi,team,da_code,hp,minggu,kecamatan,customer_code);\nCREATE INDEX idx_assignments_pw_scope ON assignments(depo,divisi,team,hp,da_code,kecamatan,minggu);\nCREATE INDEX idx_customer_kec ON customers(kecamatan);\nCREATE INDEX idx_lpd_customer ON lpd_records(kd_customer);\nCREATE INDEX idx_lpd_customer_div_invoice ON lpd_records(kd_customer,divisi,tgl_faktur,nomor_faktur);\nCREATE INDEX idx_lpd_da ON lpd_records(kd_da);\nCREATE INDEX idx_lpd_da_asal ON lpd_records(da_asal);\nCREATE INDEX idx_lpd_depo_date ON lpd_records(source_depot,tgl_faktur);\nCREATE INDEX idx_lpd_division ON lpd_records(divisi);\nCREATE INDEX idx_lpd_invoice ON lpd_records(nomor_faktur);\nCREATE INDEX idx_lpd_site_invoice ON lpd_records(source_site,nomor_faktur);\nCREATE INDEX idx_pw_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id,customer_code,divisi,da_tobe,approval_status);\nCREATE INDEX idx_pw_area_active_scope ON pw_area_map(active,depo,divisi,team,kec2,id);\nCREATE UNIQUE INDEX idx_pw_area_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id);\nCREATE INDEX idx_pw_area_approval_status ON pw_area_adjustment_approval(approval_status,customer_code,divisi);\nCREATE INDEX idx_pw_area_key ON pw_area_map(divisi,team,kec2);\nCREATE UNIQUE INDEX idx_pw_exclusions_key ON pw_exclusions(customer_code,divisi);\nCREATE INDEX idx_pw_records_customer ON pw_records(customer_code,divisi);\nCREATE INDEX idx_pw_records_lookup_customer_latest ON pw_records(module,customer_code,id DESC);\nCREATE INDEX idx_pw_records_lookup_latest ON pw_records(module,customer_code,divisi,id DESC);\nCREATE INDEX idx_pw_records_module ON pw_records(module);\nCREATE INDEX idx_pw_review_run ON pw_pw_review(run_id,decision);\nCREATE INDEX idx_sales_pw_da_order ON sales(da_code,display_order);";
+let v95Client = null;
+let v95Session = null;
+let v95CloudReady = false;
+let v95Hydrating = false;
+let v95SyncPromise = null;
+let v95GoogleAccessToken = '';
+let v95GoogleTokenExpires = 0;
+let v95GoogleTokenOwnerId = '';
+let v95PickerLoaded = false;
+let v95PhotoRowsCache = [];
+let v95CurrentPhotoCode = '';
+let v95PreviewUrl = '';
+const v95OriginalPersist = persist;
+
+function v95SetAuthStatus(message, isError=false){
+  const el=document.getElementById('v95AuthStatus');
+  if(el){el.textContent=message;el.style.color=isError?'#bd3347':'#3154df';}
+}
+function v95SetCloudStatus(message, good=true){
+  const el=document.getElementById('dbStatus');
+  if(el)el.textContent=message;
+  const b=document.getElementById('v95SyncNow');
+  if(b)b.disabled=!v95CloudReady;
+  const out=document.getElementById('v95SignOut');
+  if(out)out.disabled=!v95Session;
+  const refresh=document.getElementById('v95RefreshData');
+  if(refresh)refresh.disabled=!v95CloudReady;
+}
+function v95SetLoadProgress(percent, text){
+  const box=document.getElementById('v95LoadProgress');
+  if(box)box.style.display='block';
+  const bar=document.getElementById('v95LoadBar');
+  if(bar)bar.style.width=Math.max(0,Math.min(100,percent))+'%';
+  const label=document.getElementById('v95LoadText');
+  if(label)label.textContent=text;
+  v95SetAuthStatus(text);
+}
+function v95ShowAuthWall(show){
+  const wall=document.getElementById('v95AuthWall');
+  if(wall)wall.classList.toggle('show',!!show);
+}
+function v95ConfigCheck(){
+  const missing=[];
+  if(!/^https:\/\//.test(V95_CFG.SUPABASE_URL||''))missing.push('SUPABASE_URL');
+  if(!V95_CFG.SUPABASE_PUBLISHABLE_KEY||String(V95_CFG.SUPABASE_PUBLISHABLE_KEY).includes('ISI_'))missing.push('SUPABASE_PUBLISHABLE_KEY');
+  if(!V95_CFG.GOOGLE_CLIENT_ID||String(V95_CFG.GOOGLE_CLIENT_ID).includes('ISI_'))missing.push('GOOGLE_CLIENT_ID');
+  if(!V95_CFG.GOOGLE_API_KEY||String(V95_CFG.GOOGLE_API_KEY).includes('ISI_'))missing.push('GOOGLE_API_KEY');
+  if(!V95_CFG.GOOGLE_PROJECT_NUMBER)missing.push('GOOGLE_PROJECT_NUMBER');
+  return missing;
+}
+async function v95LoadRemoteTable(nextDb, table, index, total){
+  const meta=V95_TABLES[table];
+  const cols=rowsFromDb(nextDb,`PRAGMA table_info("${table}")`).map(x=>x.name);
+  const statement=nextDb.prepare(`INSERT INTO "${table}" (${cols.map(c=>'"'+c+'"').join(',')}) VALUES (${cols.map(()=>'?').join(',')})`);
+  let offset=0,loaded=0;
+  try{
+    for(;;){
+      let query=v95Client.from(table).select(cols.join(','));
+      for(const col of meta.order)query=query.order(col,{ascending:true,nullsFirst:false});
+      const {data,error}=await query.range(offset,offset+999);
+      if(error)throw new Error(`${table}: ${error.message}`);
+      if(!data||!data.length)break;
+      nextDb.run('BEGIN');
+      try{
+        for(const row of data)statement.run(cols.map(c=>row[c]===undefined?null:row[c]));
+        nextDb.run('COMMIT');
+      }catch(e){try{nextDb.run('ROLLBACK')}catch(_){}throw e;}
+      loaded+=data.length;
+      offset+=data.length;
+      v95SetLoadProgress(Math.min(92,4+Math.round((index/total)*88)),`Mengambil ${table}: ${loaded.toLocaleString('id-ID')} baris…`);
+      await new Promise(resolve=>setTimeout(resolve,0));
+      if(data.length<1000)break;
+    }
+  }finally{statement.free();}
+  return loaded;
+}
+let v95AutoPersistTimer = null;
+let v95LocalTransactionOpen = false;
+let v95PendingWrite = false;
+function v95ScheduleAutoPersist(statement){
+  const text = String(statement || '').trim();
+  if (!/^(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(text)) return;
+  if (/_v95_change_queue/i.test(text)) return;
+  if (v95Hydrating || v95ApplyingCloud || !v95CloudReady) return;
+  if (v95LocalTransactionOpen) { v95PendingWrite = true; return; }
+  if (v95AutoPersistTimer) clearTimeout(v95AutoPersistTimer);
+  v95AutoPersistTimer = setTimeout(() => {
+    v95AutoPersistTimer = null;
+    persist().catch(e => console.warn('V95 auto-sync tertunda:', e.message || e));
+  }, 1200);
+}
+function v95InstallAutoPersistHooks(targetDb){
+  // Catch both db.run(...) and preparedStatement.run(...), because V94 has many
+  // synchronous SQLite write paths. Defer cloud sync until a local transaction commits.
+  const originalRun = targetDb.run.bind(targetDb);
+  targetDb.run = function(statement, ...args){
+    const text = String(statement || '').trim();
+    const begins = /^BEGIN\b/i.test(text);
+    const commits = /^(COMMIT|END)\b/i.test(text);
+    const rollsBack = /^ROLLBACK\b/i.test(text);
+    const result = originalRun(statement, ...args);
+    if (begins) v95LocalTransactionOpen = true;
+    else if (commits || rollsBack) {
+      v95LocalTransactionOpen = false;
+      if (commits && v95PendingWrite) v95ScheduleAutoPersist('UPDATE _v95_commit_marker');
+      v95PendingWrite = false;
+    } else v95ScheduleAutoPersist(statement);
+    return result;
+  };
+  const originalPrepare = targetDb.prepare.bind(targetDb);
+  targetDb.prepare = function(statement, ...args){
+    const prepared = originalPrepare(statement, ...args);
+    const originalStatementRun = prepared.run.bind(prepared);
+    prepared.run = function(...runArgs){
+      const result = originalStatementRun(...runArgs);
+      v95ScheduleAutoPersist(statement);
+      return result;
+    };
+    return prepared;
+  };
+  const originalExec = targetDb.exec.bind(targetDb);
+  targetDb.exec = function(sql, ...args){
+    const result = originalExec(sql, ...args);
+    const writeStatement=String(sql||'').split(';').find(part=>/^(\s*)(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(part));
+    if(writeStatement)v95ScheduleAutoPersist(writeStatement);
+    return result;
+  };
+}
+function v95InstallChangeQueue(targetDb){
+  const hadQueue=rowsFromDb(targetDb,"SELECT name FROM sqlite_master WHERE type='table' AND name='_v95_change_queue'").length>0;
+  targetDb.run(`PRAGMA recursive_triggers=ON;
+    CREATE TABLE IF NOT EXISTS _v95_change_queue(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      table_name TEXT NOT NULL,
+      pk_json TEXT NOT NULL,
+      op TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(table_name,pk_json)
+    );
+    CREATE TABLE IF NOT EXISTS _v95_local_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);`);
+  const queueCols=rowsFromDb(targetDb,'PRAGMA table_info("_v95_change_queue")').map(x=>x.name);
+  let changed=!hadQueue;
+  if(!queueCols.includes('revision')){
+    targetDb.run('ALTER TABLE _v95_change_queue ADD COLUMN revision INTEGER NOT NULL DEFAULT 1');
+    changed=true;
+  }
+  const localVersion=rowsFromDb(targetDb,"SELECT value FROM _v95_local_meta WHERE key='change_queue_version'")[0]?.value||'';
+  const expectedTriggers=Object.keys(V95_TABLES).length*3;
+  const triggerRows=rowsFromDb(targetDb,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'v95q_%'");
+  const needsTriggerUpgrade=localVersion!=='2'||triggerRows.length!==expectedTriggers||triggerRows.some(x=>!String(x.sql||'').includes('revision'));
+  if(needsTriggerUpgrade){
+    for(const t of triggerRows)targetDb.run(`DROP TRIGGER IF EXISTS "${String(t.name).replace(/"/g,'""')}"`);
+    for(const [table,meta] of Object.entries(V95_TABLES)){
+      const pk=meta.pk,ti='"'+table+'"',pi='"'+pk+'"';
+      const trigger='v95q_'+table.replace(/[^a-z0-9_]/gi,'_');
+      targetDb.run(`CREATE TRIGGER "${trigger}_i" AFTER INSERT ON ${ti} BEGIN
+        INSERT INTO _v95_change_queue(table_name,pk_json,op,revision) VALUES('${table}',json_quote(NEW.${pi}),'U',1)
+        ON CONFLICT(table_name,pk_json) DO UPDATE SET op='U',revision=_v95_change_queue.revision+1; END;`);
+      targetDb.run(`CREATE TRIGGER "${trigger}_u" AFTER UPDATE ON ${ti} BEGIN
+        INSERT INTO _v95_change_queue(table_name,pk_json,op,revision)
+        SELECT '${table}',json_quote(OLD.${pi}),'D',1 WHERE OLD.${pi} IS NOT NEW.${pi}
+        ON CONFLICT(table_name,pk_json) DO UPDATE SET op='D',revision=_v95_change_queue.revision+1;
+        INSERT INTO _v95_change_queue(table_name,pk_json,op,revision) VALUES('${table}',json_quote(NEW.${pi}),'U',1)
+        ON CONFLICT(table_name,pk_json) DO UPDATE SET op='U',revision=_v95_change_queue.revision+1; END;`);
+      targetDb.run(`CREATE TRIGGER "${trigger}_d" AFTER DELETE ON ${ti} BEGIN
+        INSERT INTO _v95_change_queue(table_name,pk_json,op,revision) VALUES('${table}',json_quote(OLD.${pi}),'D',1)
+        ON CONFLICT(table_name,pk_json) DO UPDATE SET op='D',revision=_v95_change_queue.revision+1; END;`);
+    }
+    targetDb.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('change_queue_version','2')");
+    changed=true;
+  }
+  v95InstallAutoPersistHooks(targetDb);
+  return changed;
+}
+function v95Chunks(arr,size){const out=[];for(let i=0;i<arr.length;i+=size)out.push(arr.slice(i,i+size));return out;}
+async function v95SyncChanges(){
+  if(!db||!v95Client||!v95Session||!v95CloudReady)return;
+  if(v95SyncPromise)return v95SyncPromise;
+  let pushCompleted=false;
+  v95SyncPromise=(async()=>{
+    const snapshot=rows('SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue ORDER BY id');
+    if(!snapshot.length){v95SetCloudStatus('Supabase tersambung · semua perubahan tersinkron',true);return;}
+    v95SetCloudStatus(`Mengirim ${snapshot.length.toLocaleString('id-ID')} perubahan…`,false);
+    try{
+      const groups=new Map();
+      for(const item of snapshot){if(!groups.has(item.table_name))groups.set(item.table_name,[]);groups.get(item.table_name).push(item);}
+      for(const [table,items] of groups){
+        const meta=V95_TABLES[table];
+        if(!meta)throw new Error(`Tabel perubahan tidak dikenal: ${table}`);
+        const deletes=items.filter(x=>x.op==='D').map(x=>JSON.parse(x.pk_json));
+        const updates=items.filter(x=>x.op!=='D').map(x=>JSON.parse(x.pk_json));
+        for(const group of v95Chunks([...new Set(deletes)],100)){
+          if(group.length){const {error}=await v95Client.from(table).delete().in(meta.pk,group);if(error)throw new Error(`${table} delete: ${error.message}`);}
+        }
+        for(const group of v95Chunks([...new Set(updates)],120)){
+          if(!group.length)continue;
+          const records=rows(`SELECT * FROM "${table}" WHERE "${meta.pk}" IN (${group.map(()=>'?').join(',')})`,group);
+          const found=new Set(records.map(r=>String(r[meta.pk])));
+          const vanished=group.filter(k=>!found.has(String(k)));
+          if(vanished.length){const {error}=await v95Client.from(table).delete().in(meta.pk,vanished);if(error)throw new Error(`${table} cleanup: ${error.message}`);}
+          const payload=records.map(r=>({...r,owner_id:v95Session.user.id}));
+          for(const batch of v95Chunks(payload,100)){
+            const {error}=await v95Client.from(table).upsert(batch,{onConflict:meta.pk});
+            if(error)throw new Error(`${table} upsert: ${error.message}`);
+          }
+        }
+      }
+      // Acknowledge only the exact queue revisions included in this successful push.
+      // If the same row was edited again while the request was in flight, its revision
+      // has increased and its queue record remains for the next pass.
+      db.run('BEGIN');
+      try{
+        for(const batch of v95Chunks(snapshot,300)){
+          for(const item of batch)db.run('DELETE FROM _v95_change_queue WHERE id=? AND revision=?',[item.id,item.revision]);
+        }
+        db.run('COMMIT');
+      }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
+      await v95OriginalPersist();
+      pushCompleted=true;
+      v95SetCloudStatus('Supabase tersambung · semua perubahan tersinkron',true);
+    }catch(e){
+      // Queue has deliberately not been cleared on failure. Retrying is idempotent.
+      v95SetCloudStatus('Belum tersinkron · '+(e.message||String(e)),false);
+      console.error('V95 cloud sync failed:',e);
+      throw e;
+    }
+  })();
+  try{return await v95SyncPromise;}finally{
+    v95SyncPromise=null;
+    // If another local edit arrived while the previous snapshot was uploading,
+    // immediately schedule a second pass for the still-pending revisions.
+    if(pushCompleted&&v95CloudReady&&db){
+      const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+      if(remaining)v95ScheduleBackgroundSync(350,'new-local-edits-after-push');
+    }
+  }
+}
+persist=async function(){
+  if(!db)return;
+  if(v95AutoPersistTimer){clearTimeout(v95AutoPersistTimer);v95AutoPersistTimer=null;}
+  await v95OriginalPersist();
+  if(v95CloudReady&&!v95Hydrating){
+    try{await v95SyncChanges();}catch(e){console.warn('Perubahan tetap tersimpan lokal dan masuk antrean cloud:',e.message||e);}
+  }
+};
+function v95SetOnlineReady(session, assignmentCount, fromCache){
+  v95Hydrating=false;
+  v95CloudReady=true;
+  try{localStorage.setItem('cdsV95CacheOwner',String(session?.user?.id||''));}catch(e){console.warn('Cache owner marker:',e.message||e);}
+  try{localStorage.setItem('cdsV95CacheUpdatedAt',new Date().toISOString());}catch(e){}
+  v95ShowAuthWall(false);
+  const signOut=document.getElementById('v95SignOut');if(signOut)signOut.disabled=false;
+  const refresh=document.getElementById('v95RefreshData');if(refresh)refresh.disabled=false;
+  v95SetCloudStatus(fromCache
+    ?`IndexedDB aktif · ${Number(assignmentCount||0).toLocaleString('id-ID')} penugasan · cek cloud berjalan di latar belakang`
+    :'Baseline Supabase selesai · cache lokal tersimpan',true);
+  const runtime=document.getElementById('runtimeStatus');
+  if(runtime)runtime.textContent=fromCache
+    ?'Aplikasi dibuka dari IndexedDB. Pemeriksaan perubahan Supabase berjalan di latar belakang.'
+    :'Data awal diambil dari Supabase dan disimpan ke IndexedDB untuk pembukaan berikutnya.';
+  v95StartRealtimeSync();
+  const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
+  const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=true;
+  const about=document.getElementById('dbDetails');
+  if(about){
+    const tag='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
+    if(!about.innerHTML.includes('Cache browser'))about.innerHTML+=tag;
+  }
+  // These are intentionally non-blocking. Neither is allowed to delay database readiness.
+  v95PreloadGoogleIdentity().catch(e=>console.warn('Google Identity preload:',e.message||e));
+  v95AutoConnectDrive().catch(e=>console.warn('Drive auto-connect:',e.message||e));
+}
+function v95EnsureLocalSchema(candidate){
+  const before=Number(rowsFromDb(candidate,"SELECT COUNT(*) AS n FROM sqlite_master WHERE type IN ('table','index')")[0]?.n||0);
+  const safeSchema=V95_SQLITE_SCHEMA
+    .replace(/\bCREATE\s+TABLE\s+/gi,'CREATE TABLE IF NOT EXISTS ')
+    .replace(/\bCREATE\s+UNIQUE\s+INDEX\s+/gi,'CREATE UNIQUE INDEX IF NOT EXISTS ')
+    .replace(/\bCREATE\s+INDEX\s+/gi,'CREATE INDEX IF NOT EXISTS ');
+  candidate.exec(safeSchema);
+  const after=Number(rowsFromDb(candidate,"SELECT COUNT(*) AS n FROM sqlite_master WHERE type IN ('table','index')")[0]?.n||0);
+  return after>before;
+}
+function v95ValidateCachedDatabase(candidate){
+  const names=rowsFromDb(candidate,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name);
+  const core=['assignments','customers','sales','area_cover'];
+  const missing=core.filter(t=>!names.includes(t));
+  if(missing.length)throw new Error('Cache tidak memiliki tabel inti: '+missing.join(', '));
+  const checks={assignments:['assignment_id','customer_code','da_code','hp','depo','kecamatan','kelurahan'],customers:['customer_code','customer_label','status_customer'],sales:['da_code','depo','divisi'],area_cover:['id','depo']};
+  for(const [table,required] of Object.entries(checks)){
+    const cols=rowsFromDb(candidate,`PRAGMA table_info("${table}")`).map(x=>x.name);
+    const absent=required.filter(c=>!cols.includes(c));
+    if(absent.length)throw new Error(`Cache ${table} tidak kompatibel: ${absent.join(', ')}`);
+  }
+  return Number(rowsFromDb(candidate,'SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
+}
+async function v95TryRestoreLocalCache(session){
+  v95CacheRestoreReason='';
+  const currentUser=String(session?.user?.id||'');
+  const owner=String(localStorage.getItem('cdsV95CacheOwner')||'');
+  if(owner&&owner!==currentUser){v95CacheRestoreReason='cache lokal terakhir dipakai akun Supabase yang berbeda';return null;}
+  if(typeof idbGet!=='function'){v95CacheRestoreReason='fungsi IndexedDB tidak tersedia';return null;}
+  let saved;
+  try{saved=await idbGet();}catch(e){v95CacheRestoreReason='IndexedDB tidak dapat dibaca: '+(e.message||String(e));return null;}
+  if(!saved){v95CacheRestoreReason='snapshot IndexedDB belum pernah tersimpan pada browser/origin ini';return null;}
+  let candidate=null;
+  try{
+    // IndexedDB structured-clones Uint8Array. Reuse it directly to avoid an
+    // unnecessary second copy of the full SQLite snapshot in memory.
+    const cacheBytes=saved instanceof Uint8Array?saved:(saved instanceof ArrayBuffer?new Uint8Array(saved):new Uint8Array(saved.buffer||saved));
+    candidate=new SQL.Database(cacheBytes);
+    const assignmentCount=v95ValidateCachedDatabase(candidate);
+    if(!assignmentCount)throw new Error('snapshot tidak memiliki assignments.');
+    const schemaUpgraded=v95EnsureLocalSchema(candidate);
+    const customersCount=Number(rowsFromDb(candidate,'SELECT COUNT(*) AS n FROM customers')[0]?.n||0);
+    const salesCount=Number(rowsFromDb(candidate,'SELECT COUNT(*) AS n FROM sales')[0]?.n||0);
+    if(!customersCount||!salesCount)throw new Error('snapshot belum berisi customers dan sales.');
+    if(!owner&&currentUser)localStorage.setItem('cdsV95CacheOwner',currentUser);
+    return {database:candidate,assignmentCount,schemaUpgraded};
+  }catch(e){
+    try{candidate?.close()}catch(_){}
+    v95CacheRestoreReason='snapshot lama tidak kompatibel: '+(e.message||String(e));
+    console.warn('Cache lokal belum kompatibel; baseline Supabase diperlukan:',e.message||e);
+    return null;
+  }
+}
+
+const V95_CLOUD_CURSOR_PREFIX='cdsV95CloudCursor:';
+let v95DeltaSyncPromise=null;
+let v95ApplyingCloud=false;
+let v95RealtimeChannel=null;
+let v95BackgroundSyncTimer=null;
+let v95BackgroundPollTimer=null;
+let v95CloudDeltaAvailable=null;
+let v95CacheRestoreReason='';
+function v95CloudCursorKey(){return V95_CLOUD_CURSOR_PREFIX+String(v95Session?.user?.id||'');}
+function v95GetLocalCloudCursor(){
+  try{const raw=localStorage.getItem(v95CloudCursorKey());return raw===null?null:Math.max(0,Number(raw)||0);}catch(_){return null;}
+}
+function v95SaveLocalCloudCursor(value){
+  try{localStorage.setItem(v95CloudCursorKey(),String(Math.max(0,Number(value)||0)));}catch(e){console.warn('Simpan cursor sinkronisasi:',e.message||e);}
+}
+function v95IsMissingSyncTable(error){
+  const m=String(error?.message||error||'').toLowerCase();
+  return m.includes('v95_sync_changes')&&(m.includes('does not exist')||m.includes('schema cache')||m.includes('could not find'));
+}
+async function v95ReadCloudHighWater(){
+  if(!v95Client||!v95Session)return null;
+  const {data,error}=await v95Client.from('v95_sync_changes').select('id').eq('owner_id',v95Session.user.id).order('id',{ascending:false}).limit(1);
+  if(error){if(v95IsMissingSyncTable(error)){v95CloudDeltaAvailable=false;return null;}throw new Error('Membaca penanda sinkronisasi: '+error.message);}
+  v95CloudDeltaAvailable=true;
+  return Number(data?.[0]?.id||0);
+}
+function v95SqlitePkValue(table,value){
+  const numeric=['area_cover','assignments','lpd_records','move_route_history','pw_area_adjustment_approval','pw_area_history','pw_area_map','pw_exclusions','pw_pw_review','pw_records','pw_runs','pw_uploads','sales_name_update_log'];
+  return numeric.includes(table)?Number(value):String(value);
+}
+async function v95PullCloudChanges(afterId=null){
+  if(!v95Client||!v95Session||!db)return {available:false,applied:0,cursor:afterId||0};
+  let cursor=Math.max(0,Number(afterId)||0),readCursor=cursor;
+  const latest=new Map();
+  let externalChanged=false;
+  const externalTables=new Set(['customer_photos','customer_survey_history','customer_survey_entries','app_settings']);
+  for(;;){
+    let query=v95Client.from('v95_sync_changes').select('id,table_name,pk_value,operation').eq('owner_id',v95Session.user.id).gt('id',readCursor).order('id',{ascending:true}).limit(1000);
+    const {data,error}=await query;
+    if(error){if(v95IsMissingSyncTable(error)){v95CloudDeltaAvailable=false;return {available:false,applied:0,cursor};}throw new Error('Mengambil perubahan cloud: '+error.message);}
+    if(!data?.length)break;
+    for(const ev of data){
+      const id=Number(ev.id)||readCursor;
+      readCursor=Math.max(readCursor,id);
+      const table=String(ev.table_name||''),pk=String(ev.pk_value??'');
+      if(!pk)continue;
+      if(!V95_TABLES[table]){if(externalTables.has(table))externalChanged=true;continue;}
+      latest.set(table+'|'+pk,{id,table,pk,operation:ev.operation==='D'?'D':'U'});
+    }
+    if(data.length<1000)break;
+  }
+  if(readCursor===cursor){v95CloudDeltaAvailable=true;return {available:true,applied:0,externalChanged:false,cursor};}
+  const localPending=new Set(rows('SELECT table_name,pk_json FROM _v95_change_queue').map(x=>{
+    let v;try{v=JSON.parse(x.pk_json)}catch(_){v=x.pk_json;}
+    return String(x.table_name)+'|'+String(v);
+  }));
+  const groups=new Map();
+  for(const ev of latest.values()){
+    if(localPending.has(ev.table+'|'+ev.pk))continue;
+    if(!groups.has(ev.table))groups.set(ev.table,[]);
+    groups.get(ev.table).push(ev);
+  }
+  let applied=0;
+  for(const [table,events] of groups){
+    const meta=V95_TABLES[table],cols=rows(`PRAGMA table_info("${table}")`).map(x=>x.name);
+    for(const batch of v95Chunks(events,80)){
+      const updateKeys=batch.filter(x=>x.operation!=='D').map(x=>v95SqlitePkValue(table,x.pk));
+      let remoteRows=[];
+      if(updateKeys.length){
+        const {data,error}=await v95Client.from(table).select('*').in(meta.pk,updateKeys);
+        if(error)throw new Error(`Mengambil perubahan ${table}: ${error.message}`);
+        remoteRows=data||[];
+      }
+      const rowMap=new Map(remoteRows.map(r=>[String(r[meta.pk]),r]));
+      v95ApplyingCloud=true;
+      try{
+        db.run('BEGIN');
+        try{
+          for(const ev of batch){
+            const key=v95SqlitePkValue(table,ev.pk),remote=rowMap.get(String(ev.pk));
+            const pendingNow=rows('SELECT 1 AS yes FROM _v95_change_queue WHERE table_name=? AND pk_json=? LIMIT 1',[table,JSON.stringify(key)]).length>0;
+            if(pendingNow)continue;
+            if(ev.operation==='D'||!remote){
+              db.run(`DELETE FROM "${table}" WHERE "${meta.pk}"=?`,[key]);
+            }else{
+              const values=cols.map(c=>remote[c]===undefined?null:remote[c]);
+              db.run(`INSERT OR REPLACE INTO "${table}" (${cols.map(c=>'"'+c+'"').join(',')}) VALUES (${cols.map(()=>'?').join(',')})`,values);
+            }
+            // SQLite triggers mark a remote-applied row as local. Remove only this
+            // exact event; rows that already had a local pending edit were skipped.
+            db.run('DELETE FROM _v95_change_queue WHERE table_name=? AND pk_json=?',[table,JSON.stringify(key)]);
+            applied++;
+          }
+          db.run('COMMIT');
+        }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
+      }finally{v95ApplyingCloud=false;}
+    }
+  }
+  // Persist changed SQLite rows before advancing the cursor. If the browser
+  // closes during export/write, the next launch can safely replay the same delta.
+  if(applied)await v95OriginalPersist();
+  v95SaveLocalCloudCursor(readCursor);
+  v95CloudDeltaAvailable=true;
+  return {available:true,applied,externalChanged,cursor:readCursor};
+}
+async function v95RunBackgroundSync(reason='startup'){
+  if(!v95CloudReady||!v95Session||!v95Client||!db)return {available:false,applied:0};
+  if(v95DeltaSyncPromise)return v95DeltaSyncPromise;
+  v95DeltaSyncPromise=(async()=>{
+    try{
+      // Push offline/local edits first. The server changelog records the upserts;
+      // the pull that follows advances the local cursor without a full download.
+      await v95SyncChanges();
+      let cursor=v95GetLocalCloudCursor();
+      if(cursor===null)cursor=0;
+      const result=await v95PullCloudChanges(cursor);
+      if(!result.available){
+        v95SetCloudStatus('Online · cache lokal aktif · jalankan migrasi sinkronisasi V95 untuk update cloud otomatis',false);
+        return result;
+      }
+      const status=result.applied
+        ?`Online · ${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan`
+        :result.externalChanged?'Online · metadata foto/survey diperbarui dari Supabase':'Online · cache lokal tersinkron dengan Supabase';
+      v95SetCloudStatus(status,true);
+      const runtime=document.getElementById('runtimeStatus');
+      if(runtime)runtime.textContent=result.applied
+        ?`${result.applied.toLocaleString('id-ID')} perubahan terbaru Supabase diterapkan ke cache IndexedDB.`
+        :'Cache IndexedDB sudah diperiksa; tidak ada perubahan cloud baru.';
+      if(result.externalChanged){v95DashboardCache.at=0;}
+      if(result.applied){window.__v95BaseFiltersReady=false;}
+      if((result.applied||result.externalChanged)&&document.getElementById('dashboard')?.classList.contains('active')){
+        try{dashboard();}catch(e){console.warn('Refresh dashboard setelah sync:',e.message||e);}
+      }
+      if(result.applied){
+        const active=document.querySelector('.page.active')?.id;
+        if(['customers','sales','cover','routeRecap'].includes(active)){
+          try{setPage(active);}catch(e){console.warn('Refresh modul setelah sinkronisasi:',e.message||e);}
+        }else if(active==='inputSurveyPage'){
+          try{v95FieldOpenPage();}catch(e){console.warn('Refresh Input Survey setelah sinkronisasi:',e.message||e);}
+        }
+      }
+      return result;
+    }catch(e){
+      v95SetCloudStatus('Cache lokal aktif · sinkronisasi tertunda: '+(e.message||String(e)),false);
+      console.warn('V95 background sync tertunda:',e.message||e);
+      return {available:false,applied:0,error:e};
+    }
+  })();
+  try{return await v95DeltaSyncPromise;}finally{v95DeltaSyncPromise=null;}
+}
+function v95ScheduleBackgroundSync(delay=900,reason='scheduled'){
+  if(v95BackgroundSyncTimer)clearTimeout(v95BackgroundSyncTimer);
+  v95BackgroundSyncTimer=setTimeout(()=>{
+    v95BackgroundSyncTimer=null;
+    const run=()=>v95RunBackgroundSync(reason);
+    if('requestIdleCallback' in window)requestIdleCallback(run,{timeout:4000});else run();
+  },delay);
+}
+function v95StartRealtimeSync(){
+  if(!v95Client||!v95Session||!v95CloudReady||!v95Client.channel)return;
+  try{
+    if(v95RealtimeChannel){v95Client.removeChannel(v95RealtimeChannel).catch(()=>{});v95RealtimeChannel=null;}
+    v95RealtimeChannel=v95Client.channel('v95-sync-'+v95Session.user.id)
+      .on('postgres_changes',{event:'INSERT',schema:'public',table:'v95_sync_changes',filter:'owner_id=eq.'+v95Session.user.id},()=>v95ScheduleBackgroundSync(350,'realtime'))
+      .subscribe(status=>{if(status==='CHANNEL_ERROR'||status==='TIMED_OUT')console.warn('Realtime V95 tidak tersedia; sinkronisasi tetap berjalan saat aplikasi dibuka/aktif.');});
+  }catch(e){console.warn('Realtime V95:',e.message||e);}
+}
+if(!window.__v95SyncLifecycleBound){
+  window.__v95SyncLifecycleBound=true;
+  window.addEventListener('online',()=>v95ScheduleBackgroundSync(300,'online'));
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&v95CloudReady)v95ScheduleBackgroundSync(250,'visible');});
+  // Backup polling every two minutes. It reads only the tiny change log; it never
+  // re-downloads the 47k assignments snapshot. Realtime remains the fast path.
+  v95BackgroundPollTimer=setInterval(()=>{
+    if(v95CloudReady&&navigator.onLine&&!document.hidden)v95ScheduleBackgroundSync(0,'periodic');
+  },120000);
+}
+
+async function v95FetchFullRemoteDatabase(){
+  const nextDb=new SQL.Database();
+  try{
+    nextDb.exec(V95_SQLITE_SCHEMA);
+    const names=rowsFromDb(nextDb,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name);
+    const needed=Object.keys(V95_TABLES);
+    const missing=needed.filter(t=>!names.includes(t));
+    if(missing.length)throw new Error('Skema lokal tidak lengkap: '+missing.join(', '));
+    let total=0;
+    for(let i=0;i<needed.length;i++){
+      const loaded=await v95LoadRemoteTable(nextDb,needed[i],i,needed.length);
+      total+=loaded;
+    }
+    return {database:nextDb,total};
+  }catch(e){try{nextDb.close()}catch(_){}throw e;}
+}
+async function v95BootSession(session){
+  v95Session=session;
+  v95CloudReady=false;
+  v95Hydrating=true;
+  v95ShowAuthWall(true);
+  document.getElementById('v95LoginForm').style.display='none';
+  document.getElementById('v95LoadProgress').style.display='block';
+  v95SetLoadProgress(2,'Memeriksa cache IndexedDB…');
+  if(db){try{db.close()}catch(_){}db=null;}
+  try{
+    const cached=await v95TryRestoreLocalCache(session);
+    if(cached){
+      db=cached.database;
+      const queueUpgraded=v95InstallChangeQueue(db);
+      v95SetLoadProgress(65,`Membuka cache lokal: ${cached.assignmentCount.toLocaleString('id-ID')} penugasan…`);
+      afterOpen();
+      if(cached.schemaUpgraded||queueUpgraded){
+        v95SetLoadProgress(82,'Menyimpan peningkatan cache lokal…');
+        await v95OriginalPersist();
+      }
+      v95Hydrating=false;
+      v95CloudReady=true;
+      v95SetOnlineReady(session,cached.assignmentCount,true);
+      // Do not make the login wait for the cloud round trip. The local DB is
+      // already usable; pending edits are pushed and cloud deltas pulled lazily.
+      v95ScheduleBackgroundSync(700,'cache-open');
+      return;
+    }
+
+    // First use on this browser/account (or an incompatible/other-owner cache):
+    // get the changelog high-water mark before the one-time full snapshot.
+    v95SetLoadProgress(4,(v95CacheRestoreReason?'Cache lokal dilewati: '+v95CacheRestoreReason+'. ':'Cache lokal belum tersedia. ')+'Mengambil database awal dari Supabase…');
+    let baselineCursor=null;
+    try{baselineCursor=await v95ReadCloudHighWater();}
+    catch(e){console.warn('Penanda sinkronisasi cloud belum dapat dibaca:',e.message||e);}
+    const fresh=await v95FetchFullRemoteDatabase();
+    db=fresh.database;
+    const queueUpgraded=v95InstallChangeQueue(db);
+    v95SetLoadProgress(93,`Data awal diterima: ${fresh.total.toLocaleString('id-ID')} baris. Menyiapkan Dashboard…`);
+    afterOpen();
+    await v95OriginalPersist();
+    v95Hydrating=false;
+    v95CloudReady=true;
+    const assignmentCount=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
+    v95SetOnlineReady(session,assignmentCount,false);
+    if(baselineCursor!==null){
+      try{
+        const delta=await v95PullCloudChanges(baselineCursor);
+        if(delta.available)v95SaveLocalCloudCursor(delta.cursor);
+      }catch(e){console.warn('Perubahan saat baseline akan disinkronkan ulang:',e.message||e);v95ScheduleBackgroundSync(900,'baseline-retry');}
+    }else{
+      // Keep the local cursor unset when the sync migration was not visible at
+      // baseline start. Once installed, the next delta pass will replay all
+      // changes captured since migration installation rather than skip a race.
+    }
+  }catch(e){
+    v95Hydrating=false;v95CloudReady=false;
+    try{db?.close()}catch(_){} db=null;
+    document.getElementById('v95LoginForm').style.display='block';
+    document.getElementById('v95LoadProgress').style.display='none';
+    v95SetAuthStatus('Gagal menyiapkan database: '+(e.message||String(e))+'\nData Supabase tidak dihapus. Cache lama tetap dipertahankan jika ada.',true);
+    console.error('V95 cloud boot failed:',e);
+    throw e;
+  }
+}
+async function v95RefreshCloudDatabase(){
+  if(!v95CloudReady||!v95Session||!v95Client||!db)throw new Error('Database belum siap. Login kembali.');
+  const button=document.getElementById('v95RefreshData');
+  if(button){button.disabled=true;button.textContent='Memeriksa perubahan…';}
+  try{
+    const result=await v95RunBackgroundSync('manual');
+    if(!result.available)throw new Error('Sinkronisasi delta belum aktif. Jalankan V95_LocalFirst_Sync_Migration.sql satu kali di Supabase.');
+    toast(result.applied?`${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan.`:'Data sudah terbaru. Tidak perlu mengunduh ulang assignments.');
+  }finally{
+    if(button){button.disabled=!v95CloudReady;button.textContent='↻ Periksa update';}
+  }
+}
+async function v95Init(){
+  try{
+    if(!window.initSqlJs)throw new Error('SQLite WASM belum termuat.');
+    SQL=await initSqlJs({locateFile:f=>'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/'+f});
+    const missing=v95ConfigCheck();
+    if(missing.length){v95ShowAuthWall(true);v95SetAuthStatus('Konfigurasi belum lengkap: '+missing.join(', ')+'. Isi file v95-config.js terlebih dahulu.',true);return;}
+    if(!window.supabase?.createClient)throw new Error('Supabase JS library belum termuat.');
+    v95Client=window.supabase.createClient(V95_CFG.SUPABASE_URL,V95_CFG.SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+    const form=document.getElementById('v95LoginForm');
+    form.addEventListener('submit',async e=>{
+      e.preventDefault();
+      const email=document.getElementById('v95LoginEmail').value.trim();
+      const password=document.getElementById('v95LoginPassword').value;
+      const btn=document.getElementById('v95LoginButton');btn.disabled=true;
+      v95SetAuthStatus('Memverifikasi akun pemilik…');
+      try{
+        const {data,error}=await v95Client.auth.signInWithPassword({email,password});
+        if(error)throw error;
+        await v95BootSession(data.session);
+      }catch(err){document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Login / persiapan database gagal: '+(err.message||err),true);}
+      finally{btn.disabled=false;}
+    });
+    document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Supabase.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
+    const refreshButton=document.getElementById('v95RefreshData');
+    if(refreshButton)refreshButton.onclick=()=>v95RefreshCloudDatabase().catch(e=>alert('Pembaruan database gagal: '+(e.message||e)));
+    document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;if(v95RealtimeChannel){try{await v95Client.removeChannel(v95RealtimeChannel)}catch(_){}v95RealtimeChannel=null;}await v95Client.auth.signOut();v95ClearGoogleTokenCache();v95GoogleTokenRequestPromise=null;v95CloudReady=false;v95Session=null;v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk membuka cache lokal.');};
+    const {data,error}=await v95Client.auth.getSession();if(error)throw error;
+    if(data.session)await v95BootSession(data.session);
+    else{v95ShowAuthWall(true);v95SetAuthStatus('Masuk menggunakan akun pemilik yang sudah dibuat di Supabase Authentication.');}
+  }catch(e){v95ShowAuthWall(true);v95SetAuthStatus('Inisialisasi V95 gagal: '+(e.message||e),true);console.error(e);}
+}
+
+// ---------------- Google Drive + private photo history ----------------
+function v95LoadScript(url){return new Promise((resolve,reject)=>{if([...document.scripts].some(s=>s.src===url)){resolve();return;}const s=document.createElement('script');s.src=url;s.async=true;s.onload=resolve;s.onerror=()=>reject(new Error('Gagal memuat '+url));document.head.appendChild(s);});}
+function v95PreloadGoogleIdentity(){
+  if(window.google?.accounts?.oauth2)return Promise.resolve();
+  if(!v95GoogleIdentityLoadPromise){
+    v95GoogleIdentityLoadPromise=new Promise((resolve,reject)=>{
+      const url='https://accounts.google.com/gsi/client';
+      const existing=[...document.scripts].find(s=>s.src===url);
+      if(existing){
+        if(window.google?.accounts?.oauth2){resolve();return;}
+        existing.addEventListener('load',resolve,{once:true});
+        existing.addEventListener('error',()=>reject(new Error('Google Identity Services gagal dimuat.')),{once:true});
+        return;
+      }
+      const s=document.createElement('script');
+      s.src=url;s.async=true;s.defer=true;
+      s.onload=resolve;
+      s.onerror=()=>reject(new Error('Google Identity Services gagal dimuat.'));
+      document.head.appendChild(s);
+    });
+  }
+  return v95GoogleIdentityLoadPromise;
+}
+function v95GoogleTokenStorageKey(part){
+  const userId=String(v95Session?.user?.id||'no-user');
+  const clientId=String(V95_CFG.GOOGLE_CLIENT_ID||'no-client');
+  return `v95GoogleDrive:${encodeURIComponent(clientId)}:${encodeURIComponent(userId)}:${part}`;
+}
+function v95ClearGoogleTokenCache(){
+  try{
+    sessionStorage.removeItem(v95GoogleTokenStorageKey('access_token'));
+    sessionStorage.removeItem(v95GoogleTokenStorageKey('expires_at'));
+    sessionStorage.removeItem(v95GoogleTokenStorageKey('owner_id'));
+    sessionStorage.removeItem(v95GoogleTokenStorageKey('drive_read_scope'));
+  }catch(_){}
+  v95GoogleAccessToken='';
+  v95GoogleTokenExpires=0;
+  v95GoogleTokenOwnerId='';
+}
+function v95RestoreGoogleToken(){
+  if(v95GoogleAccessToken&&v95GoogleTokenOwnerId===String(v95Session?.user?.id||''))return true;
+  v95GoogleAccessToken='';v95GoogleTokenExpires=0;v95GoogleTokenOwnerId='';
+  try{
+    const token=sessionStorage.getItem(v95GoogleTokenStorageKey('access_token'))||'';
+    const expires=Number(sessionStorage.getItem(v95GoogleTokenStorageKey('expires_at'))||0);
+    const owner=sessionStorage.getItem(v95GoogleTokenStorageKey('owner_id'))||'';
+    const currentOwner=String(v95Session?.user?.id||'');
+    if(token&&owner&&owner===currentOwner&&expires>Date.now()+60000){
+      v95GoogleAccessToken=token;
+      v95GoogleTokenExpires=expires;
+      v95GoogleTokenOwnerId=owner;
+      return true;
+    }
+    if(token||expires||owner)v95ClearGoogleTokenCache();
+  }catch(_){}
+  return false;
+}
+function v95PersistGoogleToken(){
+  const owner=String(v95Session?.user?.id||'');
+  if(!owner||!v95GoogleAccessToken||!v95GoogleTokenExpires)return;
+  v95GoogleTokenOwnerId=owner;
+  try{
+    // Session-only storage survives Android camera/gallery activity switches and
+    // page restoration, but is cleared when the tab session ends or the user logs out.
+    sessionStorage.setItem(v95GoogleTokenStorageKey('access_token'),v95GoogleAccessToken);
+    sessionStorage.setItem(v95GoogleTokenStorageKey('expires_at'),String(v95GoogleTokenExpires));
+    sessionStorage.setItem(v95GoogleTokenStorageKey('owner_id'),owner);
+  }catch(e){console.warn('Google Drive token session cache unavailable:',e?.message||e);}
+}
+function v95GoogleTokenIsValid(){
+  if(!v95GoogleAccessToken)v95RestoreGoogleToken();
+  const owner=String(v95Session?.user?.id||'');
+  if(v95GoogleAccessToken&&v95GoogleTokenOwnerId!==owner){v95ClearGoogleTokenCache();return false;}
+  const valid=!!(v95GoogleAccessToken&&Date.now()<v95GoogleTokenExpires-60000);
+  if(!valid&&v95GoogleAccessToken)v95ClearGoogleTokenCache();
+  return valid;
+}
+// Call synchronously from a real click. Google requires a user gesture when a
+// new/expired access token is requested, but the existing account grant is reused.
+function v95RequestGoogleTokenFromGesture(){
+  if(v95GoogleTokenIsValid())return Promise.resolve(v95GoogleAccessToken);
+  if(v95GoogleTokenRequestPromise)return v95GoogleTokenRequestPromise;
+  if(!window.google?.accounts?.oauth2){
+    return Promise.reject(new Error('Layanan izin Google belum siap. Muat ulang halaman, lalu buka detail customer kembali.'));
+  }
+  v95GoogleTokenRequestPromise=new Promise((resolve,reject)=>{
+    const client=google.accounts.oauth2.initTokenClient({
+      client_id:V95_CFG.GOOGLE_CLIENT_ID,
+      scope:'https://www.googleapis.com/auth/drive.file'+(v95GoogleDriveReadWasGranted()?' https://www.googleapis.com/auth/drive.readonly':''),
+      include_granted_scopes:true,
+      callback:resp=>{
+        v95GoogleTokenRequestPromise=null;
+        if(resp.error){reject(new Error(resp.error_description||resp.error));return;}
+        if(resp.scope&&!String(resp.scope).split(/\s+/).includes('https://www.googleapis.com/auth/drive.readonly')){
+          reject(new Error('Izin baca Google Drive (drive.readonly) belum disetujui. Setujui izin tersebut agar foto lama dapat dipindai.'));
+          return;
+        }
+        v95GoogleAccessToken=resp.access_token;
+        v95GoogleTokenExpires=Date.now()+(Number(resp.expires_in||3600)*1000);
+        v95GoogleTokenOwnerId=String(v95Session?.user?.id||'');
+        v95PersistGoogleToken();
+        if(v95GoogleDriveReadWasGranted()){try{sessionStorage.setItem(v95GoogleTokenStorageKey('drive_read_scope'),'1');}catch(_){}}
+        resolve(v95GoogleAccessToken);
+      },
+      error_callback:err=>{
+        v95GoogleTokenRequestPromise=null;
+        reject(new Error(err.message||'Google OAuth gagal.'));
+      }
+    });
+    try{
+      // Never force `consent`: Google remembers the grant for this OAuth client.
+      // Empty prompt avoids repeatedly showing account/consent selection after
+      // the initial authorization. A gesture still occurs when requesting a token.
+      client.requestAccessToken({prompt:''});
+    }catch(err){
+      v95GoogleTokenRequestPromise=null;
+      reject(new Error(err?.message||'Popup Google diblokir browser. Klik ulang tombol Upload dan izinkan popup untuk situs CustomerStudio.'));
+    }
+  });
+  return v95GoogleTokenRequestPromise;
+}
+async function v95GetGoogleToken(){
+  if(v95GoogleTokenIsValid())return v95GoogleAccessToken;
+  throw new Error('Izin Google Drive belum aktif atau sudah kedaluwarsa. Buka kembali detail customer atau klik tombol Upload untuk mengaktifkan izin Google, lalu ulangi.');
+}
+
+// Legacy Drive photos were uploaded outside CustomerStudio. The drive.file scope
+// cannot enumerate those files; this explicit user action requests read-only
+// access once, while retaining drive.file for uploads created by the app.
+function v95GoogleDriveReadGrantStorageKey(){
+  const userId=String(v95Session?.user?.id||'no-user');
+  const clientId=String(V95_CFG.GOOGLE_CLIENT_ID||'no-client');
+  return `v95GoogleDriveReadGranted:${encodeURIComponent(clientId)}:${encodeURIComponent(userId)}`;
+}
+function v95GoogleDriveReadWasGranted(){
+  try{return localStorage.getItem(v95GoogleDriveReadGrantStorageKey())==='1';}catch(_){return false;}
+}
+function v95GoogleDriveReadScopeInSession(){
+  try{return sessionStorage.getItem(v95GoogleTokenStorageKey('drive_read_scope'))==='1';}catch(_){return false;}
+}
+function v95RequestGoogleDriveReadTokenFromGesture(){
+  if(v95GoogleTokenIsValid()&&v95GoogleDriveReadScopeInSession())return Promise.resolve(v95GoogleAccessToken);
+  if(v95GoogleDriveReadTokenRequestPromise)return v95GoogleDriveReadTokenRequestPromise;
+  if(!window.google?.accounts?.oauth2){
+    return Promise.reject(new Error('Layanan izin Google belum siap. Muat ulang halaman, lalu coba lagi.'));
+  }
+  const alreadyGranted=v95GoogleDriveReadWasGranted();
+  v95GoogleDriveReadTokenRequestPromise=new Promise((resolve,reject)=>{
+    const client=google.accounts.oauth2.initTokenClient({
+      client_id:V95_CFG.GOOGLE_CLIENT_ID,
+      scope:'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly',
+      include_granted_scopes:true,
+      callback:resp=>{
+        v95GoogleDriveReadTokenRequestPromise=null;
+        if(resp.error){reject(new Error(resp.error_description||resp.error));return;}
+        v95GoogleAccessToken=resp.access_token;
+        v95GoogleTokenExpires=Date.now()+(Number(resp.expires_in||3600)*1000);
+        v95GoogleTokenOwnerId=String(v95Session?.user?.id||'');
+        v95PersistGoogleToken();
+        try{
+          sessionStorage.setItem(v95GoogleTokenStorageKey('drive_read_scope'),'1');
+          localStorage.setItem(v95GoogleDriveReadGrantStorageKey(),'1');
+        }catch(_){}
+        resolve(v95GoogleAccessToken);
+      },
+      error_callback:err=>{
+        v95GoogleDriveReadTokenRequestPromise=null;
+        reject(new Error(err.message||'Izin baca Google Drive gagal.'));
+      }
+    });
+    try{
+      // First indexing action requests the additional permission once. Later
+      // actions reuse the account grant and do not force consent/account choice.
+      client.requestAccessToken({prompt:alreadyGranted?'':'consent'});
+    }catch(err){
+      v95GoogleDriveReadTokenRequestPromise=null;
+      reject(new Error(err?.message||'Popup izin Google diblokir browser.'));
+    }
+  });
+  return v95GoogleDriveReadTokenRequestPromise;
+}
+async function v95LoadPicker(){
+  if(v95PickerLoaded)return;
+  await v95LoadScript('https://apis.google.com/js/api.js');
+  await new Promise((resolve,reject)=>{try{gapi.load('picker',{callback:resolve,onerror:()=>reject(new Error('Google Picker gagal dimuat'))});}catch(e){reject(e)}});
+  v95PickerLoaded=true;
+}
+async function v95GetSetting(key){
+  const {data,error}=await v95Client.from('app_settings').select('setting_value').eq('setting_key',key).maybeSingle();
+  if(error)throw new Error('Pengaturan folder belum tersedia: '+error.message+' (jalankan V95_Add_Settings.sql di Supabase).');
+  return data?.setting_value||'';
+}
+async function v95SaveSetting(key,value){
+  const row={setting_key:key,setting_value:value,owner_id:v95Session.user.id,updated_at:new Date().toISOString()};
+  const {error}=await v95Client.from('app_settings').upsert(row,{onConflict:'setting_key'});
+  if(error)throw new Error(error.message);
+}
+async function v95DriveFindOrCreateFolder(token,parentId,name){
+  const q=`'${parentId}' in parents and name='${String(name).replace(/'/g,"\\'")}' and mimeType='application/vnd.google-apps.folder' and trashed=false`;
+  const url='https://www.googleapis.com/drive/v3/files?q='+encodeURIComponent(q)+'&pageSize=20&fields=files(id,name,mimeType,parents)&supportsAllDrives=true&includeItemsFromAllDrives=true';
+  const response=await fetch(url,{headers:{Authorization:'Bearer '+token}});
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error?.message||`Gagal mencari folder ${name} di Google Drive.`);
+  const existing=(result.files||[]).find(x=>x.name===name);
+  if(existing?.id)return existing.id;
+  const create=await fetch('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name',{
+    method:'POST',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({name,mimeType:'application/vnd.google-apps.folder',parents:[parentId],appProperties:{customerstudio:'V95'}})
+  });
+  const created=await create.json();
+  if(!create.ok)throw new Error(created.error?.message||`Gagal membuat folder ${name}.`);
+  return created.id;
+}
+async function v95EnsureDriveFolders(token){
+  const [storedStore,storedVisit]=await Promise.all([
+    v95GetSetting('drive_folder_store'),v95GetSetting('drive_folder_visit')
+  ]);
+  if(storedStore&&storedVisit)return {store:storedStore,visit:storedVisit};
+  const root=String(V95_CFG.DRIVE_ROOT_FOLDER_ID||'').trim();
+  if(!root)throw new Error('Folder utama Google Drive belum disetel di v95-config.js.');
+  const [store,visit]=await Promise.all([
+    storedStore?Promise.resolve(storedStore):v95DriveFindOrCreateFolder(token,root,'Foto Toko'),
+    storedVisit?Promise.resolve(storedVisit):v95DriveFindOrCreateFolder(token,root,'Foto Kunjungan')
+  ]);
+  const saves=[];
+  if(!storedStore)saves.push(v95SaveSetting('drive_folder_store',store));
+  if(!storedVisit)saves.push(v95SaveSetting('drive_folder_visit',visit));
+  await Promise.all(saves);
+  return {store,visit};
+}
+async function v95AutoConnectDrive(){
+  if(!v95CloudReady)return false;
+  // No background OAuth popup. Reuse saved Drive folder IDs and wait for the
+  // next customer-detail click to renew the Google access token if required.
+  try{
+    await v95ShowFolderStatus();
+    return true;
+  }catch(e){
+    console.warn('Drive folder status:',e.message||e);
+    return false;
+  }
+}
+async function v95ChooseDriveFolder(kind){
+  if(!v95CloudReady)throw new Error('Login Supabase terlebih dahulu.');
+  const token=await v95RequestGoogleTokenFromGesture();
+  await v95LoadPicker();
+  const view=new google.picker.DocsView(google.picker.ViewId.FOLDERS).setParent(V95_CFG.DRIVE_ROOT_FOLDER_ID).setIncludeFolders(true).setSelectFolderEnabled(true);
+  const picker=new google.picker.PickerBuilder().setAppId(String(V95_CFG.GOOGLE_PROJECT_NUMBER)).setDeveloperKey(V95_CFG.GOOGLE_API_KEY).setOAuthToken(token).addView(view).setTitle(kind==='STORE'?'Pilih folder Foto Toko':'Pilih folder Foto Kunjungan').setCallback(async data=>{
+    if(data.action!==google.picker.Action.PICKED)return;
+    const doc=data.docs&&data.docs[0];if(!doc?.id)return;
+    try{
+      await v95SaveSetting(kind==='STORE'?'drive_folder_store':'drive_folder_visit',doc.id);
+      await v95ShowFolderStatus();toast('Folder Google Drive berhasil disimpan ke Supabase.');
+    }catch(e){alert('Gagal menyimpan folder: '+e.message);}
+  }).build();
+  picker.setVisible(true);
+}
+async function v95ShowFolderStatus(){
+  const el=document.getElementById('v95DriveAutoStatus');if(!el)return;
+  try{
+    const [store,visit]=await Promise.all([v95GetSetting('drive_folder_store'),v95GetSetting('drive_folder_visit')]);
+    el.textContent=store&&visit
+      ?'Google Drive · terhubung otomatis · Foto Toko dan Foto Kunjungan siap.'
+      :'Google Drive akan menyiapkan folder otomatis saat foto pertama diunggah.';
+  }catch(e){el.textContent='Pengaturan Google Drive belum terbaca: '+e.message;}
+}
+function v95FileStamp(date=new Date()){
+  const p=n=>String(n).padStart(2,'0');
+  return `${date.getFullYear()}${p(date.getMonth()+1)}${p(date.getDate())}_${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}`;
+}
+function v95SafeName(s){return String(s||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[\\/:*?"<>|]/g,' ').replace(/\s+/g,' ').trim().slice(0,90)||'customer';}
+async function v95CompressImage(file){
+  if(!file.type.startsWith('image/'))throw new Error('Pilih file gambar.');
+  let bitmap;
+  try{bitmap=await createImageBitmap(file);}catch(e){throw new Error('Browser tidak dapat membaca gambar ini.');}
+  let w=bitmap.width,h=bitmap.height,scale=Math.min(1,1600/Math.max(w,h));w=Math.round(w*scale);h=Math.round(h*scale);
+  const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+  const ctx=canvas.getContext('2d',{alpha:false});ctx.drawImage(bitmap,0,0,w,h);bitmap.close?.();
+  let quality=.78,blob=await new Promise(r=>canvas.toBlob(r,'image/jpeg',quality));
+  while(blob&&blob.size>250*1024&&quality>.48){quality-=.08;blob=await new Promise(r=>canvas.toBlob(r,'image/jpeg',quality));}
+  if(blob&&blob.size>250*1024){const scale2=Math.sqrt((250*1024)/blob.size)*.92;const nw=Math.max(720,Math.round(w*scale2)),nh=Math.max(720,Math.round(h*scale2));canvas.width=nw;canvas.height=nh;ctx.drawImage(canvas,0,0,nw,nh);blob=await new Promise(r=>canvas.toBlob(r,'image/jpeg',.58));}
+  if(!blob)throw new Error('Gagal mengompres foto.');
+  return blob;
+}
+async function v95BlobToBase64(blob){const bytes=new Uint8Array(await blob.arrayBuffer());let binary='';const chunk=0x8000;for(let i=0;i<bytes.length;i+=chunk)binary+=String.fromCharCode(...bytes.subarray(i,i+chunk));return btoa(binary);}
+async function v95DriveUpload(token,folderId,fileName,blob){
+  const boundary='v95_drive_'+Math.random().toString(16).slice(2);
+  const metadata={name:fileName,mimeType:'image/jpeg',parents:[folderId],appProperties:{customerstudio:'V95'}};
+  const base64=await v95BlobToBase64(blob);
+  const body=`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: image/jpeg\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64}\r\n--${boundary}--`;
+  const response=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,createdTime',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'multipart/related; boundary='+boundary},body});
+  const result=await response.json();if(!response.ok)throw new Error(result.error?.message||`Drive upload HTTP ${response.status}`);return result;
+}
+async function v95UploadPhoto(code,type,categoryOverride=null,fileOverride=null){
+  const isStore=type==='STORE';
+  const fileInput=isStore?null:document.getElementById('v95VisitPhotoFile');
+  const file=fileOverride||(fileInput?.files?.[0]);
+  if(!file)throw new Error('Pilih foto terlebih dahulu.');
+  const token=await v95GetGoogleToken();
+  const driveFolders=await v95EnsureDriveFolders(token);
+  const folderId=isStore?driveFolders.store:driveFolders.visit;
+  if(!folderId)throw new Error(`Folder ${isStore?'Foto Toko':'Foto Kunjungan'} belum siap di Google Drive.`);
+  const photoDate=new Date();const compressed=await v95CompressImage(file);
+  const customer=rows('SELECT customer_label FROM customers WHERE customer_code=?',[code])[0]||{};
+  const label=v95SafeName(String(customer.customer_label||'').replace(code+'-',''));
+  const cat=isStore?String(categoryOverride||'').toUpperCase():null;
+  if(isStore&&!['LRR','DLM','CHL','PJG'].includes(cat))throw new Error('Kategori foto toko tidak valid.');
+  const categories=[cat];
+  // If DLM is missing entirely, mirror a new LRR photo once into DLM.
+  if(isStore&&cat==='LRR'){
+    const {data:dlmRows,error:dlmError}=await v95Client.from('customer_photos').select('id').eq('customer_code',code).eq('photo_type','STORE').eq('category','DLM').limit(1);
+    if(dlmError)throw new Error('Gagal memeriksa foto DLM: '+dlmError.message);
+    if(!dlmRows||!dlmRows.length)categories.push('DLM');
+  }
+  const savedNames=[];let mirrorWarning='';
+  for(let i=0;i<categories.length;i++){
+    const targetCat=categories[i];
+    let previousLatest=[];let uploaded=null;
+    try{
+      if(isStore){
+        const {data:prev,error:prevError}=await v95Client.from('customer_photos').select('id').eq('customer_code',code).eq('photo_type','STORE').eq('category',targetCat).eq('is_latest',true);
+        if(prevError)throw prevError;
+        previousLatest=prev||[];
+        if(previousLatest.length){const {error:updateError}=await v95Client.from('customer_photos').update({is_latest:false}).eq('customer_code',code).eq('photo_type','STORE').eq('category',targetCat).eq('is_latest',true);if(updateError)throw updateError;}
+      }
+      const suffix=isStore?`#${targetCat}`:`#KUNJUNGAN_${v95FileStamp(photoDate)}`;
+      const fileName=`${code}-${label}${suffix}.jpg`;
+      uploaded=await v95DriveUpload(token,folderId,fileName,compressed);
+      const meta={owner_id:v95Session.user.id,customer_code:code,photo_type:type,category:isStore?targetCat:null,drive_file_id:uploaded.id,file_name:fileName,mime_type:'image/jpeg',file_size_bytes:compressed.size,captured_at:photoDate.toISOString(),notes:isStore?null:(document.getElementById('v95VisitNotes')?.value||'').trim(),is_latest:isStore};
+      const {error:insertError}=await v95Client.from('customer_photos').insert(meta);
+      if(insertError)throw insertError;
+      v95DriveBlobCache.set(uploaded.id,compressed);
+      savedNames.push(fileName);
+    }catch(e){
+      if(uploaded?.id){try{await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(uploaded.id)}`,{method:'DELETE',headers:{Authorization:'Bearer '+token}});}catch(_){}}
+      if(isStore&&previousLatest.length){try{await v95Client.from('customer_photos').update({is_latest:true}).in('id',previousLatest.map(x=>x.id));}catch(_){}}
+      if(i===0)throw new Error('Penyimpanan foto '+(targetCat||'kunjungan')+' gagal: '+(e.message||e));
+      mirrorWarning='Foto LRR berhasil disimpan, tetapi salinan otomatis DLM gagal: '+(e.message||e);
+      break;
+    }
+  }
+  if(fileInput)fileInput.value='';
+  if(!isStore&&document.getElementById('v95VisitNotes'))document.getElementById('v95VisitNotes').value='';
+  if(type==='VISIT'){
+    try{await v95UpsertSurveyRecord(code,photoDate.toISOString().slice(0,10),'Foto Kunjungan','Tanggal survey otomatis dari unggahan foto kunjungan.','');}
+    catch(e){mirrorWarning=(mirrorWarning?mirrorWarning+' · ':'')+'Foto kunjungan tersimpan, tetapi tanggal survey gagal dicatat: '+e.message;}
+  }
+  await v95RenderCustomerPhotos(code);if(type==='VISIT')await v95RenderSurveyForCustomer(code);
+  v95DashboardCache.at=0;if(v95CloudReady&&isStore)dashboard();
+  if(mirrorWarning)toast(mirrorWarning);
+  else if(isStore&&cat==='LRR'&&savedNames.length===2)toast('LRR tersimpan dan DLM otomatis dibuat karena sebelumnya belum ada foto DLM.');
+  else if(isStore&&cat==='LRR')toast('LRR tersimpan satu file; foto DLM sudah tersedia.');
+  return savedNames.join(' + ');
+}
+async function v95DriveDownload(fileId,tokenOverride=null){
+  const token=tokenOverride||(v95GoogleTokenIsValid()?v95GoogleAccessToken:await v95RequestGoogleDriveReadTokenFromGesture());
+  const response=await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,{headers:{Authorization:'Bearer '+token}});
+  if(!response.ok){let t='';try{t=(await response.json()).error?.message||''}catch(_){}throw new Error(t||`Gagal membaca foto dari Drive (${response.status}).`);}
+  return await response.blob();
+}
+async function v95PreviewDrivePhoto(fileId,fileName){
+  const panel=document.getElementById('v95PhotoPreview');if(!panel)return;
+  try{
+    const blob=await v95DriveDownload(fileId);
+    if(v95PreviewUrl)URL.revokeObjectURL(v95PreviewUrl);
+    v95PreviewUrl=URL.createObjectURL(blob);
+    document.getElementById('v95PhotoPreviewName').textContent=fileName;
+    document.getElementById('v95PhotoPreviewImage').src=v95PreviewUrl;
+    panel.classList.add('show');
+    panel.scrollIntoView({behavior:'smooth',block:'nearest'});
+  }catch(e){alert('Tidak dapat membuka foto: '+e.message);}
+}
+function v95DateDisplay(value){return window.v95FormatDateDisplay?window.v95FormatDateDisplay(value):String(value??'');}
+function v95PhotoDate(v){if(!v)return '-';const d=new Date(v);return Number.isNaN(d.getTime())?String(v):(window.v95FormatDateDisplay?window.v95FormatDateDisplay(d,{includeTime:true}):d.toLocaleString('id-ID'));}
+function v95RenderPhotoHistory(items,host){
+  if(!host)return;
+  host.innerHTML=items.length?items.map(x=>`<div class="v95-photo-history-item"><span><b>${esc(x.file_name)}</b><br>${esc(v95PhotoDate(x.captured_at))}${x.notes?'<br>'+esc(x.notes):''}</span><button type="button" data-v95-view="${esc(x.drive_file_id)}" data-v95-name="${esc(x.file_name)}">Lihat</button></div>`).join(''):'<span class="muted small">Belum ada riwayat foto.</span>';
+}
+function v95ClearCardThumbUrls(){
+  for(const url of v95CardThumbUrls){try{URL.revokeObjectURL(url)}catch(_){}}
+  v95CardThumbUrls=[];
+}
+async function v95LoadCardThumbs(items){
+  const valid=(items||[]).filter(x=>x?.drive_file_id&&x?.category);
+  if(!valid.length)return;
+  if(!v95GoogleTokenIsValid()){
+    for(const item of valid){
+      const label=document.getElementById(`v95ThumbLoading_${item.category}`);
+      if(label)label.textContent='Menunggu izin Google Drive…';
+    }
+    return;
+  }
+  // Six thumbnails at most; load in parallel so the detail panel becomes visual quickly.
+  await Promise.all(valid.map(async item=>{
+    const image=document.getElementById(`v95PhotoThumb_${item.category}`);
+    const loading=document.getElementById(`v95ThumbLoading_${item.category}`);
+    if(!image)return;
+    try{
+      const blob=v95DriveBlobCache.get(item.drive_file_id)||await v95DriveDownload(item.drive_file_id);
+      const url=URL.createObjectURL(blob);
+      v95CardThumbUrls.push(url);
+      if(!document.getElementById(`v95PhotoThumb_${item.category}`)) {URL.revokeObjectURL(url);return;}
+      image.onload=()=>{if(loading)loading.style.display='none';};
+      image.onerror=()=>{if(loading){loading.style.display='flex';loading.textContent='Pratinjau tidak dapat ditampilkan.';}};
+      image.src=url;
+      image.style.display='block';
+    }catch(e){
+      if(loading){loading.style.display='flex';loading.textContent='Gagal memuat foto.';}
+      console.warn('Thumbnail Drive gagal:',item.file_name,e.message||e);
+    }
+  }));
+}
+async function v95RenderCustomerPhotos(code){
+  v95CurrentPhotoCode=code;
+  v95ClearCardThumbUrls();
+  const storeHost=document.getElementById('v95StorePhotoCards');
+  if(!storeHost)return;
+  storeHost.innerHTML='<span class="muted small">Memuat foto dan dokumen customer…</span>';
+  try{
+    const {data,error}=await v95Client.from('customer_photos').select('*').eq('customer_code',code).order('captured_at',{ascending:false});
+    if(error)throw error;
+    v95PhotoRowsCache=data||[];
+    const categories=[
+      ['LRR','Tampak luar','STORE'],['DLM','Tampak dalam','STORE'],
+      ['CHL','Chiller / Frozen','STORE'],['PJG','Pajangan','STORE'],
+      ['KTP','KTP','IDENTITY'],['NPWP','NPWP','IDENTITY']
+    ];
+    const latestItems=categories.map(([cat,label,type])=>({
+      category:cat,
+      item:v95PhotoRowsCache.find(x=>x.photo_type===type&&x.category===cat&&x.is_latest)
+        ||v95PhotoRowsCache.find(x=>x.photo_type===type&&x.category===cat)
+    }));
+    storeHost.innerHTML=categories.map(([cat,label,type])=>{
+      const latest=latestItems.find(x=>x.category===cat)?.item;
+      const inputId=`v95CardUpload_${cat}`;
+      const preview=latest
+        ?`<button type="button" class="v95-card-thumb-button" data-v95-view="${esc(latest.drive_file_id)}" data-v95-name="${esc(latest.file_name)}">
+             <img id="v95PhotoThumb_${cat}" alt="${esc(label)}" style="display:none">
+             <span class="v95-card-thumb-loading" id="v95ThumbLoading_${cat}">Memuat foto…</span>
+           </button>`
+        :`<div class="v95-card-thumb-button" style="display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:10px;cursor:default">Belum ada file</div>`;
+      const latestBlock=latest
+        ?`<div class="v95-card-latest"><b>${esc(v95PhotoDate(latest.captured_at))}</b><small>${esc(latest.file_name)}</small></div>`
+        :`<div class="v95-card-photo-status">Belum diunggah</div>`;
+      return `<article class="v95-photo-card v95-photo-card-${cat.toLowerCase()}">
+        ${preview}
+        <b>${label} · #${cat}</b><span class="v95-card-category-pill">${type==='IDENTITY'?'Dokumen identitas':'Foto kondisi toko'}</span>
+        ${latestBlock}
+        <input class="v95-card-upload-input" type="file" id="${inputId}_camera" accept="image/*" capture="environment" data-v95-upload-input="${cat}" data-v95-upload-type="${type}" data-v95-upload-source="camera">
+        <input class="v95-card-upload-input" type="file" id="${inputId}_gallery" accept="image/*" data-v95-upload-input="${cat}" data-v95-upload-type="${type}" data-v95-upload-source="gallery">
+        <div class="v95-photo-source-actions">
+          <button type="button" class="primary v95-upload-category-button" data-v95-upload-trigger="${cat}" data-v95-upload-source="camera" aria-label="Ambil ${label} dari kamera">📷 Kamera</button>
+          <button type="button" class="v95-upload-category-button" data-v95-upload-trigger="${cat}" data-v95-upload-source="gallery" aria-label="Pilih ${label} dari galeri">▣ Galeri</button>
+        </div>
+        <div class="v95-card-photo-status" id="v95CardStatus_${cat}"></div>
+      </article>`;
+    }).join('');
+    const storeHist=v95PhotoRowsCache.filter(x=>(x.photo_type==='STORE'||x.photo_type==='IDENTITY')&&!x.is_latest)
+      .sort((a,b)=>new Date(b.captured_at||0)-new Date(a.captured_at||0));
+    const visitHist=v95PhotoRowsCache.filter(x=>x.photo_type==='VISIT')
+      .sort((a,b)=>new Date(b.captured_at||0)-new Date(a.captured_at||0));
+    v95RenderPhotoHistory(storeHist,document.getElementById('v95StorePhotoHistory'));
+    v95RenderPhotoHistory(visitHist,document.getElementById('v95VisitPhotoHistory'));
+    await v95LoadCardThumbs(latestItems.map(x=>x.item).filter(Boolean));
+    await v95ShowFolderStatus();
+  }catch(e){storeHost.innerHTML=`<div class="notice">Gagal memuat foto dan dokumen: ${esc(e.message||e)}. Pastikan tabel customer_photos dan app_settings sudah tersedia.</div>`;}
+}
+function v95BindCustomerPhotos(code){
+  const panel=document.getElementById('v95CustomerPhotoPanel');if(!panel)return;
+  if(v95PreviewUrl){URL.revokeObjectURL(v95PreviewUrl);v95PreviewUrl='';}
+  v95ClearCardThumbUrls();
+  const preview=document.getElementById('v95PhotoPreview');if(preview)preview.classList.remove('show');
+  // showCustomer() is invoked by a customer-code click. Ask for a Drive token
+  // in this direct user gesture so the existing photos can load as thumbnails.
+  if(!v95GoogleTokenIsValid()){
+    v95RequestGoogleTokenFromGesture()
+      .then(()=>v95RenderCustomerPhotos(code))
+      .catch(err=>{
+        console.warn('Google Drive token not available:',err.message||err);
+        const status=document.getElementById('v95DriveAutoStatus');
+        if(status)status.textContent='Klik tombol Upload pada salah satu kartu untuk mengizinkan Google Drive. Setelah izin, thumbnail tampil otomatis.';
+      });
+  }
+  v95RenderCustomerPhotos(code);
+  const cards=document.getElementById('v95StorePhotoCards');
+  if(cards&&!cards.dataset.uploadBound){
+    cards.dataset.uploadBound='1';
+    cards.addEventListener('click',e=>{
+      const trigger=e.target.closest('[data-v95-upload-trigger]');
+      if(!trigger)return;
+      e.preventDefault();
+      const cat=trigger.dataset.v95UploadTrigger;
+      const source=trigger.dataset.v95UploadSource||'gallery';
+      const input=document.getElementById(`v95CardUpload_${cat}_${source}`);
+      const status=document.getElementById('v95CardStatus_'+cat);
+      if(!input)return;
+      if(v95GoogleTokenIsValid()){
+        input.click();
+        return;
+      }
+      if(status)status.textContent='Meminta izin Google Drive…';
+      // This is deliberately called before any await, while the card click
+      // still has browser user activation. Once approved, click Upload again
+      // to open the native file chooser.
+      v95RequestGoogleTokenFromGesture()
+        .then(()=>{
+          if(status)status.textContent='Google Drive siap. Tekan tombol Kamera atau Galeri yang dipilih tadi.';
+          v95RenderCustomerPhotos(code).catch(err=>console.warn(err));
+        })
+        .catch(err=>{
+          if(status)status.textContent='Izin Google gagal: '+(err.message||err);
+          alert('Google Drive belum mendapat izin: '+(err.message||err));
+        });
+    });
+    cards.addEventListener('change',async e=>{
+      const input=e.target.closest('[data-v95-upload-input]');
+      if(!input||!input.files?.[0])return;
+      const cat=input.dataset.v95UploadInput,type=input.dataset.v95UploadType;
+      const buttons=cards.querySelectorAll(`[data-v95-upload-trigger="${cat}"]`);
+      const status=document.getElementById('v95CardStatus_'+cat);
+      buttons.forEach(button=>button.disabled=true);
+      if(status)status.textContent='Mengunggah…';
+      try{
+        if(type==='IDENTITY'){
+          const name=await v95UploadIdentityPhoto(code,cat,input.files[0]);
+          toast('Dokumen tersimpan: '+name);
+        }else{
+          const name=await v95UploadPhoto(code,'STORE',cat,input.files[0]);
+          toast('Foto toko tersimpan: '+name);
+        }
+      }catch(err){
+        if(status)status.textContent='Gagal: '+(err.message||err);
+        alert('Upload '+cat+' gagal: '+(err.message||err));
+      }finally{
+        buttons.forEach(button=>button.disabled=false);
+        input.value='';
+      }
+    });
+  }
+  const visitControls=panel.querySelector('.v95-visit-photo-source-actions');
+  if(visitControls&&!visitControls.dataset.bound){
+    visitControls.dataset.bound='1';
+    visitControls.addEventListener('click',e=>{
+      const trigger=e.target.closest('[data-v95-visit-photo-trigger]');if(!trigger)return;
+      const source=trigger.dataset.v95VisitPhotoTrigger;
+      const input=document.getElementById(`v95VisitPhotoFile_${source}`);
+      if(!input)return;
+      if(v95GoogleTokenIsValid()){input.click();return;}
+      const status=document.getElementById('v95VisitPhotoStatus');if(status)status.textContent='Meminta izin Google Drive…';
+      v95RequestGoogleTokenFromGesture().then(()=>{if(status)status.textContent='Izin Google siap. Tekan Kamera atau Galeri sekali lagi.';})
+       .catch(err=>{if(status)status.textContent='Izin gagal: '+(err.message||err);alert('Google Drive belum mendapat izin: '+(err.message||err));});
+    });
+    visitControls.addEventListener('change',async e=>{
+      const input=e.target.closest('[data-v95-visit-file]');if(!input||!input.files?.[0])return;
+      const buttons=visitControls.querySelectorAll('[data-v95-visit-photo-trigger]');
+      const status=document.getElementById('v95VisitPhotoStatus');buttons.forEach(x=>x.disabled=true);
+      if(status)status.textContent='Mengunggah foto kunjungan…';
+      try{const name=await v95UploadPhoto(code,'VISIT',null,input.files[0]);if(status)status.textContent='Foto kunjungan tersimpan: '+name;toast('Foto kunjungan disimpan: '+name);}
+      catch(err){if(status)status.textContent='Upload gagal: '+(err.message||err);alert('Upload foto kunjungan gagal: '+(err.message||err));}
+      finally{buttons.forEach(x=>x.disabled=false);input.value='';}
+    });
+  }
+  document.getElementById('v95ClosePhotoPreview').onclick=()=>{document.getElementById('v95PhotoPreview').classList.remove('show');if(v95PreviewUrl)URL.revokeObjectURL(v95PreviewUrl);v95PreviewUrl='';};
+  panel.addEventListener('click',e=>{const b=e.target.closest('[data-v95-view]');if(b)v95PreviewDrivePhoto(b.dataset.v95View,b.dataset.v95Name||'Foto customer');});
+}
+
+// Keep the existing V94 SQLite SQL engine and modules. Supabase is the authoritative store;
+// IndexedDB is only a local cache to preserve V94's fast, synchronous SQL query interface.
+init=async function(){
+  try{
+    const missing=v95ConfigCheck();
+    if(missing.length){v95ShowAuthWall(true);v95SetAuthStatus('Konfigurasi belum lengkap: '+missing.join(', ')+'. Lengkapi v95-config.js sebelum aplikasi dipublikasikan.',true);return;}
+    await v95Init();
+  }catch(e){v95ShowAuthWall(true);v95SetAuthStatus('Gagal memulai V95: '+(e.message||e),true);}
+};
+// Move the original V94 open/restore buttons out of the normal online workflow.
+const v95OpenDbButton=document.getElementById('openDbBtn');if(v95OpenDbButton){v95OpenDbButton.disabled=true;v95OpenDbButton.title='Database V95 dimuat dari Supabase';}
+const v95RestoreButton=document.getElementById('restoreBtn');if(v95RestoreButton){v95RestoreButton.disabled=true;v95RestoreButton.title='Pulihkan data cloud melalui Supabase';}
+const v95OpenDbCard=v95OpenDbButton?.closest('.card');if(v95OpenDbCard){const p=v95OpenDbCard.querySelector('p');if(p)p.textContent='Database utama V95 dimuat dari Supabase setelah login. Backup SQLite tetap tersedia sebagai salinan lokal, bukan sumber database utama.';}
+
+const v95RenderCustomerPhotosBeforeRelease=v95RenderCustomerPhotos;
+v95RenderCustomerPhotos=async function(code){await v95RenderCustomerPhotosBeforeRelease(code);try{await v95RenderIdentityPhotos(code);await v95RenderSurveyForCustomer(code);}catch(e){console.warn('Render dokumen/survey:',e.message||e);}};
+const v95BindCustomerPhotosBeforeRelease=v95BindCustomerPhotos;
+v95BindCustomerPhotos=function(code){v95BindCustomerPhotosBeforeRelease(code);v95EnsureCustomerSurveyIdentityUI(code);};
+
+// ---------------- V95 RELEASE: Active dashboard, survey history, identity photos, survey ZIP ----------------
+const V95_ACTIVE_DIVISIONS = ['AB2','AB3','AB4','SPC BB','AB23'];
+const V95_STORE_CATEGORIES = ['LRR','DLM','CHL','PJG'];
+let v95DashboardCache = {at:0, value:null};
+let v95SurveyWorkbook = null;
+let v95SurveyMatrix = [];
+let v95SurveyHeaderIndex = 0;
+let v95SurveyImportName = '';
+let v95SurveyPreviewRows = [];
+
+function v95Esc(value){return esc(String(value??''));}
+function v95FormatNumber(value){return Number(value||0).toLocaleString('id-ID');}
+function v95SurveyParseDate(value){
+  if(value instanceof Date&&!Number.isNaN(value.getTime()))return value.toISOString().slice(0,10);
+  if(typeof value==='number'&&Number.isFinite(value)&&value>15000&&value<90000){return new Date(Date.UTC(1899,11,30)+Math.round(value)*86400000).toISOString().slice(0,10);}
+  const raw=String(value??'').trim();if(!raw)return '';
+  if(/^\d{5}(?:\.0+)?$/.test(raw)){const n=Number(raw);if(n>15000&&n<90000)return new Date(Date.UTC(1899,11,30)+Math.round(n)*86400000).toISOString().slice(0,10);}
+  let m=raw.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);if(m)return `${m[1]}-${String(m[2]).padStart(2,'0')}-${String(m[3]).padStart(2,'0')}`;
+  m=raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);if(m)return `${m[3]}-${String(m[2]).padStart(2,'0')}-${String(m[1]).padStart(2,'0')}`;
+  m=raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2})$/);if(m){const y=Number(m[3]);return `${y>=70?1900+y:2000+y}-${String(m[2]).padStart(2,'0')}-${String(m[1]).padStart(2,'0')}`;}
+  return '';
+}
+function v95SurveyExtractCode(value){const raw=String(value??'').trim().replace(/\.0$/,'');const m=raw.match(/\b\d{8}\b/);return m?m[0]:raw;}
+function v95SurveyNormalizeHeader(value){return String(value??'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[_\-./]+/g,' ').replace(/\s+/g,' ').trim();}
+function v95SurveyGuessCodeHeader(value){const x=v95SurveyNormalizeHeader(value);return ['kode customer','kode toko','kd customer','kd cust','customer code','kode pelanggan','kode langganan'].includes(x)||/(kode|kd) (customer|cust|toko|pelanggan|langganan)/.test(x);}
+function v95SurveyGuessDateHeader(value){const x=v95SurveyNormalizeHeader(value);return ['tanggal survey','tgl survey','tanggal survei','tgl survei','tanggal kunjungan','tgl kunjungan','survey date','visit date'].includes(x)||/(survey|survei|kunjung|visit).*(tanggal|tgl|date)|(tanggal|tgl|date).*(survey|survei|kunjung|visit)/.test(x);}
+async function v95FetchAllSupabaseRows(table,columns,configure){
+  const all=[];let from=0;
+  for(;;){let q=v95Client.from(table).select(columns);if(configure)q=configure(q);if(table==='customer_photos'||table==='customer_survey_history')q=q.order('id',{ascending:true});q=q.range(from,from+999);const {data,error}=await q;if(error)throw new Error(`${table}: ${error.message}`);if(!data?.length)break;all.push(...data);from+=data.length;if(data.length<1000)break;}
+  return all;
+}
+
+async function v95RenderActiveDashboard(force=false){
+  if(!db||!v95Client||!v95Session)return;
+  const host=document.getElementById('v95ActiveByDepo'),divHost=document.getElementById('v95ActiveByDivision'),quality=document.getElementById('v95ActiveQuality');
+  if(!host||!divHost||!quality)return;
+  const dashboardStorageKey='cdsV95ActiveDashboard:'+String(v95Session?.user?.id||'');
+  if(!v95DashboardCache.value){
+    try{const cached=JSON.parse(localStorage.getItem(dashboardStorageKey)||'null');if(cached?.value){v95DashboardCache={at:Number(cached.at)||0,value:cached.value};v95PaintActiveDashboard(cached.value);}}catch(e){}
+  }
+  if(!force&&v95DashboardCache.value&&Date.now()-v95DashboardCache.at<5*60*1000){v95PaintActiveDashboard(v95DashboardCache.value);return;}
+  if(!v95DashboardCache.value)host.innerHTML='<div class="muted" style="padding:12px">Menghitung customer aktif…</div>';
+  try{
+    const activeRows=rows(`SELECT DISTINCT c.customer_code,c.no_identitas,
+      upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,''))) AS depo,
+      upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) AS divisi
+      FROM assignments a
+      JOIN customers c ON c.customer_code=a.customer_code
+      JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
+      WHERE upper(trim(COALESCE(c.status_customer,'')))='AKTIF'
+       AND COALESCE(NULLIF(upper(trim(s.status_da)),''),CASE WHEN upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
+       AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
+       AND (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB4','SPC BB')
+         OR (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))='AB23' AND upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,'')))='2443-PWK'))`);
+    const customers=new Map();
+    const depots=new Map();
+    const divisions=new Map(V95_ACTIVE_DIVISIONS.map(x=>[x,new Set()]));
+    for(const r of activeRows){
+      const code=String(r.customer_code);if(!customers.has(code))customers.set(code,String(r.no_identitas||''));
+      const depo=String(r.depo||'(kosong)');if(!depots.has(depo))depots.set(depo,new Map(V95_ACTIVE_DIVISIONS.map(x=>[x,new Set()])));
+      if(divisions.has(r.divisi)){divisions.get(r.divisi).add(code);depots.get(depo).get(r.divisi).add(code);}
+    }
+    const [photoRows,surveyRows]=await Promise.all([
+      v95FetchAllSupabaseRows('customer_photos','customer_code,photo_type,category,is_latest',q=>q.eq('photo_type','STORE').eq('is_latest',true)),
+      v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date')
+    ]);
+    const photosByCustomer=new Map();
+    for(const p of photoRows){if(!photosByCustomer.has(p.customer_code))photosByCustomer.set(p.customer_code,new Set());if(V95_STORE_CATEGORIES.includes(p.category))photosByCustomer.get(p.customer_code).add(p.category);}
+    const surveyed=new Set(surveyRows.map(x=>String(x.customer_code)));
+    let missingId=0,noPhoto=0,noSurvey=0,noPhotoOrSurvey=0,incomplete=0;
+    for(const [code,nik] of customers){
+      if(!String(nik).trim()||String(nik).trim()==='0')missingId++;
+      const cats=photosByCustomer.get(code)||new Set();
+      const hasAny=cats.size>0,hasAll=V95_STORE_CATEGORIES.every(x=>cats.has(x)),hasSurvey=surveyed.has(code);
+      if(!hasAny)noPhoto++;
+      if(!hasSurvey)noSurvey++;
+      if(!hasAny||!hasSurvey)noPhotoOrSurvey++;
+      if(!hasAll)incomplete++;
+    }
+    const depOrder=['2612-CLC','2613-PWK','2443-PWK'];
+    const depoRows=[...depots.entries()].sort((a,b)=>{const ia=depOrder.indexOf(a[0]),ib=depOrder.indexOf(b[0]);return (ia<0?99:ia)-(ib<0?99:ib)||a[0].localeCompare(b[0]);}).map(([depo,cols])=>({depo,...Object.fromEntries(V95_ACTIVE_DIVISIONS.map(d=>[d,cols.get(d).size])),total:new Set([...cols.values()].flatMap(s=>[...s])).size}));
+    const divRows=V95_ACTIVE_DIVISIONS.map(divisi=>({divisi,total:divisions.get(divisi).size})).filter(x=>x.total>0);
+    const payload={depoRows,divRows,totalUnique:customers.size,missingId,noPhoto,noSurvey,noPhotoOrSurvey,incomplete};
+    v95DashboardCache={at:Date.now(),value:payload};try{localStorage.setItem(dashboardStorageKey,JSON.stringify(v95DashboardCache));}catch(e){}v95PaintActiveDashboard(payload);
+  }catch(e){
+    host.innerHTML=`<div class="notice" style="margin:8px">Gagal membuat rekap: ${v95Esc(e.message||e)}</div>`;
+    divHost.innerHTML='';quality.querySelectorAll('.metric').forEach(x=>x.textContent='—');
+  }
+}
+function v95PaintActiveDashboard(x){
+  const host=document.getElementById('v95ActiveByDepo'),divHost=document.getElementById('v95ActiveByDivision'),quality=document.getElementById('v95ActiveQuality');if(!host||!divHost||!quality)return;
+  host.innerHTML=`<table><thead><tr><th>Depo</th><th>AB2</th><th>AB3</th><th>AB4</th><th>SPC BB</th><th>AB23</th><th>Total customer unik</th></tr></thead><tbody>${x.depoRows.map(r=>`<tr><td>${v95Esc(r.depo)}</td>${V95_ACTIVE_DIVISIONS.map(d=>`<td>${v95FormatNumber(r[d])}</td>`).join('')}<td><b>${v95FormatNumber(r.total)}</b></td></tr>`).join('')||'<tr><td colspan="7">Tidak ada data customer aktif.</td></tr>'}</tbody></table>`;
+  divHost.innerHTML=`<table><thead><tr><th>Divisi</th><th>Customer aktif unik</th></tr></thead><tbody>${x.divRows.map(r=>`<tr><td>${v95Esc(r.divisi)}</td><td><b>${v95FormatNumber(r.total)}</b></td></tr>`).join('')}</tbody></table><div class="notice" style="margin-top:8px"><b>Total single counting seluruh depo/divisi: ${v95FormatNumber(x.totalUnique)} customer.</b> Customer yang muncul pada lebih dari satu divisi hanya dihitung satu kali pada total gabungan.</div>`;
+  const metrics=[['Customer aktif unik',x.totalUnique],['No. Identitas kosong',x.missingId],['Belum ada foto toko',x.noPhoto],['Belum disurvei',x.noSurvey],['Belum ada foto ATAU belum disurvei',x.noPhotoOrSurvey],['Foto toko belum lengkap',x.incomplete]];
+  quality.innerHTML=metrics.map(([label,n])=>`<div class="card"><div class="kpi-label">${label}</div><div class="metric">${v95FormatNumber(n)}</div></div>`).join('');
+  const foot=document.getElementById('v95ActiveDashboardFoot');if(foot)foot.textContent='Aktif = Customer status AKTIF + DA status aktif sesuai Master Sales + HP/Rute 1–6. Divisi AB23 hanya Depo 2443-PWK. Foto dan tanggal survey diambil dari Supabase / Google Drive.';
+}
+const v95DashboardBeforeRelease=dashboard;
+dashboard=function(){v95DashboardBeforeRelease();if(v95Client&&v95Session&&v95CloudReady)v95RenderActiveDashboard().catch(e=>console.warn(e));};
+
+async function v95UpsertSurveyRecord(code,date,source='Input manual',notes='',sourceFile=''){
+  const normalized=v95SurveyParseDate(date);if(!normalized)throw new Error('Tanggal survey tidak valid.');
+  const record={owner_id:v95Session.user.id,customer_code:String(code),survey_date:normalized,survey_source:source,notes:notes||null,source_file:sourceFile||null,updated_at:new Date().toISOString()};
+  const {data,error}=await v95Client.from('customer_survey_history').upsert(record,{onConflict:'owner_id,customer_code,survey_date'}).select('id,customer_code,survey_date,survey_source,notes,created_at,updated_at').single();
+  if(error)throw new Error(error.message);
+  if(typeof v95FieldSetSurveyStatusForCustomer==='function'){
+    // The history write is already committed. A non-critical cache/render
+    // refresh must never make the caller report that the Supabase save failed.
+    try{v95FieldSetSurveyStatusForCustomer(code,normalized);}
+    catch(statusUiError){console.warn('Survey tersimpan; pembaruan tampilan status ditunda:',statusUiError?.message||statusUiError);}
+  }
+  return data;
+}
+async function v95GetSurveyHistory(code){
+  const {data,error}=await v95Client.from('customer_survey_history').select('id,customer_code,survey_date,survey_source,notes,created_at,updated_at').eq('customer_code',String(code)).order('survey_date',{ascending:false});
+  if(error)throw new Error(error.message);return data||[];
+}
+async function v95UpdateSurveyRecord(recordId,code,newDate){
+  const date=v95SurveyParseDate(newDate);if(!date)return alert('Pilih tanggal survey yang valid.');
+  const existing=await v95GetSurveyHistory(code);const collision=existing.find(x=>String(x.survey_date)===date&&String(x.id)!==String(recordId));
+  if(collision){
+    const {error:deleteError}=await v95Client.from('customer_survey_history').delete().eq('id',recordId).eq('customer_code',String(code));
+    if(deleteError){alert('Gagal menggabungkan tanggal survey: '+deleteError.message);return;}
+  }else{
+    const {error}=await v95Client.from('customer_survey_history').update({survey_date:date,updated_at:new Date().toISOString()}).eq('id',recordId).eq('customer_code',String(code));
+    if(error){alert('Gagal mengubah tanggal survey: '+error.message);return;}
+  }
+  await v95RenderSurveyForCustomer(code);await v95FieldLoadSurveyStatusMap(true);v95DashboardCache.at=0;dashboard();toast('Tanggal survey berhasil diperbarui.');
+}
+async function v95SaveManualSurveyDate(code){
+  const input=document.getElementById('v95ManualSurveyDate');const date=v95SurveyParseDate(input?.value);
+  if(!date)return alert('Pilih tanggal survey.');
+  try{
+    const history=await v95GetSurveyHistory(code);
+    if(history.length){await v95UpdateSurveyRecord(history[0].id,code,date);}
+    else{await v95UpsertSurveyRecord(code,date,'Input manual','Tanggal survey diisi dari detail customer.');}
+    await v95RenderSurveyForCustomer(code);v95DashboardCache.at=0;dashboard();toast('Tanggal terakhir survey tersimpan di Supabase.');
+  }catch(e){alert('Gagal menyimpan tanggal survey: '+e.message);}
+}
+window.v95SaveManualSurveyDate=v95SaveManualSurveyDate;
+window.v95UpdateSurveyRecord=v95UpdateSurveyRecord;
+async function v95RenderSurveyForCustomer(code){
+  const dateInput=document.getElementById('v95ManualSurveyDate'),lastLabel=document.getElementById('v95ManualSurveyStatus'),historyHost=document.getElementById('v95CustomerSurveyHistory');
+  if(!dateInput&&!historyHost)return;
+  try{
+    const records=await v95GetSurveyHistory(code);const latest=records[0];
+    if(dateInput)dateInput.value=latest?.survey_date||'';
+    if(lastLabel)lastLabel.textContent=latest?`Terakhir disurvey: ${v95DateDisplay(latest.survey_date)} · ${latest.survey_source||'Survey'}`:'Belum ada tanggal survey.';
+    if(historyHost)historyHost.innerHTML=records.length?records.map(r=>`<div class="v95-survey-history-row"><input type="date" value="${v95Esc(r.survey_date)}" aria-label="Tanggal survey ${v95Esc(r.survey_date)}"><span class="small muted">${v95Esc(r.survey_source||'Survey')}${r.notes?' · '+v95Esc(r.notes):''}</span><button type="button" class="tiny" onclick="v95UpdateSurveyRecord(${Number(r.id)},'${v95Esc(code)}',this.parentElement.querySelector('input').value)">Simpan</button></div>`).join(''):'<span class="muted small">Belum ada riwayat tanggal survey.</span>';
+  }catch(e){if(lastLabel)lastLabel.textContent='Gagal memuat tanggal survey: '+e.message;if(historyHost)historyHost.textContent='Riwayat survey belum dapat dimuat: '+e.message;}
+}
+
+function v95EnsureCustomerSurveyIdentityUI(code){
+  const detail=document.getElementById('detailContent');if(!detail)return;
+  const photoPanel=document.getElementById('v95CustomerPhotoPanel');if(!photoPanel)return;
+  let surveyPanel=document.getElementById('v95SurveyIdentityPanel');
+  if(!surveyPanel){
+    photoPanel.insertAdjacentHTML('afterend',`<section class="v95-identity-panel" id="v95SurveyIdentityPanel">
+      <div class="sectiontitle"><h3>Tanggal Terakhir Disurvey</h3><span class="pill">Supabase</span></div>
+      <div class="v95-manual-survey-row"><input type="date" class="v95-survey-date-field" id="v95ManualSurveyDate"><button type="button" class="primary" id="v95SaveManualSurveyDate">Simpan Tanggal Survey</button><span class="hint" id="v95ManualSurveyStatus">Memuat tanggal survey…</span></div>
+      <details class="v95-photo-history" open style="margin-top:10px"><summary>Riwayat Tanggal Survey</summary><div id="v95CustomerSurveyHistory" class="v95-photo-history-list"></div></details>
+    </section>`);
+    surveyPanel=document.getElementById('v95SurveyIdentityPanel');
+  }
+  document.getElementById('v95SaveManualSurveyDate').onclick=()=>v95SaveManualSurveyDate(code);
+  if(!surveyPanel.dataset.bound){
+    surveyPanel.dataset.bound='1';
+    surveyPanel.addEventListener('click',e=>{const b=e.target.closest('[data-v95-view]');if(b)v95PreviewDrivePhoto(b.dataset.v95View,b.dataset.v95Name||'Riwayat survey');});
+  }
+  v95RenderSurveyForCustomer(code).catch(()=>{});
+}
+async function v95RenderIdentityPhotos(code){
+  // Identity thumbnails/history are rendered as two cards inside #v95StorePhotoCards
+  // by v95RenderCustomerPhotos, so they stay grouped with LRR/DLM/CHL/PJG.
+  return;
+}
+async function v95UploadIdentityPhoto(code,category,fileOverride=null){
+  if(!['KTP','NPWP'].includes(category))throw new Error('Kategori identitas tidak valid.');
+  const file=fileOverride;if(!file)throw new Error('Pilih foto '+category+' terlebih dahulu.');
+  const token=await v95GetGoogleToken();const folders=await v95EnsureDriveFolders(token);const folderId=folders.store;if(!folderId)throw new Error('Folder Foto Toko belum siap di Google Drive.');
+  const customer=rows('SELECT customer_label FROM customers WHERE customer_code=?',[code])[0]||{};const label=v95SafeName(String(customer.customer_label||'').replace(code+'-',''));
+  const blob=await v95CompressImage(file),name=`${code}-${label}#${category}.jpg`;
+  const {data:previous,error:previousError}=await v95Client.from('customer_photos').select('id').eq('customer_code',code).eq('photo_type','IDENTITY').eq('category',category).eq('is_latest',true);
+  if(previousError)throw previousError;
+  const oldRows=previous||[];const uploaded=await v95DriveUpload(token,folderId,name,blob);
+  try{
+    if(oldRows.length){const {error:updateError}=await v95Client.from('customer_photos').update({is_latest:false}).eq('customer_code',code).eq('photo_type','IDENTITY').eq('category',category).eq('is_latest',true);if(updateError)throw updateError;}
+    const meta={owner_id:v95Session.user.id,customer_code:code,photo_type:'IDENTITY',category,drive_file_id:uploaded.id,file_name:name,mime_type:'image/jpeg',file_size_bytes:blob.size,captured_at:new Date().toISOString(),notes:null,is_latest:true};
+    const {error:insertError}=await v95Client.from('customer_photos').insert(meta);if(insertError)throw insertError;
+    v95DriveBlobCache.set(uploaded.id,blob);
+  }catch(e){
+    try{await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(uploaded.id)}`,{method:'DELETE',headers:{Authorization:'Bearer '+token}});}catch(_){}
+    if(oldRows.length){try{await v95Client.from('customer_photos').update({is_latest:true}).in('id',oldRows.map(x=>x.id));}catch(_){}}
+    throw e;
+  }
+  await v95RenderCustomerPhotos(code);await v95RenderIdentityPhotos(code);return name;
+}
+
+// Index legacy customer photos that were uploaded directly to Google Drive
+// before CustomerStudio had photo metadata. This creates only metadata rows;
+// it never downloads or re-uploads the image bytes.
+const V95_LEGACY_PHOTO_CATEGORIES = new Set(['LRR','DLM','CHL','PJG','KTP','NPWP']);
+async function v95DriveListFolderFiles(token,folderId,onProgress){
+  // Scan the selected folder and all nested folders. Google Drive list() returns
+  // one parent level only, so use a breadth-first walk and de-duplicate folders.
+  const all=[];const queue=[String(folderId)];const seenFolders=new Set();let scanned=0;
+  while(queue.length){
+    const parentId=queue.shift();if(!parentId||seenFolders.has(parentId))continue;
+    seenFolders.add(parentId);
+    let pageToken='';
+    do{
+      const safeParent=parentId.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+      const q=`'${safeParent}' in parents and trashed=false`;
+      const params=new URLSearchParams({q,pageSize:'1000',orderBy:'name',fields:'nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,parents,shortcutDetails)',supportsAllDrives:'true',includeItemsFromAllDrives:'true',corpora:'allDrives'});
+      if(pageToken)params.set('pageToken',pageToken);
+      const response=await fetch('https://www.googleapis.com/drive/v3/files?'+params.toString(),{headers:{Authorization:'Bearer '+token}});
+      const result=await response.json();
+      if(!response.ok){
+        const message=result.error?.message||`Google Drive HTTP ${response.status}`;
+        if(response.status===403)throw new Error('Google belum mengizinkan pembacaan foto lama. Pastikan izin drive.readonly disetujui dan scope tersebut sudah ditambahkan pada OAuth Google Cloud. Detail: '+message);
+        throw new Error(message);
+      }
+      for(const file of result.files||[]){
+        if(file.mimeType==='application/vnd.google-apps.folder'){
+          if(file.id&&!seenFolders.has(file.id))queue.push(file.id);
+        }else{
+          all.push(file);
+        }
+      }
+      scanned+=1;pageToken=result.nextPageToken||'';
+      if(onProgress)onProgress(all.length,seenFolders.size,scanned);
+    }while(pageToken);
+  }
+  all.foldersScanned=seenFolders.size;
+  return all;
+}
+function v95ParseLegacyDrivePhoto(file,customerCodes){
+  const name=String(file?.name||'').trim();
+  const ext=name.match(/\.(jpe?g)$/i);if(!ext)return null;
+  const stem=name.slice(0,-ext[0].length).trim();
+  // Accept spaces around the hash separator and case-insensitive category tags.
+  const categoryMatch=stem.match(/#\s*(LRR|DLM|CHL|PJG|KTP|NPWP)\s*$/i);
+  if(!categoryMatch)return null;
+  const category=categoryMatch[1].toUpperCase();
+  const prefix=stem.slice(0,categoryMatch.index).trim();
+  const upper=prefix.toUpperCase();
+  // Longest customer code first; permit spaces or common dash variants after code.
+  let code='',label='';
+  for(const candidateRaw of customerCodes){
+    const candidate=String(candidateRaw||'').trim();if(!candidate)continue;
+    if(!upper.startsWith(candidate.toUpperCase()))continue;
+    const rest=prefix.slice(candidate.length);
+    if(!/^[\s\-–—_]+/.test(rest))continue;
+    const remainder=rest.replace(/^[\s\-–—_]+/,'').trim();
+    if(!remainder)continue;
+    code=candidate;label=remainder;break;
+  }
+  if(!code)return null;
+  const photoType=(category==='KTP'||category==='NPWP')?'IDENTITY':'STORE';
+  const created=file.createdTime||file.modifiedTime||new Date().toISOString();
+  const parsedDate=new Date(created);
+  const capturedAt=Number.isNaN(parsedDate.getTime())?new Date().toISOString():parsedDate.toISOString();
+  const size=Number(file.size||0);
+  return {
+    owner_id:v95Session.user.id,customer_code:code,photo_type:photoType,category,
+    drive_file_id:String(file.id),file_name:name,mime_type:String(file.mimeType||'image/jpeg'),
+    file_size_bytes:Number.isFinite(size)&&size>0?Math.round(size):null,captured_at:capturedAt,
+    notes:'Diindeks dari Google Drive (foto lama)',is_latest:false
+  };
+}
+async function v95FetchExistingPhotoRowsForCodes(codes){
+  const all=[];
+  for(let i=0;i<codes.length;i+=250){
+    const batch=codes.slice(i,i+250);let from=0;
+    for(;;){
+      const {data,error}=await v95Client.from('customer_photos')
+        .select('id,customer_code,photo_type,category,drive_file_id,captured_at,is_latest')
+        .eq('owner_id',v95Session.user.id).in('customer_code',batch)
+        .range(from,from+999);
+      if(error)throw new Error('Gagal memeriksa metadata foto yang sudah ada: '+error.message);
+      if(!data?.length)break;all.push(...data);from+=data.length;if(data.length<1000)break;
+    }
+  }
+  return all;
+}
+
+async function v95RepairLegacyPhotoLatestFlags(photoRows,onProgress){
+  const groups=new Map();
+  for(const row of photoRows||[]){
+    if(!row?.id||!row?.customer_code||!row?.category||!row?.photo_type)continue;
+    const key=[row.customer_code,row.photo_type,row.category].join('|');
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(row);
+  }
+  const winnerIds=new Set();
+  for(const group of groups.values()){
+    const sorted=group.slice().sort((a,b)=>{
+      const ta=Date.parse(a.captured_at||'')||0,tb=Date.parse(b.captured_at||'')||0;
+      if(tb!==ta)return tb-ta;
+      return String(b.drive_file_id||'').localeCompare(String(a.drive_file_id||''));
+    });
+    if(sorted[0]?.id!=null)winnerIds.add(String(sorted[0].id));
+  }
+  const mustClear=(photoRows||[]).filter(x=>x?.is_latest===true&&x?.id!=null&&!winnerIds.has(String(x.id))).map(x=>x.id);
+  const mustSet=(photoRows||[]).filter(x=>x?.id!=null&&winnerIds.has(String(x.id))&&x.is_latest!==true).map(x=>x.id);
+  let updates=0;
+  for(let i=0;i<mustClear.length;i+=300){
+    const ids=mustClear.slice(i,i+300);
+    const {error}=await v95Client.from('customer_photos').update({is_latest:false}).eq('owner_id',v95Session.user.id).in('id',ids);
+    if(error)throw new Error('Gagal merapikan penanda foto lama: '+error.message);
+    updates+=ids.length;if(onProgress)onProgress(updates,mustClear.length+mustSet.length);
+  }
+  for(let i=0;i<mustSet.length;i+=300){
+    const ids=mustSet.slice(i,i+300);
+    const {error}=await v95Client.from('customer_photos').update({is_latest:true}).eq('owner_id',v95Session.user.id).in('id',ids);
+    if(error)throw new Error('Gagal menetapkan foto terbaru: '+error.message);
+    updates+=ids.length;if(onProgress)onProgress(updates,mustClear.length+mustSet.length);
+  }
+  return {groups:groups.size,repaired:mustClear.length+mustSet.length};
+}
+
+async function v95SurveyIndexLegacyDrivePhotos(){
+  const button=document.getElementById('v95SurveyIndexLegacyDriveBtn');
+  const status=document.getElementById('v95SurveyIndexLegacyDriveStatus');
+  const chooseButton=document.getElementById('v95SurveyChooseLegacyDriveFolder');
+  if(!v95CloudReady||!v95Session)throw new Error('Login ke CustomerStudio terlebih dahulu.');
+  if(button)button.disabled=true;if(chooseButton)chooseButton.disabled=true;
+  const say=message=>{if(status)status.textContent=message;};
+  try{
+    say('Meminta izin satu kali untuk membaca foto lama di Google Drive…');
+    const token=await v95RequestGoogleDriveReadTokenFromGesture();
+    const folderId=await v95GetSetting('drive_folder_store');
+    if(!folderId)throw new Error('Folder Foto Toko belum dipilih. Klik “Pilih Folder Foto Toko” terlebih dahulu.');
+    say('Memindai folder Foto Toko dan seluruh subfolder…');
+    const driveFiles=await v95DriveListFolderFiles(token,folderId,(count,folders)=>say(`Membaca Google Drive… ${v95FormatNumber(count)} file dari ${v95FormatNumber(folders)} folder/subfolder.`));
+    const imageFiles=driveFiles.filter(f=>/\.jpe?g$/i.test(String(f.name||'')));
+    const customerCodes=rows('SELECT customer_code FROM customers').map(x=>String(x.customer_code||'').trim()).filter(Boolean).sort((a,b)=>b.length-a.length);
+    const recognized=[];let unmatched=0,notJpeg=driveFiles.length-imageFiles.length;
+    for(const file of imageFiles){const parsed=v95ParseLegacyDrivePhoto(file,customerCodes);if(parsed)recognized.push(parsed);else unmatched++;}
+    if(!recognized.length){
+      const examples=imageFiles.slice(0,8).map(f=>f.name).join(' | ');
+      say(`Pemindaian selesai. ${v95FormatNumber(driveFiles.length)} file ditemukan di ${v95FormatNumber(driveFiles.foldersScanned||1)} folder terpilih beserta subfolder; ${v95FormatNumber(imageFiles.length)} JPG/JPEG. Belum ada nama yang cocok dengan master customer dan format KODE-NAMA#LRR/DLM/CHL/PJG/KTP/NPWP. Contoh: ${examples||'tidak ada JPG/JPEG'}`);
+      return;
+    }
+    say(`Mencocokkan ${v95FormatNumber(recognized.length)} foto dengan customer dan memeriksa metadata lama…`);
+    const codeSet=[...new Set(recognized.map(x=>x.customer_code))];
+    const existingRows=await v95FetchExistingPhotoRowsForCodes(codeSet);
+    const existingIds=new Set(existingRows.map(x=>String(x.drive_file_id||'')));
+    const newRows=recognized.filter(x=>!existingIds.has(x.drive_file_id));
+    const duplicateCount=recognized.length-newRows.length;
+    let insertedRows=[];
+    if(newRows.length){
+      say(`Mendaftarkan ${v95FormatNumber(newRows.length)} foto lama ke Supabase…`);
+      for(let i=0;i<newRows.length;i+=100){
+        const batch=newRows.slice(i,i+100);
+        const {data,error}=await v95Client.from('customer_photos').insert(batch).select('id,customer_code,photo_type,category,drive_file_id,captured_at,is_latest');
+        if(error)throw new Error(`Gagal mendaftarkan batch foto ${Math.floor(i/100)+1}: ${error.message}`);
+        insertedRows.push(...(data||[]));
+        say(`Mendaftarkan metadata foto… ${v95FormatNumber(insertedRows.length)} / ${v95FormatNumber(newRows.length)}.`);
+      }
+    }
+    // Repair latest flags for both new and previously-indexed files. This fixes
+    // old metadata that existed with is_latest=false and was previously skipped.
+    const allPhotoRows=[...existingRows,...insertedRows];
+    const repair=await v95RepairLegacyPhotoLatestFlags(allPhotoRows,(done,total)=>say(`Memeriksa penanda foto terbaru… ${v95FormatNumber(done)} / ${v95FormatNumber(total)} perubahan.`));
+    const dateSelect=document.getElementById('v95SurveyExportDate');
+    if(dateSelect?.value)await v95SurveyPreviewExport();
+    v95DashboardCache.at=0;
+    const message=`Indeks foto lama selesai. Ditemukan: ${v95FormatNumber(driveFiles.length)} file di folder/subfolder; JPG/JPEG: ${v95FormatNumber(imageFiles.length)}; cocok: ${v95FormatNumber(recognized.length)}; metadata baru: ${v95FormatNumber(insertedRows.length)}; sudah terdaftar: ${v95FormatNumber(duplicateCount)}; penanda foto terbaru diperbaiki: ${v95FormatNumber(repair.repaired)}; nama/kode tidak cocok: ${v95FormatNumber(unmatched)}; file selain JPG/JPEG: ${v95FormatNumber(notJpeg)}. Foto tidak diunggah ulang.`;
+    say(message);toast(`Indeks selesai: ${v95FormatNumber(recognized.length)} foto dikenali, ${v95FormatNumber(repair.repaired)} status foto terbaru dirapikan.`);
+  }catch(e){say('Indeks foto gagal: '+(e.message||e));throw e;}
+  finally{if(button)button.disabled=false;if(chooseButton)chooseButton.disabled=false;}
+}
+
+// Survey Langganan page: Excel/CSV import and photo ZIP export.
+function v95SurveyReadRows(sheetName){if(!v95SurveyWorkbook)return[];const ws=v95SurveyWorkbook.Sheets[sheetName||v95SurveyWorkbook.SheetNames[0]];return ws?XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false}):[];}
+function v95SurveyBuildColumnOptions(){
+  const headers=(v95SurveyMatrix[v95SurveyHeaderIndex]||[]).map((v,i)=>String(v||'').trim()||`Kolom ${i+1}`);
+  const codeIdx=headers.findIndex(v95SurveyGuessCodeHeader),dateIdx=headers.findIndex(v95SurveyGuessDateHeader);
+  const fill=(id,guess)=>{const el=document.getElementById(id);el.innerHTML='<option value="">Pilih kolom</option>'+headers.map((h,i)=>`<option value="${i}">${v95Esc(h)}</option>`).join('');el.disabled=false;el.value=guess>=0?String(guess):'';};
+  fill('v95SurveyCodeCol',codeIdx);fill('v95SurveyDateCol',dateIdx);v95SurveyPreviewImport();
+}
+function v95SurveyPreviewImport(){
+  const host=document.getElementById('v95SurveyImportPreview');if(!host)return;
+  const codeSel=document.getElementById('v95SurveyCodeCol'),dateSel=document.getElementById('v95SurveyDateCol');
+  const ci=codeSel?.value===''?-1:Number(codeSel?.value),di=dateSel?.value===''?-1:Number(dateSel?.value);
+  const header=v95SurveyMatrix[v95SurveyHeaderIndex]||[],sample=v95SurveyMatrix.slice(v95SurveyHeaderIndex+1).filter(r=>r.some(v=>String(v??'').trim())).slice(0,5);
+  host.innerHTML=`Header baris ${v95SurveyHeaderIndex+1} · ${Math.max(0,v95SurveyMatrix.length-v95SurveyHeaderIndex-1).toLocaleString('id-ID')} baris data<br>Kolom kode: <b>${v95Esc(header[ci]||'belum dipilih')}</b> · tanggal: <b>${v95Esc(header[di]||'belum dipilih')}</b><div class="tablewrap" style="margin-top:8px"><table><thead><tr>${header.slice(0,8).map(x=>`<th>${v95Esc(x)}</th>`).join('')}</tr></thead><tbody>${sample.map(r=>`<tr>${r.slice(0,8).map(x=>`<td>${v95Esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  const btn=document.getElementById('v95SurveyImportBtn');if(btn)btn.disabled=!(ci>=0&&di>=0&&ci!==di&&sample.length>0);
+}
+function v95SurveyDetectHeader(){let best={index:0,score:-1};for(let i=0;i<Math.min(20,v95SurveyMatrix.length);i++){const row=v95SurveyMatrix[i]||[];const c=row.some(v95SurveyGuessCodeHeader),d=row.some(v95SurveyGuessDateHeader);const score=(c?2:0)+(d?2:0);if(score>best.score)best={index:i,score};if(score===4)break;}return best.index;}
+async function v95SurveyOnFile(file){
+  if(!file)return;
+  const ext=(file.name.split('.').pop()||'').toLowerCase();v95SurveyImportName=file.name;
+  if(['xlsx','xls'].includes(ext)){v95SurveyWorkbook=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:false,raw:false});}
+  else{const text=await file.text();v95SurveyWorkbook=XLSX.read(text,{type:'string',raw:false});}
+  const sheet=document.getElementById('v95SurveySheet');sheet.innerHTML=v95SurveyWorkbook.SheetNames.map(n=>`<option value="${v95Esc(n)}">${v95Esc(n)}</option>`).join('');sheet.disabled=false;
+  v95SurveyMatrix=v95SurveyReadRows(sheet.value);v95SurveyHeaderIndex=v95SurveyDetectHeader();
+  const headerSel=document.getElementById('v95SurveyHeaderRow');headerSel.innerHTML=v95SurveyMatrix.slice(0,20).map((r,i)=>`<option value="${i}">Baris ${i+1}</option>`).join('');headerSel.disabled=false;headerSel.value=String(v95SurveyHeaderIndex);v95SurveyBuildColumnOptions();
+}
+async function v95SurveyImport(){
+  if(!v95CloudReady)throw new Error('Login ke Supabase terlebih dahulu.');
+  const ci=Number(document.getElementById('v95SurveyCodeCol').value),di=Number(document.getElementById('v95SurveyDateCol').value);if(!(ci>=0&&di>=0&&ci!==di))throw new Error('Pilih kolom kode customer dan tanggal survey.');
+  const known=new Set(rows('SELECT customer_code FROM customers').map(x=>String(x.customer_code)));
+  const out=new Map();let invalid=0,notFound=0,empty=0;
+  for(const row of v95SurveyMatrix.slice(v95SurveyHeaderIndex+1)){
+    const code=v95SurveyExtractCode(row[ci]);if(!code){empty++;continue;}const date=v95SurveyParseDate(row[di]);if(!date){invalid++;continue;}if(!known.has(code)){notFound++;continue;}
+    const key=code+'|'+date;out.set(key,{owner_id:v95Session.user.id,customer_code:code,survey_date:date,survey_source:'Import web pusat',notes:'Diimpor dari hasil tarikan web pusat',source_file:v95SurveyImportName,updated_at:new Date().toISOString()});
+  }
+  const records=[...out.values()];if(!records.length)throw new Error(`Tidak ada baris valid. Kosong: ${empty}; tanggal invalid: ${invalid}; kode tidak ditemukan: ${notFound}.`);
+  let saved=0;
+  for(let i=0;i<records.length;i+=100){const {error}=await v95Client.from('customer_survey_history').upsert(records.slice(i,i+100),{onConflict:'owner_id,customer_code,survey_date'});if(error)throw new Error(`Import berhenti pada batch ${Math.floor(i/100)+1}: ${error.message}`);saved+=Math.min(100,records.length-i);document.getElementById('v95SurveyImportResult').textContent=`Menyimpan ${saved.toLocaleString('id-ID')} / ${records.length.toLocaleString('id-ID')} tanggal survey…`;}
+  document.getElementById('v95SurveyImportResult').textContent=`Selesai: ${saved.toLocaleString('id-ID')} tanggal survey. Kosong: ${empty}; tanggal invalid: ${invalid}; kode tidak ditemukan: ${notFound}.`;
+  toast(`Import tanggal survey selesai: ${saved.toLocaleString('id-ID')} record.`);await v95FieldLoadSurveyStatusMap(true);await v95SurveyRefreshDates();v95DashboardCache.at=0;dashboard();
+}
+async function v95SurveyRefreshDates(){
+  const select=document.getElementById('v95SurveyExportDate');if(!select)return;
+  const rowsSurvey=await v95FetchAllSupabaseRows('customer_survey_history','survey_date');const counts=new Map();rowsSurvey.forEach(r=>{if(r.survey_date)counts.set(r.survey_date,(counts.get(r.survey_date)||0)+1)});
+  const prev=select.value;const list=[...counts.entries()].sort((a,b)=>b[0].localeCompare(a[0]));select.innerHTML='<option value="">Pilih tanggal survey</option>'+list.map(([d,n])=>`<option value="${v95Esc(d)}">${v95Esc(v95DateDisplay(d))} · ${v95FormatNumber(n)} record survey</option>`).join('');if(list.some(x=>x[0]===prev))select.value=prev;else select.value=list[0]?.[0]||'';await v95SurveyPreviewExport();
+}
+async function v95SurveyGetInputEntries(date,codes){
+  const out=new Map();
+  for(let i=0;i<codes.length;i+=300){
+    const batch=codes.slice(i,i+300);if(!batch.length)continue;
+    const {data,error}=await v95Client.from('customer_survey_entries')
+      .select('*')
+      .eq('survey_date',date).in('customer_code',batch);
+    if(error){
+      if(/does not exist|schema cache|could not find the table/i.test(error.message||'')){
+        throw new Error('Tabel customer_survey_entries belum tersedia. Jalankan V95_Field_Survey_Migration.sql satu kali di Supabase.');
+      }
+      throw new Error('Gagal mengambil hasil Input Survey: '+error.message);
+    }
+    for(const row of data||[])out.set(String(row.customer_code),row);
+  }
+  return out;
+}
+function v95SurveyEntryValue(entry,key){return entry&&entry[key]!=null&&String(entry[key]).trim()?String(entry[key]):'—';}
+// Defensively enforce the requested physical column order after each render.
+// This also repairs the table if a stale/alternate template places Aksi earlier.
+function v95EnsureSurveyActionColumnLast(root){
+  const table=root&&root.querySelector?root.querySelector('table'):null;
+  if(!table)return;
+  const headRow=table.tHead&&table.tHead.rows.length?table.tHead.rows[0]:table.querySelector('thead tr');
+  if(!headRow)return;
+  const headCells=Array.from(headRow.cells||[]);
+  const actionIndex=headCells.findIndex(cell=>String(cell.textContent||'').trim().toLowerCase()==='aksi');
+  if(actionIndex<0)return;
+  const lastIndex=headCells.length-1;
+  if(actionIndex!==lastIndex){
+    headRow.appendChild(headCells[actionIndex]);
+    Array.from(table.tBodies||[]).forEach(tbody=>Array.from(tbody.rows||[]).forEach(row=>{
+      const cell=row.cells[actionIndex];
+      if(cell)row.appendChild(cell);
+    }));
+  }
+  table.dataset.v95SurveyColumnOrder='customer-survey-actions-last';
+}
+function v95SurveyRowsToSheet(rowsPreview){
+  const aoa=[['Customer','Kategori Toko','Tipe Jalan','Lokasi','Input Angka (6 digit)','Toko Bermasalah']];
+  rowsPreview.forEach(x=>aoa.push([x.display,v95SurveyEntryValue(x.entry,'store_category'),v95SurveyEntryValue(x.entry,'road_type'),v95SurveyEntryValue(x.entry,'location_type'),v95SurveyEntryValue(x.entry,'number_code'),v95SurveyEntryValue(x.entry,'store_problem_reason')]));
+  const ws=XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols']=[{wch:38},{wch:24},{wch:24},{wch:22},{wch:24},{wch:30}];
+  ws['!autofilter']={ref:`A1:F${Math.max(1,aoa.length)}`};
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Hasil Survey');
+  return wb;
+}
+async function v95SurveyPreviewExport(){
+  const date=document.getElementById('v95SurveyExportDate')?.value||'',summary=document.getElementById('v95SurveyExportSummary'),host=document.getElementById('v95SurveyExportPreview'),button=document.getElementById('v95SurveyExportZip');if(!date){v95SurveyPreviewRows=[];if(summary)summary.textContent='Belum ada tanggal survey yang dipilih.';if(host)host.innerHTML='';if(button)button.disabled=true;return;}
+  const surveys=await v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date',q=>q.eq('survey_date',date));const codes=[...new Set(surveys.map(x=>String(x.customer_code)))];
+  const [photos,surveyEntryMap]=await Promise.all([
+    (async()=>{const all=[];for(let i=0;i<codes.length;i+=300){const batch=codes.slice(i,i+300);if(!batch.length)continue;const {data,error}=await v95Client.from('customer_photos').select('customer_code,category,file_name,drive_file_id').eq('photo_type','STORE').eq('is_latest',true).in('customer_code',batch);if(error)throw new Error(error.message);all.push(...(data||[]));}return all;})(),
+    v95SurveyGetInputEntries(date,codes)
+  ]);
+  const byCode=new Map();photos.forEach(p=>{if(!byCode.has(p.customer_code))byCode.set(p.customer_code,new Set());byCode.get(p.customer_code).add(p.category)});
+  const labelMap=new Map();for(let i=0;i<codes.length;i+=700){const batch=codes.slice(i,i+700);const names=rows(`SELECT customer_code,customer_label FROM customers WHERE customer_code IN (${batch.map(()=>'?').join(',')})`,batch);names.forEach(x=>labelMap.set(x.customer_code,x.customer_label));}
+  const rowsPreview=codes.slice().sort().map(code=>{const label=String(labelMap.get(code)||code);const display=label.startsWith(code)?label:`${code}-${label}`;const cats=byCode.get(code)||new Set();return {code,display,date,entry:surveyEntryMap.get(code)||null,available:[...cats],missing:V95_STORE_CATEGORIES.filter(c=>!cats.has(c))};});
+  v95SurveyPreviewRows=rowsPreview;
+  const inputCount=rowsPreview.filter(x=>x.entry).length;
+  summary.innerHTML=`Tanggal <b>${v95Esc(v95DateDisplay(date))}</b> · <b>${v95FormatNumber(codes.length)}</b> customer · <b>${v95FormatNumber(inputCount)}</b> memiliki hasil Input Survey · ${v95FormatNumber(rowsPreview.filter(x=>!x.missing.length).length)} customer memiliki empat kategori foto lengkap.`;
+  host.innerHTML=`<table><thead><tr><th>No</th><th>Customer</th><th>Kategori Toko</th><th>Tipe Jalan</th><th>Lokasi</th><th>Input Angka (6 digit)</th><th>Foto tersedia</th><th>Foto kurang</th><th>Toko Bermasalah</th><th>Aksi</th></tr></thead><tbody>${rowsPreview.slice(0,100).map((x,i)=>`<tr><td>${i+1}</td><td>${v95Esc(x.display)}</td><td>${v95Esc(v95SurveyEntryValue(x.entry,'store_category'))}</td><td>${v95Esc(v95SurveyEntryValue(x.entry,'road_type'))}</td><td>${v95Esc(v95SurveyEntryValue(x.entry,'location_type'))}</td><td>${v95Esc(v95SurveyEntryValue(x.entry,'number_code'))}</td><td>${v95Esc(x.available.join(', ')||'—')}</td><td>${v95Esc(x.missing.join(', ')||'—')}</td><td>${v95Esc(v95SurveyEntryValue(x.entry,'store_problem_reason'))}</td><td><div class="v95-survey-row-actions"><button type="button" data-v95-survey-edit="${i}">${x.entry?'Edit':'Isi'}</button><button type="button" class="danger" data-v95-survey-delete="${i}">Hapus</button></div></td></tr>`).join('')}</tbody></table>${rowsPreview.length>100?`<div class="hint" style="padding:8px">Preview 100 dari ${v95FormatNumber(rowsPreview.length)} customer.</div>`:''}`;
+  v95EnsureSurveyActionColumnLast(host);
+  button.disabled=!codes.length;
+}
+function v95SurveyClearEditPhotoThumbUrls(){
+  while(v95SurveyEditPhotoThumbUrls.length){
+    const url=v95SurveyEditPhotoThumbUrls.pop();
+    try{URL.revokeObjectURL(url)}catch(_){}
+  }
+}
+function v95SurveySetEditPhotoThumb(cat,blob){
+  const img=document.getElementById(`v95SurveyEditPhotoThumb_${cat}`);
+  const placeholder=document.getElementById(`v95SurveyEditPhotoPlaceholder_${cat}`);
+  const state=document.getElementById(`v95SurveyEditPhotoThumbState_${cat}`);
+  const load=document.getElementById(`v95SurveyEditPhotoLoad_${cat}`);
+  if(!img||!blob)return;
+  const url=URL.createObjectURL(blob);
+  v95SurveyEditPhotoThumbUrls.push(url);
+  img.onload=()=>{
+    img.style.display='block';
+    if(placeholder)placeholder.style.display='none';
+    if(state)state.textContent='';
+    if(load)load.style.display='none';
+  };
+  img.onerror=()=>{
+    img.style.display='none';
+    if(placeholder){placeholder.style.display='block';placeholder.textContent='Pratinjau tidak dapat ditampilkan.';}
+    if(state)state.textContent='File berhasil dibaca, tetapi format gambar tidak dapat dipratinjau.';
+    if(load)load.style.display='inline-block';
+  };
+  img.src=url;
+}
+async function v95SurveyLoadOneEditPhotoThumb(cat,fileId,{requestReadScope=false}={}){
+  const state=document.getElementById(`v95SurveyEditPhotoThumbState_${cat}`);
+  const load=document.getElementById(`v95SurveyEditPhotoLoad_${cat}`);
+  if(state)state.textContent='Memuat gambar dari Google Drive…';
+  if(load)load.disabled=true;
+  try{
+    if(requestReadScope||!v95GoogleTokenIsValid()){
+      await v95RequestGoogleDriveReadTokenFromGesture();
+    }
+    let blob=v95DriveBlobCache.get(fileId);
+    if(!blob){
+      blob=await v95DriveDownload(fileId);
+      v95DriveBlobCache.set(fileId,blob);
+    }
+    v95SurveySetEditPhotoThumb(cat,blob);
+    if(state)state.textContent='';
+    if(load)load.style.display='none';
+    return true;
+  }catch(err){
+    const message=String(err?.message||err);
+    if(state)state.textContent=/403|permission|insufficient|access|izin/i.test(message)
+      ?'Izin baca foto Google Drive diperlukan.'
+      :'Gagal memuat gambar: '+message;
+    if(load){load.textContent='Aktifkan izin / Muat ulang foto';load.style.display='inline-block';}
+    return false;
+  }finally{
+    if(load)load.disabled=false;
+  }
+}
+async function v95SurveyRenderEditPhotoCards(code){
+  const host=document.getElementById('v95SurveyEditPhotoCards');
+  if(!host)return;
+  v95SurveyClearEditPhotoThumbUrls();
+  host.innerHTML='<div class="hint">Memuat status foto dan dokumen…</div>';
+  const categories=[
+    ['LRR','Tampak Luar','STORE'],['DLM','Tampak Dalam','STORE'],
+    ['CHL','Chiller / Frozen','STORE'],['PJG','Pajangan','STORE'],
+    ['KTP','KTP','IDENTITY'],['NPWP','NPWP','IDENTITY']
+  ];
+  try{
+    const {data,error}=await v95Client.from('customer_photos')
+      .select('id,customer_code,photo_type,category,drive_file_id,file_name,captured_at,is_latest')
+      .eq('owner_id',v95Session.user.id).eq('customer_code',code)
+      .order('captured_at',{ascending:false});
+    if(error)throw error;
+    const photoRows=data||[];
+    const latestRows=categories.map(([cat,label,type])=>({
+      cat,label,type,
+      latest:photoRows.find(x=>x.photo_type===type&&x.category===cat&&x.is_latest)
+        ||photoRows.find(x=>x.photo_type===type&&x.category===cat)
+    }));
+    host.innerHTML=latestRows.map(({cat,label,type,latest})=>{
+      const detail=latest
+        ?`${v95Esc(latest.file_name||'File tersimpan')} · ${v95Esc(v95PhotoDate(latest.captured_at))}`
+        :'Belum ada foto / dokumen';
+      const preview=latest?.drive_file_id
+        ?`<button type="button" class="v95-survey-edit-photo-preview" data-v95-survey-edit-photo-view="${v95Esc(latest.drive_file_id)}" data-v95-survey-edit-photo-name="${v95Esc(latest.file_name||label)}" aria-label="Lihat ${v95Esc(label)}">
+             <img id="v95SurveyEditPhotoThumb_${cat}" alt="${v95Esc(label)}" style="display:none">
+             <span class="v95-survey-edit-photo-preview-placeholder" id="v95SurveyEditPhotoPlaceholder_${cat}">Memuat pratinjau foto…</span>
+           </button>
+           <button type="button" class="v95-survey-edit-photo-view" data-v95-survey-edit-photo-view="${v95Esc(latest.drive_file_id)}" data-v95-survey-edit-photo-name="${v95Esc(latest.file_name||label)}">Lihat ukuran penuh</button>
+           <button type="button" class="v95-survey-edit-photo-load" id="v95SurveyEditPhotoLoad_${cat}" data-v95-survey-edit-photo-load="${cat}" data-v95-survey-edit-photo-fileid="${v95Esc(latest.drive_file_id)}">Aktifkan izin / Muat foto</button>
+           <span class="v95-survey-edit-photo-state" id="v95SurveyEditPhotoThumbState_${cat}"></span>`
+        :`<div class="v95-survey-edit-photo-preview"><span class="v95-survey-edit-photo-preview-placeholder">Belum ada foto / dokumen</span></div>`;
+      return `<article class="v95-survey-edit-photo-card" data-v95-survey-edit-photo-category="${cat}">
+        <b>${v95Esc(label)} · #${cat}</b>
+        ${preview}
+        <small id="v95SurveyEditPhotoName_${cat}">${detail}</small>
+        <input class="v95-survey-edit-photo-input" type="file" accept="image/*" capture="environment" id="v95SurveyEditPhoto_${cat}_camera" data-v95-survey-edit-photo-file="${cat}" data-v95-survey-edit-photo-type="${type}" data-v95-survey-edit-photo-source="camera">
+        <input class="v95-survey-edit-photo-input" type="file" accept="image/*" id="v95SurveyEditPhoto_${cat}_gallery" data-v95-survey-edit-photo-file="${cat}" data-v95-survey-edit-photo-type="${type}" data-v95-survey-edit-photo-source="gallery">
+        <div class="v95-survey-edit-photo-actions">
+          <button type="button" data-v95-survey-edit-photo-trigger="${cat}" data-v95-survey-edit-photo-source="camera">📷 Kamera</button>
+          <button type="button" data-v95-survey-edit-photo-trigger="${cat}" data-v95-survey-edit-photo-source="gallery">▣ Galeri</button>
+        </div>
+        <span class="v95-survey-edit-photo-state" id="v95SurveyEditPhotoState_${cat}"></span>
+      </article>`;
+    }).join('');
+    // Use the same Drive blob cache/download path as the customer detail cards.
+    // Photos uploaded by the app usually display immediately; legacy Drive files
+    // prompt for drive.readonly only when the current token cannot read them.
+    await Promise.all(latestRows.filter(x=>x.latest?.drive_file_id).map(async ({cat,latest})=>{
+      try{
+        let blob=v95DriveBlobCache.get(latest.drive_file_id);
+        if(!blob){
+          if(!v95GoogleTokenIsValid()){
+            const state=document.getElementById(`v95SurveyEditPhotoThumbState_${cat}`);
+            if(state)state.textContent='Klik “Aktifkan izin / Muat foto” untuk memuat pratinjau.';
+            const load=document.getElementById(`v95SurveyEditPhotoLoad_${cat}`);if(load)load.style.display='inline-block';
+            return;
+          }
+          blob=await v95DriveDownload(latest.drive_file_id);
+          v95DriveBlobCache.set(latest.drive_file_id,blob);
+        }
+        v95SurveySetEditPhotoThumb(cat,blob);
+      }catch(err){
+        const state=document.getElementById(`v95SurveyEditPhotoThumbState_${cat}`);
+        const load=document.getElementById(`v95SurveyEditPhotoLoad_${cat}`);
+        if(state)state.textContent=/403|permission|insufficient|access|izin/i.test(String(err?.message||err))
+          ?'Izin baca foto Google Drive diperlukan.'
+          :'Pratinjau gagal dimuat: '+(err?.message||err);
+        if(load){load.textContent='Aktifkan izin / Muat foto';load.style.display='inline-block';}
+      }
+    }));
+  }catch(e){
+    host.innerHTML=`<div class="notice" style="grid-column:1/-1">Gagal membaca foto/dokumen: ${v95Esc(e.message||e)}</div>`;
+  }
+}
+function v95SurveyBindEditPhotoControls(modal){
+  const host=modal.querySelector('#v95SurveyEditPhotoCards');
+  if(!host||host.dataset.bound)return;
+  host.dataset.bound='1';
+  host.addEventListener('click',e=>{
+    const load=e.target.closest('[data-v95-survey-edit-photo-load]');
+    if(load){
+      const cat=load.dataset.v95SurveyEditPhotoLoad,fileId=load.dataset.v95SurveyEditPhotoFileid;
+      if(cat&&fileId)v95SurveyLoadOneEditPhotoThumb(cat,fileId,{requestReadScope:true});
+      return;
+    }
+    const view=e.target.closest('[data-v95-survey-edit-photo-view]');
+    if(view){v95PreviewDrivePhoto(view.dataset.v95SurveyEditPhotoView,view.dataset.v95SurveyEditPhotoName||'Foto customer');return;}
+    const trigger=e.target.closest('[data-v95-survey-edit-photo-trigger]');
+    if(!trigger)return;
+    const cat=trigger.dataset.v95SurveyEditPhotoTrigger,source=trigger.dataset.v95SurveyEditPhotoSource||'gallery';
+    const input=host.querySelector(`#v95SurveyEditPhoto_${cat}_${source}`);
+    const state=host.querySelector(`#v95SurveyEditPhotoState_${cat}`);
+    if(!input)return;
+    if(v95GoogleTokenIsValid()){input.click();return;}
+    if(state)state.textContent='Meminta izin Google Drive…';
+    // Request the token synchronously in this click gesture. The user then
+    // taps the same Kamera/Galeri button again to open the Android picker.
+    v95RequestGoogleTokenFromGesture().then(()=>{
+      if(state)state.textContent='Google Drive siap. Tekan tombol Kamera/Galeri sekali lagi.';
+    }).catch(err=>{
+      if(state)state.textContent='Izin gagal: '+(err.message||err);
+      alert('Google Drive belum mendapat izin: '+(err.message||err));
+    });
+  });
+  host.addEventListener('change',async e=>{
+    const input=e.target.closest('[data-v95-survey-edit-photo-file]');
+    if(!input||!input.files?.[0])return;
+    const form=modal.querySelector('#v95SurveyEntryEditForm');
+    const row=v95SurveyPreviewRows[Number(form?.dataset.index)];
+    const cat=input.dataset.v95SurveyEditPhotoFile,type=input.dataset.v95SurveyEditPhotoType;
+    const state=host.querySelector(`#v95SurveyEditPhotoState_${cat}`);
+    const buttons=host.querySelectorAll(`[data-v95-survey-edit-photo-trigger="${cat}"]`);
+    if(!row?.entry){
+      alert('Simpan hasil Input Survey terlebih dahulu sebelum mengunggah foto/dokumen.');
+      input.value='';return;
+    }
+    buttons.forEach(b=>b.disabled=true);
+    if(state)state.textContent='Mengunggah ke Google Drive…';
+    try{
+      const name=type==='IDENTITY'
+        ?await v95UploadIdentityPhoto(row.code,cat,input.files[0])
+        :await v95UploadPhoto(row.code,'STORE',cat,input.files[0]);
+      if(state)state.textContent='Berhasil diunggah: '+name;
+      await v95SurveyRenderEditPhotoCards(row.code);
+      await v95SurveyPreviewExport();
+      toast(`${cat} berhasil diunggah untuk ${row.display}.`);
+    }catch(err){
+      if(state)state.textContent='Gagal: '+(err.message||err);
+      alert(`Upload ${cat} gagal: `+(err.message||err));
+    }finally{
+      buttons.forEach(b=>b.disabled=false);
+      input.value='';
+    }
+  });
+}
+
+function v95SurveyEnsureEntryModal(){
+  let modal=document.getElementById('v95SurveyEntryEditModal');
+  if(modal)return modal;
+  const style=document.createElement('style');
+  style.id='v95SurveyEntryEditStyles';
+  style.textContent=`
+    #v95SurveyEntryEditModal .v95-survey-edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
+    #v95SurveyEntryEditModal label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:650;color:var(--ink,#172033)}
+    #v95SurveyEntryEditModal input,#v95SurveyEntryEditModal select{width:100%;min-width:0;padding:11px;border:1px solid var(--line,#d9deea);border-radius:9px;background:var(--panel,#fff);color:var(--ink,#172033)}
+    #v95SurveyEntryEditModal .v95-survey-edit-note{font-size:12px;color:var(--muted,#667085);margin-top:10px}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-section{margin-top:16px;padding-top:14px;border-top:1px solid var(--line,#d9deea)}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:10px}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-card{border:1px solid var(--line,#d9deea);border-radius:10px;padding:10px;min-width:0;background:var(--panel,#fff)}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-preview{position:relative;width:100%;height:112px;margin:3px 0 8px;border:1px solid var(--line,#d9deea);border-radius:8px;overflow:hidden;background:var(--surface,#f3f5f9);display:flex;align-items:center;justify-content:center}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-preview img{display:block;width:100%;height:100%;object-fit:cover;cursor:zoom-in}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-preview-placeholder{padding:8px;text-align:center;color:var(--muted,#667085);font-size:10px;line-height:1.4}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-load{display:none;margin-top:5px;padding:5px 8px;font-size:10px;border:1px solid var(--line,#d9deea);border-radius:6px;background:#edf2ff;color:#294dc2}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-card b{display:block;font-size:12px;margin-bottom:5px}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-card small{display:block;color:var(--muted,#667085);font-size:10px;line-height:1.4;min-height:30px;overflow-wrap:anywhere}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-state{display:block;font-size:10px;color:var(--muted,#667085);min-height:16px;margin-top:6px}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-actions{display:flex;gap:5px;margin-top:8px}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-actions button{flex:1;min-width:0;padding:7px 5px;font-size:11px;border:1px solid var(--line,#d9deea);border-radius:7px;background:#edf2ff;color:#294dc2}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-actions button:disabled{opacity:.55;cursor:not-allowed}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-input{display:none}
+    #v95SurveyEntryEditModal .v95-survey-edit-photo-view{display:inline-block;margin-top:5px;padding:4px 7px;font-size:10px;border:1px solid var(--line,#d9deea);border-radius:6px;background:transparent}
+    #v95SurveyEntryEditModal .v95-survey-edit-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:18px}
+    #v95SurveyEntryEditModal .v95-survey-edit-actions button{padding:10px 14px}
+    .v95-survey-row-actions{display:flex;gap:5px;white-space:nowrap}
+    .v95-survey-row-actions button{padding:5px 9px;font-size:11px;border:1px solid var(--line,#d9deea);border-radius:7px;background:#edf2ff;color:#294dc2}
+    .v95-survey-row-actions button.danger{background:#fff0f0;color:#a52828;border-color:#f3caca}
+    @media(max-width:760px){#v95SurveyEntryEditModal .v95-survey-edit-grid{grid-template-columns:1fr}#v95SurveyEntryEditModal .v95-survey-edit-photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media(max-width:420px){#v95SurveyEntryEditModal .v95-survey-edit-photo-grid{grid-template-columns:1fr}}
+  `;
+  document.head.appendChild(style);
+  modal=document.createElement('div');
+  modal.id='v95SurveyEntryEditModal';
+  modal.className='modal';
+  modal.innerHTML=`<div class="modalbox" style="max-width:680px"><div class="modalhead"><div><h2 id="v95SurveyEntryEditTitle">Edit Hasil Input Survey</h2><div id="v95SurveyEntryEditCustomer" class="hint"></div></div><button type="button" id="v95SurveyEntryEditClose">Tutup</button></div><form id="v95SurveyEntryEditForm"><div class="v95-survey-edit-grid"><label>Kategori Toko<select id="v95SurveyEditCategory" required></select></label><label>Tipe Jalan<select id="v95SurveyEditRoad" required></select></label><label>Lokasi<select id="v95SurveyEditLocation" required></select></label><label>Input Angka (6 digit)<input id="v95SurveyEditNumber" type="text" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" placeholder="Contoh: 011000" required></label><label>Toko Bermasalah<select id="v95SurveyEditProblem"><option value="">Tidak ada / tidak bermasalah</option>${V95_FIELD_SURVEY_PROBLEM_OPTIONS.map(x=>`<option value="${v95Esc(x)}">${v95Esc(x)}</option>`).join('')}</select></label></div><section class="v95-survey-edit-photo-section"><b>Foto &amp; Dokumen Customer</b><div class="hint">Unggah atau perbarui foto toko dan dokumen identitas. Foto disimpan ke Google Drive dan metadata tetap terhubung ke customer.</div><div class="v95-survey-edit-photo-grid" id="v95SurveyEditPhotoCards"><div class="hint">Memuat status foto…</div></div></section><div class="v95-survey-edit-note" id="v95SurveyEntryEditStatus">Perubahan akan disimpan ke Supabase.</div><div class="v95-survey-edit-actions"><button type="button" id="v95SurveyEntryEditCancel">Batal</button><button type="submit" class="primary" id="v95SurveyEntryEditSave">Simpan Perubahan</button></div></form></div>`;
+  document.body.appendChild(modal);
+  const close=()=>{modal.classList.remove('show');v95SurveyClearEditPhotoThumbUrls();};
+  modal.addEventListener('click',e=>{if(e.target===modal)close();});
+  document.getElementById('v95SurveyEntryEditClose').onclick=close;
+  document.getElementById('v95SurveyEntryEditCancel').onclick=close;
+  document.getElementById('v95SurveyEditNumber').addEventListener('input',e=>{e.target.value=e.target.value.replace(/\D/g,'').slice(0,6);});
+  document.getElementById('v95SurveyEntryEditForm').addEventListener('submit',v95SurveySaveEntryFromModal);
+  v95SurveyBindEditPhotoControls(modal);
+  return modal;
+}
+function v95SurveyFillEditSelect(id,values,selected,placeholder){
+  const el=document.getElementById(id);if(!el)return;
+  el.innerHTML=`<option value="">${v95Esc(placeholder)}</option>`+values.map(v=>`<option value="${v95Esc(v)}">${v95Esc(v)}</option>`).join('');
+  el.value=values.includes(String(selected||''))?String(selected):'';
+}
+function v95SurveyOpenEntryEditor(index){
+  const row=v95SurveyPreviewRows[Number(index)];if(!row)return;
+  const modal=v95SurveyEnsureEntryModal();
+  const entry=row.entry||{};
+  document.getElementById('v95SurveyEntryEditTitle').textContent=row.entry?'Edit Hasil Input Survey':'Isi Hasil Input Survey';
+  document.getElementById('v95SurveyEntryEditCustomer').textContent=`${row.display} · Tanggal survey ${v95DateDisplay(row.date)}`;
+  const categories=Array.isArray(V95_FIELD_SURVEY_CATEGORY_OPTIONS)?V95_FIELD_SURVEY_CATEGORY_OPTIONS:[];
+  const roads=Array.isArray(V95_FIELD_SURVEY_ROAD_OPTIONS)?V95_FIELD_SURVEY_ROAD_OPTIONS:[];
+  const locations=Array.isArray(V95_FIELD_SURVEY_LOCATION_OPTIONS)?V95_FIELD_SURVEY_LOCATION_OPTIONS:[];
+  v95SurveyFillEditSelect('v95SurveyEditCategory',categories,entry.store_category,'Pilih kategori toko');
+  v95SurveyFillEditSelect('v95SurveyEditRoad',roads,entry.road_type,'Pilih tipe jalan');
+  v95SurveyFillEditSelect('v95SurveyEditLocation',locations,entry.location_type,'Pilih lokasi');
+  document.getElementById('v95SurveyEditNumber').value=String(entry.number_code||'').replace(/\D/g,'').slice(0,6);
+  document.getElementById('v95SurveyEditProblem').value=String(entry.store_problem_reason||'');
+  document.getElementById('v95SurveyEntryEditStatus').textContent=row.entry?'Edit data survey untuk customer dan tanggal ini.':'Belum ada hasil Input Survey. Simpan formulir ini untuk membuat hasil survey baru.';
+  document.getElementById('v95SurveyEntryEditForm').dataset.index=String(index);
+  const photoHost=document.getElementById('v95SurveyEditPhotoCards');
+  if(photoHost){photoHost.innerHTML=row.entry?'<div class="hint">Memuat status foto dan dokumen…</div>':'<div class="hint" style="grid-column:1/-1">Simpan hasil Input Survey terlebih dahulu, kemudian buka Edit untuk mengunggah foto dan dokumen.</div>'; }
+  const save=document.getElementById('v95SurveyEntryEditSave');save.disabled=false;save.textContent='Simpan Perubahan';
+  modal.classList.add('show');
+  if(row.entry)v95SurveyRenderEditPhotoCards(row.code).catch(err=>{if(photoHost)photoHost.innerHTML=`<div class="notice">${v95Esc(err.message||err)}</div>`;});
+}
+async function v95SurveySaveEntryFromModal(event){
+  event.preventDefault();
+  if(!v95CloudReady||!v95Client||!v95Session)throw new Error('Login Supabase terlebih dahulu.');
+  const form=event.currentTarget,index=Number(form.dataset.index),row=v95SurveyPreviewRows[index];if(!row)return;
+  const store_category=document.getElementById('v95SurveyEditCategory').value;
+  const road_type=document.getElementById('v95SurveyEditRoad').value;
+  const location_type=document.getElementById('v95SurveyEditLocation').value;
+  const number_code=document.getElementById('v95SurveyEditNumber').value.trim();
+  const store_problem_reason=document.getElementById('v95SurveyEditProblem').value;
+  if(store_problem_reason&&!V95_FIELD_SURVEY_PROBLEM_OPTIONS.includes(store_problem_reason))throw new Error('Pilihan Toko Bermasalah tidak valid.');
+  if(!store_category||!road_type||!location_type)throw new Error('Lengkapi kategori toko, tipe jalan, dan lokasi.');
+  if(!/^\d{6}$/.test(number_code))throw new Error('Input angka harus tepat 6 digit.');
+  const save=document.getElementById('v95SurveyEntryEditSave'),status=document.getElementById('v95SurveyEntryEditStatus');
+  save.disabled=true;save.textContent='Menyimpan…';status.textContent='Menyimpan perubahan ke Supabase…';
+  try{
+    const payload={store_category,road_type,location_type,number_code,store_problem_reason:store_problem_reason||null,updated_at:new Date().toISOString()};
+    if(row.entry){
+      const {error}=await v95Client.from('customer_survey_entries').update(payload)
+        .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+      if(error)throw new Error('Gagal memperbarui hasil Input Survey: '+error.message);
+    }else{
+      const {error}=await v95Client.from('customer_survey_entries').insert({
+        owner_id:v95Session.user.id,customer_code:row.code,survey_date:row.date,...payload
+      });
+      if(error)throw new Error('Gagal membuat hasil Input Survey: '+error.message);
+    }
+    const problemNote=store_problem_reason?`; Toko bermasalah: ${store_problem_reason}`:'';
+    const note=`Kategori toko: ${store_category}; Tipe jalan: ${road_type}; Lokasi: ${location_type}; Angka: ${number_code}${problemNote}`;
+    const {error:historyError}=await v95Client.from('customer_survey_history').update({notes:note,updated_at:new Date().toISOString()})
+      .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+    if(historyError)console.warn('Hasil Input Survey sudah tersimpan, tetapi catatan riwayat tanggal tidak terbarui:',historyError.message);
+    document.getElementById('v95SurveyEntryEditModal').classList.remove('show');
+    v95DashboardCache.at=0;
+    await v95SurveyPreviewExport();
+    toast(row.entry?'Hasil Input Survey berhasil diperbarui.':'Hasil Input Survey berhasil ditambahkan.');
+  }catch(e){status.textContent=e.message||String(e);status.style.color='#b42318';alert(e.message||String(e));}
+  finally{save.disabled=false;save.textContent='Simpan Perubahan';}
+}
+async function v95SurveyDeleteRow(index){
+  const row=v95SurveyPreviewRows[Number(index)];if(!row)return;
+  const message=`Hapus ${row.display} dari rekap tanggal ${v95DateDisplay(row.date)}?\n\nHasil Input Survey dan catatan tanggal survey untuk baris ini akan dihapus. Foto toko di Google Drive dan data customer TIDAK dihapus.`;
+  if(!confirm(message))return;
+  if(!v95CloudReady||!v95Client||!v95Session)throw new Error('Login Supabase terlebih dahulu.');
+  try{
+    // Delete the structured survey first, then remove the history row that feeds this date's export list.
+    const {error:entryError}=await v95Client.from('customer_survey_entries').delete()
+      .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+    if(entryError)throw new Error('Gagal menghapus hasil Input Survey: '+entryError.message);
+    const {error:historyError}=await v95Client.from('customer_survey_history').delete()
+      .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+    if(historyError)throw new Error('Hasil Input Survey terhapus, tetapi catatan tanggal survey belum terhapus: '+historyError.message);
+    await v95FieldLoadSurveyStatusMap(true);
+    v95DashboardCache.at=0;
+    await v95SurveyRefreshDates();
+    toast(`${row.display} dihapus dari rekap tanggal ${v95DateDisplay(row.date)}. Foto toko tetap tersimpan.`);
+  }catch(e){alert('Hapus data gagal: '+(e.message||e));}
+}
+async function v95SurveyExportZip(){
+  const date=document.getElementById('v95SurveyExportDate').value;if(!date)return alert('Pilih tanggal survey.');if(!window.JSZip)return alert('Library ZIP belum termuat. Muat ulang halaman dan periksa koneksi internet.');
+  // Acquire/renew the Drive token immediately from the Export button gesture.
+  const exportDriveToken=v95GoogleTokenIsValid()?v95GoogleAccessToken:await v95RequestGoogleTokenFromGesture();
+  const surveys=await v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date',q=>q.eq('survey_date',date));const codes=[...new Set(surveys.map(x=>String(x.customer_code)))].sort();if(!codes.length)return alert('Tidak ada customer pada tanggal survey ini.');
+  const [allPhotos,surveyEntryMap]=await Promise.all([
+    (async()=>{const all=[];for(let i=0;i<codes.length;i+=300){const batch=codes.slice(i,i+300);const {data,error}=await v95Client.from('customer_photos').select('customer_code,category,file_name,drive_file_id').eq('photo_type','STORE').eq('is_latest',true).in('customer_code',batch);if(error)throw new Error(error.message);all.push(...(data||[]));}return all;})(),
+    v95SurveyGetInputEntries(date,codes)
+  ]);
+  const photoMap=new Map();allPhotos.forEach(p=>{if(!photoMap.has(p.customer_code))photoMap.set(p.customer_code,new Map());photoMap.get(p.customer_code).set(p.category,p);});
+  const names=new Map();for(let i=0;i<codes.length;i+=700){const batch=codes.slice(i,i+700);rows(`SELECT customer_code,customer_label FROM customers WHERE customer_code IN (${batch.map(()=>'?').join(',')})`,batch).forEach(x=>names.set(x.customer_code,x.customer_label));}
+  const zip=new JSZip(),folder=zip.folder('Foto Toko'),listLines=[],missingLines=[];let downloaded=0,failed=0;
+  async function runLimited(items,limit,task){let next=0;const workers=Array.from({length:Math.min(limit,items.length)},async()=>{while(next<items.length){const i=next++;await task(items[i],i);}});await Promise.all(workers);}
+  const jobs=[],surveySheetRows=[];
+  for(const code of codes){
+    const label=String(names.get(code)||code),display=label.startsWith(code)?label:`${code}-${label}`;listLines.push(display);
+    const entry=surveyEntryMap.get(code)||null;
+    surveySheetRows.push({display,entry});
+    const itemMap=photoMap.get(code)||new Map(),missing=V95_STORE_CATEGORIES.filter(cat=>!itemMap.has(cat));
+    if(missing.length)missingLines.push(`${display}: kurang ${missing.join(', ')}`);
+    for(const cat of V95_STORE_CATEGORIES){const p=itemMap.get(cat);if(p)jobs.push({code,display,cat,p});}
+  }
+  await runLimited(jobs,3,async job=>{try{const blob=await v95DriveDownload(job.p.drive_file_id,exportDriveToken);const name=job.p.file_name||`${job.display}#${job.cat}.jpg`;folder.file(name,blob);downloaded++;}catch(e){failed++;missingLines.push(`${job.display}: gagal mengunduh ${job.cat} (${e.message})`);}});
+  const dateFile=v95DateDisplay(date).replaceAll('/','-');
+  zip.file(`List_Customer_${dateFile}.txt`,listLines.join('\r\n'));
+  const surveyWb=v95SurveyRowsToSheet(surveySheetRows);const surveyBytes=XLSX.write(surveyWb,{bookType:'xlsx',type:'array',compression:true});
+  zip.file(`Rekap_Hasil_Survey_${dateFile}.xlsx`,surveyBytes);
+  const surveyText=[['Customer','Kategori Toko','Tipe Jalan','Lokasi','Input Angka (6 digit)','Toko Bermasalah'],...surveySheetRows.map(x=>[x.display,v95SurveyEntryValue(x.entry,'store_category'),v95SurveyEntryValue(x.entry,'road_type'),v95SurveyEntryValue(x.entry,'location_type'),v95SurveyEntryValue(x.entry,'number_code'),v95SurveyEntryValue(x.entry,'store_problem_reason')])].map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\r\n');
+  zip.file(`Rekap_Hasil_Survey_${dateFile}.csv`,surveyText);
+  zip.file(`Rekap_Export_${dateFile}.txt`,[`Tanggal survey: ${v95DateDisplay(date)}`,`Jumlah customer: ${codes.length}`,`Jumlah hasil Input Survey: ${surveySheetRows.filter(x=>x.entry).length}`,`Jumlah foto berhasil diunduh: ${downloaded}`,`Jumlah foto gagal: ${failed}`,'','Rekap survey tersedia dalam XLSX dan CSV.','Foto kategori belum tersedia / gagal:',...(missingLines.length?missingLines:['Semua foto kategori tersedia.'])].join('\r\n'));
+  const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:5}});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`Survey_Langganan_${dateFile}.zip`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);toast(`ZIP selesai: ${v95FormatNumber(codes.length)} customer, ${v95FormatNumber(surveySheetRows.filter(x=>x.entry).length)} hasil survey, ${v95FormatNumber(downloaded)} foto.`);
+}
+function v95SurveyDownloadTemplate(){const data=[['Kode Customer','Tanggal Survey','Keterangan'],['22112233','03/12/2026','Survey dari web pusat']];const ws=XLSX.utils.aoa_to_sheet(data);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Tanggal Survey');XLSX.writeFile(wb,'Template_Import_Tanggal_Survey.xlsx');}
+
+// Android-friendly Field Survey module. Uses the same active-customer SQL rules,
+// customer_photos cloud storage, Drive folder settings, and survey date history as V95.
+const V95_FIELD_SURVEY_CATEGORY_OPTIONS = Array.from(new Set(["MT 300", "MT 500", "MT 750", "MT 1jt", "MT 2jt", "Apotek", "Jamu", "Toko Bangunan 1", "Toko Bangunan 2", "Lampu 1", "Lampu 2", "Furniture 1", "Furniture 2", "Perabot", "Elektronik 1", "Elektronik 2", "Konter 1", "Konter 100", "Konter 300", "Foto", "Mainan", "FC 1", "FC 2", "ATK 1", "ATK 2", "Fashion 1", "Fashion 2", "Plastik", "Rombong 1", "Rombong 2", "Trader", "Madura", "Madura 2", "Koperasi", "Warung Sayur", "Warung Kelontong", "Kelontong 100", "Kelontong 200", "Kelontong 300", "Kelontong 500", "Grosir Swalayan 500", "Grosir Swalayan 750", "Grosir Swalayan 1jt", "Grosir Swalayan 5jt", "Grosir Swalayan 10jt", "Grosir Mix 500", "Grosir Mix 750", "Grosir Mix 1jt", "Grosir Mix 2jt", "Grosir Mix 5jt", "Grosir Mix 10jt", "Grosir Makanan 500", "Grosir Makanan 750", "Grosir Makanan 1jt", "Grosir Makanan 2jt", "Grosir Makanan 5jt", "Grosir Minuman 500", "Grosir Minuman 750", "Grosir Minuman 1jt", "Grosir Minuman 2jt", "Grosir Minuman 5jt", "Rumah Makan PR", "Rumah Makan BR", "Rumah Makan MIX", "Tutup"]));
+const V95_FIELD_SURVEY_ROAD_OPTIONS = ['Jalan Kaki/Jalan Motor','1 Mobil','2 Mobil'];
+const V95_FIELD_SURVEY_PROBLEM_OPTIONS = ['Tutup Permanen','Bangkrut','Alih Usaha','Toko Kecewa','Tidak Mau Update KTP','Tidak Potensi','Tidak Potensi Satu Divisi','Toko Kasus','Fiktif','Blacklist','LTT'];
+const V95_FIELD_SURVEY_LOCATION_OPTIONS = [
+ 'SPBU','Pemukiman','Apartemen','Perkantoran','Pabrik','Sekolah','Universitas',
+ 'Tempat Ibadah','Rumah Sakit','Pasar','Mall','Tempat Wisata','Tempat Olahraga',
+ 'Hotel','Pusat Kuliner','Lokalisasi','Food Court','Airport','Terminal Bus',
+ 'Pelabuhan','Stasiun Kereta','Rest Area','Pantai'
+];
+let v95FieldActiveCustomers = [];
+let v95FieldActiveAreas = [];
+// Latest survey date per customer, cached per authenticated Supabase account.
+let v95FieldSurveyStatusByCustomer = new Map();
+let v95FieldSurveyStatusLoaded = false;
+let v95FieldSurveyStatusUpdatedAt = 0;
+let v95FieldSurveyStatusLoadPromise = null;
+let v95FieldSelectedCustomer = null;
+
+function v95FieldSurveyStatusStorageKey(){
+ return `CustomerStudioV95:surveyStatus:${String(v95Session?.user?.id||'anonymous')}`;
+}
+function v95FieldSurveyStatusPaintState(message=''){
+ const select=document.getElementById('v95FieldSurveyStatusFilter');
+ const hint=document.getElementById('v95FieldSurveyStatusHint');
+ // Keep the dropdown interactive while the first status query is loading.
+ // A disabled select looked like an empty control whenever Supabase/RLS was slow.
+ if(select){select.disabled=false;select.setAttribute('aria-busy',v95FieldSurveyStatusLoaded?'false':'true');}
+ if(hint)hint.textContent=message||(v95FieldSurveyStatusLoaded
+  ?`Status berdasarkan tanggal terakhir survey · ${v95FormatNumber(v95FieldSurveyStatusByCustomer.size)} customer memiliki tanggal survey.`
+  :'Pilihan status tersedia. Sedang mengambil tanggal survey; hasil filter akan diterapkan setelah data siap.');
+}
+function v95FieldRestoreSurveyStatusCache(){
+ if(v95FieldSurveyStatusLoaded)return true;
+ try{
+  const raw=localStorage.getItem(v95FieldSurveyStatusStorageKey());
+  if(!raw)return false;
+  const cached=JSON.parse(raw);
+  if(!cached||!Array.isArray(cached.rows))return false;
+  v95FieldSurveyStatusByCustomer=new Map(cached.rows.filter(x=>Array.isArray(x)&&x.length>=2&&x[0]&&x[1]).map(x=>[String(x[0]),String(x[1])]));
+  v95FieldSurveyStatusUpdatedAt=Number(cached.savedAt)||0;
+  v95FieldSurveyStatusLoaded=true;
+  v95FieldSurveyStatusPaintState();
+  return true;
+ }catch(e){console.warn('Cache status survey tidak dapat dibaca:',e.message||e);return false;}
+}
+function v95FieldPersistSurveyStatusCache(){
+ try{
+  localStorage.setItem(v95FieldSurveyStatusStorageKey(),JSON.stringify({savedAt:v95FieldSurveyStatusUpdatedAt||Date.now(),rows:[...v95FieldSurveyStatusByCustomer.entries()]}));
+ }catch(e){console.warn('Cache status survey tidak dapat disimpan:',e.message||e);}
+}
+function v95FieldApplySurveyHistoryRows(historyRows){
+ const latest=new Map();
+ for(const row of historyRows||[]){
+  const code=String(row.customer_code||'').trim();
+  const date=v95SurveyParseDate(row.survey_date);
+  if(!code||!date)continue;
+  const previous=latest.get(code);
+  if(!previous||date>previous)latest.set(code,date);
+ }
+ v95FieldSurveyStatusByCustomer=latest;
+ v95FieldSurveyStatusLoaded=true;
+ v95FieldSurveyStatusUpdatedAt=Date.now();
+ v95FieldPersistSurveyStatusCache();
+ v95FieldSurveyStatusPaintState();
+}
+function v95FieldSetSurveyStatusForCustomer(code,date){
+ const key=String(code||'').trim(),normalized=v95SurveyParseDate(date);
+ if(!key)return;
+ if(normalized){
+  const old=v95FieldSurveyStatusByCustomer.get(key)||'';
+  if(!old||normalized>old)v95FieldSurveyStatusByCustomer.set(key,normalized);
+ }
+ // Do not mark an incomplete one-customer map as authoritative. When no
+ // complete cache exists yet, keep the filter disabled until the full history
+ // query finishes successfully.
+ if(v95FieldSurveyStatusLoaded){
+  v95FieldSurveyStatusUpdatedAt=Date.now();
+  v95FieldPersistSurveyStatusCache();
+  v95FieldSurveyStatusPaintState();
+  if(document.getElementById('v95FieldSurveyCustomerResults'))v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
+ }else{
+  v95FieldSurveyStatusPaintState('Menunggu daftar tanggal survey lengkap dari Supabase…');
+ }
+}
+async function v95FieldLoadSurveyStatusMap(force=false){
+ v95FieldRestoreSurveyStatusCache();
+ const cacheFresh=v95FieldSurveyStatusLoaded&&Date.now()-v95FieldSurveyStatusUpdatedAt<5*60*1000;
+ if(!force&&cacheFresh)return true;
+ if(v95FieldSurveyStatusLoadPromise)return v95FieldSurveyStatusLoadPromise;
+ if(!v95Client||!v95Session||!v95CloudReady){v95FieldSurveyStatusPaintState('Belum terhubung ke Supabase; status survey belum dapat diperbarui.');return v95FieldSurveyStatusLoaded;}
+ v95FieldSurveyStatusLoadPromise=(async()=>{
+  try{
+   v95FieldSurveyStatusPaintState(v95FieldSurveyStatusLoaded?'Memperbarui tanggal terakhir survey…':'Mengambil tanggal terakhir survey dari Supabase…');
+   // The history table contains imported central-survey dates; the entries
+   // table contains structured Input Survey records. Merge both so either
+   // source marks the customer as surveyed.
+   const [historyResult,entryResult]=await Promise.allSettled([
+    v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date'),
+    v95FetchAllSupabaseRows('customer_survey_entries','customer_code,survey_date',q=>q.order('id',{ascending:true}))
+   ]);
+   const historyRows=historyResult.status==='fulfilled'?historyResult.value:[];
+   const entryRows=entryResult.status==='fulfilled'?entryResult.value:[];
+   if(historyResult.status==='rejected'&&entryResult.status==='rejected'){
+    throw new Error(`Riwayat: ${historyResult.reason?.message||historyResult.reason}; Input Survey: ${entryResult.reason?.message||entryResult.reason}`);
+   }
+   v95FieldApplySurveyHistoryRows([...historyRows,...entryRows]);
+   const partial=historyResult.status==='rejected'||entryResult.status==='rejected';
+   if(partial)v95FieldSurveyStatusPaintState('Sebagian sumber tanggal survey belum terbaca. Filter memakai data yang berhasil dimuat; periksa izin/tabel Supabase.');
+   if(document.getElementById('inputSurveyPage')?.classList.contains('active'))v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
+   return true;
+  }catch(e){
+   console.warn('Gagal memuat status survey customer:',e.message||e);
+   v95FieldSurveyStatusPaintState(v95FieldSurveyStatusLoaded
+    ?'Memakai cache tanggal survey terakhir; pembaruan Supabase tertunda.'
+    :'Gagal memuat tanggal survey. Periksa koneksi lalu klik Perbarui daftar.');
+   return false;
+  }finally{v95FieldSurveyStatusLoadPromise=null;}
+ })();
+ return v95FieldSurveyStatusLoadPromise;
+}
+let v95FieldSavedSignature = '';
+let v95FieldPhotoObjectUrls = [];
+let v95FieldPhotoMetadata = [];
+let v95FieldMap = null;
+let v95FieldMapMarkers = null;
+let v95FieldPhoneGps = null;
+let v95FieldSurveyGps = null;
+
+function v95FieldLocalToday(){
+ const d=new Date(),p=n=>String(n).padStart(2,'0');
+ return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
+}
+function v95FieldDraftStorageKey(){
+ const uid=String(v95Session?.user?.id||'anonymous');
+ return `CustomerStudioV95:surveyLastValues:${uid}`;
+}
+function v95FieldRememberLastUsedValues(){
+ try{
+  const values={
+   store_category:document.getElementById('v95FieldStoreCategory')?.value||'',
+   road_type:document.getElementById('v95FieldRoadType')?.value||'',
+   location_type:document.getElementById('v95FieldLocation')?.value||'',
+   number_code:document.getElementById('v95FieldNumberCode')?.value||'',
+   store_problem_reason:document.getElementById('v95FieldProblemReason')?.value||''
+  };
+  localStorage.setItem(v95FieldDraftStorageKey(),JSON.stringify(values));
+ }catch(e){console.warn('Draft survey tidak dapat disimpan di browser:',e.message||e);}
+}
+function v95FieldApplyLastUsedValues(){
+ try{
+  const raw=localStorage.getItem(v95FieldDraftStorageKey());if(!raw)return;
+  const v=JSON.parse(raw)||{};
+  const set=(id,value)=>{const el=document.getElementById(id);if(el&&value!==undefined&&value!==null)el.value=String(value);};
+  set('v95FieldStoreCategory',v.store_category);
+  set('v95FieldRoadType',v.road_type);
+  set('v95FieldLocation',v.location_type);
+  set('v95FieldNumberCode',String(v.number_code||'').replace(/[^0-9]/g,'').slice(0,6));
+  set('v95FieldProblemReason',v.store_problem_reason);
+ }catch(e){console.warn('Draft survey terakhir tidak dapat dibaca:',e.message||e);}
+}
+function v95FieldSurveySignature(){
+ return JSON.stringify({
+  customer:v95FieldSelectedCustomer?.customer_code||'',
+  category:document.getElementById('v95FieldStoreCategory')?.value||'',
+  road:document.getElementById('v95FieldRoadType')?.value||'',
+  location:document.getElementById('v95FieldLocation')?.value||'',
+  number:document.getElementById('v95FieldNumberCode')?.value||'',
+  problem:document.getElementById('v95FieldProblemReason')?.value||'',
+  date:document.getElementById('v95FieldSurveyDate')?.value||'',
+  gps:v95FieldSurveyGps?`${v95FieldSurveyGps.lat},${v95FieldSurveyGps.lon},${v95FieldSurveyGps.capturedAt}`:''
+ });
+}
+function v95FieldSetStatus(text,isError=false){
+ const el=document.getElementById('v95FieldSurveySaveStatus');
+ if(el){el.textContent=text;el.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}
+}
+function v95FieldClearPhotoUrls(){
+ for(const u of v95FieldPhotoObjectUrls){try{URL.revokeObjectURL(u)}catch(e){}}
+ v95FieldPhotoObjectUrls=[];
+}
+function v95FieldActiveQuery(){
+ return rows(`SELECT DISTINCT c.customer_code,c.customer_label,
+   upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,''))) AS depo,
+   upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) AS divisi,
+   COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'') AS kecamatan,
+   COALESCE(NULLIF(trim(c.kelurahan),''),NULLIF(trim(a.kelurahan),''),'') AS kelurahan,
+   COALESCE(c.gps_lat,a.gps_lat) AS gps_lat,
+   COALESCE(c.gps_lon,a.gps_lon) AS gps_lon,
+   COALESCE(NULLIF(trim(c.gps),''),NULLIF(trim(a.gps),''),'') AS gps
+  FROM assignments a
+  JOIN customers c ON c.customer_code=a.customer_code
+  JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
+  WHERE upper(trim(COALESCE(c.status_customer,'')))='AKTIF'
+   AND COALESCE(NULLIF(upper(trim(s.status_da)),''),CASE WHEN upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
+   AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
+   AND (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB4','SPC BB')
+     OR (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))='AB23' AND upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,'')))='2443-PWK'))
+  ORDER BY c.customer_label COLLATE NOCASE,c.customer_code`);
+}
+function v95FieldParseCoordinates(lat,lon,gpsText=''){
+ const a=Number(lat),b=Number(lon);
+ if(Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a)<=90&&Math.abs(b)<=180&&(a!==0||b!==0))return {lat:a,lon:b};
+ const raw=String(gpsText||'').trim();if(!raw)return null;
+ const pair=raw.match(/(-?\d{1,2}(?:[.,]\d+)?)\s*[,; ]+\s*(-?\d{1,3}(?:[.,]\d+)?)/);
+ if(pair){
+  const x=Number(pair[1].replace(',','.')),y=Number(pair[2].replace(',','.'));
+  if(Math.abs(x)<=90&&Math.abs(y)<=180)return {lat:x,lon:y};
+ }
+ const hemi=[...raw.matchAll(/([NSEW])\s*(-?\d{1,3}(?:[.,]\d+)?)/gi)];
+ if(hemi.length>=2){
+  const vals=hemi.slice(0,2).map(m=>({h:m[1].toUpperCase(),v:Number(m[2].replace(',','.'))}));
+  const la=vals.find(x=>x.h==='S'||x.h==='N'),lo=vals.find(x=>x.h==='E'||x.h==='W');
+  if(la&&lo){const y=Math.abs(la.v)*(la.h==='S'?-1:1),x=Math.abs(lo.v)*(lo.h==='W'?-1:1);if(Math.abs(y)<=90&&Math.abs(x)<=180)return {lat:y,lon:x};}
+ }
+ return null;
+}
+function v95FieldBuildUniqueCustomers(){
+ const raw=v95FieldActiveQuery(),map=new Map(),areaIndex=new Map();
+ for(const r of raw){
+  const code=String(r.customer_code||'').trim();if(!code)continue;
+  let x=map.get(code);
+  if(!x){
+   let label=String(r.customer_label||code).trim();
+   label=label.replace(new RegExp('^'+code.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[-\\s]*','i'),'').trim()||code;
+   x={customer_code:code,customer_label:label,depos:new Set(),divisions:new Set(),kecamatans:new Set(),kelurahans:new Set(),coverage:[],_coverageKeys:new Set(),lat:null,lon:null};
+   map.set(code,x);
+  }
+  const depo=String(r.depo||'').trim();
+  const kecamatan=String(r.kecamatan||'').trim();
+  const kelurahan=String(r.kelurahan||'').trim();
+  if(depo)x.depos.add(depo);
+  if(r.divisi)x.divisions.add(String(r.divisi).trim());
+  if(kecamatan)x.kecamatans.add(kecamatan);
+  if(kelurahan)x.kelurahans.add(kelurahan);
+  // Keep the actual Depo-Kecamatan-Kelurahan relationship for cascading filters.
+  const normArea=v=>String(v??'').trim().replace(/\s+/g,' ').toLocaleUpperCase('id-ID');
+  const areaKey=JSON.stringify([normArea(depo),normArea(kecamatan),normArea(kelurahan)]);
+  if(!x._coverageKeys.has(areaKey)){
+   x._coverageKeys.add(areaKey);
+   const coverageRow={depo,kecamatan,kelurahan};
+   x.coverage.push(coverageRow);
+   if(depo){
+    const globalKey=JSON.stringify([normArea(depo),normArea(kecamatan),normArea(kelurahan)]);
+    if(!areaIndex.has(globalKey))areaIndex.set(globalKey,coverageRow);
+   }
+  }
+  if(x.lat===null||x.lon===null){const point=v95FieldParseCoordinates(r.gps_lat,r.gps_lon,r.gps);if(point){x.lat=point.lat;x.lon=point.lon;}}
+ }
+ v95FieldActiveAreas=[...areaIndex.values()].sort((a,b)=>
+  (a.depo||'').localeCompare(b.depo||'','id')||
+  (a.kecamatan||'').localeCompare(b.kecamatan||'','id')||
+  (a.kelurahan||'').localeCompare(b.kelurahan||'','id'));
+ return [...map.values()].map(x=>({
+  customer_code:x.customer_code,customer_label:x.customer_label,
+  depo:[...x.depos].join(', '),divisi:[...x.divisions].join(', '),
+  depos:[...x.depos].sort((a,b)=>a.localeCompare(b,'id')),
+  divisions:[...x.divisions].sort((a,b)=>a.localeCompare(b,'id')),
+  kecamatan:[...x.kecamatans].join(', '),kelurahan:[...x.kelurahans].join(', '),
+  kecamatans:[...x.kecamatans].sort((a,b)=>a.localeCompare(b,'id')),
+  kelurahans:[...x.kelurahans].sort((a,b)=>a.localeCompare(b,'id')),
+  coverage:x.coverage,lat:x.lat,lon:x.lon
+ }));
+}
+async function v95FieldRefreshCustomers(){
+ const count=document.getElementById('v95FieldSurveyActiveCount'),info=document.getElementById('v95FieldSurveySearchInfo');
+ const results=document.getElementById('v95FieldSurveyCustomerResults');
+ if(!db||!v95CloudReady){if(info)info.textContent='Menunggu database Supabase selesai dimuat.';if(results)results.innerHTML='<div class="notice">Database belum siap.</div>';return;}
+ if(count)count.textContent='Memuat…';
+ if(results)results.innerHTML='<div class="muted small">Mengambil customer aktif dari database…</div>';
+ try{
+  v95FieldRestoreSurveyStatusCache();
+  v95FieldActiveCustomers=v95FieldBuildUniqueCustomers();
+  v95FieldPopulateFilters();
+  if(count)count.textContent=v95FormatNumber(v95FieldActiveCustomers.length);
+  if(info)info.textContent=`Daftar terbaru dari database: status customer Aktif · DA Aktif di Master Sales · HP/Rute 1–6 · ${v95FormatNumber(v95FieldActiveCustomers.length)} kode customer unik.`;
+  v95FieldSurveyStatusPaintState();
+  v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
+  // Load cloud survey dates in the background; cached status is usable immediately.
+  v95FieldLoadSurveyStatusMap(false).catch(e=>console.warn('Status survey:',e.message||e));
+ }catch(e){
+  if(count)count.textContent='—';
+  if(info)info.textContent='Gagal membaca daftar customer aktif: '+(e.message||e);
+  if(results)results.innerHTML=`<div class="notice">Gagal mengambil customer: ${v95Esc(e.message||e)}</div>`;
+ }
+}
+function v95FieldFillOneFilter(id,values,placeholder){
+ const el=document.getElementById(id);if(!el)return;
+ const previous=el.value;
+ const clean=[...new Set(values.filter(Boolean).map(x=>String(x).trim()))].sort((a,b)=>a.localeCompare(b,'id'));
+ el.innerHTML=`<option value="">${placeholder}</option>`+clean.map(x=>`<option value="${v95Esc(x)}">${v95Esc(x)}</option>`).join('');
+ if(clean.includes(previous))el.value=previous;
+}
+function v95FieldAreaRows(customer){
+ // Never synthesize a Depo × Kecamatan × Kelurahan Cartesian product.
+ // Each row must come from the same active assignment/DA relation in SQLite.
+ return Array.isArray(customer.coverage)?customer.coverage:[];
+}
+function v95FieldNormAreaValue(value){return String(value??'').trim().replace(/\s+/g,' ').toLocaleUpperCase('id-ID');}
+function v95FieldUpdateCascadingFilters(){
+ const depo=document.getElementById('v95FieldFilterDepo')?.value||'';
+ const kecEl=document.getElementById('v95FieldFilterKecamatan');
+ const kelEl=document.getElementById('v95FieldFilterKelurahan');
+ const areas=v95FieldActiveAreas.length?v95FieldActiveAreas:v95FieldActiveCustomers.flatMap(x=>v95FieldAreaRows(x));
+ const depoKey=v95FieldNormAreaValue(depo);
+ const byDepo=areas.filter(a=>!depoKey||v95FieldNormAreaValue(a.depo)===depoKey);
+ v95FieldFillOneFilter('v95FieldFilterKecamatan',byDepo.map(a=>a.kecamatan),'Semua Kecamatan');
+ const kecamatan=kecEl?.value||'';
+ const kecKey=v95FieldNormAreaValue(kecamatan);
+ const byArea=byDepo.filter(a=>!kecKey||v95FieldNormAreaValue(a.kecamatan)===kecKey);
+ v95FieldFillOneFilter('v95FieldFilterKelurahan',byArea.map(a=>a.kelurahan),'Semua Kelurahan');
+}
+function v95FieldOnDepoChange(){
+ const kec=document.getElementById('v95FieldFilterKecamatan');
+ const kel=document.getElementById('v95FieldFilterKelurahan');
+ if(kec)kec.value='';if(kel)kel.value='';
+ v95FieldUpdateCascadingFilters();
+ v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
+}
+function v95FieldOnKecamatanChange(){
+ const kel=document.getElementById('v95FieldFilterKelurahan');if(kel)kel.value='';
+ v95FieldUpdateCascadingFilters();
+ v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
+}
+function v95FieldPopulateFilters(){
+ const areas=v95FieldActiveAreas.length?v95FieldActiveAreas:v95FieldActiveCustomers.flatMap(x=>v95FieldAreaRows(x));
+ v95FieldFillOneFilter('v95FieldFilterDepo',areas.map(a=>a.depo),'Semua Depo');
+ v95FieldUpdateCascadingFilters();
+}
+function v95FieldSelectedFilterValues(){
+ return {depo:document.getElementById('v95FieldFilterDepo')?.value||'',kecamatan:document.getElementById('v95FieldFilterKecamatan')?.value||'',kelurahan:document.getElementById('v95FieldFilterKelurahan')?.value||''};
+}
+function v95FieldHaversineKm(a,b){
+ const rad=x=>x*Math.PI/180,dLat=rad(b.lat-a.lat),dLon=rad(b.lon-a.lon);
+ const q=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;
+ return 6371*2*Math.atan2(Math.sqrt(q),Math.sqrt(1-q));
+}
+function v95FieldFilteredCustomers(searchText=''){
+ const q=String(searchText||'').trim().toLowerCase(),f=v95FieldSelectedFilterValues();
+ const statusFilter=document.getElementById('v95FieldSurveyStatusFilter')?.value||'all';
+ let list=v95FieldActiveCustomers.filter(x=>{
+  const lastSurveyDate=v95FieldSurveyStatusByCustomer.get(String(x.customer_code))||'';
+  if(statusFilter==='surveyed'&&!lastSurveyDate)return false;
+  if(statusFilter==='unsurveyed'&&lastSurveyDate)return false;
+  const areas=v95FieldAreaRows(x);
+  const matching=areas.filter(a=>(!f.depo||v95FieldNormAreaValue(a.depo)===v95FieldNormAreaValue(f.depo))&&(!f.kecamatan||v95FieldNormAreaValue(a.kecamatan)===v95FieldNormAreaValue(f.kecamatan))&&(!f.kelurahan||v95FieldNormAreaValue(a.kelurahan)===v95FieldNormAreaValue(f.kelurahan)));
+  if(!matching.length)return false;
+  const matchedText=matching.flatMap(a=>[a.depo,a.kecamatan,a.kelurahan]);
+  const textMatch=!q||[x.customer_code,x.customer_label,x.divisi,...matchedText].some(v=>String(v||'').toLowerCase().includes(q));
+  if(!textMatch)return false;
+  x._matchedCoverage=matching;
+  return true;
+ });
+ if(v95FieldPhoneGps)list=list.map(x=>({...x,distanceKm:x.lat===null?null:v95FieldHaversineKm(v95FieldPhoneGps,{lat:x.lat,lon:x.lon})})).sort((a,b)=>(a.distanceKm??Infinity)-(b.distanceKm??Infinity));
+ return list;
+}
+let v95FieldMapRenderToken=0;
+let v95FieldMapRenderTimer=null;
+function v95FieldRenderCustomerResults(searchText=''){
+ const host=document.getElementById('v95FieldSurveyCustomerResults');if(!host)return;
+ // Keep this value in the render function's own scope. The filtered-customer
+ // helper has a separate local variable and it is not visible here.
+ const statusFilter=document.getElementById('v95FieldSurveyStatusFilter')?.value||'all';
+ const list=v95FieldFilteredCustomers(searchText),shown=list.slice(0,40);
+ host.innerHTML=shown.length?shown.map(x=>{
+  const matched=x._matchedCoverage?.length?x._matchedCoverage:v95FieldAreaRows(x);
+  const depLabel=[...new Set(matched.map(a=>a.depo).filter(Boolean))].join(', ')||x.depo||'-';
+  const areaLabel=[...new Set(matched.map(a=>[a.kecamatan,a.kelurahan].filter(Boolean).join(' · ')))].filter(Boolean).slice(0,2).join(' / ')||'-';
+  return `<button type="button" class="v95-field-customer-choice" data-v95-field-customer="${v95Esc(x.customer_code)}">
+  <b>${v95Esc(x.customer_code)} · ${v95Esc(x.customer_label)}</b>
+  <span>${v95Esc(depLabel)} · ${v95Esc(x.divisi||'-')}</span>
+  <span class="v95-field-area">${v95Esc(areaLabel)}</span>
+  <span class="v95-field-distance">${!v95FieldSurveyStatusLoaded?'Memuat status survey…':v95FieldSurveyStatusByCustomer.get(String(x.customer_code))?`Sudah survey · terakhir ${v95Esc(v95DateDisplay(v95FieldSurveyStatusByCustomer.get(String(x.customer_code))))}`:'Belum survey'}</span>
+  ${x.distanceKm!==undefined&&x.distanceKm!==null?`<span class="v95-field-distance">${x.distanceKm.toFixed(2)} km dari GPS HP</span>`:''}
+ </button>`;
+ }).join(''):`<div class="notice">${String(searchText||'').trim()||Object.values(v95FieldSelectedFilterValues()).some(Boolean)?'Customer tidak ditemukan sesuai pencarian/filter.':'Tidak ada customer aktif.'}</div>`;
+ if(list.length>40)host.innerHTML+=`<div class="hint" style="grid-column:1/-1">Menampilkan 40 dari ${v95FormatNumber(list.length)} hasil. Persempit filter atau pencarian.</div>`;
+ const info=document.getElementById('v95FieldSurveySearchInfo');
+ if(info){
+  const statusLabel=statusFilter==='surveyed'?' · Filter: Sudah Survey':statusFilter==='unsurveyed'?' · Filter: Belum Survey':'';
+  info.textContent=`${v95FormatNumber(list.length)} customer cocok dari ${v95FormatNumber(v95FieldActiveCustomers.length)} customer aktif unik.${statusLabel}${v95FieldPhoneGps?' · Diurutkan berdasarkan jarak GPS HP.':''}`;
+ }
+ // Keep the map aligned with the exact same customer set as the results list.
+ const wrap=document.getElementById('v95FieldSurveyMapWrap'),button=document.getElementById('v95FieldToggleMap');
+ if(wrap&&!wrap.hidden&&wrap.dataset.userHidden!=='1'){
+  if(button)button.textContent='⌖ Sembunyikan Peta Titik Toko';
+  v95FieldMapRenderToken++;
+  clearTimeout(v95FieldMapRenderTimer);
+  const mapSnapshot=list.slice();
+  v95FieldMapRenderTimer=setTimeout(()=>v95FieldRenderMap(mapSnapshot),220);
+ }
+}
+function v95FieldEnsureMap(){
+ if(v95FieldMap)return true;if(!window.L)return false;
+ const host=document.getElementById('v95FieldSurveyMap');if(!host)return false;
+ v95FieldMap=L.map(host,{preferCanvas:true,zoomControl:true}).setView([-7.45,109.25],10);
+ const primary=L.tileLayer('https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',{subdomains:'abc',maxZoom:20,attribution:'© OpenStreetMap contributors'}).addTo(v95FieldMap);
+ let fallback=false;
+ primary.on('tileerror',()=>{if(fallback)return;fallback=true;if(v95FieldMap.hasLayer(primary))v95FieldMap.removeLayer(primary);L.tileLayer('https://tile.openstreetmap.de/{z}/{x}/{y}.png',{maxZoom:20,attribution:'© OpenStreetMap contributors'}).addTo(v95FieldMap);});
+ v95FieldMapMarkers=L.layerGroup().addTo(v95FieldMap);return true;
+}
+function v95FieldRenderMap(filteredList=null){
+ const wrap=document.getElementById('v95FieldSurveyMapWrap');if(!wrap||wrap.hidden)return;
+ if(!v95FieldEnsureMap()){
+  const info=document.getElementById('v95FieldSurveyMapInfo');if(info)info.textContent='Peta belum siap: pustaka Leaflet belum termuat.';
+  return;
+ }
+ const token=++v95FieldMapRenderToken;
+ v95FieldMapMarkers.clearLayers();
+ const source=filteredList||v95FieldFilteredCustomers(document.getElementById('v95FieldSurveySearch')?.value||'');
+ const allGpsPoints=source.filter(x=>Number.isFinite(x.lat)&&Number.isFinite(x.lon));
+ const points=allGpsPoints.slice(0,3000);
+ const missingGps=source.length-allGpsPoints.length, cappedGps=allGpsPoints.length-points.length;
+ const bounds=[];
+ const info=document.getElementById('v95FieldSurveyMapInfo');
+ if(info)info.textContent=`Menyiapkan ${points.length.toLocaleString('id-ID')} titik GPS toko…`;
+ let index=0;
+ const chunkSize=100;
+ function addMarkerChunk(){
+  if(token!==v95FieldMapRenderToken)return;
+  const stop=Math.min(index+chunkSize,points.length),chunk=L.layerGroup();
+  for(;index<stop;index++){
+   const x=points[index],matched=x._matchedCoverage?.length?x._matchedCoverage:v95FieldAreaRows(x),areaText=[...new Set(matched.map(a=>[a.depo,a.kecamatan,a.kelurahan].filter(Boolean).join(' · ')))].slice(0,3).join('<br>'),popup=`<b>${v95Esc(x.customer_code)} · ${v95Esc(x.customer_label)}</b><br>${areaText||v95Esc(x.depo||'-')}<br><button type="button" onclick="v95FieldChooseCustomer('${v95Esc(x.customer_code)}')">Pilih customer</button>`;
+   // Standard Leaflet location pin, matching the main Peta Persebaran module.
+   const marker=L.marker([x.lat,x.lon],{title:`${x.customer_code} · ${x.customer_label}`,alt:`Lokasi ${x.customer_code}`}).bindPopup(popup);
+   chunk.addLayer(marker);bounds.push([x.lat,x.lon]);
+  }
+  if(chunk.getLayers().length)v95FieldMapMarkers.addLayer(chunk);
+  if(index<points.length){requestAnimationFrame(addMarkerChunk);return;}
+  if(v95FieldPhoneGps){
+   const phoneMarker=L.circleMarker([v95FieldPhoneGps.lat,v95FieldPhoneGps.lon],{radius:9,color:'#1463ff',fillColor:'#3d8bff',fillOpacity:.9,weight:3}).bindPopup('Lokasi GPS HP');
+   v95FieldMapMarkers.addLayer(phoneMarker);bounds.push([v95FieldPhoneGps.lat,v95FieldPhoneGps.lon]);
+  }
+  if(bounds.length){if(bounds.length===1)v95FieldMap.setView(bounds[0],15);else v95FieldMap.fitBounds(bounds,{padding:[20,20],maxZoom:14});}
+  else v95FieldMap.setView([-7.45,109.25],10);
+  if(info)info.textContent=`${points.length.toLocaleString('id-ID')} titik toko ditampilkan dari ${source.length.toLocaleString('id-ID')} customer hasil filter.${missingGps?`${missingGps.toLocaleString('id-ID')} toko belum memiliki koordinat GPS.`:''}${cappedGps?` Peta dibatasi maksimal 3.000 titik agar tetap ringan (${cappedGps.toLocaleString('id-ID')} titik tidak ditampilkan).`:''}`;
+  setTimeout(()=>v95FieldMap?.invalidateSize(true),80);
+ }
+ requestAnimationFrame(addMarkerChunk);
+}
+function v95FieldToggleMap(){
+ const wrap=document.getElementById('v95FieldSurveyMapWrap'),button=document.getElementById('v95FieldToggleMap');if(!wrap)return;
+ wrap.hidden=!wrap.hidden;wrap.dataset.userHidden=wrap.hidden?'1':'0';
+ if(wrap.hidden)v95FieldMapRenderToken++;
+ if(button)button.textContent=wrap.hidden?'⌖ Tampilkan Peta Titik Toko':'⌖ Sembunyikan Peta Titik Toko';
+ if(!wrap.hidden){v95FieldRenderMap();setTimeout(()=>v95FieldMap?.invalidateSize(true),120);}
+}
+function v95FieldCaptureGps(target='survey'){
+ const status=document.getElementById(target==='survey'?'v95FieldSurveyGpsStatus':'v95FieldNearbyStatus');
+ if(!navigator.geolocation){if(status)status.textContent='Browser ini tidak menyediakan GPS/geolocation.';return;}
+ if(status)status.textContent='Mengambil koordinat GPS… Izinkan akses lokasi jika diminta.';
+ navigator.geolocation.getCurrentPosition(pos=>{
+  const point={lat:Number(pos.coords.latitude),lon:Number(pos.coords.longitude),accuracy:Number(pos.coords.accuracy||0),capturedAt:new Date().toISOString()};
+  if(target==='survey'){
+   v95FieldSurveyGps=point;v95FieldPhoneGps=point;
+   if(status)status.textContent=`GPS survey: ${point.lat.toFixed(6)}, ${point.lon.toFixed(6)} · akurasi ±${Math.round(point.accuracy)} m`;
+   v95FieldUpdateFormDirty();
+  }else{
+   v95FieldPhoneGps=point;
+   if(status)status.textContent=`GPS aktif: ${point.lat.toFixed(6)}, ${point.lon.toFixed(6)} · akurasi ±${Math.round(point.accuracy)} m. Diurutkan dari toko terdekat.`;
+   v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
+  }
+  v95FieldRenderMap();
+ },err=>{
+  const reasons={1:'Izin lokasi ditolak. Aktifkan izin lokasi untuk CustomerStudio pada pengaturan Chrome.',2:'GPS tidak dapat menentukan lokasi. Pastikan layanan lokasi HP aktif.',3:'Waktu pengambilan GPS habis. Coba di area terbuka.'};
+  if(status)status.textContent=reasons[err.code]||('GPS gagal: '+err.message);
+ },{enableHighAccuracy:true,timeout:20000,maximumAge:5000});
+}
+function v95FieldSetPhotoCardsEnabled(enabled){
+ document.querySelectorAll('#v95FieldSurveyPhotoCards [data-v95-field-photo-trigger]').forEach(b=>b.disabled=!enabled);
+ const note=document.getElementById('v95FieldSurveyPhotoStatus');
+ if(note)note.textContent=enabled?'Data survey sudah tersimpan. Foto dapat diunggah satu per satu.':'Simpan data survey terlebih dahulu sebelum mengunggah foto.';
+}
+async function v95FieldChooseCustomer(code){
+ const selected=v95FieldActiveCustomers.find(x=>x.customer_code===String(code));
+ if(!selected)return;
+ v95FieldSelectedCustomer=selected;
+ v95FieldSavedSignature='';
+ v95FieldSurveyGps=null;
+ const gpsStatusOnSelect=document.getElementById('v95FieldSurveyGpsStatus');if(gpsStatusOnSelect)gpsStatusOnSelect.textContent='Belum diambil. Gunakan GPS HP Android saat berada di lokasi toko.';
+ const search=document.getElementById('v95FieldSurveySearch');
+ const suggestions=document.getElementById('v95FieldSurveyCustomerResults');
+ if(search)search.value=`${selected.customer_code} - ${selected.customer_label}`;
+ if(suggestions)suggestions.innerHTML='';
+ const badge=document.getElementById('v95FieldSurveySelected');
+ if(badge){badge.hidden=false;badge.innerHTML=`<b>${v95Esc(selected.customer_code)} · ${v95Esc(selected.customer_label)}</b><span>${v95Esc(selected.depo||'-')} · ${v95Esc(selected.divisi||'-')}</span><span>${v95Esc(selected.kecamatan||'-')} · ${v95Esc(selected.kelurahan||'-')}</span>${selected.lat!==null&&selected.lon!==null?`<span>GPS toko: ${selected.lat.toFixed(6)}, ${selected.lon.toFixed(6)}</span>`:'<span>Koordinat toko belum tersedia pada database.</span>'}`;}
+ const form=document.getElementById('v95FieldSurveyFormPanel'),photos=document.getElementById('v95FieldSurveyPhotosPanel');
+ if(form)form.hidden=false;if(photos)photos.hidden=false;
+ // Keep the last survey values as defaults for the next customer.
+ // If this customer already has a saved entry for the selected date, that record
+ // will replace these defaults inside v95FieldLoadTodayEntry(). GPS is per-store
+ // and is deliberately reset on each customer selection.
+ v95FieldApplyLastUsedValues();
+ document.getElementById('v95FieldSurveyDate').value=v95FieldLocalToday();
+ v95FieldSetStatus('Isi data survey, lalu simpan sebelum mengunggah foto.');
+ v95FieldSetPhotoCardsEnabled(false);
+ v95FieldRenderPhotoCardShell();
+ v95FieldClearPhotoUrls();
+ // Request/refresh the Drive token synchronously from this customer-selection click.
+ // If the browser requires consent, the popup is opened while user activation is valid.
+ let tokenPromise=null;
+ if(!v95GoogleTokenIsValid()){
+  try{tokenPromise=v95RequestGoogleTokenFromGesture();}
+  catch(e){console.warn('Permintaan izin Drive:',e.message||e);}
+ }
+ await v95FieldLoadTodayEntry();
+ if(tokenPromise){
+  try{await tokenPromise;}catch(e){v95FieldSetStatus('Foto Drive belum dapat ditampilkan. Klik tombol Upload saat akan mengunggah foto.');}
+ }
+ await v95FieldRenderPhotos();
+}
+async function v95FieldLoadTodayEntry(){
+ if(!v95FieldSelectedCustomer)return;
+ const date=document.getElementById('v95FieldSurveyDate').value;
+ try{
+  const {data,error}=await v95Client.from('customer_survey_entries').select('*')
+   .eq('customer_code',v95FieldSelectedCustomer.customer_code).eq('survey_date',date).maybeSingle();
+  if(error)throw error;
+  if(data){
+   document.getElementById('v95FieldStoreCategory').value=data.store_category||'';
+   document.getElementById('v95FieldRoadType').value=data.road_type||'';
+   document.getElementById('v95FieldLocation').value=data.location_type||'';
+   document.getElementById('v95FieldNumberCode').value=String(data.number_code||'');
+   document.getElementById('v95FieldProblemReason').value=String(data.store_problem_reason||'');
+   v95FieldRememberLastUsedValues();
+   if(data.survey_lat!==null&&data.survey_lat!==undefined&&data.survey_lon!==null&&data.survey_lon!==undefined){
+    v95FieldSurveyGps={lat:Number(data.survey_lat),lon:Number(data.survey_lon),accuracy:Number(data.gps_accuracy_m||0),capturedAt:data.gps_captured_at||data.updated_at};
+    const gpsStatus=document.getElementById('v95FieldSurveyGpsStatus');if(gpsStatus)gpsStatus.textContent=`GPS survey tersimpan: ${v95FieldSurveyGps.lat.toFixed(6)}, ${v95FieldSurveyGps.lon.toFixed(6)} · akurasi ±${Math.round(v95FieldSurveyGps.accuracy)} m`;
+   }
+   v95FieldSavedSignature=v95FieldSurveySignature();
+   v95FieldSetStatus('Data survey tanggal ini sudah tersimpan. Kamu bisa memperbarui atau melanjutkan upload foto.');
+   v95FieldSetPhotoCardsEnabled(true);
+  }
+ }catch(e){
+  v95FieldSetStatus('Belum dapat memuat data survey hari ini: '+(e.message||e),true);
+ }
+}
+function v95FieldValidateSurvey(){
+ const category=document.getElementById('v95FieldStoreCategory').value;
+ const road=document.getElementById('v95FieldRoadType').value;
+ const location=document.getElementById('v95FieldLocation').value;
+ const number=document.getElementById('v95FieldNumberCode').value;
+ const problem=document.getElementById('v95FieldProblemReason').value;
+ const date=v95SurveyParseDate(document.getElementById('v95FieldSurveyDate').value);
+ if(!v95FieldSelectedCustomer)throw new Error('Pilih customer aktif terlebih dahulu.');
+ if(!V95_FIELD_SURVEY_CATEGORY_OPTIONS.includes(category))throw new Error('Pilih kategori toko.');
+ if(!V95_FIELD_SURVEY_ROAD_OPTIONS.includes(road))throw new Error('Pilih tipe jalan.');
+ if(!V95_FIELD_SURVEY_LOCATION_OPTIONS.includes(location))throw new Error('Pilih lokasi.');
+ if(!/^[0-9]{6}$/.test(number))throw new Error('Input angka harus tepat 6 digit. Angka 0 di depan tetap diperbolehkan.');
+ if(problem&&!V95_FIELD_SURVEY_PROBLEM_OPTIONS.includes(problem))throw new Error('Pilihan Toko Bermasalah tidak valid.');
+ if(!date)throw new Error('Tanggal survey tidak valid.');
+ return {
+  customer_code:v95FieldSelectedCustomer.customer_code,survey_date:date,
+  store_category:category,road_type:road,location_type:location,number_code:number,
+  store_problem_reason:problem||null,
+  survey_lat:v95FieldSurveyGps?.lat??null,survey_lon:v95FieldSurveyGps?.lon??null,
+  gps_accuracy_m:v95FieldSurveyGps?.accuracy??null,gps_captured_at:v95FieldSurveyGps?.capturedAt??null
+ };
+}
+async function v95FieldSaveSurvey(){
+ const button=document.getElementById('v95FieldSurveySave');
+ try{
+  if(!v95CloudReady||!v95Session||!v95Client)throw new Error('Koneksi Supabase belum siap. Login kembali.');
+  const data=v95FieldValidateSurvey();
+  button.disabled=true;button.textContent='Menyimpan…';
+  const record={owner_id:v95Session.user.id,...data,updated_at:new Date().toISOString()};
+  const {error}=await v95Client.from('customer_survey_entries').upsert(record,{onConflict:'owner_id,customer_code,survey_date'});
+  if(error)throw new Error('Penyimpanan data survey gagal: '+error.message);
+  const gpsNote=data.survey_lat!==null?`; GPS: ${data.survey_lat},${data.survey_lon}`:'';
+  const problemNote=data.store_problem_reason?`; Toko bermasalah: ${data.store_problem_reason}`:'';
+  const note=`Kategori toko: ${data.store_category}; Tipe jalan: ${data.road_type}; Lokasi: ${data.location_type}; Angka: ${data.number_code}${problemNote}${gpsNote}`;
+  v95FieldRememberLastUsedValues();
+  await v95UpsertSurveyRecord(data.customer_code,data.survey_date,'Input Survey Android',note,'');
+  v95FieldSavedSignature=v95FieldSurveySignature();
+  v95FieldSetPhotoCardsEnabled(true);
+  v95FieldSetStatus(`Survey tersimpan di Supabase · ${v95DateDisplay(data.survey_date)}. Foto dapat diunggah sekarang.`);
+  v95DashboardCache.at=0;
+  toast('Data survey tersimpan.');
+ }catch(e){v95FieldSetStatus(e.message||String(e),true);alert(e.message||String(e));}
+ finally{if(button){button.disabled=false;button.textContent='Simpan Data Survey';}}
+}
+function v95FieldRenderPhotoCardShell(){
+ const host=document.getElementById('v95FieldSurveyPhotoCards');if(!host)return;
+ const categories=[['LRR','Tampak Luar','STORE'],['DLM','Tampak Dalam','STORE'],['CHL','Chiller / Frozen','STORE'],['PJG','Pajangan','STORE'],['KTP','KTP','IDENTITY'],['NPWP','NPWP','IDENTITY']];
+ host.innerHTML=categories.map(([cat,label,type])=>`<article class="v95-field-photo-card">
+   <div class="v95-field-photo-thumb" id="v95FieldThumbWrap_${cat}"><span id="v95FieldThumbText_${cat}">Pilih customer untuk memuat foto</span><img id="v95FieldThumb_${cat}" alt="${label}" style="display:none"></div>
+   <b>${label} · #${cat}</b>
+   <small id="v95FieldPhotoName_${cat}">Belum diunggah</small>
+   <input class="v95-field-photo-input" type="file" accept="image/*" capture="environment" id="v95FieldFile_${cat}_camera" data-v95-field-file="${cat}" data-v95-field-type="${type}" data-v95-field-source="camera">
+   <input class="v95-field-photo-input" type="file" accept="image/*" id="v95FieldFile_${cat}_gallery" data-v95-field-file="${cat}" data-v95-field-type="${type}" data-v95-field-source="gallery">
+   <div class="v95-field-photo-actions">
+    <button type="button" class="primary v95-field-upload" data-v95-field-photo-trigger="${cat}" data-v95-field-source="camera" disabled>📷 Kamera</button>
+    <button type="button" class="v95-field-upload" data-v95-field-photo-trigger="${cat}" data-v95-field-source="gallery" disabled>▣ Galeri</button>
+   </div>
+   <span class="v95-field-photo-state" id="v95FieldPhotoState_${cat}"></span>
+  </article>`).join('');
+}
+async function v95FieldRenderPhotos(){
+ if(!v95FieldSelectedCustomer)return;
+ const code=v95FieldSelectedCustomer.customer_code;
+ v95FieldClearPhotoUrls();
+ try{
+  const {data,error}=await v95Client.from('customer_photos').select('*').eq('customer_code',code).order('captured_at',{ascending:false});
+  if(error)throw error;
+  v95FieldPhotoMetadata=data||[];
+  const cats=[['LRR','STORE'],['DLM','STORE'],['CHL','STORE'],['PJG','STORE'],['KTP','IDENTITY'],['NPWP','IDENTITY']];
+  await Promise.all(cats.map(async([cat,type])=>{
+   const latest=v95FieldPhotoMetadata.find(x=>x.photo_type===type&&x.category===cat&&x.is_latest)
+     ||v95FieldPhotoMetadata.find(x=>x.photo_type===type&&x.category===cat);
+   const img=document.getElementById(`v95FieldThumb_${cat}`),text=document.getElementById(`v95FieldThumbText_${cat}`),name=document.getElementById(`v95FieldPhotoName_${cat}`);
+   if(!img||!text||!name)return;
+   if(!latest){img.style.display='none';text.style.display='flex';text.textContent='Belum ada foto';name.textContent='Belum diunggah';return;}
+   name.textContent=latest.file_name||'Foto tersimpan';
+   if(!v95GoogleTokenIsValid()){text.style.display='flex';text.textContent='Izin Google Drive diperlukan untuk menampilkan foto';return;}
+   try{
+    const blob=v95DriveBlobCache.get(latest.drive_file_id)||await v95DriveDownload(latest.drive_file_id);
+    v95DriveBlobCache.set(latest.drive_file_id,blob);
+    const url=URL.createObjectURL(blob);v95FieldPhotoObjectUrls.push(url);
+    img.onload=()=>{img.style.display='block';text.style.display='none';};
+    img.onerror=()=>{img.style.display='none';text.style.display='flex';text.textContent='Preview gagal ditampilkan';};
+    img.src=url;
+   }catch(e){text.style.display='flex';text.textContent='Gagal memuat foto';}
+  }));
+ }catch(e){
+  const host=document.getElementById('v95FieldSurveyPhotoCards');
+  if(host)host.insertAdjacentHTML('afterbegin',`<div class="notice" style="grid-column:1/-1">Gagal membaca metadata foto: ${v95Esc(e.message||e)}</div>`);
+ }
+}
+function v95FieldUpdateFormDirty(){
+ if(!v95FieldSelectedCustomer)return;
+ const same=v95FieldSavedSignature&&v95FieldSavedSignature===v95FieldSurveySignature();
+ v95FieldSetPhotoCardsEnabled(!!same);
+ if(v95FieldSavedSignature&&!same)v95FieldSetStatus('Ada perubahan yang belum disimpan. Simpan ulang sebelum upload foto.');
+}
+function v95FieldBind(){
+ const el=id=>document.getElementById(id);if(!el('v95FieldSurveySearch'))return;
+ el('v95FieldStoreCategory').innerHTML='<option value="">Pilih kategori toko</option>'+V95_FIELD_SURVEY_CATEGORY_OPTIONS.map(x=>`<option value="${v95Esc(x)}">${v95Esc(x)}</option>`).join('');
+ el('v95FieldSurveySearch').addEventListener('input',e=>v95FieldRenderCustomerResults(e.target.value));
+ el('v95FieldFilterDepo').addEventListener('change',v95FieldOnDepoChange);
+ el('v95FieldFilterKecamatan').addEventListener('change',v95FieldOnKecamatanChange);
+ el('v95FieldFilterKelurahan').addEventListener('change',()=>v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value));
+ el('v95FieldSurveyStatusFilter').addEventListener('change',async()=>{
+  if(!v95FieldSurveyStatusLoaded){
+   const wanted=el('v95FieldSurveyStatusFilter').value;
+   const ok=await v95FieldLoadSurveyStatusMap(true);
+   if(!ok){el('v95FieldSurveyStatusFilter').value='all';v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value);alert('Tanggal terakhir survey belum berhasil dimuat. Periksa koneksi Supabase, lalu klik Perbarui daftar.');return;}
+   el('v95FieldSurveyStatusFilter').value=wanted;
+  }
+  v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value);
+ });
+ el('v95FieldToggleMap').addEventListener('click',v95FieldToggleMap);
+ el('v95FieldUseGpsForNearby').addEventListener('click',()=>v95FieldCaptureGps('nearby'));
+ el('v95FieldCaptureSurveyGps').addEventListener('click',()=>v95FieldCaptureGps('survey'));
+ el('v95FieldSurveyCustomerResults').addEventListener('click',e=>{
+  const b=e.target.closest('[data-v95-field-customer]');if(b)v95FieldChooseCustomer(b.dataset.v95FieldCustomer).catch(err=>alert(err.message));
+ });
+ el('v95FieldSurveyRefreshCustomers').addEventListener('click',()=>{v95FieldRefreshCustomers().catch(e=>alert(e.message));v95FieldLoadSurveyStatusMap(true).catch(e=>console.warn(e));v95ScheduleBackgroundSync(50,'survey-refresh');});
+ el('v95FieldSurveySave').addEventListener('click',()=>v95FieldSaveSurvey());
+ ['v95FieldStoreCategory','v95FieldRoadType','v95FieldLocation','v95FieldNumberCode','v95FieldSurveyDate','v95FieldProblemReason'].forEach(id=>{
+  el(id).addEventListener('input',()=>{v95FieldRememberLastUsedValues();v95FieldUpdateFormDirty();});
+  el(id).addEventListener('change',()=>{v95FieldRememberLastUsedValues();v95FieldUpdateFormDirty();});
+ });
+ el('v95FieldSurveyDate').addEventListener('change',()=>{if(v95FieldSelectedCustomer)v95FieldLoadTodayEntry();});
+ el('v95FieldNumberCode').addEventListener('input',e=>{e.target.value=e.target.value.replace(/[^0-9]/g,'').slice(0,6);});
+ const cards=el('v95FieldSurveyPhotoCards');
+ cards.addEventListener('click',e=>{
+  const b=e.target.closest('[data-v95-field-photo-trigger]');if(!b)return;
+  if(!v95FieldSelectedCustomer)return;
+  if(v95FieldSavedSignature!==v95FieldSurveySignature())return alert('Simpan data survey terlebih dahulu.');
+  const cat=b.dataset.v95FieldPhotoTrigger,source=b.dataset.v95FieldSource||'gallery',input=el(`v95FieldFile_${cat}_${source}`),state=el('v95FieldPhotoState_'+cat);
+  if(!input)return;
+  if(v95GoogleTokenIsValid()){input.click();return;}
+  if(state)state.textContent='Meminta izin Google Drive…';
+  v95RequestGoogleTokenFromGesture().then(()=>{
+   if(state)state.textContent='Izin siap. Tekan tombol Kamera atau Galeri yang dipilih tadi.';
+   v95FieldRenderPhotos().catch(()=>{});
+  }).catch(err=>{
+   if(state)state.textContent='Izin gagal: '+(err.message||err);
+   alert('Google Drive belum mendapat izin: '+(err.message||err));
+  });
+ });
+ cards.addEventListener('change',async e=>{
+  const input=e.target.closest('[data-v95-field-file]');if(!input||!input.files?.[0])return;
+  const cat=input.dataset.v95FieldFile,type=input.dataset.v95FieldType;
+  const buttons=cards.querySelectorAll(`[data-v95-field-photo-trigger="${cat}"]`),state=el('v95FieldPhotoState_'+cat);
+  buttons.forEach(b=>b.disabled=true);if(state)state.textContent='Mengunggah…';
+  try{
+   if(type==='STORE')await v95UploadPhoto(v95FieldSelectedCustomer.customer_code,'STORE',cat,input.files[0]);
+   else await v95UploadIdentityPhoto(v95FieldSelectedCustomer.customer_code,cat,input.files[0]);
+   if(state)state.textContent='Upload berhasil.';
+   await v95FieldRenderPhotos();
+   toast(`Foto ${cat} berhasil diunggah dan terhubung ke Data Customer.`);
+  }catch(err){
+   if(state)state.textContent='Gagal: '+(err.message||err);
+   alert(`Upload ${cat} gagal: `+(err.message||err));
+  }finally{buttons.forEach(b=>b.disabled=false);input.value='';}
+ });
+}
+function v95FieldOpenPage(){
+ if(!v95CloudReady||!db){
+  const count=document.getElementById('v95FieldSurveyActiveCount');if(count)count.textContent='—';
+  const info=document.getElementById('v95FieldSurveySearchInfo');if(info)info.textContent='Menunggu database Supabase selesai dimuat.';
+  return;
+ }
+ // Re-read the current SQLite cache each time this page opens; the list is never a hard-coded 6,149.
+ v95FieldRefreshCustomers().catch(e=>console.warn('Refresh customer survey:',e));
+}
+
+function v95BindSurveyModule(){
+  const el=id=>document.getElementById(id);if(!el('v95SurveyImportFile'))return;
+  el('v95SurveyImportFile').addEventListener('change',e=>{const file=e.target.files?.[0];if(file)v95SurveyOnFile(file).catch(err=>alert('Gagal membaca file: '+err.message));});
+  el('v95SurveySheet').addEventListener('change',()=>{v95SurveyMatrix=v95SurveyReadRows(el('v95SurveySheet').value);v95SurveyHeaderIndex=v95SurveyDetectHeader();el('v95SurveyHeaderRow').value=String(v95SurveyHeaderIndex);v95SurveyBuildColumnOptions();});
+  el('v95SurveyHeaderRow').addEventListener('change',()=>{v95SurveyHeaderIndex=Number(el('v95SurveyHeaderRow').value)||0;v95SurveyBuildColumnOptions();});
+  ['v95SurveyCodeCol','v95SurveyDateCol'].forEach(id=>el(id).addEventListener('change',v95SurveyPreviewImport));
+  el('v95SurveyImportBtn').addEventListener('click',()=>v95SurveyImport().catch(e=>alert('Import gagal: '+e.message)));
+  el('v95SurveyTemplateBtn').addEventListener('click',v95SurveyDownloadTemplate);
+  el('v95SurveyClearBtn').addEventListener('click',()=>{el('v95SurveyImportFile').value='';el('v95SurveyImportPreview').textContent='Belum ada file dipilih.';el('v95SurveyImportResult').textContent='';el('v95SurveyImportBtn').disabled=true;v95SurveyMatrix=[];v95SurveyWorkbook=null;});
+  el('v95SurveyRefreshDates').addEventListener('click',()=>v95SurveyRefreshDates().catch(e=>alert(e.message)));
+  el('v95SurveyIndexLegacyDriveBtn')?.addEventListener('click',()=>v95SurveyIndexLegacyDrivePhotos().catch(e=>console.error('Indeks foto lama:',e)));
+  el('v95SurveyChooseLegacyDriveFolder')?.addEventListener('click',async()=>{
+    try{await v95RequestGoogleTokenFromGesture();await v95ChooseDriveFolder('STORE');}
+    catch(e){const status=el('v95SurveyIndexLegacyDriveStatus');if(status)status.textContent='Gagal memilih folder: '+(e.message||e);alert('Gagal memilih folder Google Drive: '+(e.message||e));}
+  });
+  el('v95SurveyExportDate').addEventListener('change',()=>v95SurveyPreviewExport().catch(e=>alert(e.message)));
+  el('v95SurveyExportPreview').addEventListener('click',e=>{
+    const edit=e.target.closest('[data-v95-survey-edit]'),del=e.target.closest('[data-v95-survey-delete]');
+    if(edit){v95SurveyOpenEntryEditor(edit.dataset.v95SurveyEdit);return;}
+    if(del)v95SurveyDeleteRow(del.dataset.v95SurveyDelete).catch(err=>alert('Hapus data gagal: '+(err.message||err)));
+  });
+  el('v95SurveyExportZip').addEventListener('click',()=>v95SurveyExportZip().catch(e=>alert('Export ZIP gagal: '+e.message)));
+}
+
+// Bulk import structured Input Survey from Excel/CSV.
+let v95BulkSurveyWorkbook=null,v95BulkSurveyMatrix=[],v95BulkSurveyHeaderIndex=0,v95BulkSurveyFileName='';
+let v95BulkSurveyLastPreview=[];
+const V95_BULK_SURVEY_COLS=[
+  ['code','Kode Customer',true],['date','Tanggal Survey',true],['category','Kategori Toko',true],
+  ['road','Tipe Jalan',true],['location','Lokasi',true],['number','Input Angka (6 digit)',true],['problem','Toko Bermasalah',false]
+];
+function v95BulkSurveyReadRows(sheetName){
+  if(!v95BulkSurveyWorkbook)return[];
+  const ws=v95BulkSurveyWorkbook.Sheets[sheetName||v95BulkSurveyWorkbook.SheetNames[0]];
+  return ws?XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false}):[];
+}
+function v95BulkSurveyHeaderKind(value){
+  const h=v95SurveyNormalizeHeader(value);
+  if(v95SurveyGuessCodeHeader(value))return'code';
+  if(v95SurveyGuessDateHeader(value))return'date';
+  if(['kategori toko','kategori','store category','store_category'].includes(h)||/kategori.*toko/.test(h))return'category';
+  if(['tipe jalan','jenis jalan','road type','road_type'].includes(h)||/(tipe|jenis).*jalan/.test(h))return'road';
+  if(['lokasi','lokasi toko','location','location type','location_type'].includes(h)||/^lokasi/.test(h))return'location';
+  if(['input angka','angka','input angka 6 digit','nomor angka','number code','number_code','kode angka'].includes(h)||/(input|kode|nomor).*angka/.test(h))return'number';
+  if(['toko bermasalah','masalah toko','alasan masalah','problem reason','store problem reason','store_problem_reason'].includes(h)||/(toko|store).*(masalah|problem)/.test(h))return'problem';
+  return'';
+}
+function v95BulkSurveyDetectHeader(){
+  let best={index:0,score:-1};
+  for(let i=0;i<Math.min(30,v95BulkSurveyMatrix.length);i++){
+    const kinds=new Set((v95BulkSurveyMatrix[i]||[]).map(v95BulkSurveyHeaderKind).filter(Boolean));
+    const score=['code','date','category','road','location','number'].filter(k=>kinds.has(k)).length*2+(kinds.has('problem')?1:0);
+    if(score>best.score)best={index:i,score};
+    if(score>=12)break;
+  }
+  return best.index;
+}
+function v95BulkSurveyBuildOptions(){
+  const headers=v95BulkSurveyMatrix[v95BulkSurveyHeaderIndex]||[];
+  const guessed={};headers.forEach((h,i)=>{const k=v95BulkSurveyHeaderKind(h);if(k&&guessed[k]===undefined)guessed[k]=i;});
+  for(const [key,label,required] of V95_BULK_SURVEY_COLS){
+    const el=document.getElementById('v95BulkSurvey'+key[0].toUpperCase()+key.slice(1)+'Col');if(!el)continue;
+    el.innerHTML=(required?'<option value="">Pilih kolom</option>':'<option value="">Tidak ada / kosong</option>')+
+      headers.map((h,i)=>`<option value="${i}">${v95Esc(String(h||'Kolom '+(i+1)))}</option>`).join('');
+    el.disabled=false;el.value=guessed[key]===undefined?'':String(guessed[key]);
+  }
+  v95BulkSurveyPreview();
+}
+function v95BulkSurveyCanonical(value,options){
+  const raw=String(value??'').trim();if(!raw)return'';
+  const norm=v95SurveyNormalizeHeader(raw);
+  return options.find(x=>v95SurveyNormalizeHeader(x)===norm)||'';
+}
+function v95BulkSurveyNormalizeRoad(value){
+  const n=v95SurveyNormalizeHeader(value);
+  if(['jalan kaki jalan motor','jalan kaki','jalan motor','kaki motor'].includes(n))return'Jalan Kaki/Jalan Motor';
+  if(['1 mobil','satu mobil','mobil 1'].includes(n))return'1 Mobil';
+  if(['2 mobil','dua mobil','mobil 2'].includes(n))return'2 Mobil';
+  return v95BulkSurveyCanonical(value,V95_FIELD_SURVEY_ROAD_OPTIONS);
+}
+function v95BulkSurveyNormalizeNumber(value){
+  let s=String(value??'').trim();if(!s)return'';
+  if(/^\d+\.0+$/.test(s))s=s.replace(/\.0+$/,'');
+  if(!/^\d+$/.test(s))return'';
+  if(s.length>6)return'';
+  return s.padStart(6,'0');
+}
+function v95BulkSurveyMapping(){
+  const get=k=>{const el=document.getElementById('v95BulkSurvey'+k[0].toUpperCase()+k.slice(1)+'Col');return el&&el.value!==''?Number(el.value):-1;};
+  return Object.fromEntries(V95_BULK_SURVEY_COLS.map(([key])=>[key,get(key)]));
+}
+function v95BulkSurveyEvaluate(){
+  const map=v95BulkSurveyMapping(),required=V95_BULK_SURVEY_COLS.filter(x=>x[2]).map(x=>x[0]);
+  const missing=required.filter(k=>map[k]<0);
+  if(missing.length)return{records:[],stats:{empty:0,invalid:0,unknown:0,duplicate:0,padded:0},missing};
+  const known=new Set(rows('SELECT customer_code FROM customers').map(x=>String(x.customer_code||'').trim()));
+  const out=new Map();const stats={empty:0,invalid:0,unknown:0,duplicate:0,padded:0};
+  for(let i=v95BulkSurveyHeaderIndex+1;i<v95BulkSurveyMatrix.length;i++){
+    const row=v95BulkSurveyMatrix[i]||[];if(!row.some(v=>String(v??'').trim())){stats.empty++;continue;}
+    const code=v95SurveyExtractCode(row[map.code]);const date=v95SurveyParseDate(row[map.date]);
+    if(!code||!date){stats.invalid++;continue;}
+    if(!known.has(code)){stats.unknown++;continue;}
+    const category=v95BulkSurveyCanonical(row[map.category],V95_FIELD_SURVEY_CATEGORY_OPTIONS);
+    const road=v95BulkSurveyNormalizeRoad(row[map.road]);
+    const location=v95BulkSurveyCanonical(row[map.location],V95_FIELD_SURVEY_LOCATION_OPTIONS);
+    const rawNumber=String(row[map.number]??'').trim();const number=v95BulkSurveyNormalizeNumber(row[map.number]);
+    const problemRaw=map.problem>=0?String(row[map.problem]??'').trim():'';
+    let problem='';
+    if(problemRaw&&!['tidak ada','tidak ada tidak bermasalah','tidak bermasalah','-','—'].includes(v95SurveyNormalizeHeader(problemRaw))){
+      problem=v95BulkSurveyCanonical(problemRaw,V95_FIELD_SURVEY_PROBLEM_OPTIONS);
+      if(!problem){stats.invalid++;continue;}
+    }
+    if(!category||!road||!location||!number){stats.invalid++;continue;}
+    if(number!==rawNumber.replace(/\.0+$/,''))stats.padded++;
+    const key=code+'|'+date;
+    if(out.has(key))stats.duplicate++;
+    out.set(key,{owner_id:v95Session.user.id,customer_code:code,survey_date:date,store_category:category,road_type:road,location_type:location,number_code:number,store_problem_reason:problem||null,updated_at:new Date().toISOString()});
+  }
+  return{records:[...out.values()],stats,missing:[]};
+}
+function v95BulkSurveyPreview(){
+  const host=document.getElementById('v95BulkSurveyPreview'),button=document.getElementById('v95BulkSurveyImportBtn');if(!host)return;
+  if(!v95BulkSurveyMatrix.length){host.textContent='Pilih file Excel untuk membaca sheet dan memetakan kolom.';if(button)button.disabled=true;return;}
+  const result=v95BulkSurveyEvaluate();const {records,stats,missing}=result;
+  if(missing.length){host.innerHTML='Pilih kolom wajib: '+missing.map(k=>v95Esc(V95_BULK_SURVEY_COLS.find(x=>x[0]===k)?.[1]||k)).join(', ');if(button)button.disabled=true;return;}
+  v95BulkSurveyLastPreview=records;
+  const samples=records.slice(0,6);
+  host.innerHTML=`Header baris ${v95BulkSurveyHeaderIndex+1} · <b>${v95FormatNumber(records.length)}</b> baris valid unik. Kosong: ${v95FormatNumber(stats.empty)} · tidak valid: ${v95FormatNumber(stats.invalid)} · kode tidak ditemukan: ${v95FormatNumber(stats.unknown)} · duplikat dalam Excel: ${v95FormatNumber(stats.duplicate)} · angka dipulihkan menjadi 6 digit: ${v95FormatNumber(stats.padded)}.`+
+    `<div class="tablewrap" style="margin-top:8px"><table><thead><tr><th>Customer</th><th>Tanggal</th><th>Kategori</th><th>Tipe Jalan</th><th>Lokasi</th><th>Angka</th><th>Toko Bermasalah</th></tr></thead><tbody>${samples.map(x=>`<tr><td>${v95Esc(x.customer_code)}</td><td>${v95Esc(v95DateDisplay(x.survey_date))}</td><td>${v95Esc(x.store_category)}</td><td>${v95Esc(x.road_type)}</td><td>${v95Esc(x.location_type)}</td><td>${v95Esc(x.number_code)}</td><td>${v95Esc(x.store_problem_reason||'—')}</td></tr>`).join('')}</tbody></table></div>`+
+    `<small class="hint">Import akan memperbarui hasil untuk kombinasi customer + tanggal yang sama. Baris yang tidak valid atau customer tidak ditemukan tidak akan diimport.</small>`;
+  if(button)button.disabled=!records.length;
+}
+async function v95BulkSurveyOnFile(file){
+  if(!file)return;
+  if(!window.XLSX)throw new Error('Library Excel belum siap. Periksa koneksi internet dan muat ulang halaman.');
+  v95BulkSurveyFileName=file.name;
+  const ext=(file.name.split('.').pop()||'').toLowerCase();
+  v95BulkSurveyWorkbook=['xlsx','xls'].includes(ext)
+    ?XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:false,raw:false})
+    :XLSX.read(await file.text(),{type:'string',raw:false});
+  const sheet=document.getElementById('v95BulkSurveySheet');
+  sheet.innerHTML=v95BulkSurveyWorkbook.SheetNames.map(n=>`<option value="${v95Esc(n)}">${v95Esc(n)}</option>`).join('');sheet.disabled=false;
+  v95BulkSurveyMatrix=v95BulkSurveyReadRows(sheet.value);v95BulkSurveyHeaderIndex=v95BulkSurveyDetectHeader();
+  const header=document.getElementById('v95BulkSurveyHeader');
+  header.innerHTML=v95BulkSurveyMatrix.slice(0,30).map((r,i)=>`<option value="${i}">Baris ${i+1}</option>`).join('');header.disabled=false;header.value=String(v95BulkSurveyHeaderIndex);
+  v95BulkSurveyBuildOptions();
+}
+async function v95BulkSurveyImport(){
+  if(!v95CloudReady||!v95Client||!v95Session)throw new Error('Login Supabase terlebih dahulu.');
+  const result=v95BulkSurveyEvaluate();if(result.missing.length)throw new Error('Pilih seluruh kolom wajib terlebih dahulu.');
+  const records=result.records;if(!records.length)throw new Error('Tidak ada baris survey valid untuk diimport.');
+  const button=document.getElementById('v95BulkSurveyImportBtn'),status=document.getElementById('v95BulkSurveyResult');
+  if(!confirm(`Import ${records.length.toLocaleString('id-ID')} hasil survey dari ${v95BulkSurveyFileName}?\n\nJika customer dan tanggal yang sama sudah ada, data Input Survey akan diperbarui. Foto dan data customer tidak diubah.`))return;
+  button.disabled=true;button.textContent='Mengimport…';let saved=0,historySaved=0;
+  try{
+    for(let i=0;i<records.length;i+=100){
+      const batch=records.slice(i,i+100);
+      const {error}=await v95Client.from('customer_survey_entries').upsert(batch,{onConflict:'owner_id,customer_code,survey_date'});
+      if(error)throw new Error(`Gagal menyimpan hasil survey pada batch ${Math.floor(i/100)+1}: ${error.message}`);
+      saved+=batch.length;
+      if(status)status.textContent=`Menyimpan hasil Input Survey… ${v95FormatNumber(saved)} / ${v95FormatNumber(records.length)}.`;
+    }
+    // Maintain survey-date history so dates and the Survey Langganan export list stay in sync.
+    const historyRows=records.map(r=>({
+      owner_id:r.owner_id,customer_code:r.customer_code,survey_date:r.survey_date,
+      survey_source:'Import Excel',source_file:v95BulkSurveyFileName,
+      notes:`Kategori toko: ${r.store_category}; Tipe jalan: ${r.road_type}; Lokasi: ${r.location_type}; Angka: ${r.number_code}${r.store_problem_reason?'; Toko bermasalah: '+r.store_problem_reason:''}`,
+      updated_at:new Date().toISOString()
+    }));
+    for(let i=0;i<historyRows.length;i+=100){
+      const batch=historyRows.slice(i,i+100);
+      const {error}=await v95Client.from('customer_survey_history').upsert(batch,{onConflict:'owner_id,customer_code,survey_date'});
+      if(error)throw new Error(`Hasil Input Survey sudah tersimpan, tetapi riwayat tanggal gagal pada batch ${Math.floor(i/100)+1}: ${error.message}`);
+      historySaved+=batch.length;
+    }
+    const s=result.stats;
+    if(status)status.textContent=`Import selesai. Hasil survey: ${v95FormatNumber(saved)}; tanggal riwayat: ${v95FormatNumber(historySaved)}; baris kosong: ${v95FormatNumber(s.empty)}; tidak valid: ${v95FormatNumber(s.invalid)}; customer tidak ditemukan: ${v95FormatNumber(s.unknown)}; duplikat Excel digabung: ${v95FormatNumber(s.duplicate)}; angka dipulihkan 6 digit: ${v95FormatNumber(s.padded)}.`;
+    await v95FieldLoadSurveyStatusMap(true).catch(e=>console.warn('Refresh status survey:',e));
+    await v95SurveyRefreshDates();v95DashboardCache.at=0;dashboard();
+    toast(`Import hasil survey selesai: ${v95FormatNumber(saved)} customer/tanggal.`);
+  }catch(e){
+    if(status)status.textContent='Import berhenti: '+(e.message||e);
+    throw e;
+  }finally{button.disabled=false;button.textContent='Import Hasil Survey';}
+}
+function v95BulkSurveyDownloadTemplate(){
+  const data=[
+    ['Kode Customer','Tanggal Survey','Kategori Toko','Tipe Jalan','Lokasi','Input Angka (6 digit)','Toko Bermasalah'],
+    ['22000447','25/11/2026','Kelontong 300','2 Mobil','Pemukiman','011000',''],
+    ['22081086','25/11/2026','Koperasi','Jalan Kaki/Jalan Motor','Pasar','010000','Tidak Potensi']
+  ];
+  const ws=XLSX.utils.aoa_to_sheet(data);ws['!cols']=[{wch:18},{wch:16},{wch:22},{wch:26},{wch:20},{wch:22},{wch:28}];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Input Survey');XLSX.writeFile(wb,'Template_Import_Hasil_Survey_V95.xlsx');
+}
+function v95BindBulkSurveyImport(){
+  const el=id=>document.getElementById(id);if(!el('v95BulkSurveyFile'))return;
+  el('v95BulkSurveyFile').addEventListener('change',e=>{const file=e.target.files?.[0];if(file)v95BulkSurveyOnFile(file).catch(err=>{el('v95BulkSurveyPreview').textContent='Gagal membaca Excel: '+(err.message||err);});});
+  el('v95BulkSurveySheet').addEventListener('change',()=>{v95BulkSurveyMatrix=v95BulkSurveyReadRows(el('v95BulkSurveySheet').value);v95BulkSurveyHeaderIndex=v95BulkSurveyDetectHeader();el('v95BulkSurveyHeader').value=String(v95BulkSurveyHeaderIndex);v95BulkSurveyBuildOptions();});
+  el('v95BulkSurveyHeader').addEventListener('change',()=>{v95BulkSurveyHeaderIndex=Number(el('v95BulkSurveyHeader').value)||0;v95BulkSurveyBuildOptions();});
+  V95_BULK_SURVEY_COLS.forEach(([key])=>el('v95BulkSurvey'+key[0].toUpperCase()+key.slice(1)+'Col').addEventListener('change',v95BulkSurveyPreview));
+  el('v95BulkSurveyImportBtn').addEventListener('click',()=>v95BulkSurveyImport().catch(err=>alert('Import hasil survey gagal: '+(err.message||err))));
+  el('v95BulkSurveyTemplateBtn').addEventListener('click',v95BulkSurveyDownloadTemplate);
+  el('v95BulkSurveyClearBtn').addEventListener('click',()=>{
+    el('v95BulkSurveyFile').value='';el('v95BulkSurveyPreview').textContent='Pilih file Excel untuk membaca sheet dan memetakan kolom.';el('v95BulkSurveyResult').textContent='';
+    el('v95BulkSurveyImportBtn').disabled=true;v95BulkSurveyWorkbook=null;v95BulkSurveyMatrix=[];v95BulkSurveyLastPreview=[];
+    ['Sheet','Header','CodeCol','DateCol','CategoryCol','RoadCol','LocationCol','NumberCol','ProblemCol'].forEach(x=>{const node=el('v95BulkSurvey'+x);if(node){node.innerHTML='<option value="">Pilih file dahulu</option>';node.disabled=true;}});
+  });
+}
+
+const v95SetPageBeforeRelease=setPage;
+setPage=function(p){
+ v95SetPageBeforeRelease(p);
+ if(p==='surveyLangganan'){
+  document.getElementById('pageTitle').textContent='Survey Langganan';
+  document.getElementById('pageTitle').nextElementSibling.textContent='Import tanggal survey dari web pusat dan export foto toko berdasarkan tanggal.';
+  if(v95CloudReady)v95SurveyRefreshDates().catch(e=>console.warn(e));
+ }
+ if(p==='inputSurveyPage'){
+  document.getElementById('pageTitle').textContent='Input Survey';
+  document.getElementById('pageTitle').nextElementSibling.textContent='Aplikasi survey customer aktif · tampilan Android / mobile.';
+  v95FieldOpenPage();
+ }
+};
+v95BindSurveyModule();
+v95BindBulkSurveyImport();
+v95FieldBind();
+
+init();
+
+
+
+/* V95 Data Customer performance patch — progressive 100-row rendering.
+   Keeps the existing SQLite + IndexedDB data model and the linked-area filter logic. */
+(function v95InstallCustomerProgressive100(){
+  if(window.__v95CustomerProgressive100Installed)return;
+  window.__v95CustomerProgressive100Installed=true;
+  window.__v95CustomerHasMore=false;
+  window.__v95CustomerFiltersReady=false;
+  window.__v95CustomerFilterInitPending=false;
+  window.__v95CustomerIndexBuildQueued=false;
+  pageSize=50;
+  const sizeEl=document.getElementById('pageSize');
+  if(sizeEl)sizeEl.value='50';
+
+  function activeFilterLabels(){
+    return ['fDepo','fDiv','fTeam','fDA','fKecamatan','fHp','fMinggu','fStatus']
+      .filter(id=>document.getElementById(id)?.value)
+      .map(id=>document.getElementById(id).selectedOptions?.[0]?.text||'')
+      .filter(Boolean);
+  }
+
+  // Render only the requested page plus one look-ahead row; do not run three
+  // full COUNT/DISTINCT queries or a full-table window aggregate on page open.
+  function v95LoadCustomersFast(){
+    if(!db)return;
+    const host=document.getElementById('customerRows');
+    const info=document.getElementById('customerInfo');
+    const summary=document.getElementById('filterSummary');
+    const prev=document.getElementById('prevPage');
+    const next=document.getElementById('nextPage');
+    try{
+      const spec=customerWhere();
+      const sql=`SELECT
+        c.customer_code,c.customer_label,
+        COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'') AS kecamatan,
+        COALESCE(NULLIF(trim(c.kelurahan),''),NULLIF(trim(a.kelurahan),''),'') AS kelurahan,
+        a.da_code,
+        COALESCE(NULLIF(trim(a.nama_da),''),s.nama_da,'') AS nama_da,
+        COALESCE(NULLIF(trim(a.depo),''),s.depo,'') AS depo,
+        COALESCE(NULLIF(trim(a.divisi),''),s.divisi,'') AS divisi,
+        a.hp,a.minggu,c.gps
+      FROM assignments a
+      JOIN customers c ON c.customer_code=a.customer_code
+      LEFT JOIN sales s ON s.da_code=a.da_code COLLATE NOCASE
+      ${spec.where}
+      ORDER BY
+        CASE upper(trim(COALESCE(NULLIF(trim(a.depo),''),s.depo,'')))
+          WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 ELSE 4 END,
+        COALESCE(NULLIF(trim(a.depo),''),s.depo,'') COLLATE NOCASE,
+        CASE upper(trim(COALESCE(NULLIF(trim(a.divisi),''),s.divisi,'')))
+          WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 WHEN 'HGT' THEN 5 ELSE 6 END,
+        COALESCE(s.display_order,2147483647),a.da_code,
+        CASE WHEN trim(COALESCE(a.hp,'')) GLOB '[0-9]*' THEN CAST(trim(a.hp) AS INTEGER) ELSE 999 END,
+        a.hp,
+        CASE WHEN trim(COALESCE(a.minggu,'')) GLOB '[0-9]*' THEN CAST(trim(a.minggu) AS INTEGER) ELSE 999 END,
+        a.minggu,
+        COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'') COLLATE NOCASE,
+        c.customer_code
+      LIMIT ? OFFSET ?`;
+      const got=rows(sql,[...spec.params,pageSize+1,page*pageSize]);
+      window.__v95CustomerHasMore=got.length>pageSize;
+      const visible=got.slice(0,pageSize);
+      if(!visible.length){
+        host.innerHTML='<tr><td colspan="11" class="muted">Tidak ada data sesuai filter.</td></tr>';
+      }else{
+        // Append in small DOM batches so the browser can paint between chunks.
+        host.innerHTML='';
+        const token=(window.__v95CustomerRenderToken||0)+1;
+        window.__v95CustomerRenderToken=token;
+        let offset=0;
+        const appendChunk=()=>{
+          if(token!==window.__v95CustomerRenderToken)return;
+          const part=visible.slice(offset,offset+25);
+          host.insertAdjacentHTML('beforeend',part.map(r=>`<tr>
+            <td><a class="link" onclick="showCustomer('${esc(r.customer_code)}')">${esc(r.customer_code)}</a></td>
+            <td>${esc(String(r.customer_label||'').replace(r.customer_code+'-',''))}</td>
+            <td>${esc(v95CustomerDistrictDisplay(r.kecamatan))}</td><td>${esc(r.kelurahan)}</td>
+            <td>${esc(r.da_code)}</td><td>${esc(r.nama_da)}</td><td>${esc(r.depo)}</td>
+            <td>${esc(r.divisi)}</td><td>${esc(r.hp)}</td><td>${esc(r.minggu)}</td>
+            <td>${r.gps?`<a class="link" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.gps)}">Buka peta</a>`:'-'}</td>
+          </tr>`).join(''));
+          offset+=part.length;
+          if(offset<visible.length)requestAnimationFrame(appendChunk);
+        };
+        requestAnimationFrame(appendChunk);
+      }
+      const start=visible.length?page*pageSize+1:0;
+      const end=page*pageSize+visible.length;
+      if(info)info.textContent=visible.length
+        ?`Menampilkan ${start.toLocaleString('id-ID')}–${end.toLocaleString('id-ID')} · ${pageSize} baris per halaman${window.__v95CustomerHasMore?' · data berikutnya tersedia':''}`
+        :'Tidak ada baris pada halaman ini.';
+      const labels=activeFilterLabels();
+      if(summary)summary.textContent=`Tampilan cepat · ${pageSize} baris per halaman${labels.length?' · '+labels.join(' · '):' · Tanpa filter'}${document.getElementById('q')?.value.trim()?' · kata: '+document.getElementById('q').value.trim():''}`;
+      if(prev)prev.disabled=page===0;
+      if(next)next.disabled=!window.__v95CustomerHasMore;
+      lastCustomerQuery=JSON.stringify(spec);
+    }catch(error){
+      console.error('Data Customer progressive load:',error);
+      if(host)host.innerHTML=`<tr><td colspan="11" style="color:#b42318">Gagal memuat Data Customer: ${esc(error.message||String(error))}</td></tr>`;
+      if(info)info.textContent='Pemuatan data gagal.';
+      if(summary)summary.textContent='Periksa Console jika masalah berlanjut.';
+      if(prev)prev.disabled=true;if(next)next.disabled=true;
+    }
+  }
+  window.loadCustomers=v95LoadCustomersFast;
+
+
+})();
+
+
+// V95 Data Customer Lite: never calculate Area Cover / regional dropdowns during page entry.
+// Region options are built only when the relevant select receives focus and are cached.
+(function v95InstallCustomerLazyRegionalFilters(){
+  if (window.__v95CustomerLazyRegionalV1) return;
+  window.__v95CustomerLazyRegionalV1 = true;
+
+  const districtCache = new Map();
+  const daCache = new Map();
+  const byId = id => document.getElementById(id);
+  const clean = v => String(v ?? '').trim();
+
+  function customerState(){
+    return {
+      depo: clean(byId('fDepo')?.value),
+      divisi: clean(byId('fDiv')?.value),
+      team: clean(byId('fTeam')?.value),
+      da: clean(byId('fDA')?.value),
+      kecamatan: clean(byId('fKecamatan')?.value)
+    };
+  }
+  function stateKey(state, fields){ return JSON.stringify(fields.map(k => state[k] || '')); }
+  function setOptions(id, label, list, selected=''){
+    const el = byId(id); if(!el) return;
+    const opts = [`<option value="">${esc(label)}</option>`];
+    for(const row of list || []){
+      const v = String(row.v ?? '');
+      if(!v) continue;
+      opts.push(`<option value="${esc(v)}">${esc(row.label || v)}</option>`);
+    }
+    el.innerHTML = opts.join('');
+    if(selected && [...el.options].some(o => o.value === selected)) el.value = selected;
+    else el.value = '';
+  }
+  function keepOnlyPlaceholder(id, label, keepValue=false){
+    const el=byId(id); if(!el) return;
+    const previous=keepValue?el.value:'';
+    const opts=[`<option value="">${esc(label)}</option>`];
+    if(previous) opts.push(`<option value="${esc(previous)}">${esc(previous)}</option>`);
+    el.innerHTML=opts.join('');
+    el.value=previous;
+    el.disabled=false;
+  }
+  function invalidateRegions(clearSelections=true){
+    districtCache.clear(); daCache.clear();
+    keepOnlyPlaceholder('fKecamatan','Semua Kecamatan',!clearSelections);
+    if(clearSelections){
+      const kec=byId('fKecamatan');
+      if(kec)kec.value='';
+    }
+  }
+  function addDistrict(map, raw){
+    const label = typeof v95CustomerDistrictDisplay === 'function'
+      ? v95CustomerDistrictDisplay(raw) : clean(raw);
+    if(!label) return;
+    const key = typeof v95NormCustomerDistrict === 'function'
+      ? v95NormCustomerDistrict(label) : label.toUpperCase();
+    if(!key) return;
+    const codeMatch=label.match(/^(\d+)-/);
+    const score=codeMatch ? (codeMatch[1].length===2?0:1) : 2;
+    const old=map.get(key);
+    if(!old || score<old.score) map.set(key,{v:label,label,score});
+  }
+  function assignmentScopeWhere(state, alias='a', includeDA=true){
+    const clauses=[],params=[];
+    for(const [key,col] of [['depo','depo'],['divisi','divisi'],['team','team']]){
+      if(state[key]){clauses.push(`upper(trim(COALESCE(${alias}.${col},'')))=upper(trim(?))`);params.push(state[key]);}
+    }
+    if(includeDA && state.da){clauses.push(`upper(trim(COALESCE(${alias}.da_code,'')))=upper(trim(?))`);params.push(state.da);}
+    return {sql:clauses.length?' AND '+clauses.join(' AND '):'',params};
+  }
+  function actualDistrictOptions(state){
+    const map=new Map();
+    const scope=assignmentScopeWhere(state,'a',true);
+    const districtExpr="COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')";
+    const rowsOut=rows(`SELECT DISTINCT ${districtExpr} v
+      FROM customers c
+      JOIN assignments a ON a.customer_code=c.customer_code
+      WHERE ${districtExpr}<>''${scope.sql}
+      ORDER BY v COLLATE NOCASE`,scope.params);
+    for(const row of rowsOut)addDistrict(map,row.v);
+    return [...map.values()].sort((a,b)=>a.label.localeCompare(b.label,'id'));
+  }
+  function districtOptionsFor(state){
+    const map=new Map();
+    if(state.da){
+      // Read only the selected DA's Area Cover rows; do not aggregate all assignments.
+      let coverRows=[];
+      if(state.depo){
+        coverRows=rows(`SELECT depo,kecamatan1,kecamatan2,cover_ab2,cover_ab3,team_ot_ab2,team_ot_ab3,pilot_ab4
+          FROM area_cover WHERE upper(trim(COALESCE(depo,'')))=upper(trim(?))`,[state.depo]);
+      }else{
+        coverRows=rows('SELECT depo,kecamatan1,kecamatan2,cover_ab2,cover_ab3,team_ot_ab2,team_ot_ab3,pilot_ab4 FROM area_cover');
+      }
+      const scope=assignmentScopeWhere({...state,da:''},'a',false);
+      const daRows=rows(`SELECT DISTINCT a.divisi,a.team FROM assignments a
+        WHERE upper(trim(COALESCE(a.da_code,'')))=upper(trim(?))${scope.sql}`,[state.da,...scope.params]);
+      const fieldSet=new Set();
+      if(daRows.length){
+        for(const d of daRows){
+          const cols=(typeof v95CustomerCoverFields==='function')
+            ? v95CustomerCoverFields(state.divisi||d.divisi,state.team||d.team)
+            : ['cover_ab2','cover_ab3','team_ot_ab2','team_ot_ab3','pilot_ab4'];
+          cols.forEach(x=>fieldSet.add(x));
+        }
+      }else{
+        (typeof v95CustomerCoverFields==='function'
+          ? v95CustomerCoverFields(state.divisi,state.team)
+          : ['cover_ab2','cover_ab3','team_ot_ab2','team_ot_ab3','pilot_ab4']).forEach(x=>fieldSet.add(x));
+      }
+      const matched=coverRows.filter(r=>[...fieldSet].some(f=>
+        typeof v95CustomerCoverCellHasDA==='function'
+          ? v95CustomerCoverCellHasDA(r[f],state.da)
+          : String(r[f]||'').split(/[,;\s]+/).includes(state.da)
+      ));
+      for(const r of matched){addDistrict(map,r.kecamatan1);addDistrict(map,r.kecamatan2);}
+    }
+    // No selected DA, or Area Cover has no matching mapping: use actual customer districts.
+    if(!map.size) return actualDistrictOptions(state);
+    return [...map.values()].sort((a,b)=>a.label.localeCompare(b.label,'id'));
+  }
+  function daOptionsFor(state){
+    const clauses=[],params=[];
+    for(const [key,col] of [['depo','depo'],['divisi','divisi'],['team','team']]){
+      if(state[key]){clauses.push(`upper(trim(COALESCE(a.${col},'')))=upper(trim(?))`);params.push(state[key]);}
+    }
+    const districtExpr="COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')";
+    if(state.kecamatan){
+      const parts=v95CustomerDistrictSqlParts(districtExpr);
+      clauses.push(`(${parts.canonical}=? OR ${parts.name}=?)`);
+      params.push(v95CustomerDistrictDisplay(state.kecamatan).toUpperCase(),v95NormCustomerDistrict(state.kecamatan));
+    }
+    const where=clauses.length?'WHERE '+clauses.join(' AND '):'';
+    return rows(`SELECT a.da_code v,
+        COALESCE(MAX(NULLIF(trim(a.nama_da),'')),MAX(NULLIF(trim(s.nama_da),'')),'') nama_da,
+        COALESCE(MIN(s.display_order),2147483647) ord
+      FROM assignments a JOIN customers c ON c.customer_code=a.customer_code
+      LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))
+      ${where}${where?' AND':'WHERE'} a.da_code IS NOT NULL AND trim(a.da_code)<>''
+      GROUP BY a.da_code ORDER BY ord,a.da_code`,params)
+      .map(r=>({v:r.v,label:r.v+' — '+(r.nama_da||'')}));
+  }
+  function loadLazyOptions(id){
+    if(!db)return;
+    const state=customerState();
+    if(id==='fKecamatan'){
+      const key=stateKey(state,['depo','divisi','team','da']);
+      let list=districtCache.get(key);
+      if(!list){
+        const el=byId(id); if(el)el.disabled=true;
+        try{list=districtOptionsFor(state);districtCache.set(key,list);if(districtCache.size>24)districtCache.clear();}
+        catch(err){console.warn('Filter Kecamatan:',err);list=[];}
+        finally{if(el)el.disabled=false;}
+      }
+      setOptions('fKecamatan','Semua Kecamatan',list,state.kecamatan);
+    }else if(id==='fDA' && state.kecamatan){
+      const key=stateKey(state,['depo','divisi','team','kecamatan']);
+      let list=daCache.get(key);
+      if(!list){list=daOptionsFor(state);daCache.set(key,list);if(daCache.size>24)daCache.clear();}
+      setOptions('fDA','Semua DA',list,state.da);
+    }
+  }
+
+  const basicLoaded = new Set();
+  function prepareCustomerFilterPlaceholders(){
+    const labels={fDepo:'Semua Depo',fDiv:'Semua Divisi',fTeam:'Semua Tim',fDA:'Semua DA',fHp:'Semua Rute/HP',fMinggu:'Semua Pekan/Minggu'};
+    for(const [id,label] of Object.entries(labels)){
+      const el=byId(id);if(el&&!el.options.length)el.innerHTML=`<option value="">${esc(label)}</option>`;
+    }
+    const kel=byId('fKelurahan');if(kel){kel.value='';kel.disabled=true;kel.style.display='none';}
+  }
+  function loadBasicCustomerFilter(id){
+    if(!db)return;
+    const el=byId(id);if(!el)return;
+    const state=customerState();
+    if(id==='fDA'&&state.kecamatan){loadLazyOptions('fDA');basicLoaded.add(id);return;}
+    if(basicLoaded.has(id)&&el.options.length>1)return;
+    try{
+      if(id==='fDepo'){
+        fill('fDepo',"SELECT DISTINCT depo v FROM assignments WHERE depo IS NOT NULL AND trim(depo)<>'' ORDER BY CASE upper(trim(depo)) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 ELSE 4 END,depo COLLATE NOCASE",'Semua Depo');
+      }else if(id==='fDiv'){
+        fill('fDiv',"SELECT DISTINCT divisi v FROM assignments WHERE divisi IS NOT NULL AND trim(divisi)<>'' ORDER BY CASE upper(trim(divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 WHEN 'HGT' THEN 5 ELSE 6 END,divisi",'Semua Divisi');
+      }else if(id==='fTeam'){
+        fill('fTeam',"SELECT DISTINCT team v FROM assignments WHERE team IS NOT NULL AND trim(team)<>'' ORDER BY team COLLATE NOCASE",'Semua Tim');
+      }else if(id==='fHp'){
+        fill('fHp',"SELECT DISTINCT hp v FROM assignments WHERE hp IS NOT NULL AND trim(hp)<>'' ORDER BY CAST(trim(hp) AS INTEGER),hp",'Semua Rute/HP');
+      }else if(id==='fMinggu'){
+        fill('fMinggu',"SELECT DISTINCT minggu v FROM assignments WHERE minggu IS NOT NULL AND trim(minggu)<>'' ORDER BY minggu",'Semua Pekan/Minggu');
+      }else if(id==='fDA'){
+        const clauses=[],params=[];
+        for(const [key,col] of [['depo','depo'],['divisi','divisi'],['team','team']]){
+          if(state[key]){clauses.push(`upper(trim(COALESCE(a.${col},'')))=upper(trim(?))`);params.push(state[key]);}
+        }
+        const where=clauses.length?'WHERE '+clauses.join(' AND '):'';
+        const list=rows(`SELECT a.da_code v,
+          COALESCE(MAX(NULLIF(trim(a.nama_da),'')),MAX(NULLIF(trim(s.nama_da),'')),'') nama_da,
+          COALESCE(MIN(s.display_order),2147483647) ord
+          FROM assignments a LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))
+          ${where}${where?' AND':'WHERE'} a.da_code IS NOT NULL AND trim(a.da_code)<>''
+          GROUP BY a.da_code ORDER BY ord,a.da_code`,params);
+        setOptions('fDA','Semua DA',list.map(r=>({v:r.v,label:r.v+' — '+(r.nama_da||'')})),state.da);
+      }
+      basicLoaded.add(id);
+    }catch(err){console.warn('Muat filter '+id+':',err);}
+  }
+  function refreshRouteFilters(){
+    try{refreshRouteWeekFilters('fDepo','fDiv','fTeam','fDA','fHp','fMinggu');basicLoaded.add('fHp');basicLoaded.add('fMinggu');}
+    catch(err){console.warn('Refresh filter rute/pekan:',err);}
+  }
+  function renderCustomerPage(){
+    const title=byId('pageTitle'); if(title)title.textContent='Data Customer';
+    document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id==='customers'));
+    document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page==='customers'));
+    prepareCustomerFilterPlaceholders();
+    // Do not display a loading label or run regional SQL just because the page opened.
+    keepOnlyPlaceholder('fKecamatan','Semua Kecamatan',true);
+    const hiddenKel=byId('fKelurahan');if(hiddenKel){hiddenKel.value='';hiddenKel.disabled=true;hiddenKel.style.display='none';}
+    page=0;
+    if(byId('pageSize')){pageSize=50;byId('pageSize').value='50';}
+    if(typeof window.loadCustomers==='function')window.loadCustomers();
+  }
+
+  // Replace only the Data Customer entry path. Other V95 pages retain their previous handlers.
+  const oldSetPage=window.setPage;
+  if(typeof oldSetPage==='function'){
+    window.setPage=function(p){
+      if(p==='customers' && db){renderCustomerPage();return;}
+      return oldSetPage.apply(this,arguments);
+    };
+  }
+
+  // Cascade work happens only after a user changes a filter, never while opening the page.
+  const selectIds=['fDepo','fDiv','fTeam','fDA','fKecamatan','fHp','fMinggu','fStatus'];
+  selectIds.forEach(id=>{
+    const el=byId(id); if(!el)return;
+    if(['fDepo','fDiv','fTeam','fDA','fHp','fMinggu'].includes(id))el.addEventListener('focus',()=>loadBasicCustomerFilter(id),true);
+    if(id==='fKecamatan')el.addEventListener('focus',()=>loadLazyOptions('fKecamatan'),true);
+    el.addEventListener('change',e=>{
+      e.stopImmediatePropagation();
+      page=0;
+      const stateBefore=customerState();
+      if(['fDepo','fDiv','fTeam'].includes(id)){
+        try{refreshScopedFilters('fDepo','fDiv','fTeam','fDA','assignments');basicLoaded.add('fDiv');basicLoaded.add('fTeam');basicLoaded.add('fDA');}catch(err){console.warn('Refresh filter dasar:',err);}
+        invalidateRegions(true);
+        refreshRouteFilters();
+      }else if(id==='fDA'){
+        invalidateRegions(true);
+        refreshRouteFilters();
+      }else if(id==='fKecamatan'){
+        if(stateBefore.kecamatan){
+          const key=stateKey(stateBefore,['depo','divisi','team','kecamatan']);
+          try{
+            const list=daOptionsFor(stateBefore);daCache.set(key,list);
+            setOptions('fDA','Semua DA',list,stateBefore.da);
+          }catch(err){console.warn('Filter DA mengikuti kecamatan:',err);}
+        }else{daCache.clear();}
+      }else if(id==='fHp'){
+        refreshRouteFilters();
+      }
+      if(typeof window.loadCustomers==='function')window.loadCustomers();
+    },true);
+  });
+
+  const reset=byId('resetFilters');
+  if(reset)reset.onclick=()=>{
+    ['q','fDepo','fDiv','fTeam','fDA','fKecamatan','fHp','fMinggu','fStatus'].forEach(id=>{const el=byId(id);if(el)el.value='';});
+    const hiddenKel=byId('fKelurahan');if(hiddenKel)hiddenKel.value='';
+    basicLoaded.clear();
+    for(const [id,label] of Object.entries({fDepo:'Semua Depo',fDiv:'Semua Divisi',fTeam:'Semua Tim',fDA:'Semua DA',fHp:'Semua Rute/HP',fMinggu:'Semua Pekan/Minggu'})){const el=byId(id);if(el)el.innerHTML=`<option value="">${esc(label)}</option>`;}
+    invalidateRegions(true);
+    page=0;
+    if(typeof window.loadCustomers==='function')window.loadCustomers();
+    toast('Semua filter telah direset');
+  };
+  const prev=byId('prevPage'),next=byId('nextPage'),size=byId('pageSize');
+  if(prev)prev.onclick=()=>{page=Math.max(0,page-1);if(typeof window.loadCustomers==='function')window.loadCustomers();};
+  if(next)next.onclick=()=>{if(window.__v95CustomerHasMore){page++;if(typeof window.loadCustomers==='function')window.loadCustomers();}};
+  if(size)size.onchange=()=>{pageSize=Math.max(25,Math.min(200,Number(size.value)||50));page=0;if(typeof window.loadCustomers==='function')window.loadCustomers();};
+
+  // Expose a manual invalidation hook for any V95 action that changes assignments/area cover.
+  window.v95InvalidateCustomerRegionCache=()=>{invalidateRegions(true);basicLoaded.clear();};
+})();
+
+
+/* V95 dedicated KTP/NPWP update tool.
+   Uses the same customer_photos metadata, v95UploadIdentityPhoto() uploader,
+   and Google Drive Foto Toko folder as the existing customer photo workflow. */
+(function v95InstallKtpUpdateTool(){
+  if(window.__v95KtpUpdateToolInstalled)return;
+  window.__v95KtpUpdateToolInstalled=true;
+  let selected=null,searchTimer=null,objectUrls=[];
+  const byId=id=>document.getElementById(id);
+  const escText=value=>typeof v95Esc==='function'?v95Esc(value):String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const cleanLabel=(row)=>{
+    const code=String(row?.customer_code||'').trim();
+    let label=String(row?.customer_label||code).trim();
+    if(code)label=label.replace(new RegExp('^'+code.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[-\\s]*','i'),'').trim();
+    return label||code;
+  };
+  function setInfo(message,isError=false){const el=byId('v95KtpUpdateStatus');if(el){el.textContent=message||'';el.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
+  function clearUrls(){for(const u of objectUrls){try{URL.revokeObjectURL(u)}catch(_){}}objectUrls=[];}
+  function searchCustomers(query){
+    const host=byId('v95KtpUpdateResults'),info=byId('v95KtpUpdateSearchInfo');
+    if(!host||!info)return;
+    const q=String(query||'').trim();
+    if(!db||!v95CloudReady){host.innerHTML='';info.textContent='Database belum siap. Login dan tunggu sinkronisasi lokal selesai.';return;}
+    if(q.length<2){host.innerHTML='';info.textContent='Masukkan minimal 2 karakter untuk mencari seluruh master customer.';return;}
+    try{
+      const like='%'+q+'%',prefix=q+'%';
+      const found=rows(`SELECT customer_code,customer_label,status_customer,kecamatan,kelurahan,alamat
+        FROM customers
+        WHERE upper(customer_code) LIKE upper(?)
+          OR upper(customer_label) LIKE upper(?)
+          OR upper(COALESCE(alamat,'')) LIKE upper(?)
+        ORDER BY CASE WHEN upper(trim(customer_code))=upper(trim(?)) THEN 0
+          WHEN upper(customer_code) LIKE upper(?) THEN 1
+          WHEN upper(customer_label) LIKE upper(?) THEN 2 ELSE 3 END,
+          customer_label COLLATE NOCASE,customer_code
+        LIMIT 30`,[like,like,like,q,prefix,prefix]);
+      if(!found.length){host.innerHTML='<div class="notice" style="grid-column:1/-1">Customer tidak ditemukan. Periksa kembali kode atau nama toko.</div>';info.textContent='0 customer ditemukan.';return;}
+      host.innerHTML=found.map(row=>`<button type="button" class="v95-ktp-customer-result" data-v95-ktp-customer="${escText(row.customer_code)}">
+        <b>${escText(row.customer_code)} — ${escText(cleanLabel(row))}</b>
+        <small>${escText(row.status_customer||'Status tidak tersedia')}${row.kecamatan?' · '+escText(row.kecamatan):''}${row.kelurahan?' · '+escText(row.kelurahan):''}</small>
+      </button>`).join('');
+      info.textContent=`Menampilkan ${found.length} hasil teratas (maksimal 30). Pilih customer yang benar.`;
+    }catch(err){host.innerHTML=`<div class="notice" style="grid-column:1/-1">Pencarian gagal: ${escText(err.message||err)}</div>`;info.textContent='Gagal mencari customer.';}
+  }
+  function cardMarkup(cat,title){
+    return `<article class="v95-ktp-doc-card" data-v95-ktp-card="${cat}">
+      <b>${title}</b>
+      <div class="v95-ktp-doc-preview" id="v95KtpPreviewWrap_${cat}"><span id="v95KtpPreviewText_${cat}">Memuat status dokumen…</span><img id="v95KtpPreview_${cat}" alt="${title}" data-v95-ktp-preview="${cat}"></div>
+      <div class="v95-ktp-doc-file" id="v95KtpFileName_${cat}">Belum diunggah</div>
+      <input class="v95-ktp-doc-input" type="file" accept="image/*" capture="environment" id="v95KtpFile_${cat}_camera" data-v95-ktp-file="${cat}" data-v95-ktp-source="camera">
+      <input class="v95-ktp-doc-input" type="file" accept="image/*" id="v95KtpFile_${cat}_gallery" data-v95-ktp-file="${cat}" data-v95-ktp-source="gallery">
+      <div class="v95-ktp-doc-actions">
+       <button type="button" class="primary" data-v95-ktp-trigger="${cat}" data-v95-ktp-trigger-source="camera">📷 Kamera</button>
+       <button type="button" data-v95-ktp-trigger="${cat}" data-v95-ktp-trigger-source="gallery">▣ Galeri</button>
+      </div>
+      <span class="v95-ktp-doc-status" id="v95KtpDocStatus_${cat}" aria-live="polite"></span>
+    </article>`;
+  }
+  async function loadDocs(){
+    if(!selected||!v95Client||!v95Session||!v95CloudReady)return;
+    const code=String(selected.customer_code);
+    const cards=byId('v95KtpUpdateCards');if(!cards)return;
+    clearUrls();
+    cards.innerHTML=cardMarkup('KTP','Foto KTP')+cardMarkup('NPWP','Foto NPWP');
+    setInfo('Memeriksa dokumen yang sudah tersimpan…');
+    try{
+      const {data,error}=await v95Client.from('customer_photos')
+        .select('id,category,photo_type,drive_file_id,file_name,captured_at,is_latest')
+        .eq('customer_code',code).eq('photo_type','IDENTITY')
+        .in('category',['KTP','NPWP']).order('captured_at',{ascending:false});
+      if(error)throw error;
+      for(const cat of ['KTP','NPWP']){
+        const list=(data||[]).filter(x=>x.category===cat);
+        const latest=list.find(x=>x.is_latest)||list[0];
+        const fileName=byId('v95KtpFileName_'+cat),text=byId('v95KtpPreviewText_'+cat),img=byId('v95KtpPreview_'+cat);
+        if(!latest){if(fileName)fileName.textContent='Belum ada dokumen tersimpan';if(text)text.textContent='Belum ada foto '+cat;continue;}
+        if(fileName)fileName.textContent=`${latest.file_name||'File tersimpan'} · ${typeof v95PhotoDate==='function'?v95PhotoDate(latest.captured_at):latest.captured_at||''}`;
+        if(text)text.textContent='Dokumen sudah tersimpan. Tekan pratinjau untuk memuat foto.';
+        const preview=byId('v95KtpPreviewWrap_'+cat);
+        if(preview){preview.dataset.driveFileId=latest.drive_file_id||'';preview.dataset.fileName=latest.file_name||cat;preview.style.cursor='pointer';preview.title='Klik untuk melihat foto';}
+      }
+      setInfo('Dokumen tersambung ke Data Customer. File terbaru ditandai sebagai dokumen utama.');
+    }catch(err){setInfo('Gagal membaca dokumen tersimpan: '+(err.message||err),true);}
+  }
+  async function selectCustomer(code){
+    const row=rows('SELECT customer_code,customer_label,status_customer,kecamatan,kelurahan,alamat FROM customers WHERE customer_code=?',[String(code)])[0];
+    if(!row){setInfo('Data customer tidak ditemukan di database lokal.',true);return;}
+    selected=row;
+    const label=cleanLabel(row);
+    byId('v95KtpUpdateCustomerName').textContent=`${row.customer_code} — ${label}`;
+    byId('v95KtpUpdateCustomerMeta').textContent=[row.status_customer,row.kecamatan,row.kelurahan].filter(Boolean).join(' · ');
+    byId('v95KtpUpdateSelected').hidden=false;
+    byId('v95KtpUpdateResults').innerHTML='';
+    byId('v95KtpUpdateSearchInfo').textContent='Customer terpilih. Unggah foto KTP dan/atau NPWP di bawah ini.';
+    await loadDocs();
+  }
+  async function preview(cat){
+    const wrap=byId('v95KtpPreviewWrap_'+cat),text=byId('v95KtpPreviewText_'+cat),img=byId('v95KtpPreview_'+cat);
+    const id=wrap?.dataset.driveFileId,name=wrap?.dataset.fileName||cat;
+    if(!id){if(text)text.textContent='Belum ada dokumen untuk ditampilkan.';return;}
+    try{
+      if(!v95GoogleTokenIsValid()){
+        if(text)text.textContent='Meminta izin Google Drive…';
+        await v95RequestGoogleTokenFromGesture();
+      }
+      if(text)text.textContent='Memuat foto dari Google Drive…';
+      const blob=v95DriveBlobCache.get(id)||await v95DriveDownload(id);
+      v95DriveBlobCache.set(id,blob);
+      const url=URL.createObjectURL(blob);objectUrls.push(url);
+      img.onload=()=>{img.style.display='block';if(text)text.style.display='none';};
+      img.onerror=()=>{img.style.display='none';if(text){text.style.display='block';text.textContent='Pratinjau gagal ditampilkan.';}};
+      img.src=url;
+    }catch(err){if(text){text.style.display='block';text.textContent='Gagal memuat: '+(err.message||err);}}
+  }
+  function bind(){
+    const root=byId('v95KtpUpdateTool');if(!root||root.dataset.bound)return;
+    root.dataset.bound='1';
+    const search=byId('v95KtpUpdateSearch');
+    search?.addEventListener('input',e=>{
+      clearTimeout(searchTimer);
+      const q=e.target.value;
+      searchTimer=setTimeout(()=>searchCustomers(q),180);
+    });
+    byId('v95KtpUpdateResults')?.addEventListener('click',e=>{
+      const button=e.target.closest('[data-v95-ktp-customer]');if(!button)return;
+      selectCustomer(button.dataset.v95KtpCustomer).catch(err=>setInfo(err.message||err,true));
+    });
+    byId('v95KtpUpdateChangeCustomer')?.addEventListener('click',()=>{
+      selected=null;clearUrls();byId('v95KtpUpdateSelected').hidden=true;
+      byId('v95KtpUpdateSearch').value='';byId('v95KtpUpdateResults').innerHTML='';
+      byId('v95KtpUpdateSearch').focus();byId('v95KtpUpdateSearchInfo').textContent='Cari customer lain. Masukkan minimal 2 karakter.';
+    });
+    byId('v95KtpUpdateCards')?.addEventListener('click',e=>{
+      const trigger=e.target.closest('[data-v95-ktp-trigger]');
+      if(trigger){
+        if(!selected)return;
+        const cat=trigger.dataset.v95KtpTrigger,source=trigger.dataset.v95KtpTriggerSource||'gallery';
+        const input=byId(`v95KtpFile_${cat}_${source}`),state=byId('v95KtpDocStatus_'+cat);
+        if(!input)return;
+        if(v95GoogleTokenIsValid()){input.click();return;}
+        if(state)state.textContent='Meminta izin Google Drive…';
+        v95RequestGoogleTokenFromGesture().then(()=>{if(state)state.textContent='Google Drive siap. Tekan tombol '+(source==='camera'?'Kamera':'Galeri')+' sekali lagi.';})
+          .catch(err=>{if(state)state.textContent='Izin Google gagal: '+(err.message||err);alert('Google Drive belum mendapat izin: '+(err.message||err));});
+        return;
+      }
+      const wrap=e.target.closest('[data-drive-file-id]');if(wrap){const cat=wrap.id.replace('v95KtpPreviewWrap_','');preview(cat).catch(()=>{});}
+    });
+    byId('v95KtpUpdateCards')?.addEventListener('change',async e=>{
+      const input=e.target.closest('[data-v95-ktp-file]');if(!input||!input.files?.[0]||!selected)return;
+      const code=String(selected.customer_code),cat=input.dataset.v95KtpFile;
+      const buttons=root.querySelectorAll(`[data-v95-ktp-trigger="${cat}"]`),state=byId('v95KtpDocStatus_'+cat);
+      buttons.forEach(x=>x.disabled=true);if(state)state.textContent='Mengompres dan mengunggah '+cat+' ke Google Drive…';
+      try{
+        const name=await v95UploadIdentityPhoto(code,cat,input.files[0]);
+        if(state)state.textContent='Berhasil diperbarui: '+name;
+        await loadDocs();
+        setInfo(`${cat} berhasil diunggah. Dokumen sudah terhubung ke Data Customer ${code}.`);
+        if(typeof toast==='function')toast(`${cat} berhasil diperbarui untuk ${code}.`);
+      }catch(err){
+        if(state)state.textContent='Gagal: '+(err.message||err);
+        alert(`Upload ${cat} gagal: `+(err.message||err));
+      }finally{buttons.forEach(x=>x.disabled=false);input.value='';}
+    });
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind,{once:true});else bind();
+})();
+
+
+/* V95 Tool Usulan Toko Bermasalah.
+   Photo goes to a dedicated Drive folder and proposal details are recorded in
+   customer_problem_proposals. Does not alter survey history or customer_photos. */
+(function v95InstallProblemProposalTool(){
+  if(window.__v95ProblemProposalToolInstalled)return;
+  window.__v95ProblemProposalToolInstalled=true;
+  let selected=null,selectedFile=null,searchTimer=null,previewUrl='';
+  const byId=id=>document.getElementById(id);
+  const escText=value=>typeof v95Esc==='function'?v95Esc(value):String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const cleanLabel=row=>{
+    const code=String(row?.customer_code||'').trim();
+    let label=String(row?.customer_label||code).trim();
+    if(code&&label.toLowerCase().startsWith(code.toLowerCase()))label=label.slice(code.length).replace(/^[-\\s]+/,'').trim();
+    return label||code;
+  };
+  function setInfo(message,isError=false){const el=byId('v95ProblemSubmitStatus');if(el){el.textContent=message||'';el.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
+  function clearPreview(){if(previewUrl){try{URL.revokeObjectURL(previewUrl)}catch(_){}previewUrl='';}const img=byId('v95ProblemPhotoImage'),placeholder=byId('v95ProblemPhotoPlaceholder');if(img){img.removeAttribute('src');img.style.display='none';}if(placeholder){placeholder.textContent='Belum ada foto yang dipilih';placeholder.style.display='block';}}
+  function setPhoto(file){
+    selectedFile=file||null;clearPreview();
+    const name=byId('v95ProblemPhotoName');
+    if(!file){if(name)name.textContent='Pilih satu foto toko.';return;}
+    if(!String(file.type||'').startsWith('image/')){selectedFile=null;if(name)name.textContent='File harus berupa gambar.';setInfo('Pilih file gambar JPG, PNG, atau format foto yang didukung.',true);return;}
+    if(file.size>20*1024*1024){selectedFile=null;if(name)name.textContent='Ukuran foto melebihi 20 MB.';setInfo('Ukuran file terlalu besar. Pilih foto maksimal 20 MB.',true);return;}
+    if(name)name.textContent=`${file.name} · ${(file.size/1024/1024).toFixed(2)} MB`;
+    previewUrl=URL.createObjectURL(file);const img=byId('v95ProblemPhotoImage'),placeholder=byId('v95ProblemPhotoPlaceholder');
+    if(img){img.src=previewUrl;img.style.display='block';}if(placeholder)placeholder.style.display='none';
+    setInfo('Foto siap diunggah.');
+  }
+  function searchCustomers(query){
+    const host=byId('v95ProblemSearchResults'),info=byId('v95ProblemSearchInfo');if(!host||!info)return;
+    const q=String(query||'').trim();
+    if(!db||!v95CloudReady){host.innerHTML='';info.textContent='Database belum siap. Login dan tunggu sinkronisasi lokal selesai.';return;}
+    if(q.length<2){host.innerHTML='';info.textContent='Masukkan minimal 2 karakter untuk mencari customer.';return;}
+    try{
+      const like='%'+q+'%',prefix=q+'%';
+      const found=rows(`SELECT customer_code,customer_label,status_customer,kecamatan,kelurahan,alamat
+        FROM customers
+        WHERE upper(customer_code) LIKE upper(?) OR upper(customer_label) LIKE upper(?) OR upper(COALESCE(alamat,'')) LIKE upper(?)
+        ORDER BY CASE WHEN upper(trim(customer_code))=upper(trim(?)) THEN 0 WHEN upper(customer_code) LIKE upper(?) THEN 1 WHEN upper(customer_label) LIKE upper(?) THEN 2 ELSE 3 END,
+        customer_label COLLATE NOCASE,customer_code LIMIT 30`,[like,like,like,q,prefix,prefix]);
+      if(!found.length){host.innerHTML='<div class="notice" style="grid-column:1/-1">Customer tidak ditemukan. Periksa kembali kode atau nama toko.</div>';info.textContent='0 customer ditemukan.';return;}
+      host.innerHTML=found.map(row=>`<button type="button" class="v95-ktp-customer-result" data-v95-problem-customer="${escText(row.customer_code)}"><b>${escText(row.customer_code)} — ${escText(cleanLabel(row))}</b><small>${escText(row.status_customer||'Status tidak tersedia')}${row.kecamatan?' · '+escText(row.kecamatan):''}${row.kelurahan?' · '+escText(row.kelurahan):''}</small></button>`).join('');
+      info.textContent=`Menampilkan ${found.length} hasil teratas. Pilih customer yang benar.`;
+    }catch(err){host.innerHTML=`<div class="notice">Pencarian gagal: ${escText(err.message||err)}</div>`;info.textContent='Gagal mencari customer.';}
+  }
+  function fillProposalDAOptions(selectedCode=''){
+    const select=byId('v95ProblemDA');if(!select)return;
+    try{
+      if(typeof ensureSalesStatusColumn==='function')ensureSalesStatusColumn();
+      const active=rows(`SELECT da_code,nama_da,depo,area,team,divisi,urut,display_order FROM sales
+        WHERE COALESCE(NULLIF(upper(trim(status_da)),''),CASE WHEN upper(trim(divisi)) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
+        ORDER BY COALESCE(display_order,2147483647),da_code`);
+      select.innerHTML='<option value="">Pilih DA aktif untuk usulan…</option>'+active.map(x=>{const code=String(x.da_code||'');const label=[code,x.nama_da||'',x.depo||'',x.divisi||''].filter(Boolean).join(' · ');return `<option value="${escText(code)}">${escText(label)}</option>`;}).join('');
+      if(selectedCode&&active.some(x=>String(x.da_code).toUpperCase()===String(selectedCode).toUpperCase()))select.value=String(selectedCode);
+      if(!active.length)select.innerHTML='<option value="">Tidak ada DA aktif di master sales</option>';
+    }catch(e){select.innerHTML='<option value="">Gagal memuat DA aktif</option>';console.warn('DA aktif untuk usulan:',e);}
+  }
+  function selectCustomer(code){
+    const row=rows('SELECT customer_code,customer_label,status_customer,kecamatan,kelurahan,alamat FROM customers WHERE customer_code=?',[String(code)])[0];
+    if(!row){setInfo('Customer tidak ditemukan pada database lokal.',true);return;}
+    selected=row;
+    const currentDa=rows('SELECT da_code FROM assignments WHERE customer_code=? ORDER BY assignment_id LIMIT 1',[String(row.customer_code)])[0]?.da_code||'';
+    fillProposalDAOptions(currentDa);
+    byId('v95ProblemCustomerName').textContent=`${row.customer_code} — ${cleanLabel(row)}`;
+    byId('v95ProblemCustomerMeta').textContent=[row.status_customer,row.kecamatan,row.kelurahan].filter(Boolean).join(' · ');
+    byId('v95ProblemSelected').hidden=false;byId('v95ProblemSearchResults').innerHTML='';
+    byId('v95ProblemSearchInfo').textContent='Customer terpilih. Lengkapi keterangan dan foto toko.';
+    setInfo('Customer siap diajukan.');
+  }
+  async function ensureProblemFolder(token){
+    const saved=await v95GetSetting('drive_folder_problem_store');if(saved)return saved;
+    const root=String(V95_CFG.DRIVE_ROOT_FOLDER_ID||'').trim();if(!root)throw new Error('Folder utama Google Drive belum disetel pada v95-config.js.');
+    const folder=await v95DriveFindOrCreateFolder(token,root,'Toko Bermasalah');
+    await v95SaveSetting('drive_folder_problem_store',folder);return folder;
+  }
+  async function submitProposal(){
+    if(!selected){setInfo('Pilih customer terlebih dahulu.',true);return;}
+    if(!v95Client||!v95Session||!v95CloudReady){setInfo('Login Supabase terlebih dahulu.',true);return;}
+    const reason=String(byId('v95ProblemReason')?.value||'').trim();
+    const other=String(byId('v95ProblemOtherReason')?.value||'').trim();
+    const proposedDaCode=String(byId('v95ProblemDA')?.value||'').trim();
+    const proposedDa=proposedDaCode?rows(`SELECT da_code,nama_da,depo,area,team,divisi,urut,status_da FROM sales WHERE da_code=? COLLATE NOCASE AND COALESCE(NULLIF(upper(trim(status_da)),''),CASE WHEN upper(trim(divisi)) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'`,[proposedDaCode])[0]:null;
+    if(!proposedDa){setInfo('Pilih Kode DA Usulan dari daftar DA aktif.',true);byId('v95ProblemDA')?.focus();return;}
+    if(!(Array.isArray(V95_FIELD_SURVEY_PROBLEM_OPTIONS)&&V95_FIELD_SURVEY_PROBLEM_OPTIONS.includes(reason))){setInfo('Pilih Keterangan toko bermasalah.',true);byId('v95ProblemReason')?.focus();return;}
+    if(!selectedFile){setInfo('Pilih foto toko terlebih dahulu.',true);return;}
+    const button=byId('v95ProblemSubmit');if(button)button.disabled=true;
+    let uploaded=null,activeToken='';
+    try{
+      // Start OAuth while still in the submit-button user gesture.
+      const tokenPromise=v95GoogleTokenIsValid()?Promise.resolve(v95GoogleAccessToken):v95RequestGoogleTokenFromGesture();
+      setInfo('Menghubungkan Google Drive…');
+      const token=await tokenPromise;activeToken=token;
+      setInfo('Menyiapkan folder Toko Bermasalah…');
+      const folderId=await ensureProblemFolder(token);
+      setInfo('Mengompres foto toko…');
+      const blob=await v95CompressImage(selectedFile);
+      const code=String(selected.customer_code||'').trim();
+      if(!/^[A-Za-z0-9_-]+$/.test(code))throw new Error('Kode customer tidak sesuai format nama file.');
+      const fileName=`${code}.jpg`;
+      setInfo(`Mengunggah ${fileName} ke Google Drive…`);
+      uploaded=await v95DriveUpload(token,folderId,fileName,blob);
+      setInfo('Menyimpan detail usulan ke Supabase…');
+      const now=new Date().toISOString();
+      const payload={owner_id:v95Session.user.id,customer_code:code,customer_label:cleanLabel(selected),proposed_da_code:String(proposedDa.da_code),proposed_da_name:String(proposedDa.nama_da||''),problem_reason:reason,other_reason:other||null,photo_drive_file_id:uploaded.id,photo_file_name:fileName,drive_folder_id:folderId,created_at:now,updated_at:now};
+      const {error}=await v95Client.from('customer_problem_proposals').insert(payload);
+      if(error)throw new Error(error.message||'Gagal menyimpan data usulan.');
+      setInfo(`Usulan ${code} berhasil disimpan. Foto tersimpan di Drive/Toko Bermasalah/${fileName}.`);
+      if(typeof toast==='function')toast(`Usulan toko bermasalah ${code} berhasil disimpan.`);
+      byId('v95ProblemReason').value='';byId('v95ProblemOtherReason').value='';
+      setPhoto(null);byId('v95ProblemPhotoCamera').value='';byId('v95ProblemPhotoGallery').value='';
+    }catch(err){
+      if(uploaded?.id){try{await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(uploaded.id)}`,{method:'DELETE',headers:{Authorization:'Bearer '+(activeToken|| (v95GoogleTokenIsValid()?v95GoogleAccessToken:''))}});}catch(_){}}
+      setInfo('Usulan belum tersimpan: '+(err.message||err),true);
+    }finally{if(button)button.disabled=false;}
+  }
+  function bind(){
+    const root=byId('v95ProblemProposalTool');if(!root||root.dataset.bound)return;root.dataset.bound='1';
+    const search=byId('v95ProblemSearch');search?.addEventListener('input',e=>{clearTimeout(searchTimer);const q=e.target.value;searchTimer=setTimeout(()=>searchCustomers(q),180);});
+    byId('v95ProblemSearchResults')?.addEventListener('click',e=>{const b=e.target.closest('[data-v95-problem-customer]');if(b)selectCustomer(b.dataset.v95ProblemCustomer);});
+    byId('v95ProblemChangeCustomer')?.addEventListener('click',()=>{selected=null;byId('v95ProblemSelected').hidden=true;byId('v95ProblemSearch').value='';byId('v95ProblemSearchResults').innerHTML='';byId('v95ProblemSearchInfo').textContent='Masukkan minimal 2 karakter untuk mencari customer.';byId('v95ProblemSearch').focus();});
+    const reason=byId('v95ProblemReason');
+    if(reason&&Array.isArray(V95_FIELD_SURVEY_PROBLEM_OPTIONS)){reason.insertAdjacentHTML('beforeend',V95_FIELD_SURVEY_PROBLEM_OPTIONS.map(x=>`<option value="${escText(x)}">${escText(x)}</option>`).join(''));}
+    root.querySelectorAll('[data-v95-problem-pick]').forEach(b=>b.addEventListener('click',()=>{const src=b.dataset.v95ProblemPick;const input=byId(src==='camera'?'v95ProblemPhotoCamera':'v95ProblemPhotoGallery');input?.click();}));
+    byId('v95ProblemPhotoCamera')?.addEventListener('change',e=>{if(e.target.files?.[0]){byId('v95ProblemPhotoGallery').value='';setPhoto(e.target.files[0]);}});
+    byId('v95ProblemPhotoGallery')?.addEventListener('change',e=>{if(e.target.files?.[0]){byId('v95ProblemPhotoCamera').value='';setPhoto(e.target.files[0]);}});
+    byId('v95ProblemClearPhoto')?.addEventListener('click',()=>{setPhoto(null);byId('v95ProblemPhotoCamera').value='';byId('v95ProblemPhotoGallery').value='';});
+    byId('v95ProblemSubmit')?.addEventListener('click',submitProposal);
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind,{once:true});else bind();
+})();
+
+
+/* V95: Rekap Usulan Toko Bermasalah — DA aktif, edit/hapus, Excel LL Update + foto ZIP. */
+(function v95InstallProblemProposalRekap(){
+  if(window.__v95ProblemProposalRekapV1)return;
+  window.__v95ProblemProposalRekapV1=true;
+  const $=id=>document.getElementById(id);
+  const esc=v=>typeof v95Esc==='function'?v95Esc(v):String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const problemOptions=typeof V95_FIELD_SURVEY_PROBLEM_OPTIONS!=='undefined'&&Array.isArray(V95_FIELD_SURVEY_PROBLEM_OPTIONS)?V95_FIELD_SURVEY_PROBLEM_OPTIONS:['Tutup Permanen','Bangkrut','Alih Usaha','Toko Kecewa','Tidak Mau Update KTP','Tidak Potensi','Tidak Potensi Satu Divisi','Toko Kasus','Fiktif','Blacklist','LTT'];
+  let allRows=[],filteredRows=[],editing=null,activeDaCache=null,photoPreviewUrl='';
+  const LL_HEADERS=['Customer','Nama Customer','Alamat','Kecamatan','Kelurahan','LK','NUK','HP','Minggu','DA','Kd DA','DEPO','AREA','TEAM','URUT','Titik GPS','HB','No. Identitas','Status Customer','Tipe Rute','DIV'];
+  const LL_WIDTHS=[14,28,34,20,23,13,12,8,12,27,13,15,19,18,9,22,10,22,16,13,10];
+  function status(message,error=false){const el=$('v95ProblemRekapStatus');if(el){el.textContent=message||'';el.style.color=error?'#b42318':'';}}
+  function localDateText(value){if(!value)return'—';const d=new Date(value);if(!Number.isFinite(d.getTime()))return String(value);return d.toLocaleString('id-ID',{timeZone:'Asia/Jakarta',dateStyle:'short',timeStyle:'short'});}
+  function localDateKey(value){if(!value)return'';const d=new Date(value);if(!Number.isFinite(d.getTime()))return String(value).slice(0,10);const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day}`;}
+  function activeDAs(){
+    if(activeDaCache)return activeDaCache;
+    if(!db)throw new Error('Database SQLite belum dibuka.');
+    if(typeof ensureSalesStatusColumn==='function')ensureSalesStatusColumn();
+    activeDaCache=rows(`SELECT da_code,nama_da,depo,area,team,divisi,urut,status_da,display_order FROM sales
+      WHERE COALESCE(NULLIF(upper(trim(status_da)),''),CASE WHEN upper(trim(divisi)) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
+      ORDER BY COALESCE(display_order,2147483647),da_code`);
+    return activeDaCache;
+  }
+  function daLabel(x){return [x.da_code,x.nama_da,x.depo,x.divisi].filter(Boolean).join(' · ');}
+  function setSelectOptions(select,selected=''){
+    const list=activeDAs();select.innerHTML='<option value="">Pilih DA aktif…</option>'+list.map(x=>`<option value="${esc(x.da_code)}">${esc(daLabel(x))}</option>`).join('');
+    if(selected&&list.some(x=>String(x.da_code).toUpperCase()===String(selected).toUpperCase()))select.value=String(selected);
+  }
+  function getFiltered(){
+    const q=String($('v95ProblemRekapSearch')?.value||'').trim().toLowerCase();
+    const from=$('v95ProblemRekapFrom')?.value||'',to=$('v95ProblemRekapTo')?.value||'';
+    return allRows.filter(r=>{
+      const date=localDateKey(r.created_at);
+      if(from&&date<from)return false;if(to&&date>to)return false;
+      if(q&&!([r.customer_code,r.customer_label,r.proposed_da_code,r.proposed_da_name,r.problem_reason,r.other_reason].some(x=>String(x||'').toLowerCase().includes(q))))return false;
+      return true;
+    });
+  }
+  function render(){
+    filteredRows=getFiltered();const host=$('v95ProblemRekapTable'),btn=$('v95ProblemRekapExport');if(btn)btn.disabled=!filteredRows.length;
+    if(!host)return;
+    if(!filteredRows.length){host.innerHTML='<div class="hint" style="padding:12px">Tidak ada usulan yang cocok dengan filter.</div>';return;}
+    host.innerHTML=`<table><thead><tr><th>No</th><th>Tanggal</th><th>Customer</th><th>Kode DA Usulan</th><th>Nama DA</th><th>Keterangan</th><th>Alasan lainnya</th><th>Foto</th><th>Aksi</th></tr></thead><tbody>${filteredRows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(localDateText(r.created_at))}</td><td><b>${esc(r.customer_code)}</b><br>${esc(r.customer_label||'')}</td><td>${esc(r.proposed_da_code||'—')}</td><td>${esc(r.proposed_da_name||'—')}</td><td>${esc(r.problem_reason||'—')}</td><td>${esc(r.other_reason||'—')}</td><td>${esc(r.photo_file_name||`${r.customer_code}.jpg`)}</td><td><div class="v95-problem-rekap-actions"><button type="button" data-v95-problem-edit="${esc(r.id)}">Edit</button><button type="button" class="danger" data-v95-problem-delete="${esc(r.id)}">Hapus</button></div></td></tr>`).join('')}</tbody></table>`;
+  }
+  async function load(){
+    if(!v95Client||!v95CloudReady||!v95Session){status('Login Supabase terlebih dahulu.',true);return;}
+    const button=$('v95ProblemRekapLoad');if(button)button.disabled=true;status('Mengambil rekap usulan dari Supabase…');
+    try{
+      const result=[];let from=0;
+      for(;;){const {data,error}=await v95Client.from('customer_problem_proposals').select('id,owner_id,customer_code,customer_label,proposed_da_code,proposed_da_name,problem_reason,other_reason,photo_drive_file_id,photo_file_name,drive_folder_id,created_at,updated_at').eq('owner_id',v95Session.user.id).order('created_at',{ascending:false}).range(from,from+999);if(error){if(/proposed_da_code|column/i.test(error.message||''))throw new Error('Kolom Kode DA Usulan belum tersedia. Jalankan V95_Tool_Usulan_Toko_Bermasalah_DA_Rekap_Migration.sql satu kali.');throw new Error(error.message||'Gagal membaca rekap.');}if(!data?.length)break;result.push(...data);from+=data.length;if(data.length<1000)break;}
+      allRows=result;render();status(`${result.length.toLocaleString('id-ID')} usulan berhasil dimuat. ${filteredRows.length.toLocaleString('id-ID')} sesuai filter.`);
+    }catch(e){status(e.message||String(e),true);}
+    finally{if(button)button.disabled=false;}
+  }
+  function openEditor(id){
+    const record=allRows.find(x=>String(x.id)===String(id));if(!record)return;
+    if(!db){alert('Buka database SQLite terlebih dahulu untuk memuat daftar DA aktif.');return;}
+    try{
+      editing=record;activeDaCache=null;setSelectOptions($('v95ProblemProposalEditDA'),record.proposed_da_code||'');
+      $('v95ProblemProposalEditReason').innerHTML='<option value="">Pilih keterangan…</option>'+problemOptions.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');
+      $('v95ProblemProposalEditReason').value=record.problem_reason||'';$('v95ProblemProposalEditOther').value=record.other_reason||'';
+      $('v95ProblemProposalEditCustomer').textContent=`${record.customer_code} — ${record.customer_label||''}`;
+      $('v95ProblemProposalEditPhoto').value='';$('v95ProblemProposalEditPhotoName').textContent=`Foto saat ini: ${record.photo_file_name||record.customer_code+'.jpg'}. Pilih file hanya jika ingin mengganti foto.`;
+      $('v95ProblemProposalEditStatus').textContent='Perubahan disimpan ke Supabase; foto pengganti akan memperbarui file di Google Drive.';
+      $('v95ProblemProposalEditModal').classList.add('show');
+    }catch(e){alert('Gagal membuka edit usulan: '+(e.message||e));}
+  }
+  function closeEditor(){editing=null;$('v95ProblemProposalEditModal')?.classList.remove('show');}
+  async function saveEdit(e){
+    e.preventDefault();if(!editing)return;
+    const daCode=String($('v95ProblemProposalEditDA').value||'').trim(),reason=String($('v95ProblemProposalEditReason').value||'').trim(),other=String($('v95ProblemProposalEditOther').value||'').trim(),photo=$('v95ProblemProposalEditPhoto').files?.[0]||null;
+    const da=activeDAs().find(x=>String(x.da_code).toUpperCase()===daCode.toUpperCase());
+    if(!da){$('v95ProblemProposalEditStatus').textContent='Pilih Kode DA Usulan yang masih aktif.';return;}
+    if(!problemOptions.includes(reason)){$('v95ProblemProposalEditStatus').textContent='Pilih Keterangan toko bermasalah.';return;}
+    const save=$('v95ProblemProposalEditSave');save.disabled=true;$('v95ProblemProposalEditStatus').textContent='Menyimpan perubahan…';
+    try{
+      let newPhotoId=editing.photo_drive_file_id||'';let token='';
+      if(photo){
+        if(!String(photo.type||'').startsWith('image/'))throw new Error('File pengganti harus berupa foto.');
+        if(photo.size>20*1024*1024)throw new Error('Ukuran foto maksimal 20 MB.');
+        token=v95GoogleTokenIsValid()?v95GoogleAccessToken:await v95RequestGoogleTokenFromGesture();
+        const blob=await v95CompressImage(photo);const fileName=`${editing.customer_code}.jpg`;
+        if(newPhotoId){
+          const response=await fetch(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(newPhotoId)}?uploadType=media`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'image/jpeg'},body:blob});
+          if(!response.ok){let msg='';try{msg=(await response.json()).error?.message||''}catch(_){}throw new Error(msg||`Gagal memperbarui foto Google Drive (${response.status}).`);}
+        }else{
+          let folder=editing.drive_folder_id||'';
+          if(!folder){const root=String(V95_CFG.DRIVE_ROOT_FOLDER_ID||'').trim();if(!root)throw new Error('Folder Drive utama belum disetel.');folder=await v95DriveFindOrCreateFolder(token,root,'Toko Bermasalah');}
+          const up=await v95DriveUpload(token,folder,fileName,blob);newPhotoId=up.id;editing.drive_folder_id=folder;
+        }
+      }
+      const update={proposed_da_code:String(da.da_code),proposed_da_name:String(da.nama_da||''),problem_reason:reason,other_reason:other||null,updated_at:new Date().toISOString()};
+      if(photo){update.photo_drive_file_id=newPhotoId;update.photo_file_name=`${editing.customer_code}.jpg`;}
+      if(!v95Client||!v95Session)throw new Error('Sesi Supabase tidak tersedia.');
+      const {error}=await v95Client.from('customer_problem_proposals').update(update).eq('id',editing.id).eq('owner_id',v95Session.user.id);
+      if(error)throw new Error(error.message||'Gagal menyimpan perubahan.');
+      if(photo&&editing.photo_drive_file_id&&newPhotoId!==editing.photo_drive_file_id){try{await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(editing.photo_drive_file_id)}`,{method:'DELETE',headers:{Authorization:'Bearer '+token}});}catch(_){}}
+      closeEditor();toast('Usulan toko bermasalah berhasil diperbarui.');await load();
+    }catch(err){$('v95ProblemProposalEditStatus').textContent='Gagal menyimpan: '+(err.message||err);}
+    finally{save.disabled=false;}
+  }
+  async function deleteRow(id){
+    const r=allRows.find(x=>String(x.id)===String(id));if(!r)return;
+    if(!confirm(`Hapus usulan ${r.customer_code} — ${r.customer_label||''} beserta foto Google Drive-nya? Data customer dan hasil Input Survey tidak dihapus.`))return;
+    try{
+      // Start Drive OAuth immediately from the delete-button gesture. If it fails,
+      // keep the Supabase row intact instead of deleting only half the record.
+      const tokenPromise=r.photo_drive_file_id?(v95GoogleTokenIsValid()?Promise.resolve(v95GoogleAccessToken):v95RequestGoogleTokenFromGesture()):Promise.resolve('');
+      const token=await tokenPromise;
+      const {error}=await v95Client.from('customer_problem_proposals').delete().eq('id',r.id).eq('owner_id',v95Session.user.id);
+      if(error)throw new Error(error.message||'Gagal menghapus usulan.');
+      let warning='';
+      if(r.photo_drive_file_id){
+        const resp=await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(r.photo_drive_file_id)}`,{method:'DELETE',headers:{Authorization:'Bearer '+token}});
+        if(!resp.ok&&resp.status!==404){let msg='';try{msg=(await resp.json()).error?.message||''}catch(_){}warning=' Data usulan terhapus, tetapi foto Google Drive belum terhapus: '+(msg||resp.status);}
+      }
+      toast('Usulan dihapus.'+warning);await load();
+    }catch(e){alert('Hapus usulan gagal: '+(e.message||e));}
+  }
+  function addWorkbookRows(ws,headers,rowsData,widths){
+    ws.columns=headers.map((header,i)=>({header,key:'c'+i,width:widths[i]||18}));
+    const numericColumns=new Set([5,7,14,16]); // LK, HP, URUT, HB follow the numeric types in LL Update.xlsx.
+    rowsData.forEach(r=>ws.addRow(r.map((v,i)=>{if(v==null||v==='')return'';if(numericColumns.has(i)&&Number.isFinite(Number(v)))return Number(v);return String(v);})));
+    if(ws.name==='LL Update'){ws.getColumn(6).numFmt='#,##0';ws.getColumn(8).numFmt='0';ws.getColumn(15).numFmt='0';ws.getColumn(17).numFmt='#,##0';}
+    const h=ws.getRow(1);h.height=24;h.font={bold:true,color:{argb:'FF000000'}};h.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFC000'}};h.alignment={vertical:'middle',horizontal:'center',wrapText:true};
+    ws.autoFilter={from:{row:1,column:1},to:{row:Math.max(1,rowsData.length+1),column:headers.length}};ws.views=[{state:'frozen',ySplit:1}];
+    ws.eachRow((row,rowNumber)=>{if(rowNumber>1){row.height=20;row.alignment={vertical:'middle',wrapText:false};}});
+  }
+  function customerAssignmentsFor(codes,proposalRows){
+    const customers=new Map(),assignments=new Map(),sales=new Map();
+    for(let i=0;i<codes.length;i+=400){const batch=codes.slice(i,i+400),ph=batch.map(()=>'?').join(',');
+      rows(`SELECT * FROM customers WHERE customer_code IN (${ph})`,batch).forEach(x=>customers.set(String(x.customer_code),x));
+      rows(`SELECT * FROM assignments WHERE customer_code IN (${ph}) ORDER BY assignment_id`,batch).forEach(x=>{const k=String(x.customer_code);if(!assignments.has(k))assignments.set(k,[]);assignments.get(k).push(x);});
+    }
+    const daCodes=[...new Set(proposalRows.map(x=>String(x.proposed_da_code||'').trim()).filter(Boolean))];
+    for(let i=0;i<daCodes.length;i+=400){const batch=daCodes.slice(i,i+400),ph=batch.map(()=>'?').join(',');rows(`SELECT * FROM sales WHERE da_code IN (${ph})`,batch).forEach(x=>sales.set(String(x.da_code).toUpperCase(),x));}
+    return {customers,assignments,sales};
+  }
+  function llRow(p,maps){
+    const code=String(p.customer_code||''),c=maps.customers.get(code)||{},alist=maps.assignments.get(code)||[];
+    const a=alist.find(x=>String(x.da_code||'').toUpperCase()===String(p.proposed_da_code||'').toUpperCase())||alist[0]||{};
+    const da=maps.sales.get(String(p.proposed_da_code||'').toUpperCase())||{};
+    let name=String(c.customer_label||p.customer_label||code);if(name.toLowerCase().startsWith(code.toLowerCase()))name=name.slice(code.length).replace(/^[-\s]+/,'').trim();
+    let daName=String(da.nama_da||p.proposed_da_name||'');if(daName&&!daName.toUpperCase().startsWith(String(p.proposed_da_code||'').toUpperCase()))daName=`${p.proposed_da_code}-${daName}`;
+    let gps=c.gps||a.gps||'';try{if(typeof formatGpsForExport==='function')gps=formatGpsForExport(gps);}catch(_){}
+    return [code,name,a.alamat||c.alamat||'',a.kecamatan||c.kecamatan||'',a.kelurahan||c.kelurahan||'',a.lk??c.lk??'',a.nuk??c.nuk??'',a.hp??'',a.minggu??'',daName,p.proposed_da_code||'',da.depo||a.depo||'',da.area||a.area||'',da.team||a.team||'',da.urut||a.urut||'',gps,a.hb??'',c.no_identitas||'',c.status_customer||a.status_customer||'',a.tipe_rute||'',da.divisi||a.divisi||''];
+  }
+  async function exportZip(){
+    if(!filteredRows.length){alert('Tidak ada usulan untuk diekspor.');return;}
+    if(!db){alert('Buka database SQLite sebelum export agar 21 kolom LL Update dapat diisi.');return;}
+    if(!window.ExcelJS||!window.JSZip){alert('Library Excel/ZIP belum termuat. Periksa koneksi lalu refresh.');return;}
+    const btn=$('v95ProblemRekapExport');btn.disabled=true;status('Menyiapkan workbook LL Update dan foto dari Google Drive…');
+    try{
+      const list=filteredRows.slice().sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')));
+      const codes=[...new Set(list.map(x=>String(x.customer_code)))];const maps=customerAssignmentsFor(codes,list);
+      const uniquePhotos=new Map();for(const p of list){const code=String(p.customer_code);if(p.photo_drive_file_id){const prior=uniquePhotos.get(code);const t=new Date(p.updated_at||p.created_at||0).getTime()||0;const pt=prior?(new Date(prior.updated_at||prior.created_at||0).getTime()||0):0;if(!prior||t>=pt)uniquePhotos.set(code,p);}}
+      // Request Drive scope before the first awaited workbook/network operation.
+      const hasPhotos=uniquePhotos.size>0;const driveTokenPromise=hasPhotos?(v95GoogleTokenIsValid()?Promise.resolve(v95GoogleAccessToken):v95RequestGoogleTokenFromGesture()):Promise.resolve('');
+      const driveToken=await driveTokenPromise;
+      const wb=new ExcelJS.Workbook();wb.creator='CustomerStudio V95';wb.subject='Rekap Usulan Toko Bermasalah';wb.title='LL Update - Toko Bermasalah';wb.created=new Date();
+      const ws=wb.addWorksheet('LL Update');addWorkbookRows(ws,LL_HEADERS,list.map(p=>llRow(p,maps)),LL_WIDTHS);
+      const detail=wb.addWorksheet('Rekap Usulan');
+      const detailHeaders=['Tanggal Usulan','Customer','Nama Customer','Kode DA Usulan','Nama DA Usulan','Keterangan','Alasan Lainnya','Foto'];
+      const detailRows=list.map(p=>[localDateText(p.created_at),p.customer_code,p.customer_label||'',p.proposed_da_code||'',p.proposed_da_name||'',p.problem_reason||'',p.other_reason||'',`${p.customer_code}.jpg`]);
+      addWorkbookRows(detail,detailHeaders,detailRows,[22,14,28,16,28,28,42,20]);
+      const xlsx=await wb.xlsx.writeBuffer();
+      const zip=new JSZip();zip.file('LL_Update_Toko_Bermasalah.xlsx',xlsx);const photosFolder=zip.folder('Foto Toko Bermasalah');const missing=[];let saved=0;
+      const jobs=[...uniquePhotos.entries()];let next=0;
+      const workers=Array.from({length:Math.min(3,jobs.length)},async()=>{while(next<jobs.length){const [code,p]=jobs[next++];try{const blob=await v95DriveDownload(p.photo_drive_file_id,driveToken);photosFolder.file(`${code}.jpg`,blob);saved++;}catch(e){missing.push(`${code}.jpg — ${e.message||e}`);}}});await Promise.all(workers);
+      const dateStamp=new Date().toISOString().slice(0,10).replaceAll('-','');
+      zip.file('README.txt',[`Rekap Usulan Toko Bermasalah`,`Jumlah baris usulan: ${list.length}`,`Jumlah foto customer unik: ${uniquePhotos.size}`,`Foto berhasil dimasukkan: ${saved}`,`Foto gagal: ${missing.length}`,'','Workbook: LL_Update_Toko_Bermasalah.xlsx','Sheet LL Update berisi 21 kolom mengikuti workbook LL Update.xlsx.','Sheet Rekap Usulan berisi rincian keterangan, alasan, DA usulan, tanggal, dan nama file foto.','Foto disimpan pada folder Foto Toko Bermasalah dengan nama kode_customer.jpg.'].join('\r\n'));
+      if(missing.length)zip.file('Foto_Gagal.txt',missing.join('\r\n'));
+      status('Membuat ZIP…');const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:5}});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`Usulan_Toko_Bermasalah_${dateStamp}.zip`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+      status(`Export selesai: ${list.length} baris, ${saved} foto berhasil, ${missing.length} foto gagal.`);toast(`ZIP usulan toko bermasalah berhasil dibuat (${saved} foto).`);
+    }catch(e){status('Export gagal: '+(e.message||e),true);alert('Export gagal: '+(e.message||e));}
+    finally{btn.disabled=!filteredRows.length;}
+  }
+  function bind(){
+    const panel=$('v95ProblemProposalRekapPanel');if(!panel||panel.dataset.v95Bound)return;panel.dataset.v95Bound='1';
+    $('v95ProblemRekapLoad')?.addEventListener('click',load);$('v95ProblemRekapExport')?.addEventListener('click',exportZip);
+    ['v95ProblemRekapSearch','v95ProblemRekapFrom','v95ProblemRekapTo'].forEach(id=>$(id)?.addEventListener('input',render));
+    $('v95ProblemRekapTable')?.addEventListener('click',e=>{const edit=e.target.closest('[data-v95-problem-edit]'),del=e.target.closest('[data-v95-problem-delete]');if(edit)openEditor(edit.dataset.v95ProblemEdit);if(del)deleteRow(del.dataset.v95ProblemDelete);});
+    $('v95ProblemProposalEditClose')?.addEventListener('click',closeEditor);$('v95ProblemProposalEditCancel')?.addEventListener('click',closeEditor);
+    $('v95ProblemProposalEditForm')?.addEventListener('submit',saveEdit);
+    $('v95ProblemProposalEditPhoto')?.addEventListener('change',e=>{$('v95ProblemProposalEditPhotoName').textContent=e.target.files?.[0]?`Foto pengganti: ${e.target.files[0].name}`:`Foto lama tetap digunakan.`;});
+    const oldSetPage=window.setPage;if(typeof oldSetPage==='function'&&!window.__v95ProblemRekapSetPageWrapped){window.__v95ProblemRekapSetPageWrapped=true;window.setPage=function(page,...args){const result=oldSetPage.apply(this,[page,...args]);if(page==='surveyLangganan')setTimeout(()=>load(),100);return result;};}
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind,{once:true});else bind();
+  window.v95LoadProblemProposalRekap=load;
+})();
+
+
+/* V95 Input Survey: keep additional tools behind compact launch buttons. */
+(function v95InitInputSurveyToolButtons(){
+  if(window.__v95InputSurveyToolButtonsV1)return;
+  window.__v95InputSurveyToolButtonsV1=true;
+  const $=id=>document.getElementById(id);
+  let activeTool=null;
+  function setLauncherState(id,expanded){
+    document.querySelectorAll('[data-v95-open-tool]').forEach(btn=>{
+      const isCurrent=btn.dataset.v95OpenTool===id;
+      if(isCurrent)btn.setAttribute('aria-expanded',expanded?'true':'false');
+    });
+  }
+  function closeTool(id){
+    const target=id?$(id):activeTool;
+    if(!target)return;
+    target.classList.remove('v95-tool-popup-open');
+    target.setAttribute('aria-hidden','true');
+    setLauncherState(target.id,false);
+    if(activeTool===target)activeTool=null;
+    const backdrop=$('v95InputSurveyToolsBackdrop');
+    if(!activeTool){
+      if(backdrop)backdrop.hidden=true;
+      document.body.classList.remove('v95-tools-modal-open');
+    }
+  }
+  function openTool(id,trigger){
+    const target=$(id);
+    if(!target)return;
+    if(activeTool&&activeTool!==target)closeTool(activeTool.id);
+    activeTool=target;
+    target.classList.add('v95-tool-popup-open');
+    target.setAttribute('aria-hidden','false');
+    const backdrop=$('v95InputSurveyToolsBackdrop');
+    if(backdrop)backdrop.hidden=false;
+    document.body.classList.add('v95-tools-modal-open');
+    setLauncherState(id,true);
+    const firstInput=target.querySelector('input[type="search"]');
+    if(firstInput)setTimeout(()=>{try{firstInput.focus({preventScroll:true});}catch(_){firstInput.focus();}},60);
+    else target.querySelector('button:not([data-v95-close-tool])')?.focus({preventScroll:true});
+  }
+  function bind(){
+    document.querySelectorAll('[data-v95-open-tool]').forEach(btn=>{
+      if(btn.dataset.v95ToolButtonBound)return;
+      btn.dataset.v95ToolButtonBound='1';
+      btn.addEventListener('click',()=>openTool(btn.dataset.v95OpenTool,btn));
+    });
+    document.querySelectorAll('[data-v95-close-tool]').forEach(btn=>{
+      if(btn.dataset.v95ToolCloseBound)return;
+      btn.dataset.v95ToolCloseBound='1';
+      btn.addEventListener('click',()=>closeTool(btn.dataset.v95CloseTool));
+    });
+    const backdrop=$('v95InputSurveyToolsBackdrop');
+    if(backdrop&&!backdrop.dataset.bound){backdrop.dataset.bound='1';backdrop.addEventListener('click',()=>closeTool());}
+    if(!window.__v95InputSurveyToolEscapeBound){
+      window.__v95InputSurveyToolEscapeBound=true;
+      document.addEventListener('keydown',e=>{if(e.key==='Escape'&&activeTool)closeTool();});
+    }
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind,{once:true});else bind();
+})();
+
+
+/* V95 Input Data Langganan Baru (LB) + Survey Langganan recap/export. */
+(function v95InstallLbEntryModule(){
+  if(window.__v95LbEntryModuleInstalled)return;
+  window.__v95LbEntryModuleInstalled=true;
+  const $=id=>document.getElementById(id);
+  const PHOTO_CATS=['LRR','KTP','NPWP','SPC'];
+  const PHOTO_META={LRR:{title:'Foto Toko',tag:'LRR'},KTP:{title:'Foto KTP',tag:'KTP'},NPWP:{title:'Foto NPWP',tag:'NPWP'},SPC:{title:'Foto Spesimen',tag:'SPC'}};
+  const selectedFiles={LRR:null,KTP:null,NPWP:null,SPC:null};
+  const previewUrls={LRR:'',KTP:'',NPWP:'',SPC:''};
+  let lbCurrentRows=[];
+  let lbDistrictCache=null;
+  let lbDaCache=null;
+  let lbIsSaving=false;
+  const esc=value=>typeof v95Esc==='function'?v95Esc(value):String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  function jakartaDateKey(){
+    const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+    const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day}`;
+  }
+  function dateLabel(value){return typeof v95DateDisplay==='function'?v95DateDisplay(value):String(value||'');}
+  function setStatus(message,error=false){const node=$('v95LbSubmitStatus');if(node){node.textContent=message||'';node.style.color=error?'var(--danger,#b42318)':'var(--muted)';}}
+  function setRekapStatus(message,error=false){const node=$('v95LbRekapSummary');if(node){node.textContent=message||'';node.style.color=error?'var(--danger,#b42318)':'';}}
+  function safeDistrict(raw){
+    let label=String(raw??'').trim().replace(/\s+/g,' ');if(!label)return null;
+    if(typeof v95CustomerDistrictDisplay==='function')label=v95CustomerDistrictDisplay(label);
+    const m=label.match(/^(\d+)\s*[-.]\s*(.+)$/);if(!m)return null;
+    let code=m[1];const name=m[2].trim().replace(/\s+/g,' ');
+    if(/^0\d{2}$/.test(code))code=code.slice(1);
+    if(/^\d$/.test(code))code=code.padStart(2,'0');
+    if(!/^\d{2}$/.test(code)||!name)return null;
+    return {code,name,label:`${code}-${name}`};
+  }
+  function getDistricts(){
+    if(lbDistrictCache)return lbDistrictCache;
+    if(!db)throw new Error('Database SQLite belum dibuka. Buka database terlebih dahulu.');
+    const map=new Map();
+    const source=rows('SELECT kecamatan1,kecamatan2 FROM area_cover');
+    source.forEach(row=>['kecamatan1','kecamatan2'].forEach(key=>{
+      const part=safeDistrict(row[key]);if(!part)return;
+      const mapKey=part.code+'|'+part.name.toUpperCase();if(!map.has(mapKey))map.set(mapKey,part);
+    }));
+    lbDistrictCache=[...map.values()].sort((a,b)=>a.label.localeCompare(b.label,'id'));
+    return lbDistrictCache;
+  }
+  function getActiveDAs(){
+    if(lbDaCache)return lbDaCache;
+    if(!db)throw new Error('Database SQLite belum dibuka. Buka database terlebih dahulu.');
+    if(typeof ensureSalesStatusColumn==='function')ensureSalesStatusColumn();
+    lbDaCache=rows(`SELECT da_code,nama_da,depo,area,team,divisi,status_da,display_order FROM sales
+      WHERE COALESCE(NULLIF(upper(trim(status_da)),''),CASE WHEN upper(trim(divisi)) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
+      ORDER BY COALESCE(display_order,2147483647),da_code`);
+    return lbDaCache;
+  }
+  function fillDaOptions(){
+    const daSelect=$('v95LbDA');if(!daSelect)return;
+    const depo=String($('v95LbDepot')?.value||'').trim().toUpperCase();
+    if(!['2612-CLC','2613-PWK'].includes(depo)){daSelect.innerHTML='<option value="">Pilih Depo terlebih dahulu…</option>';return;}
+    try{
+      const das=getActiveDAs().filter(x=>String(x.depo||'').trim().toUpperCase()===depo);
+      daSelect.innerHTML='<option value="">Pilih DA aktif…</option>'+das.map(x=>`<option value="${esc(x.da_code)}">${esc([x.da_code,x.nama_da,x.divisi].filter(Boolean).join(' · '))}</option>`).join('');
+      if(!das.length)daSelect.innerHTML=`<option value="">Tidak ada DA aktif untuk ${esc(depo)}</option>`;
+    }catch(e){daSelect.innerHTML='<option value="">Gagal memuat DA aktif</option>';setStatus(e.message||String(e),true);}
+  }
+  function fillMasterOptions(){
+    const districtSelect=$('v95LbDistrict'),daSelect=$('v95LbDA');if(!districtSelect||!daSelect)return;
+    try{
+      const districts=getDistricts();
+      districtSelect.innerHTML='<option value="">Pilih kecamatan dari Area Cover…</option>'+districts.map(x=>`<option value="${esc(x.code+'|'+x.name)}">${esc(x.label)}</option>`).join('');
+      if(!districts.length)districtSelect.innerHTML='<option value="">Area Cover belum memiliki kecamatan berkode 2 digit</option>';
+    }catch(e){districtSelect.innerHTML='<option value="">Gagal memuat Area Cover</option>';setStatus(e.message||String(e),true);}
+    fillDaOptions();
+  }
+  function clearPreview(cat){
+    if(previewUrls[cat]){try{URL.revokeObjectURL(previewUrls[cat]);}catch(_){}previewUrls[cat]='';}
+    const img=$('v95LbPreview'+cat),placeholder=$('v95LbPlaceholder'+cat);if(img){img.removeAttribute('src');img.style.display='none';}if(placeholder){placeholder.style.display='block';placeholder.textContent='Belum ada foto';}
+    const name=$('v95LbName'+cat);if(name)name.textContent='Belum dipilih';
+  }
+  function setPhoto(cat,file){
+    selectedFiles[cat]=null;clearPreview(cat);
+    if(!file)return;
+    if(!String(file.type||'').startsWith('image/')){setStatus(`${PHOTO_META[cat].title}: file harus berupa gambar.`,true);return;}
+    if(file.size>20*1024*1024){setStatus(`${PHOTO_META[cat].title}: ukuran maksimal 20 MB.`,true);return;}
+    selectedFiles[cat]=file;
+    const name=$('v95LbName'+cat);if(name)name.textContent=`${file.name} · ${(file.size/1024/1024).toFixed(2)} MB`;
+    const url=URL.createObjectURL(file);previewUrls[cat]=url;const img=$('v95LbPreview'+cat),placeholder=$('v95LbPlaceholder'+cat);if(img){img.src=url;img.style.display='block';}if(placeholder)placeholder.style.display='none';
+    setStatus(`${PHOTO_META[cat].title} siap diunggah.`);
+  }
+  function resetForm(){
+    $('v95LbEntryForm')?.reset();if($('v95LbDate'))$('v95LbDate').value=jakartaDateKey();
+    PHOTO_CATS.forEach(cat=>{selectedFiles[cat]=null;clearPreview(cat);['Camera','Gallery'].forEach(which=>{const input=$('v95Lb'+which+cat);if(input)input.value='';});});
+    setStatus('Form siap untuk input Langganan Baru berikutnya. Alamat dan foto bersifat opsional.');
+  }
+  async function ensureLbFolder(token){
+    let folder=await v95GetSetting('drive_folder_lb');if(folder)return folder;
+    const root=String(V95_CFG.DRIVE_ROOT_FOLDER_ID||'').trim();if(!root)throw new Error('Folder utama Google Drive belum disetel pada v95-config.js.');
+    folder=await v95DriveFindOrCreateFolder(token,root,'Foto LB');await v95SaveSetting('drive_folder_lb',folder);return folder;
+  }
+  function makePhotoName(shopName,category){return `Foto ${v95SafeName(shopName)}#${category}.jpg`;}
+  async function submitForm(e){
+    e?.preventDefault?.();if(lbIsSaving)return;
+    const depo=String($('v95LbDepot')?.value||'').trim().toUpperCase(),shopName=String($('v95LbShopName')?.value||'').trim(),address=String($('v95LbAddress')?.value||'').trim(),districtValue=String($('v95LbDistrict')?.value||''),daCode=String($('v95LbDA')?.value||'').trim(),entryDate=String($('v95LbDate')?.value||'').trim();
+    const districtParts=districtValue.split('|'),districtCode=districtParts[0]||'',districtName=districtParts.slice(1).join('|');
+    if(!['2612-CLC','2613-PWK'].includes(depo)||!shopName||!/^\d{2}$/.test(districtCode)||!districtName||!daCode||!/^\d{4}-\d{2}-\d{2}$/.test(entryDate)){setStatus('Lengkapi Depo, Nama Toko, Kecamatan, DA aktif, dan Tanggal. Alamat dan foto boleh dikosongkan.',true);return;}
+    if(!v95Client||!v95Session||!v95CloudReady){setStatus('Login Supabase terlebih dahulu.',true);return;}
+    if(!db){setStatus('Database SQLite belum dibuka.',true);return;}
+    const da=getActiveDAs().find(x=>String(x.da_code).toUpperCase()===daCode.toUpperCase()&&String(x.depo||'').trim().toUpperCase()===depo);if(!da){setStatus('DA yang dipilih tidak aktif atau tidak termasuk Depo terpilih. Muat ulang daftar DA.',true);lbDaCache=null;return;}
+    lbIsSaving=true;const btn=$('v95LbSubmit');if(btn)btn.disabled=true;
+    const uploaded=[];let token='';
+    try{
+      const photos={LRR:null,KTP:null,NPWP:null,SPC:null};
+      const selectedCategories=PHOTO_CATS.filter(cat=>selectedFiles[cat]);
+      let folderId=null;
+      if(selectedCategories.length){
+        // Minta akses Google Drive hanya jika pengguna memilih setidaknya satu foto.
+        // Jika tidak ada foto, data LB tetap dapat disimpan tanpa OAuth Drive.
+        const tokenPromise=v95GoogleTokenIsValid()?Promise.resolve(v95GoogleAccessToken):v95RequestGoogleTokenFromGesture();
+        setStatus('Menghubungkan Google Drive…');token=await tokenPromise;
+        folderId=await ensureLbFolder(token);
+        for(const cat of selectedCategories){
+          const file=selectedFiles[cat];
+          setStatus(`Mengompres ${PHOTO_META[cat].title}…`);const blob=await v95CompressImage(file);
+          const fileName=makePhotoName(shopName,cat);setStatus(`Mengunggah ${fileName} ke Google Drive…`);
+          const result=await v95DriveUpload(token,folderId,fileName,blob);uploaded.push(result.id);
+          photos[cat]={drive_file_id:result.id,file_name:fileName};
+        }
+      }
+      const daName=String(da.nama_da||'');
+      const payload={owner_id:v95Session.user.id,depo,shop_name:shopName,address:address||null,district_code:districtCode,district_name:districtName,district_label:`${districtCode}-${districtName}`,da_code:String(da.da_code),da_name:daName,entry_date:entryDate,
+        photo_lrr_drive_file_id:photos.LRR?.drive_file_id||null,photo_lrr_file_name:photos.LRR?.file_name||null,
+        photo_ktp_drive_file_id:photos.KTP?.drive_file_id||null,photo_ktp_file_name:photos.KTP?.file_name||null,
+        photo_npwp_drive_file_id:photos.NPWP?.drive_file_id||null,photo_npwp_file_name:photos.NPWP?.file_name||null,
+        photo_spc_drive_file_id:photos.SPC?.drive_file_id||null,photo_spc_file_name:photos.SPC?.file_name||null,
+        drive_folder_id:folderId||null,created_at:new Date().toISOString(),updated_at:new Date().toISOString()};
+      setStatus('Menyimpan data Langganan Baru ke Supabase…');
+      const {data,error}=await v95Client.from('customer_lb_entries').insert(payload).select('id').single();
+      if(error)throw new Error(error.message||'Gagal menyimpan data LB.');
+      setStatus(`Data LB ${shopName} berhasil disimpan${data?.id?' · ID '+data.id:''}. Foto pilihan tersimpan di Google Drive/Foto LB.`);
+      if(typeof toast==='function')toast(`Data Langganan Baru ${shopName} berhasil disimpan.`);
+      resetForm();
+      setStatus(`Data LB ${shopName} berhasil disimpan. Form siap untuk input berikutnya.`);
+      if(typeof window.v95LoadLbDates==='function')await window.v95LoadLbDates(true);
+    }catch(err){
+      for(const id of uploaded){try{await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}`,{method:'DELETE',headers:{Authorization:'Bearer '+token}});}catch(_){}}
+      setStatus('Gagal menyimpan data LB: '+(err.message||err),true);
+      console.error('Input Data LB:',err);
+    }finally{lbIsSaving=false;if(btn)btn.disabled=false;}
+  }
+  async function fetchLbRows(date){
+    if(!v95Client||!v95Session||!v95CloudReady)throw new Error('Login Supabase terlebih dahulu.');
+    if(!date) return [];
+    const all=[];let from=0;
+    for(;;){
+      const {data,error}=await v95Client.from('customer_lb_entries')
+        .select('id,owner_id,depo,shop_name,address,district_code,district_name,district_label,da_code,da_name,entry_date,ste_visited,ste_visit_date,photo_lrr_drive_file_id,photo_lrr_file_name,photo_ktp_drive_file_id,photo_ktp_file_name,photo_npwp_drive_file_id,photo_npwp_file_name,photo_spc_drive_file_id,photo_spc_file_name,drive_folder_id,created_at,updated_at')
+        .eq('owner_id',v95Session.user.id).eq('entry_date',date).order('created_at',{ascending:false}).range(from,from+499);
+      if(error){if(/does not exist|schema cache|could not find the table/i.test(error.message||''))throw new Error('Tabel customer_lb_entries belum tersedia. Jalankan V95_LB_Entry_Migration.sql satu kali di Supabase.');throw new Error(error.message||'Gagal mengambil rekap LB.');}
+      if(!data?.length)break;all.push(...data);from+=data.length;if(data.length<500)break;
+    }
+    return all;
+  }
+  async function loadDates(selectDefault=true){
+    const select=$('v95LbExportDate');if(!select)return;
+    if(!v95Client||!v95Session||!v95CloudReady){select.innerHTML='<option value="">Login Supabase dahulu</option>';setRekapStatus('Login Supabase terlebih dahulu untuk melihat data LB.',true);return;}
+    const old=select.value;setRekapStatus('Mengambil daftar tanggal input LB…');
+    try{
+      const dateSet=new Set();let from=0;
+      for(;;){const {data,error}=await v95Client.from('customer_lb_entries').select('entry_date').eq('owner_id',v95Session.user.id).order('entry_date',{ascending:false}).range(from,from+999);if(error){if(/does not exist|schema cache|could not find the table/i.test(error.message||''))throw new Error('Tabel customer_lb_entries belum tersedia. Jalankan V95_LB_Entry_Migration.sql satu kali di Supabase.');throw new Error(error.message||'Gagal mengambil tanggal LB.');}if(!data?.length)break;data.forEach(x=>{if(x.entry_date)dateSet.add(String(x.entry_date));});from+=data.length;if(data.length<1000)break;}
+      const dates=[...dateSet].sort((a,b)=>b.localeCompare(a));select.innerHTML='<option value="">Pilih tanggal input LB…</option>'+dates.map(d=>`<option value="${esc(d)}">${esc(dateLabel(d))}</option>`).join('');
+      if(old&&dateSet.has(old))select.value=old;else if(selectDefault&&dates.length)select.value=dates[0];
+      if(select.value)await loadRekap();else{lbCurrentRows=[];$('v95LbRekapTable').innerHTML='';setRekapStatus('Belum ada data Langganan Baru yang tersimpan.');$('v95LbExportZip').disabled=true;}
+    }catch(e){select.innerHTML='<option value="">Gagal memuat tanggal LB</option>';setRekapStatus(e.message||String(e),true);}
+  }
+  async function loadRekap(){
+    const date=$('v95LbExportDate')?.value||'';if(!date){lbCurrentRows=[];$('v95LbRekapTable').innerHTML='';$('v95LbExportZip').disabled=true;setRekapStatus('Pilih tanggal input LB terlebih dahulu.');return;}
+    const btn=$('v95LbLoadRekap');if(btn)btn.disabled=true;setRekapStatus('Mengambil rekap Langganan Baru…');
+    try{
+      lbCurrentRows=await fetchLbRows(date);renderRekap();
+      const photoCount=lbCurrentRows.reduce((sum,r)=>sum+PHOTO_CATS.filter(cat=>r['photo_'+cat.toLowerCase()+'_drive_file_id']).length,0);
+      const steCount=lbCurrentRows.filter(r=>!!r.ste_visited||!!r.ste_visit_date).length;
+      setRekapStatus(`${lbCurrentRows.length.toLocaleString('id-ID')} data LB pada ${dateLabel(date)} · ${photoCount.toLocaleString('id-ID')} foto terdaftar · ${steCount.toLocaleString('id-ID')} sudah dikunjungi STE.`);
+    }catch(e){setRekapStatus(e.message||String(e),true);$('v95LbRekapTable').innerHTML='';$('v95LbExportZip').disabled=true;}
+    finally{if(btn)btn.disabled=false;}
+  }
+  function renderRekap(){
+    const host=$('v95LbRekapTable'),btn=$('v95LbExportZip');if(!host)return;if(btn)btn.disabled=!lbCurrentRows.length;
+    if(!lbCurrentRows.length){host.innerHTML='<div class="hint" style="padding:12px">Belum ada data LB pada tanggal yang dipilih.</div>';return;}
+    host.innerHTML=`<table><thead><tr><th>No</th><th>Tanggal</th><th>Depo</th><th>Nama Toko</th><th>Alamat</th><th>Kecamatan</th><th>Kode DA</th><th>Nama DA</th><th>Foto</th><th>Sudah Dikunjungi STE</th><th>Tanggal Kunjung STE</th></tr></thead><tbody>${lbCurrentRows.map((r,i)=>{
+      const photoStatus=PHOTO_CATS.map(cat=>{const field='photo_'+cat.toLowerCase()+'_drive_file_id';return `${cat}: ${r[field]?'✓':'—'}`;}).join(' · ');
+      const steVisited=!!r.ste_visited||!!r.ste_visit_date;
+      return `<tr><td>${i+1}</td><td>${esc(dateLabel(r.entry_date))}</td><td>${esc(r.depo||'')}</td><td><b>${esc(r.shop_name)}</b></td><td>${esc(r.address||'—')}</td><td>${esc(r.district_label||`${r.district_code||''}-${r.district_name||''}`)}</td><td>${esc(r.da_code)}</td><td>${esc(r.da_name||'')}</td><td>${esc(photoStatus)}</td><td><label class="v95-lb-ste-check"><input type="checkbox" data-v95-lb-ste-check="${esc(r.id)}" ${steVisited?'checked':''}> <span>${steVisited?'Sudah':'Belum'}</span></label></td><td><input class="v95-lb-ste-date" type="date" data-v95-lb-ste-date="${esc(r.id)}" value="${esc(r.ste_visit_date||'')}" aria-label="Tanggal kunjung STE untuk ${esc(r.shop_name)}"></td></tr>`;
+    }).join('')}</tbody></table>`;
+  }
+  async function saveSteVisit(id,patch){
+    const row=lbCurrentRows.find(r=>String(r.id)===String(id));if(!row)return;
+    if(!v95Client||!v95Session||!v95CloudReady){setRekapStatus('Login Supabase terlebih dahulu untuk menyimpan status kunjungan STE.',true);renderRekap();return;}
+    if(row.__steSaving)return;row.__steSaving=true;
+    const normalized={...patch,updated_at:new Date().toISOString()};
+    try{
+      const {error}=await v95Client.from('customer_lb_entries').update(normalized).eq('id',row.id).eq('owner_id',v95Session.user.id);
+      if(error)throw new Error(error.message||'Gagal menyimpan status STE.');
+      Object.assign(row,patch);
+      const check=!!row.ste_visited||!!row.ste_visit_date;
+      row.ste_visited=check;
+      renderRekap();
+      const steCount=lbCurrentRows.filter(r=>!!r.ste_visited||!!r.ste_visit_date).length;
+      const photoCount=lbCurrentRows.reduce((sum,r)=>sum+PHOTO_CATS.filter(cat=>r['photo_'+cat.toLowerCase()+'_drive_file_id']).length,0);
+      setRekapStatus(`${lbCurrentRows.length.toLocaleString('id-ID')} data LB · ${photoCount.toLocaleString('id-ID')} foto terdaftar · ${steCount.toLocaleString('id-ID')} sudah dikunjungi STE. Status kunjungan tersimpan.`);
+    }catch(e){setRekapStatus('Gagal menyimpan status STE: '+(e.message||e),true);renderRekap();}
+    finally{row.__steSaving=false;}
+  }
+  function zipUniqueName(folder,name,seen){let base=String(name||'Foto.jpg'),candidate=base,n=2;while(seen.has(candidate.toLowerCase())){const dot=candidate.toLowerCase().lastIndexOf('.');candidate=dot>0?`${base.slice(0,dot)}_${n}${base.slice(dot)}`:`${base}_${n}`;n++;}seen.add(candidate.toLowerCase());return candidate;}
+  async function exportZip(){
+    const date=$('v95LbExportDate')?.value||'';if(!date){alert('Pilih tanggal input LB terlebih dahulu.');return;}if(!window.JSZip||!window.ExcelJS){alert('Library Excel/ZIP belum termuat. Muat ulang halaman dan periksa koneksi internet.');return;}
+    if(!lbCurrentRows.length)await loadRekap();if(!lbCurrentRows.length)return;
+    const list=lbCurrentRows.slice();const hasPhotos=list.some(r=>PHOTO_CATS.some(cat=>r['photo_'+cat.toLowerCase()+'_drive_file_id']));
+    // Start Drive token request immediately in the Export button gesture.
+    const tokenPromise=hasPhotos?(v95GoogleTokenIsValid()?Promise.resolve(v95GoogleAccessToken):v95RequestGoogleTokenFromGesture()):Promise.resolve('');
+    const button=$('v95LbExportZip');if(button)button.disabled=true;setRekapStatus('Menyiapkan workbook Excel dan ZIP foto…');
+    try{
+      const token=await tokenPromise;
+      const wb=new ExcelJS.Workbook();wb.creator='CustomerStudio V95';wb.subject='Data Langganan Baru';wb.title=`Data LB ${dateLabel(date)}`;wb.created=new Date();
+      const ws=wb.addWorksheet('Data LB');
+      ws.columns=[
+        {header:'Tanggal Input LB',key:'date',width:16},{header:'Depo',key:'depo',width:16},{header:'Nama Toko',key:'shop',width:30},{header:'Alamat',key:'address',width:42},
+        {header:'Kecamatan',key:'district',width:24},{header:'Kode DA',key:'da',width:16},{header:'Nama DA',key:'daName',width:28},
+        {header:'Sudah Dikunjungi STE',key:'steVisited',width:22},{header:'Tanggal Kunjung STE',key:'steDate',width:20},
+        {header:'Foto Toko',key:'lrr',width:34},{header:'Foto KTP',key:'ktp',width:34},{header:'Foto NPWP',key:'npwp',width:34},{header:'Foto Spesimen',key:'spc',width:34}
+      ];
+      ws.addRows(list.map(r=>({date:new Date(`${r.entry_date}T00:00:00+07:00`),depo:r.depo||'',shop:r.shop_name,address:r.address||'',district:r.district_label||`${r.district_code}-${r.district_name}`,da:r.da_code,daName:r.da_name||'',steVisited:(r.ste_visited||r.ste_visit_date)?'Sudah':'Belum',steDate:r.ste_visit_date?new Date(`${r.ste_visit_date}T00:00:00+07:00`):'',lrr:r.photo_lrr_file_name||'',ktp:r.photo_ktp_file_name||'',npwp:r.photo_npwp_file_name||'',spc:r.photo_spc_file_name||''})));
+      ws.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}};ws.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF1F4E78'}};ws.getRow(1).alignment={vertical:'middle',horizontal:'center',wrapText:true};ws.getRow(1).height=26;
+      ws.getColumn(1).numFmt='dd/mm/yyyy';ws.getColumn(9).numFmt='dd/mm/yyyy';ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter={from:'A1',to:'M1'};
+      ws.eachRow((row,rowNumber)=>{if(rowNumber>1){row.alignment={vertical:'top',wrapText:true};row.height=30;}});
+      const workbookBuffer=await wb.xlsx.writeBuffer();const zip=new JSZip();zip.file(`Data_LB_${date.replaceAll('-','')}.xlsx`,workbookBuffer);const photoFolder=zip.folder('Foto LB');const failures=[],seen=new Set();let saved=0;
+      const jobs=[];for(const r of list){for(const cat of PHOTO_CATS){const id=r['photo_'+cat.toLowerCase()+'_drive_file_id'];if(!id)continue;jobs.push({r,cat,id,name:r['photo_'+cat.toLowerCase()+'_file_name']||makePhotoName(r.shop_name,cat)});}}
+      let next=0;const workers=Array.from({length:Math.min(3,jobs.length)},async()=>{while(next<jobs.length){const job=jobs[next++];try{const blob=await v95DriveDownload(job.id,token);const name=zipUniqueName(photoFolder,job.name,seen);photoFolder.file(name,blob);saved++;}catch(e){failures.push(`${job.name}: ${e.message||e}`);}}});await Promise.all(workers);
+      const missingPhotos=list.flatMap(r=>PHOTO_CATS.filter(cat=>!r['photo_'+cat.toLowerCase()+'_drive_file_id']).map(cat=>`${r.shop_name}: belum ada ${cat}`));
+      zip.file('README.txt',[`Data Langganan Baru (LB)`,`Tanggal: ${dateLabel(date)}`,`Jumlah data: ${list.length}`,`Sudah dikunjungi STE: ${list.filter(r=>r.ste_visited||r.ste_visit_date).length}`,`Belum dikunjungi STE: ${list.filter(r=>!r.ste_visited&&!r.ste_visit_date).length}`,`Jumlah foto berhasil diunduh: ${saved}`,`Foto gagal diunduh: ${failures.length}`,`Foto belum tersedia: ${missingPhotos.length}`,'','Workbook Data_LB berisi ringkasan data dan nama file foto.','Folder Foto LB berisi foto yang berhasil diunduh dari Google Drive.'].join('\r\n'));
+      if(failures.length)zip.file('Foto_Gagal.txt',failures.join('\r\n'));if(missingPhotos.length)zip.file('Foto_Belum_Tersedia.txt',missingPhotos.join('\r\n'));
+      setRekapStatus('Membuat ZIP…');const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:5}});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`Data_LB_${date.replaceAll('-','')}.zip`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+      setRekapStatus(`Export selesai: ${list.length} data LB · ${saved} foto berhasil dimasukkan · ${failures.length} foto gagal.`);if(typeof toast==='function')toast(`Export Data LB ${dateLabel(date)} berhasil dibuat.`);
+    }catch(e){setRekapStatus('Export ZIP gagal: '+(e.message||e),true);alert('Export Data LB gagal: '+(e.message||e));}
+    finally{if(button)button.disabled=!lbCurrentRows.length;}
+  }
+  function bind(){
+    const form=$('v95LbEntryForm');if(form&&!form.dataset.bound){form.dataset.bound='1';form.addEventListener('submit',submitForm);}
+    if($('v95LbDate'))$('v95LbDate').value=jakartaDateKey();
+    const depotSelect=$('v95LbDepot');if(depotSelect&&!depotSelect.dataset.bound){depotSelect.dataset.bound='1';depotSelect.addEventListener('change',()=>{const daSelect=$('v95LbDA');if(daSelect)daSelect.value='';fillDaOptions();});}
+    document.querySelectorAll('[data-v95-open-tool="v95LbEntryTool"]').forEach(btn=>{if(btn.dataset.lbMasterBound)return;btn.dataset.lbMasterBound='1';btn.addEventListener('click',()=>setTimeout(fillMasterOptions,30));});
+    document.querySelectorAll('[data-v95-lb-pick]').forEach(btn=>{if(btn.dataset.bound)return;btn.dataset.bound='1';btn.addEventListener('click',()=>{const [cat,which]=btn.dataset.v95LbPick.split('-');$('v95Lb'+(which==='camera'?'Camera':'Gallery')+cat)?.click();});});
+    PHOTO_CATS.forEach(cat=>['Camera','Gallery'].forEach(which=>{const input=$('v95Lb'+which+cat);if(input&&!input.dataset.bound){input.dataset.bound='1';input.addEventListener('change',e=>{const file=e.target.files?.[0]||null;if(file){$('v95Lb'+(which==='camera'?'Gallery':'Camera')+cat).value='';setPhoto(cat,file);}});}}));
+    const rekapHost=$('v95LbRekapTable');if(rekapHost&&!rekapHost.dataset.steBound){rekapHost.dataset.steBound='1';rekapHost.addEventListener('change',e=>{
+      const check=e.target.closest('[data-v95-lb-ste-check]');
+      const date=e.target.closest('[data-v95-lb-ste-date]');
+      if(check){const row=lbCurrentRows.find(r=>String(r.id)===String(check.dataset.v95LbSteCheck));if(!row)return;const checked=!!check.checked;saveSteVisit(row.id,checked?{ste_visited:true,ste_visit_date:row.ste_visit_date||jakartaDateKey()}:{ste_visited:false,ste_visit_date:null});return;}
+      if(date){const value=String(date.value||'').trim();saveSteVisit(date.dataset.v95LbSteDate,{ste_visited:!!value,ste_visit_date:value||null});}
+    });}
+    $('v95LbRefreshDates')?.addEventListener('click',()=>loadDates(true));$('v95LbLoadRekap')?.addEventListener('click',loadRekap);$('v95LbExportDate')?.addEventListener('change',loadRekap);$('v95LbExportZip')?.addEventListener('click',exportZip);
+    const oldSetPage=window.setPage;if(typeof oldSetPage==='function'&&!window.__v95LbSetPageWrapped){window.__v95LbSetPageWrapped=true;window.setPage=function(page,...args){const result=oldSetPage.apply(this,[page,...args]);if(page==='surveyLangganan')setTimeout(()=>loadDates(true),120);return result;};}
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind,{once:true});else bind();
+  window.v95LoadLbDates=loadDates;window.v95LoadLbRekap=loadRekap;
+})();
+
+
+/* V95 Survey Langganan compact utility buttons + survey input timestamp. */
+(function(){
+  'use strict';
+  const $=id=>document.getElementById(id);
+  function closeSurveyUtilityPanels(){
+    document.querySelectorAll('#surveyLangganan .v95-survey-utility-panel.is-open').forEach(panel=>{
+      panel.classList.remove('is-open');panel.setAttribute('aria-hidden','true');
+    });
+    const backdrop=$('v95SurveyUtilityBackdrop');if(backdrop){backdrop.classList.remove('is-open');backdrop.setAttribute('aria-hidden','true');}
+  }
+  function openSurveyUtilityPanel(id){
+    const panel=$(id);if(!panel)return;
+    closeSurveyUtilityPanels();
+    panel.classList.add('is-open');panel.setAttribute('aria-hidden','false');
+    const backdrop=$('v95SurveyUtilityBackdrop');if(backdrop){backdrop.classList.add('is-open');backdrop.setAttribute('aria-hidden','false');}
+    const close=panel.querySelector('[data-v95-survey-utility-close]');if(close)close.focus();
+  }
+  function bindSurveyUtilityButtons(){
+    const page=$('surveyLangganan');if(!page||page.dataset.v95UtilityBound==='1')return;
+    page.dataset.v95UtilityBound='1';
+    page.addEventListener('click',e=>{
+      const opener=e.target.closest('[data-v95-survey-utility-open]');
+      if(opener){e.preventDefault();openSurveyUtilityPanel(opener.dataset.v95SurveyUtilityOpen);return;}
+      if(e.target.closest('[data-v95-survey-utility-close]')){e.preventDefault();closeSurveyUtilityPanels();return;}
+    });
+    $('v95SurveyUtilityBackdrop')?.addEventListener('click',closeSurveyUtilityPanels);
+    document.addEventListener('keydown',e=>{if(e.key==='Escape'&&page.querySelector('.v95-survey-utility-panel.is-open'))closeSurveyUtilityPanels();});
+    // Keep the normal survey export table visible; only the five utility panels are modal.
+  }
+  function surveyInputTimestamp(entry,history){
+    return entry?.created_at||entry?.updated_at||history?.created_at||history?.updated_at||'';
+  }
+  function surveyInputTimestampMs(value){
+    if(!value)return 0;const n=new Date(value).getTime();return Number.isFinite(n)?n:0;
+  }
+  function surveyInputTimestampText(value){
+    if(!value)return '—';const d=new Date(value);if(!Number.isFinite(d.getTime()))return String(value);
+    return new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(d);
+  }
+  function surveySortByInputTime(items){
+    return items.sort((a,b)=>surveyInputTimestampMs(b.inputAt)-surveyInputTimestampMs(a.inputAt)||String(a.code||'').localeCompare(String(b.code||''),'id'));
+  }
+  function surveyRowsToSheetWithTimestamp(rowsPreview){
+    const aoa=[['No','Tanggal & Jam Input','Customer','Kategori Toko','Tipe Jalan','Lokasi','Input Angka (6 digit)','Toko Bermasalah']];
+    rowsPreview.forEach((x,i)=>aoa.push([i+1,surveyInputTimestampText(x.inputAt),x.display,v95SurveyEntryValue(x.entry,'store_category'),v95SurveyEntryValue(x.entry,'road_type'),v95SurveyEntryValue(x.entry,'location_type'),v95SurveyEntryValue(x.entry,'number_code'),v95SurveyEntryValue(x.entry,'store_problem_reason')]));
+    const ws=XLSX.utils.aoa_to_sheet(aoa);ws['!cols']=[{wch:7},{wch:22},{wch:38},{wch:24},{wch:24},{wch:22},{wch:24},{wch:30}];ws['!autofilter']={ref:`A1:H${Math.max(1,aoa.length)}`};
+    const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Hasil Survey');return wb;
+  }
+  window.v95SurveyRowsToSheet=surveyRowsToSheetWithTimestamp;
+  window.v95SurveyPreviewExport=async function(){
+    const date=$('v95SurveyExportDate')?.value||'',summary=$('v95SurveyExportSummary'),host=$('v95SurveyExportPreview'),button=$('v95SurveyExportZip');
+    if(!date){v95SurveyPreviewRows=[];if(summary)summary.textContent='Belum ada tanggal survey yang dipilih.';if(host)host.innerHTML='';if(button)button.disabled=true;return;}
+    const surveys=await v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date,created_at,updated_at',q=>q.eq('survey_date',date));
+    const historyByCode=new Map();surveys.forEach(x=>{const code=String(x.customer_code);if(!historyByCode.has(code)||surveyInputTimestampMs(x.created_at)>surveyInputTimestampMs(historyByCode.get(code).created_at))historyByCode.set(code,x);});
+    const codes=[...new Set(surveys.map(x=>String(x.customer_code)))];
+    const [photos,surveyEntryMap]=await Promise.all([
+      (async()=>{const all=[];for(let i=0;i<codes.length;i+=300){const batch=codes.slice(i,i+300);if(!batch.length)continue;const {data,error}=await v95Client.from('customer_photos').select('customer_code,category,file_name,drive_file_id').eq('photo_type','STORE').eq('is_latest',true).in('customer_code',batch);if(error)throw new Error(error.message);all.push(...(data||[]));}return all;})(),
+      v95SurveyGetInputEntries(date,codes)
+    ]);
+    const byCode=new Map();photos.forEach(p=>{if(!byCode.has(p.customer_code))byCode.set(p.customer_code,new Set());byCode.get(p.customer_code).add(p.category);});
+    const labelMap=new Map();for(let i=0;i<codes.length;i+=700){const batch=codes.slice(i,i+700);const names=rows(`SELECT customer_code,customer_label FROM customers WHERE customer_code IN (${batch.map(()=>'?').join(',')})`,batch);names.forEach(x=>labelMap.set(x.customer_code,x.customer_label));}
+    const rowsPreview=surveySortByInputTime(codes.map(code=>{
+      const entry=surveyEntryMap.get(code)||null,history=historyByCode.get(code)||null;
+      const label=String(labelMap.get(code)||code),display=label.startsWith(code)?label:`${code}-${label}`;
+      const cats=byCode.get(code)||new Set();
+      return {code,display,date,entry,history,inputAt:surveyInputTimestamp(entry,history),available:[...cats],missing:V95_STORE_CATEGORIES.filter(c=>!cats.has(c))};
+    }));
+    v95SurveyPreviewRows=rowsPreview;
+    const inputCount=rowsPreview.filter(x=>x.entry).length;
+    if(summary)summary.innerHTML=`Tanggal <b>${v95Esc(v95DateDisplay(date))}</b> · <b>${v95FormatNumber(codes.length)}</b> customer · <b>${v95FormatNumber(inputCount)}</b> memiliki hasil Input Survey · ${v95FormatNumber(rowsPreview.filter(x=>!x.missing.length).length)} customer memiliki empat kategori foto lengkap. Urutan: waktu input terbaru.`;
+    if(host)host.innerHTML=`<table><thead><tr><th>No</th><th>Tanggal &amp; Jam Input</th><th>Customer</th><th>Kategori Toko</th><th>Tipe Jalan</th><th>Lokasi</th><th>Input Angka (6 digit)</th><th>Foto tersedia</th><th>Foto kurang</th><th>Toko Bermasalah</th><th>Aksi</th></tr></thead><tbody>${rowsPreview.slice(0,100).map((x,i)=>`<tr><td>${i+1}</td><td>${v95Esc(surveyInputTimestampText(x.inputAt))}</td><td>${v95Esc(x.display)}</td><td>${v95Esc(v95SurveyEntryValue(x.entry,'store_category'))}</td><td>${v95Esc(v95SurveyEntryValue(x.entry,'road_type'))}</td><td>${v95Esc(v95SurveyEntryValue(x.entry,'location_type'))}</td><td>${v95Esc(v95SurveyEntryValue(x.entry,'number_code'))}</td><td>${v95Esc(x.available.join(', ')||'—')}</td><td>${v95Esc(x.missing.join(', ')||'—')}</td><td>${v95Esc(v95SurveyEntryValue(x.entry,'store_problem_reason'))}</td><td><div class="v95-survey-row-actions"><button type="button" data-v95-survey-edit="${i}">${x.entry?'Edit':'Isi'}</button><button type="button" class="danger" data-v95-survey-delete="${i}">Hapus</button></div></td></tr>`).join('')}</tbody></table>${rowsPreview.length>100?`<div class="hint" style="padding:8px">Preview 100 dari ${v95FormatNumber(rowsPreview.length)} customer.</div>`:''}`;
+    v95EnsureSurveyActionColumnLast(host);if(button)button.disabled=!codes.length;
+  };
+  window.v95SurveyExportZip=async function(){
+    const date=$('v95SurveyExportDate')?.value;if(!date)return alert('Pilih tanggal survey.');if(!window.JSZip)return alert('Library ZIP belum termuat. Muat ulang halaman dan periksa koneksi internet.');
+    const exportDriveToken=v95GoogleTokenIsValid()?v95GoogleAccessToken:await v95RequestGoogleTokenFromGesture();
+    const surveys=await v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date,created_at,updated_at',q=>q.eq('survey_date',date));
+    const historyByCode=new Map();surveys.forEach(x=>{const code=String(x.customer_code);if(!historyByCode.has(code)||surveyInputTimestampMs(x.created_at)>surveyInputTimestampMs(historyByCode.get(code).created_at))historyByCode.set(code,x);});
+    const codes=[...new Set(surveys.map(x=>String(x.customer_code)))];if(!codes.length)return alert('Tidak ada customer pada tanggal survey ini.');
+    const [allPhotos,surveyEntryMap]=await Promise.all([
+      (async()=>{const all=[];for(let i=0;i<codes.length;i+=300){const batch=codes.slice(i,i+300);const {data,error}=await v95Client.from('customer_photos').select('customer_code,category,file_name,drive_file_id').eq('photo_type','STORE').eq('is_latest',true).in('customer_code',batch);if(error)throw new Error(error.message);all.push(...(data||[]));}return all;})(),
+      v95SurveyGetInputEntries(date,codes)
+    ]);
+    const photoMap=new Map();allPhotos.forEach(p=>{if(!photoMap.has(p.customer_code))photoMap.set(p.customer_code,new Map());photoMap.get(p.customer_code).set(p.category,p);});
+    const names=new Map();for(let i=0;i<codes.length;i+=700){const batch=codes.slice(i,i+700);rows(`SELECT customer_code,customer_label FROM customers WHERE customer_code IN (${batch.map(()=>'?').join(',')})`,batch).forEach(x=>names.set(x.customer_code,x.customer_label));}
+    const zip=new JSZip(),folder=zip.folder('Foto Toko'),listLines=[],missingLines=[];let downloaded=0,failed=0;
+    async function runLimited(items,limit,task){let next=0;const workers=Array.from({length:Math.min(limit,items.length)},async()=>{while(next<items.length){const i=next++;await task(items[i],i);}});await Promise.all(workers);}
+    const jobs=[],surveySheetRows=[];
+    for(const code of codes){
+      const label=String(names.get(code)||code),display=label.startsWith(code)?label:`${code}-${label}`;
+      const entry=surveyEntryMap.get(code)||null,history=historyByCode.get(code)||null;
+      const itemMap=photoMap.get(code)||new Map(),missing=V95_STORE_CATEGORIES.filter(cat=>!itemMap.has(cat));
+      surveySheetRows.push({code,display,entry,history,inputAt:surveyInputTimestamp(entry,history)});
+      if(missing.length)missingLines.push(`${display}: kurang ${missing.join(', ')}`);
+      for(const cat of V95_STORE_CATEGORIES){const p=itemMap.get(cat);if(p)jobs.push({code,display,cat,p});}
+    }
+    surveySortByInputTime(surveySheetRows);
+    surveySheetRows.forEach((x,i)=>listLines.push(`${i+1} | ${surveyInputTimestampText(x.inputAt)} | ${x.display}`));
+    await runLimited(jobs,3,async job=>{try{const blob=await v95DriveDownload(job.p.drive_file_id,exportDriveToken);const name=job.p.file_name||`${job.display}#${job.cat}.jpg`;folder.file(name,blob);downloaded++;}catch(e){failed++;missingLines.push(`${job.display}: gagal mengunduh ${job.cat} (${e.message})`);}});
+    const dateFile=v95DateDisplay(date).replaceAll('/','-');
+    zip.file(`List_Customer_${dateFile}.txt`,listLines.join('\r\n'));
+    const surveyWb=surveyRowsToSheetWithTimestamp(surveySheetRows),surveyBytes=XLSX.write(surveyWb,{bookType:'xlsx',type:'array',compression:true});zip.file(`Rekap_Hasil_Survey_${dateFile}.xlsx`,surveyBytes);
+    const surveyText=[['No','Tanggal & Jam Input','Customer','Kategori Toko','Tipe Jalan','Lokasi','Input Angka (6 digit)','Toko Bermasalah'],...surveySheetRows.map((x,i)=>[i+1,surveyInputTimestampText(x.inputAt),x.display,v95SurveyEntryValue(x.entry,'store_category'),v95SurveyEntryValue(x.entry,'road_type'),v95SurveyEntryValue(x.entry,'location_type'),v95SurveyEntryValue(x.entry,'number_code'),v95SurveyEntryValue(x.entry,'store_problem_reason')])].map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\r\n');
+    zip.file(`Rekap_Hasil_Survey_${dateFile}.csv`,surveyText);
+    zip.file(`Rekap_Export_${dateFile}.txt`,[`Tanggal survey: ${v95DateDisplay(date)}`,`Jumlah customer: ${codes.length}`,`Urutan: tanggal dan jam input terbaru`, `Jumlah hasil Input Survey: ${surveySheetRows.filter(x=>x.entry).length}`,`Jumlah foto berhasil diunduh: ${downloaded}`,`Jumlah foto gagal: ${failed}`,'','Rekap survey tersedia dalam XLSX dan CSV.','Foto kategori belum tersedia / gagal:',...(missingLines.length?missingLines:['Semua foto kategori tersedia.'])].join('\r\n'));
+    const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:5}}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`Survey_Langganan_${dateFile}.zip`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);toast(`ZIP selesai: ${v95FormatNumber(codes.length)} customer, ${v95FormatNumber(surveySheetRows.filter(x=>x.entry).length)} hasil survey, ${v95FormatNumber(downloaded)} foto.`);
+  };
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bindSurveyUtilityButtons,{once:true});else bindSurveyUtilityButtons();
+})();

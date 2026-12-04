@@ -1295,6 +1295,49 @@ body.v95-tools-modal-open{overflow:hidden}
 .v95-survey-utility-close{white-space:nowrap;align-self:flex-start}
 @media(max-width:650px){.v95-survey-utility-toolbar{display:grid;grid-template-columns:1fr 1fr}.v95-survey-utility-toolbar button{width:100%;min-height:38px}.v95-survey-utility-panel{width:calc(100vw - 16px)!important;max-height:92vh!important;padding:12px!important}.v95-survey-utility-panel>.sectiontitle{gap:8px}}
 </style>
+
+<style id="v95-survey-recap-wide-ste-style">
+/* Recap tables use nearly the full desktop viewport so columns remain visible together. */
+#v95ProblemProposalRekapPanel,
+#v95LbRekapPanel{
+  width:min(1760px,calc(100vw - 40px))!important;
+  max-width:1760px!important;
+}
+@media(min-width:1200px){
+  #v95ProblemProposalRekapPanel .tablewrap,
+  #v95LbRekapPanel .tablewrap{overflow-x:hidden!important;width:100%;max-width:100%}
+  #v95ProblemProposalRekapTable table,
+  #v95LbRekapTable table{width:100%!important;min-width:0!important;table-layout:fixed;white-space:normal!important;font-size:11px}
+  #v95ProblemProposalRekapTable th,#v95ProblemProposalRekapTable td,
+  #v95LbRekapTable th,#v95LbRekapTable td{white-space:normal!important;overflow-wrap:anywhere;word-break:normal;padding:7px 6px;font-size:11px;vertical-align:top}
+  #v95ProblemProposalRekapTable th:nth-child(1){width:4%}
+  #v95ProblemProposalRekapTable th:nth-child(2){width:10%}
+  #v95ProblemProposalRekapTable th:nth-child(3){width:14%}
+  #v95ProblemProposalRekapTable th:nth-child(4){width:10%}
+  #v95ProblemProposalRekapTable th:nth-child(5){width:15%}
+  #v95ProblemProposalRekapTable th:nth-child(6){width:13%}
+  #v95ProblemProposalRekapTable th:nth-child(7){width:12%}
+  #v95ProblemProposalRekapTable th:nth-child(8){width:11%}
+  #v95ProblemProposalRekapTable th:nth-child(9){width:11%}
+  #v95LbRekapTable th:nth-child(1){width:4%}
+  #v95LbRekapTable th:nth-child(2){width:8%}
+  #v95LbRekapTable th:nth-child(3){width:8%}
+  #v95LbRekapTable th:nth-child(4){width:12%}
+  #v95LbRekapTable th:nth-child(5){width:15%}
+  #v95LbRekapTable th:nth-child(6){width:10%}
+  #v95LbRekapTable th:nth-child(7){width:7%}
+  #v95LbRekapTable th:nth-child(8){width:12%}
+  #v95LbRekapTable th:nth-child(9){width:8%}
+  #v95LbRekapTable th:nth-child(10){width:9%}
+  #v95LbRekapTable th:nth-child(11){width:7%}
+}
+.v95-lb-ste-check{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;white-space:nowrap}
+.v95-lb-ste-check input{width:15px;height:15px;margin:0;accent-color:var(--primary,#315cf5);cursor:pointer}
+.v95-lb-ste-date{width:100%;min-width:0;max-width:150px;padding:5px 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font:inherit;font-size:11px}
+@media(max-width:1199px){#v95ProblemProposalRekapPanel,#v95LbRekapPanel{width:calc(100vw - 24px)!important;max-width:calc(100vw - 24px)!important}}
+@media(max-width:650px){.v95-lb-ste-date{max-width:100%}}
+</style>
+
 </head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
@@ -6940,5 +6983,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-survey-langganan-tools-time-order-20261205.js?v=20261205-survey-tool-buttons-time-order-1"></script>
+<script src="v95-integration-survey-recap-wide-ste-20261205.js?v=20261205-survey-recap-wide-ste-1"></script>
 </body></html>
