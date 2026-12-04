@@ -1098,6 +1098,83 @@ body.sidebar-hidden .main{margin-left:48px!important}
 .v95-visit-photo-source-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
 .v95-visit-photo-source-actions button{padding:8px 12px}
 </style>
+<script id="v95-global-date-format">
+(function(){
+  'use strict';
+  const pad=n=>String(n).padStart(2,'0');
+  function validParts(y,m,d){
+    const dt=new Date(Date.UTC(y,m-1,d));
+    return dt.getUTCFullYear()===y&&dt.getUTCMonth()+1===m&&dt.getUTCDate()===d;
+  }
+  window.v95FormatDateDisplay=function(value,options){
+    const opts=options||{};
+    if(value===null||value===undefined||value==='')return '';
+    let y,m,d,time='';
+    if(value instanceof Date){
+      if(Number.isNaN(value.getTime()))return String(value);
+      y=value.getFullYear();m=value.getMonth()+1;d=value.getDate();
+      if(opts.includeTime)time=' '+[pad(value.getHours()),pad(value.getMinutes()),pad(value.getSeconds())].join(':');
+      return `${pad(d)}/${pad(m)}/${y}${time}`;
+    }
+    const raw=String(value).trim();
+    let match=raw.match(/^((?:19|20)\d{2})-(\d{1,2})-(\d{1,2})(?:[T ](.*))?$/);
+    if(match){y=Number(match[1]);m=Number(match[2]);d=Number(match[3]);time=match[4]||'';}
+    else{
+      match=raw.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-]((?:19|20)\d{2})(?:\s+(.*))?$/);
+      if(match){d=Number(match[1]);m=Number(match[2]);y=Number(match[3]);time=match[4]||'';}
+    }
+    if(!y||!validParts(y,m,d))return raw;
+    if(!opts.includeTime)time='';
+    return `${pad(d)}/${pad(m)}/${y}${time?(time.startsWith('T')?' ':' ')+time.replace(/^T/,''):''}`;
+  };
+  function formatVisibleText(text){
+    let out=String(text??'');
+    out=out.replace(/(^|[^\w])((?:19|20)\d{2})-(\d{2})-(\d{2})(?:([T ])(\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?))?(?=$|[^\w])/g,(all,prefix,ys,ms,ds,sep,clock)=>{
+      const y=Number(ys),m=Number(ms),d=Number(ds);if(!validParts(y,m,d))return all;
+      return `${prefix}${pad(d)}/${pad(m)}/${ys}${clock?' '+clock:''}`;
+    });
+    out=out.replace(/(^|[^\d])(\d{1,2})[\/.-](\d{1,2})[\/.-]((?:19|20)\d{2})(?!\d)/g,(all,prefix,ds,ms,ys)=>{
+      const y=Number(ys),m=Number(ms),d=Number(ds);if(!validParts(y,m,d))return all;
+      return `${prefix}${pad(d)}/${pad(m)}/${ys}`;
+    });
+    return out;
+  }
+  function setDateInputLanguage(root){
+    if(!root||root.nodeType!==1)return;
+    if(root.matches&&root.matches('input[type="date"]'))root.setAttribute('lang','id-ID');
+    if(root.querySelectorAll)root.querySelectorAll('input[type="date"]').forEach(el=>el.setAttribute('lang','id-ID'));
+  }
+  function visitTextNodes(root){
+    if(!root)return;
+    if(root.nodeType===3){
+      const parent=root.parentElement;
+      if(!parent||parent.closest('script,style,textarea,pre,code'))return;
+      if(!/(?:\b(?:19|20)\d{2}-\d{2}-\d{2}\b|\b\d{1,2}[\/.-]\d{1,2}[\/.-](?:19|20)\d{2}\b)/.test(root.nodeValue||''))return;
+      const next=formatVisibleText(root.nodeValue);
+      if(next!==root.nodeValue)root.nodeValue=next;
+      return;
+    }
+    if(root.nodeType!==1||/^(SCRIPT|STYLE|TEXTAREA|PRE|CODE)$/.test(root.tagName))return;
+    setDateInputLanguage(root);
+    const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{
+      acceptNode(node){const p=node.parentElement;return p&&p.closest('script,style,textarea,pre,code')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT;}
+    });
+    const nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
+    nodes.forEach(visitTextNodes);
+  }
+  function boot(){
+    document.documentElement.setAttribute('lang','id-ID');
+    setDateInputLanguage(document.documentElement);
+    visitTextNodes(document.documentElement);
+    const observer=new MutationObserver(records=>records.forEach(record=>{
+      if(record.type==='characterData')visitTextNodes(record.target);
+      else record.addedNodes.forEach(node=>visitTextNodes(node));
+    }));
+    observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true});
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
+})();
+</script>
 </head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
@@ -6331,7 +6408,7 @@ async function lpdExportExcel(){
    ws.getRow(r).font={name:'Aptos Narrow',size:11};
    ws.getCell(r,1).value={formula:`H${r}&B${r}`,result:String(x.divisi||'')+String(x.kd_customer||'')};
   }
-  ['D','K','M'].forEach(c=>{ws.getColumn(c.charCodeAt(0)-64).numFmt='dd/mm/yy'});
+  ['D','K','M'].forEach(c=>{ws.getColumn(c.charCodeAt(0)-64).numFmt='dd/mm/yyyy'});
   ['L','N','O'].forEach(c=>{ws.getColumn(c.charCodeAt(0)-64).numFmt='_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)'});
   ws.autoFilter={from:'A3',to:{row:lastRow,column:17}};
   const buffer=await wb.xlsx.writeBuffer();
@@ -6441,5 +6518,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-survey-excel-import-drive-photo-reindex-20261204.js?v=202612041830"></script>
+<script src="v95-integration-date-ddmmyyyy-20261204.js?v=202612041524"></script>
 </body></html>
