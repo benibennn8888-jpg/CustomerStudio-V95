@@ -1721,6 +1721,23 @@ body.sidebar-hidden .main{margin-left:48px!important}
    <label class="v95-field-label">Tanggal Survey
     <input id="v95FieldSurveyDate" type="date" required>
    </label>
+   <label class="v95-field-label">Toko Bermasalah
+    <select id="v95FieldProblemReason">
+     <option value="">Tidak ada / tidak bermasalah</option>
+     <option value="Tutup Permanen">Tutup Permanen</option>
+     <option value="Bangkrut">Bangkrut</option>
+     <option value="Alih Usaha">Alih Usaha</option>
+     <option value="Toko Kecewa">Toko Kecewa</option>
+     <option value="Tidak Mau Update KTP">Tidak Mau Update KTP</option>
+     <option value="Tidak Potensi">Tidak Potensi</option>
+     <option value="Tidak Potensi Satu Divisi">Tidak Potensi Satu Divisi</option>
+     <option value="Toko Kasus">Toko Kasus</option>
+     <option value="Fiktif">Fiktif</option>
+     <option value="Blacklist">Blacklist</option>
+     <option value="LTT">LTT</option>
+    </select>
+    <small class="hint">Kosongkan bila toko tidak memiliki masalah.</small>
+   </label>
   </div>
   <div class="v95-field-gps-row">
    <div><b>GPS Lokasi Survey</b><small id="v95FieldSurveyGpsStatus" class="hint">Belum diambil. Gunakan GPS HP Android saat berada di lokasi toko.</small></div>
@@ -6369,5 +6386,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-survey-actions-20261204.js?v=2026120401"></script>
+<script src="v95-integration-survey-persistent-problem-20261204.js?v=2026120402"></script>
 </body></html>
