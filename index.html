@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=0.5, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
-<title>Customer Data Studio V95 — Online</title>
+<title>Customer Data Studio V95 — Survey Status Filter</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
 :root{--bg:#f4f6fa;--panel:#fff;--ink:#172033;--muted:#718096;--line:#e7ebf2;--blue:#315efb;--nav:#121b31;--green:#12a878;--red:#dc5353;--shadow:0 8px 28px #1720330b}
@@ -1056,7 +1056,7 @@ body.sidebar-hidden .main{margin-left:48px!important}
 
 
 <style id="v95-field-survey-filters-map-gps-style">
-.v95-field-filter-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:10px 0}
+.v95-field-filter-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:10px 0}
 .v95-field-filter-grid select{width:100%;min-width:0;min-height:40px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font-size:12px}
 .v95-field-map-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
 .v95-field-map-tools button,.v95-field-gps-row button{min-height:36px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--soft);color:var(--primary);font-weight:700;font-size:11px}
@@ -1664,7 +1664,15 @@ body.sidebar-hidden .main{margin-left:48px!important}
    <label class="v95-field-label">Filter Depo<select id="v95FieldFilterDepo"><option value="">Semua Depo</option></select></label>
    <label class="v95-field-label">Filter Kecamatan<select id="v95FieldFilterKecamatan"><option value="">Semua Kecamatan</option></select></label>
    <label class="v95-field-label">Filter Kelurahan<select id="v95FieldFilterKelurahan"><option value="">Semua Kelurahan</option></select></label>
+   <label class="v95-field-label">Status Survey
+    <select id="v95FieldSurveyStatusFilter" disabled>
+     <option value="all">Semua Status</option>
+     <option value="surveyed">Sudah Survey</option>
+     <option value="unsurveyed">Belum Survey</option>
+    </select>
+   </label>
   </div>
+  <div id="v95FieldSurveyStatusHint" class="hint" style="margin-top:-3px">Memuat tanggal terakhir survey…</div>
   <div class="v95-field-map-tools">
    <button type="button" id="v95FieldToggleMap">⌖ Tampilkan Peta Titik Toko</button>
    <button type="button" id="v95FieldUseGpsForNearby">◎ Ambil GPS & Urutkan Terdekat</button>
@@ -6401,5 +6409,5 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-camera-gallery-20261204.js?v=2026120406"></script>
+<script src="v95-integration-camera-gallery-status-filter-20261204.js?v=2026120407"></script>
 </body></html>
