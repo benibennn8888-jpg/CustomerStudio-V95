@@ -1317,31 +1317,76 @@ async function v95SurveyRefreshDates(){
   const rowsSurvey=await v95FetchAllSupabaseRows('customer_survey_history','survey_date');const counts=new Map();rowsSurvey.forEach(r=>{if(r.survey_date)counts.set(r.survey_date,(counts.get(r.survey_date)||0)+1)});
   const prev=select.value;const list=[...counts.entries()].sort((a,b)=>b[0].localeCompare(a[0]));select.innerHTML='<option value="">Pilih tanggal survey</option>'+list.map(([d,n])=>`<option value="${v95Esc(d)}">${v95Esc(d)} · ${v95FormatNumber(n)} record survey</option>`).join('');if(list.some(x=>x[0]===prev))select.value=prev;else select.value=list[0]?.[0]||'';await v95SurveyPreviewExport();
 }
+async function v95SurveyGetInputEntries(date,codes){
+  const out=new Map();
+  for(let i=0;i<codes.length;i+=300){
+    const batch=codes.slice(i,i+300);if(!batch.length)continue;
+    const {data,error}=await v95Client.from('customer_survey_entries')
+      .select('customer_code,store_category,road_type,location_type,number_code')
+      .eq('survey_date',date).in('customer_code',batch);
+    if(error){
+      if(/does not exist|schema cache|could not find the table/i.test(error.message||'')){
+        throw new Error('Tabel customer_survey_entries belum tersedia. Jalankan V95_Field_Survey_Migration.sql satu kali di Supabase.');
+      }
+      throw new Error('Gagal mengambil hasil Input Survey: '+error.message);
+    }
+    for(const row of data||[])out.set(String(row.customer_code),row);
+  }
+  return out;
+}
+function v95SurveyEntryValue(entry,key){return entry&&entry[key]!=null&&String(entry[key]).trim()?String(entry[key]):'—';}
+function v95SurveyRowsToSheet(rowsPreview){
+  const aoa=[['Customer','Kategori Toko','Tipe Jalan','Lokasi','Input Angka (6 digit)']];
+  rowsPreview.forEach(x=>aoa.push([x.display,v95SurveyEntryValue(x.entry,'store_category'),v95SurveyEntryValue(x.entry,'road_type'),v95SurveyEntryValue(x.entry,'location_type'),v95SurveyEntryValue(x.entry,'number_code')]));
+  const ws=XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols']=[{wch:38},{wch:24},{wch:24},{wch:22},{wch:24}];
+  ws['!autofilter']={ref:`A1:E${Math.max(1,aoa.length)}`};
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Hasil Survey');
+  return wb;
+}
 async function v95SurveyPreviewExport(){
   const date=document.getElementById('v95SurveyExportDate')?.value||'',summary=document.getElementById('v95SurveyExportSummary'),host=document.getElementById('v95SurveyExportPreview'),button=document.getElementById('v95SurveyExportZip');if(!date){if(summary)summary.textContent='Belum ada tanggal survey yang dipilih.';if(host)host.innerHTML='';if(button)button.disabled=true;return;}
   const surveys=await v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date',q=>q.eq('survey_date',date));const codes=[...new Set(surveys.map(x=>String(x.customer_code)))];
-  const photos=[];for(let i=0;i<codes.length;i+=300){const batch=codes.slice(i,i+300);if(!batch.length)continue;const {data,error}=await v95Client.from('customer_photos').select('customer_code,category,file_name,drive_file_id').eq('photo_type','STORE').eq('is_latest',true).in('customer_code',batch);if(error)throw new Error(error.message);photos.push(...(data||[]));}
+  const [photos,surveyEntryMap]=await Promise.all([
+    (async()=>{const all=[];for(let i=0;i<codes.length;i+=300){const batch=codes.slice(i,i+300);if(!batch.length)continue;const {data,error}=await v95Client.from('customer_photos').select('customer_code,category,file_name,drive_file_id').eq('photo_type','STORE').eq('is_latest',true).in('customer_code',batch);if(error)throw new Error(error.message);all.push(...(data||[]));}return all;})(),
+    v95SurveyGetInputEntries(date,codes)
+  ]);
   const byCode=new Map();photos.forEach(p=>{if(!byCode.has(p.customer_code))byCode.set(p.customer_code,new Set());byCode.get(p.customer_code).add(p.category)});
   const labelMap=new Map();for(let i=0;i<codes.length;i+=700){const batch=codes.slice(i,i+700);const names=rows(`SELECT customer_code,customer_label FROM customers WHERE customer_code IN (${batch.map(()=>'?').join(',')})`,batch);names.forEach(x=>labelMap.set(x.customer_code,x.customer_label));}
-  const rowsPreview=codes.slice().sort().map(code=>{const label=String(labelMap.get(code)||code);const display=label.startsWith(code)?label:`${code}-${label}`;const cats=byCode.get(code)||new Set();return {code,display,available:[...cats],missing:V95_STORE_CATEGORIES.filter(c=>!cats.has(c))};});
-  summary.innerHTML=`Tanggal <b>${v95Esc(date)}</b> · <b>${v95FormatNumber(codes.length)}</b> customer · ${v95FormatNumber(rowsPreview.filter(x=>!x.missing.length).length)} customer memiliki empat kategori foto lengkap.`;
-  host.innerHTML=`<table><thead><tr><th>No</th><th>Customer</th><th>Foto tersedia</th><th>Foto kurang</th></tr></thead><tbody>${rowsPreview.slice(0,100).map((x,i)=>`<tr><td>${i+1}</td><td>${v95Esc(x.display)}</td><td>${v95Esc(x.available.join(', ')||'—')}</td><td>${v95Esc(x.missing.join(', ')||'—')}</td></tr>`).join('')}</tbody></table>${rowsPreview.length>100?`<div class="hint" style="padding:8px">Preview 100 dari ${v95FormatNumber(rowsPreview.length)} customer.</div>`:''}`;
+  const rowsPreview=codes.slice().sort().map(code=>{const label=String(labelMap.get(code)||code);const display=label.startsWith(code)?label:`${code}-${label}`;const cats=byCode.get(code)||new Set();return {code,display,entry:surveyEntryMap.get(code)||null,available:[...cats],missing:V95_STORE_CATEGORIES.filter(c=>!cats.has(c))};});
+  const inputCount=rowsPreview.filter(x=>x.entry).length;
+  summary.innerHTML=`Tanggal <b>${v95Esc(date)}</b> · <b>${v95FormatNumber(codes.length)}</b> customer · <b>${v95FormatNumber(inputCount)}</b> memiliki hasil Input Survey · ${v95FormatNumber(rowsPreview.filter(x=>!x.missing.length).length)} customer memiliki empat kategori foto lengkap.`;
+  host.innerHTML=`<table><thead><tr><th>No</th><th>Customer</th><th>Kategori Toko</th><th>Tipe Jalan</th><th>Lokasi</th><th>Input Angka (6 digit)</th><th>Foto tersedia</th><th>Foto kurang</th></tr></thead><tbody>${rowsPreview.slice(0,100).map((x,i)=>`<tr><td>${i+1}</td><td>${v95Esc(x.display)}</td><td>${v95Esc(v95SurveyEntryValue(x.entry,'store_category'))}</td><td>${v95Esc(v95SurveyEntryValue(x.entry,'road_type'))}</td><td>${v95Esc(v95SurveyEntryValue(x.entry,'location_type'))}</td><td>${v95Esc(v95SurveyEntryValue(x.entry,'number_code'))}</td><td>${v95Esc(x.available.join(', ')||'—')}</td><td>${v95Esc(x.missing.join(', ')||'—')}</td></tr>`).join('')}</tbody></table>${rowsPreview.length>100?`<div class="hint" style="padding:8px">Preview 100 dari ${v95FormatNumber(rowsPreview.length)} customer.</div>`:''}`;
   button.disabled=!codes.length;
 }
 async function v95SurveyExportZip(){
   const date=document.getElementById('v95SurveyExportDate').value;if(!date)return alert('Pilih tanggal survey.');if(!window.JSZip)return alert('Library ZIP belum termuat. Muat ulang halaman dan periksa koneksi internet.');
   const surveys=await v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date',q=>q.eq('survey_date',date));const codes=[...new Set(surveys.map(x=>String(x.customer_code)))].sort();if(!codes.length)return alert('Tidak ada customer pada tanggal survey ini.');
-  const allPhotos=[];for(let i=0;i<codes.length;i+=300){const batch=codes.slice(i,i+300);const {data,error}=await v95Client.from('customer_photos').select('customer_code,category,file_name,drive_file_id').eq('photo_type','STORE').eq('is_latest',true).in('customer_code',batch);if(error)throw new Error(error.message);allPhotos.push(...(data||[]));}
+  const [allPhotos,surveyEntryMap]=await Promise.all([
+    (async()=>{const all=[];for(let i=0;i<codes.length;i+=300){const batch=codes.slice(i,i+300);const {data,error}=await v95Client.from('customer_photos').select('customer_code,category,file_name,drive_file_id').eq('photo_type','STORE').eq('is_latest',true).in('customer_code',batch);if(error)throw new Error(error.message);all.push(...(data||[]));}return all;})(),
+    v95SurveyGetInputEntries(date,codes)
+  ]);
   const photoMap=new Map();allPhotos.forEach(p=>{if(!photoMap.has(p.customer_code))photoMap.set(p.customer_code,new Map());photoMap.get(p.customer_code).set(p.category,p);});
   const names=new Map();for(let i=0;i<codes.length;i+=700){const batch=codes.slice(i,i+700);rows(`SELECT customer_code,customer_label FROM customers WHERE customer_code IN (${batch.map(()=>'?').join(',')})`,batch).forEach(x=>names.set(x.customer_code,x.customer_label));}
   const zip=new JSZip(),folder=zip.folder('Foto Toko'),listLines=[],missingLines=[];let downloaded=0,failed=0;
   async function runLimited(items,limit,task){let next=0;const workers=Array.from({length:Math.min(limit,items.length)},async()=>{while(next<items.length){const i=next++;await task(items[i],i);}});await Promise.all(workers);}
-  const jobs=[];
-  for(const code of codes){const label=String(names.get(code)||code),display=label.startsWith(code)?label:`${code}-${label}`;listLines.push(display);const itemMap=photoMap.get(code)||new Map();const missing=V95_STORE_CATEGORIES.filter(cat=>!itemMap.has(cat));if(missing.length)missingLines.push(`${display}: kurang ${missing.join(', ')}`);for(const cat of V95_STORE_CATEGORIES){const p=itemMap.get(cat);if(p)jobs.push({code,display,cat,p});}}
+  const jobs=[],surveySheetRows=[];
+  for(const code of codes){
+    const label=String(names.get(code)||code),display=label.startsWith(code)?label:`${code}-${label}`;listLines.push(display);
+    const entry=surveyEntryMap.get(code)||null;
+    surveySheetRows.push({display,entry});
+    const itemMap=photoMap.get(code)||new Map(),missing=V95_STORE_CATEGORIES.filter(cat=>!itemMap.has(cat));
+    if(missing.length)missingLines.push(`${display}: kurang ${missing.join(', ')}`);
+    for(const cat of V95_STORE_CATEGORIES){const p=itemMap.get(cat);if(p)jobs.push({code,display,cat,p});}
+  }
   await runLimited(jobs,3,async job=>{try{const blob=await v95DriveDownload(job.p.drive_file_id);const name=job.p.file_name||`${job.display}#${job.cat}.jpg`;folder.file(name,blob);downloaded++;}catch(e){failed++;missingLines.push(`${job.display}: gagal mengunduh ${job.cat} (${e.message})`);}});
   zip.file(`List_Customer_${date}.txt`,listLines.join('\r\n'));
-  zip.file(`Rekap_Export_${date}.txt`,[`Tanggal survey: ${date}`,`Jumlah customer: ${codes.length}`,`Jumlah foto berhasil diunduh: ${downloaded}`,`Jumlah foto gagal: ${failed}`,'','Foto kategori belum tersedia / gagal:',...(missingLines.length?missingLines:['Semua foto kategori tersedia.'])].join('\r\n'));
-  const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:5}});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`Survey_Langganan_${date}.zip`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);toast(`ZIP selesai: ${v95FormatNumber(codes.length)} customer, ${v95FormatNumber(downloaded)} foto.`);
+  const surveyWb=v95SurveyRowsToSheet(surveySheetRows);const surveyBytes=XLSX.write(surveyWb,{bookType:'xlsx',type:'array',compression:true});
+  zip.file(`Rekap_Hasil_Survey_${date}.xlsx`,surveyBytes);
+  const surveyText=[['Customer','Kategori Toko','Tipe Jalan','Lokasi','Input Angka (6 digit)'],...surveySheetRows.map(x=>[x.display,v95SurveyEntryValue(x.entry,'store_category'),v95SurveyEntryValue(x.entry,'road_type'),v95SurveyEntryValue(x.entry,'location_type'),v95SurveyEntryValue(x.entry,'number_code')])].map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\r\n');
+  zip.file(`Rekap_Hasil_Survey_${date}.csv`,surveyText);
+  zip.file(`Rekap_Export_${date}.txt`,[`Tanggal survey: ${date}`,`Jumlah customer: ${codes.length}`,`Jumlah hasil Input Survey: ${surveySheetRows.filter(x=>x.entry).length}`,`Jumlah foto berhasil diunduh: ${downloaded}`,`Jumlah foto gagal: ${failed}`,'','Rekap survey tersedia dalam XLSX dan CSV.','Foto kategori belum tersedia / gagal:',...(missingLines.length?missingLines:['Semua foto kategori tersedia.'])].join('\r\n'));
+  const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:5}});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`Survey_Langganan_${date}.zip`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);toast(`ZIP selesai: ${v95FormatNumber(codes.length)} customer, ${v95FormatNumber(surveySheetRows.filter(x=>x.entry).length)} hasil survey, ${v95FormatNumber(downloaded)} foto.`);
 }
 function v95SurveyDownloadTemplate(){const data=[['Kode Customer','Tanggal Survey','Keterangan'],['22112233','2026-12-03','Survey dari web pusat']];const ws=XLSX.utils.aoa_to_sheet(data);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Tanggal Survey');XLSX.writeFile(wb,'Template_Import_Tanggal_Survey.xlsx');}
 
@@ -1577,8 +1622,7 @@ function v95FieldRenderCustomerResults(searchText=''){
  if(info)info.textContent=`${v95FormatNumber(list.length)} customer cocok dari ${v95FormatNumber(v95FieldActiveCustomers.length)} customer aktif unik.${v95FieldPhoneGps?' Diurutkan berdasarkan jarak GPS HP.':''}`;
  // Keep the map aligned with the exact same customer set as the results list.
  const wrap=document.getElementById('v95FieldSurveyMapWrap'),button=document.getElementById('v95FieldToggleMap');
- if(wrap&&wrap.dataset.userHidden!=='1'){
-  wrap.hidden=false;
+ if(wrap&&!wrap.hidden&&wrap.dataset.userHidden!=='1'){
   if(button)button.textContent='⌖ Sembunyikan Peta Titik Toko';
   v95FieldMapRenderToken++;
   clearTimeout(v95FieldMapRenderTimer);

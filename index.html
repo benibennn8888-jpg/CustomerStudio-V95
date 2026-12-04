@@ -855,7 +855,7 @@ body.sidebar-hidden .main{margin-left:48px!important}
 #surveyLangganan .filters{display:grid!important;flex-wrap:wrap!important;overflow:visible!important;grid-template-columns:repeat(3,minmax(150px,1fr))}
 #surveyLangganan .filters label{display:flex;flex-direction:column;gap:6px;min-width:0}
 #surveyLangganan .filters>*{min-width:0}
-#v95SurveyExportPreview table{min-width:650px}
+#v95SurveyExportPreview table{min-width:1080px}
 @media(max-width:760px){.v95-quality-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.v95-identity-grid{grid-template-columns:1fr}#surveyLangganan .filters{grid-template-columns:1fr!important}}
 </style>
 
@@ -1074,7 +1074,7 @@ body.sidebar-hidden .main{margin-left:48px!important}
  .v95-field-gps-row button{width:100%;min-height:42px}
 }
 
-/* V95 Survey: auto-visible location map and clear linked-filter affordance */
+/* V95 Survey: map appears only after the user requests it */
 .v95-field-map-wrap{display:block}
 .v95-field-map-wrap[hidden]{display:none!important}
 #v95FieldSurveyMap{height:330px}
@@ -1649,11 +1649,11 @@ body.sidebar-hidden .main{margin-left:48px!important}
    <label class="v95-field-label">Filter Kelurahan<select id="v95FieldFilterKelurahan"><option value="">Semua Kelurahan</option></select></label>
   </div>
   <div class="v95-field-map-tools">
-   <button type="button" id="v95FieldToggleMap">⌖ Sembunyikan Peta Titik Toko</button>
+   <button type="button" id="v95FieldToggleMap">⌖ Tampilkan Peta Titik Toko</button>
    <button type="button" id="v95FieldUseGpsForNearby">◎ Ambil GPS & Urutkan Terdekat</button>
    <span id="v95FieldNearbyStatus" class="hint">Peta titik GPS mengikuti hasil filter Depo, Kecamatan, Kelurahan, dan pencarian. Ikon pin mengikuti Peta Persebaran.</span>
   </div>
-  <div id="v95FieldSurveyMapWrap" class="v95-field-map-wrap" hidden>
+  <div id="v95FieldSurveyMapWrap" class="v95-field-map-wrap" data-user-hidden="1" hidden>
    <div id="v95FieldSurveyMap" aria-label="Peta titik customer aktif"></div>
    <div id="v95FieldSurveyMapInfo" class="hint">Memuat titik lokasi toko…</div>
   </div>
