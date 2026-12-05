@@ -1,0 +1,775 @@
+/* CustomerStudio V95 - Laporan DWK (Daftar Waktu Kunjung)
+ * Import TXT CLP/PWK, calculate LL from active local customer assignments,
+ * build editable RKP Alasan, and render WhatsApp-ready PNG reports.
+ */
+(function () {
+  'use strict';
+
+  const MODULE_ID = 'v95-dwk-module';
+  const STORAGE_KEY = 'v95_dwk_reason_overrides_v1';
+  const MONTHS = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
+  const DIVISIONS_OT = ['AB2', 'AB3'];
+  const DIVISION_AB4 = ['AB4'];
+  const ACTIVE_DIVISIONS = ['AB2', 'AB3', 'AB23', 'AB4', 'SPC BB', 'HGT'];
+  const state = {
+    imported: [],
+    date: '',
+    route: null,
+    week: '',
+    dayName: '',
+    sourceInfo: [],
+    recordsByDepot: { '2612-CLC': [], '2613-PWK': [] },
+    daByDepot: { '2612-CLC': new Map(), '2613-PWK': new Map() },
+    salesByDepot: { '2612-CLC': [], '2613-PWK': [] },
+    reports: {},
+    canvases: {},
+    reasons: {},
+    ready: false,
+    thresholds: { departure: '08:00', firstCall: '09:15', suggestionLate: '08:20' },
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const upper = (v) => String(v ?? '').trim().toUpperCase();
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const daysID = ['MINGGU', 'SENIN', 'SELASA', 'RABU', 'KAMIS', 'JUMAT', 'SABTU'];
+  const dayLabel = (date) => daysID[new Date(date + 'T00:00:00').getDay()];
+
+  function notify(message, kind = 'info') {
+    if (typeof window.toast === 'function') { window.toast(message); return; }
+    let el = $('dwkToast');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'dwkToast';
+      Object.assign(el.style, { position: 'fixed', right: '22px', bottom: '22px', zIndex: 99999, maxWidth: '420px', padding: '12px 16px', borderRadius: '10px', color: '#fff', background: '#263342', boxShadow: '0 8px 28px #0003', fontSize: '13px' });
+      document.body.appendChild(el);
+    }
+    el.textContent = message;
+    el.style.background = kind === 'error' ? '#b91c1c' : kind === 'success' ? '#047857' : '#263342';
+    el.style.display = 'block';
+    clearTimeout(el._hideTimer); el._hideTimer = setTimeout(() => { el.style.display = 'none'; }, 3500);
+  }
+
+  function styleAndMarkup() {
+    if (!document.getElementById('dwkStyle')) {
+      const style = document.createElement('style'); style.id = 'dwkStyle';
+      style.textContent = `
+        #dwkPage .dwk-card{margin-bottom:13px}
+        #dwkPage .dwk-intro{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+        #dwkPage .dwk-upload-grid{display:grid;grid-template-columns:minmax(260px,1.4fr) auto auto;gap:9px;align-items:end}
+        #dwkPage .dwk-upload-grid label{display:block;font-size:12px;font-weight:650;color:var(--muted);}
+        #dwkPage .dwk-upload-grid input[type=file]{width:100%;margin-top:6px;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--ink)}
+        #dwkPage .dwk-chip-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+        #dwkPage .dwk-chip{display:inline-flex;align-items:center;gap:6px;background:var(--soft,#f2f5fb);border:1px solid var(--line);border-radius:999px;padding:6px 10px;font-size:12px;color:var(--ink)}
+        #dwkPage .dwk-status{padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--soft,#f6f8fc);font-size:12px;color:var(--muted);margin-top:10px;line-height:1.5}
+        #dwkPage .dwk-kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(130px,1fr));gap:9px;margin-top:12px}
+        #dwkPage .dwk-kpi{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel)}
+        #dwkPage .dwk-kpi small{display:block;color:var(--muted);font-size:11px;margin-bottom:5px}
+        #dwkPage .dwk-kpi b{font-size:19px;font-weight:750;color:var(--ink)}
+        #dwkPage .dwk-thresholds{display:grid;grid-template-columns:repeat(3,minmax(110px,160px));gap:10px;align-items:end}
+        #dwkPage .dwk-thresholds label{font-size:11px;color:var(--muted);font-weight:650}
+        #dwkPage .dwk-thresholds input{width:100%;margin-top:5px;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink)}
+        #dwkPage .dwk-table-wrap{overflow:auto;max-width:100%;border:1px solid var(--line);border-radius:9px}
+        #dwkPage table.dwk-table{border-collapse:collapse;width:100%;min-width:1120px;font-size:11px;white-space:nowrap}
+        #dwkPage table.dwk-table th{background:var(--soft,#f2f5fa);font-weight:700;color:var(--muted);text-align:left;padding:8px 9px;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:1}
+        #dwkPage table.dwk-table td{padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:middle;color:var(--ink)}
+        #dwkPage table.dwk-table tr:last-child td{border-bottom:0}
+        #dwkPage .dwk-reason-input{width:100%;min-width:180px;max-width:420px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font:inherit;font-size:11px}
+        #dwkPage .dwk-output-grid{display:grid;grid-template-columns:1fr;gap:13px}
+        #dwkPage .dwk-output-card{padding:12px}
+        #dwkPage .dwk-output-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:9px}
+        #dwkPage .dwk-output-head h3{margin:0;font-size:14px}
+        #dwkPage .dwk-output-actions{display:flex;gap:7px;flex-wrap:wrap}
+        #dwkPage .dwk-preview{width:100%;display:block;height:auto;border:1px solid var(--line);border-radius:6px;background:#fff}
+        #dwkPage .dwk-preview-wrap{overflow-x:auto;max-width:100%;background:#f4f6fa;border-radius:7px;padding:7px}
+        #dwkPage .dwk-muted{color:var(--muted);font-size:11px}
+        #dwkPage .dwk-alert{border-left:4px solid #d97706;padding:9px 11px;background:#fffbeb;color:#854d0e;border-radius:7px;font-size:12px;margin-top:9px}
+        #dwkPage .dwk-section-title{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+        #dwkPage .dwk-section-title h3{margin:0;font-size:14px}
+        #dwkPage .dwk-badge{display:inline-flex;padding:3px 7px;border-radius:999px;font-size:10px;font-weight:700;background:#e8f5e9;color:#166534}
+        #dwkPage .dwk-badge.warn{background:#fff4df;color:#92400e}
+        #dwkPage .dwk-hidden{display:none!important}
+        @media(max-width:900px){#dwkPage .dwk-upload-grid{grid-template-columns:1fr 1fr}#dwkPage .dwk-upload-grid label{grid-column:1/-1}#dwkPage .dwk-kpi-grid{grid-template-columns:repeat(2,minmax(110px,1fr))}}
+        @media(max-width:560px){#dwkPage .dwk-upload-grid{grid-template-columns:1fr}#dwkPage .dwk-thresholds{grid-template-columns:repeat(3,minmax(90px,1fr))}#dwkPage .dwk-kpi-grid{grid-template-columns:repeat(2,minmax(90px,1fr))}}
+      `;
+      document.head.appendChild(style);
+    }
+
+    const nav = document.querySelector('.nav');
+    if (nav && !nav.querySelector('[data-page="dwkPage"]')) {
+      const anchor = nav.querySelector('[data-page="lpdPage"]') || nav.querySelector('[data-page="myMapsPage"]');
+      const btn = document.createElement('button'); btn.type = 'button'; btn.dataset.page = 'dwkPage'; btn.innerHTML = '<span class="ico">◷</span>Laporan DWK';
+      if (anchor && anchor.nextSibling) nav.insertBefore(btn, anchor.nextSibling); else nav.appendChild(btn);
+      btn.addEventListener('click', () => { if (typeof setPage === 'function') setPage('dwkPage'); else activatePage(); });
+    }
+
+    if (!$('dwkPage')) {
+      const markup = `
+        <section id="dwkPage" class="page">
+          <div class="sectiontitle"><h2>Laporan DWK — Daftar Waktu Kunjung</h2><span class="hint">TXT mentah → Rekap → Screenshot WhatsApp</span></div>
+          <div class="card dwk-card">
+            <div class="dwk-intro">
+              <div><b>1. Import data mentah DWK</b><div class="hint" style="margin-top:5px">Pilih TXT dari depo CLP dan/atau PWK untuk tanggal yang sama. LL diambil otomatis dari Data Customer aktif pada Rute/HP dan Pekan yang sesuai.</div></div>
+              <span class="dwk-chip">Tanpa SQL migration · Tidak mengubah database</span>
+            </div>
+            <div class="dwk-upload-grid" style="margin-top:12px">
+              <label>File DWK TXT (bisa pilih CLP dan PWK sekaligus)<input id="dwkFiles" type="file" accept=".txt,text/plain" multiple></label>
+              <button type="button" class="primary" id="dwkProcess">Proses DWK</button>
+              <button type="button" id="dwkClear">Reset</button>
+            </div>
+            <div id="dwkFileList" class="dwk-chip-row"></div>
+            <div id="dwkStatus" class="dwk-status">Belum ada file DWK diproses. Pilih TXT lalu klik <b>Proses DWK</b>.</div>
+            <div id="dwkSummary" class="dwk-kpi-grid dwk-hidden"></div>
+          </div>
+
+          <div class="card dwk-card" id="dwkReasonCard">
+            <div class="dwk-section-title"><div><h3>2. RKP Alasan — cek standar SOP dan ubah alasan manual</h3><div class="hint" style="margin-top:4px">Kolom Keterangan dapat diedit. Perubahan tersimpan di browser dan ikut masuk ke gambar laporan.</div></div><span id="dwkReasonCount" class="hint">Belum ada data.</span></div>
+            <details style="margin-bottom:10px"><summary class="small" style="cursor:pointer;font-weight:650">Pengaturan batas waktu standar</summary>
+              <div class="dwk-thresholds" style="margin-top:10px">
+                <label>Jam berangkat standar<input id="dwkThresholdDeparture" type="time" value="08:00"></label>
+                <label>Call pertama standar<input id="dwkThresholdFirstCall" type="time" value="09:15"></label>
+                <label>Batas alasan menunggu approve<input id="dwkThresholdLate" type="time" value="08:20"></label>
+              </div>
+            </details>
+            <div class="dwk-table-wrap"><table class="dwk-table"><thead><tr><th>Depo</th><th>Kode DA</th><th>Nama DA</th><th>Divisi</th><th>Jam Berangkat</th><th>Call Pertama</th><th>Not STD</th><th>Saran Otomatis (RKP M)</th><th>Keterangan (bisa diedit)</th></tr></thead><tbody id="dwkReasonRows"><tr><td colspan="9" class="dwk-muted">Belum ada rekap DWK.</td></tr></tbody></table></div>
+          </div>
+
+          <div class="card dwk-card" id="dwkOutputCard">
+            <div class="dwk-section-title"><div><h3>3. Output laporan untuk WhatsApp</h3><div class="hint" style="margin-top:4px">Empat gambar mengikuti sheet <b>ot clp</b>, <b>ot pwk</b>, <b>ab4 clp</b>, dan <b>ab4 pwk</b>.</div></div><span id="dwkOutputDate" class="hint">Belum diproses.</span></div>
+            <div class="dwk-output-grid" id="dwkOutputGrid">
+              <div class="dwk-status">Output akan muncul setelah TXT diproses.</div>
+            </div>
+          </div>
+        </section>`;
+      const dash = $('dashboard');
+      if (dash) dash.insertAdjacentHTML('beforebegin', markup);
+      else document.querySelector('.main')?.insertAdjacentHTML('beforeend', markup);
+    }
+  }
+
+  function activatePage() {
+    document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'dwkPage'));
+    document.querySelectorAll('.nav button').forEach(b => b.classList.toggle('active', b.dataset.page === 'dwkPage'));
+    if ($('pageTitle')) $('pageTitle').textContent = 'Laporan DWK';
+  }
+
+  function dateFromDWK(text) {
+    const match = String(text).match(/Tanggal\s*:\s*(\d{1,2})\s+([A-Za-z]{3,})\s+(\d{4})/i);
+    if (!match) return '';
+    const month = MONTHS[match[2].slice(0, 3).toUpperCase()];
+    if (month === undefined) return '';
+    return `${match[3]}-${pad2(month + 1)}-${pad2(Number(match[1]))}`;
+  }
+
+  function detectDepo(text, fileName) {
+    const head = (String(text).split(/\r?\n/).slice(0, 14).join(' ') + ' ' + String(fileName || '')).toUpperCase();
+    if (/DP\s*PURWOKERTO|STEPWK|PWKDP|\bPWK\b/.test(head)) return '2613-PWK';
+    if (/DP\s*CILACAP|STECLP|CLPDP|\bCLP\b/.test(head)) return '2612-CLC';
+    return '';
+  }
+
+  function timeToSeconds(value) {
+    const m = String(value || '').trim().match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
+    if (!m) return null;
+    return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  }
+
+  function parseFixedTime(line, start) {
+    const value = String(line || '').slice(start, start + 8);
+    return /^\d{2}:\d{2}:\d{2}$/.test(value) ? value : '';
+  }
+
+  function parseDWKText(text, fileName) {
+    const clean = String(text || '').replace(/\x1B/g, '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '\n').replace(/\r/g, '');
+    const lines = clean.split('\n');
+    const date = dateFromDWK(clean);
+    const depo = detectDepo(clean, fileName);
+    if (!date) throw new Error(`${fileName}: tanggal pada header "Tanggal :" tidak ditemukan.`);
+    if (!depo) throw new Error(`${fileName}: depo tidak dikenali. Header harus memuat DP CILACAP atau DP PURWOKERTO.`);
+
+    const byDA = new Map();
+    let current = null;
+    const ensureDA = (fullName) => {
+      const parts = String(fullName || '').trim().split('-');
+      const code = String(parts[0] || '').trim();
+      if (!code) return null;
+      const routeToken = String(parts[1] || '').trim();
+      let divCode = routeToken;
+      if (/^(CLP|PWK)/i.test(routeToken)) divCode = routeToken.slice(3);
+      let item = byDA.get(code);
+      if (!item) {
+        item = { code, fullName: String(fullName).trim(), divCode: divCode.toUpperCase(), departure: '', returnTime: '', records: [] };
+        byDA.set(code, item);
+      } else {
+        if (!item.fullName || item.fullName.length < String(fullName).trim().length) item.fullName = String(fullName).trim();
+        if (!item.divCode && divCode) item.divCode = divCode.toUpperCase();
+      }
+      return item;
+    };
+
+    for (const line of lines) {
+      const daMatch = line.match(/^\s*DA\s*:\s*(.+)$/i);
+      if (daMatch) { current = ensureDA(daMatch[1]); continue; }
+      if (!current) continue;
+
+      if (line.includes('KELUAR DARI DEPO')) {
+        const matches = line.match(/\d{2}:\d{2}:\d{2}/g) || [];
+        if (matches.length) {
+          const candidate = matches[matches.length - 1];
+          if (!current.departure || candidate < current.departure) current.departure = candidate;
+        }
+        continue;
+      }
+      if (line.includes('PULANG KE DEPO')) {
+        const matches = line.match(/\d{2}:\d{2}:\d{2}/g) || [];
+        if (matches.length) {
+          const candidate = matches[0];
+          if (!current.returnTime || candidate < current.returnTime) current.returnTime = candidate;
+        }
+        continue;
+      }
+
+      const visitMatch = line.match(/^\s*(\d{1,3})\s+(\d{8}-.*)$/);
+      if (!visitMatch) continue;
+      const seq = Number(visitMatch[1]);
+      const customerLabel = String(line.slice(4, 40) || visitMatch[2]).trim();
+      if (!/^\d{8}-/.test(customerLabel)) continue;
+      const times = [47, 57, 67, 77].map(pos => parseFixedTime(line, pos));
+      const routeText = String(line.slice(87, 100) || '').trim();
+      const reasonNoOrder = String(line.slice(130, 174) || '').trim();
+      const flagText = String(line.slice(188, 198) || '').trim();
+      const flagGpsM = /^\d+$/.test(flagText) ? Number(flagText) : null;
+      const distanceText = String(line.slice(198, 211) || '').trim();
+      const distance = /^-?\d+(?:\.\d+)?$/.test(distanceText) ? Number(distanceText) : null;
+      current.records.push({
+        seq, customerLabel, customerCode: customerLabel.slice(0, 8),
+        callStart: times[0], callEnd: times[1], shopDuration: times[2], roadDuration: times[3],
+        routeText, routeShort: routeText.slice(0, 3).toLowerCase(),
+        reasonNoOrder, orderYes: !reasonNoOrder, flagGpsM, distance,
+      });
+    }
+
+    return { fileName, depo, date, byDA, lineCount: lines.length, daCount: byDA.size };
+  }
+
+  function parseDateParts(dateString) {
+    const [year, month, day] = String(dateString).split('-').map(Number);
+    return new Date(year, month - 1, day, 12, 0, 0);
+  }
+
+  function excelWeekNumSystem1(date) {
+    const d = new Date(date.getFullYear(), date.getMonth(), date.getDate() - 1, 12, 0, 0);
+    const jan1 = new Date(d.getFullYear(), 0, 1, 12, 0, 0);
+    const dayIndex = Math.floor((d - jan1) / 86400000);
+    return Math.floor((dayIndex + jan1.getDay()) / 7) + 1;
+  }
+
+  function deriveRouteWeek(dateString) {
+    const date = parseDateParts(dateString);
+    const weekday = date.getDay(); // Excel WEEKDAY(date-1) maps Mon=1 ... Sun=7.
+    const route = weekday === 0 ? 7 : weekday;
+    const weekNumber = excelWeekNumSystem1(date);
+    // Matches REKAP!J2 in (BENI) CEK DWK.xlsx: odd week -> 2-4, even week -> 1-3.
+    const week = weekNumber % 2 === 1 ? '2-4' : '1-3';
+    return { route, week, dayName: daysID[weekday], weekNumber };
+  }
+
+  function mergeParsedFiles(parsedFiles) {
+    const dates = [...new Set(parsedFiles.map(x => x.date))];
+    if (dates.length !== 1) throw new Error('Semua TXT yang diproses harus memiliki tanggal DWK yang sama. Tanggal terdeteksi: ' + dates.join(', '));
+    const combined = { date: dates[0], depots: { '2612-CLC': new Map(), '2613-PWK': new Map() }, sourceInfo: [], unknown: [] };
+    for (const file of parsedFiles) {
+      combined.sourceInfo.push({ name: file.fileName, depo: file.depo, date: file.date, daCount: file.daCount });
+      const target = combined.depots[file.depo];
+      for (const [code, parsedDA] of file.byDA.entries()) {
+        if (!target.has(code)) target.set(code, { ...parsedDA, records: [...parsedDA.records] });
+        else {
+          const current = target.get(code);
+          if (parsedDA.departure && (!current.departure || parsedDA.departure < current.departure)) current.departure = parsedDA.departure;
+          if (parsedDA.returnTime && (!current.returnTime || parsedDA.returnTime < current.returnTime)) current.returnTime = parsedDA.returnTime;
+          current.records.push(...parsedDA.records);
+        }
+      }
+    }
+
+    // The Excel sheet's DIVCUST duplicate key is DIV + Column1.2.
+    // Mark the first appearance globally within each depot (not per DA).
+    for (const depo of Object.keys(combined.depots)) {
+      const seen = new Set();
+      for (const da of combined.depots[depo].values()) {
+        for (const record of da.records) {
+          const key = `${upper(da.divCode)}|${upper(record.customerLabel)}`;
+          record.isFirst = !seen.has(key);
+          if (!seen.has(key)) seen.add(key);
+        }
+      }
+    }
+    return combined;
+  }
+
+  function activeSalesForDepo(depo) {
+    if (typeof db === 'undefined' || !db) throw new Error('Database CustomerStudio belum terbuka. Buka database utama terlebih dahulu.');
+    try { if (typeof ensureSalesStatusColumn === 'function') ensureSalesStatusColumn(); } catch (_) {}
+    return rows(`SELECT s.da_code,s.nama_da,s.depo,s.area,s.team,s.divisi,s.display_order,s.rowid,
+      CASE WHEN upper(trim(COALESCE(NULLIF(s.status_da,''),'')))<>'' THEN upper(trim(s.status_da))
+       WHEN upper(trim(COALESCE(s.divisi,''))) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF'
+       ELSE 'TIDAK AKTIF' END AS status_label
+      FROM sales s
+      WHERE upper(trim(COALESCE(s.depo,'')))=upper(trim(?))
+       AND upper(trim(COALESCE(s.divisi,''))) IN ('AB2','AB3','AB4')
+       AND (upper(trim(COALESCE(NULLIF(s.status_da,''),'')))='AKTIF'
+        OR (trim(COALESCE(s.status_da,''))='' AND upper(trim(COALESCE(s.divisi,''))) IN ('AB2','AB3','AB4')))
+      ORDER BY COALESCE(s.display_order,s.rowid),s.rowid`, [depo]);
+  }
+
+  function activeLLCounts(depo, route, week) {
+    if (typeof db === 'undefined' || !db) throw new Error('Database CustomerStudio belum terbuka.');
+    const data = rows(`SELECT a.da_code,COUNT(*) AS ll
+      FROM assignments a
+      JOIN customers c ON c.customer_code=a.customer_code
+      JOIN sales s ON s.da_code=a.da_code COLLATE NOCASE
+      WHERE upper(trim(COALESCE(a.depo,'')))=upper(trim(?))
+       AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER)=?
+       AND trim(COALESCE(a.minggu,''))=?
+       AND upper(trim(COALESCE(NULLIF(a.status_customer,''),c.status_customer,''))) IN ('AKTIF','ACTIVE')
+       AND (upper(trim(COALESCE(NULLIF(s.status_da,''),'')))='AKTIF'
+        OR (trim(COALESCE(s.status_da,''))='' AND upper(trim(COALESCE(s.divisi,''))) IN ('AB2','AB3','AB4','AB23','SPC BB','HGT')))
+       AND upper(trim(COALESCE(s.divisi,''))) IN ('AB2','AB3','AB4')
+      GROUP BY a.da_code COLLATE NOCASE`, [depo, route, week]);
+    const map = new Map(); data.forEach(x => map.set(upper(x.da_code), Number(x.ll || 0)));
+    return map;
+  }
+
+  function minTime(a, b) { if (!a) return b || ''; if (!b) return a; return a < b ? a : b; }
+  function maxTime(a, b) { if (!a) return b || ''; if (!b) return a; return a > b ? a : b; }
+  function computeDAMetrics(da, ll, seenExtra = null) {
+    const m = { calls: 0, flag3: 0, ec: 0, shopSeconds: 0, roadSeconds: 0, departure: da.departure || '', firstCall: '', lastCall: '', returnTime: da.returnTime || '' };
+    for (const record of da.records || []) {
+      if (record.isFirst && record.callStart) m.firstCall = minTime(m.firstCall, record.callStart);
+      if (!record.isFirst || !(record.seq > 0) || record.routeShort !== 'nor' || !record.callStart || !record.callEnd) continue;
+      m.calls++;
+      if (record.flagGpsM === 3) m.flag3++;
+      if (record.orderYes) m.ec++;
+      m.shopSeconds += timeToSeconds(record.shopDuration) || 0;
+      m.roadSeconds += timeToSeconds(record.roadDuration) || 0;
+      m.lastCall = maxTime(m.lastCall, record.callEnd);
+    }
+    m.totalSeconds = m.shopSeconds + m.roadSeconds;
+    m.ll = Number(ll || 0);
+    m.callRatio = m.ll > 0 ? m.calls / m.ll : null;
+    m.flagRatio = m.calls > 0 ? m.flag3 / m.calls : null;
+    m.shopRatio = m.totalSeconds > 0 ? m.shopSeconds / m.totalSeconds : null;
+    m.averageShopSeconds = m.calls > 0 ? m.shopSeconds / m.calls : 0;
+    m.lb = Math.max(0, m.calls - m.ll);
+    return m;
+  }
+
+  function hhmmToSeconds(value) {
+    const m = String(value || '').match(/^(\d{1,2}):(\d{2})$/);
+    return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 : null;
+  }
+  function formatClock(value, zeroFallback = '—') { return value || zeroFallback; }
+  function formatDuration(seconds, blankIfZero = false) {
+    const n = Math.max(0, Math.round(Number(seconds) || 0));
+    if (!n && blankIfZero) return '—';
+    const h = Math.floor(n / 3600), m = Math.floor((n % 3600) / 60), s = n % 60;
+    return `${h}:${pad2(m)}:${pad2(s)}`;
+  }
+  function formatPercent(value) { return value === null || value === undefined || !Number.isFinite(value) ? '—' : `${Math.round(value * 100)}%`; }
+  function dateDisplay(date) {
+    const d = parseDateParts(date);
+    return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
+  }
+  function thresholdSeconds(id, fallback) { return hhmmToSeconds($(id)?.value || fallback) ?? hhmmToSeconds(fallback); }
+
+  function suggestionFor(metric) {
+    const depStd = thresholdSeconds('dwkThresholdDeparture', '08:00');
+    const firstStd = thresholdSeconds('dwkThresholdFirstCall', '09:15');
+    const late = thresholdSeconds('dwkThresholdLate', '08:20');
+    const dep = timeToSeconds(metric.departure), first = timeToSeconds(metric.firstCall);
+    if (dep === null) return '';
+    if (dep <= depStd && first !== null && first > firstStd) return 'Rute jauh';
+    if (dep <= depStd) return '';
+    if (dep > late) return 'Menunggu aprove atasan';
+    return 'Kendala sinkron ulang tablet';
+  }
+
+  function storageLoad() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {}; } catch (_) { return {}; }
+  }
+  function storageSave() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.reasons)); } catch (e) { console.warn('DWK reason storage:', e); }
+  }
+  function reasonKey(date, depo, daCode) { return `${date}|${depo}|${daCode}`; }
+  function ensureReasonValue(date, depo, daCode, suggestion) {
+    const key = reasonKey(date, depo, daCode);
+    if (!Object.prototype.hasOwnProperty.call(state.reasons, key)) state.reasons[key] = { value: suggestion || '', manual: false };
+    else if (!state.reasons[key].manual) state.reasons[key].value = suggestion || '';
+    return state.reasons[key];
+  }
+
+  function finalKeterangan(metric, manualReason) {
+    if (metric.calls === 0) return 'DA Tidak Masuk';
+    const parts = [];
+    const ratio = metric.ll > 0 ? metric.calls / metric.ll : null;
+    if (ratio !== null && ratio < 1) parts.push(`Call ${formatPercent(ratio)} Jam Terakhir ${formatClock(metric.lastCall, '—')}`);
+    const depStd = thresholdSeconds('dwkThresholdDeparture', '08:00');
+    const firstStd = thresholdSeconds('dwkThresholdFirstCall', '09:15');
+    const dep = timeToSeconds(metric.departure), first = timeToSeconds(metric.firstCall);
+    if (dep !== null && dep > depStd) parts.push(`Jam Berangkat ${metric.departure.slice(0, 5)}`);
+    if (first !== null && first > firstStd) parts.push(`Call Pertama ${metric.firstCall.slice(0, 5)}`);
+    const prefix = parts.join(' ');
+    return [prefix, String(manualReason || '').trim()].filter(Boolean).join(prefix && manualReason ? ', ' : '');
+  }
+
+  function buildState(combined) {
+    const derived = deriveRouteWeek(combined.date);
+    const reports = {};
+    const salesByDepot = { '2612-CLC': [], '2613-PWK': [] };
+    const llMaps = { '2612-CLC': new Map(), '2613-PWK': new Map() };
+    for (const depo of Object.keys(salesByDepot)) {
+      const hasRaw = combined.sourceInfo.some(x => x.depo === depo);
+      if (!hasRaw) continue;
+      const sales = activeSalesForDepo(depo);
+      salesByDepot[depo] = sales;
+      llMaps[depo] = activeLLCounts(depo, derived.route, derived.week);
+      const reportMap = combined.depots[depo];
+      for (const sale of sales) {
+        const code = String(sale.da_code || '').trim();
+        const parsed = reportMap.get(code) || { code, fullName: '', divCode: '', departure: '', returnTime: '', records: [] };
+        const metric = computeDAMetrics(parsed, llMaps[depo].get(upper(code)) || 0);
+        const suggestion = suggestionFor(metric);
+        const saved = ensureReasonValue(combined.date, depo, code, suggestion);
+        const div = upper(sale.divisi);
+        const name = parsed.fullName || [code, sale.nama_da].filter(Boolean).join('-');
+        const row = { depo, code, name, team: sale.team || '', divisi: div, displayOrder: Number(sale.display_order || sale.rowid || 999999), metric, suggestion, manualReason: saved.value || '', keterangan: '' };
+        row.keterangan = finalKeterangan(metric, row.manualReason);
+        const group = div === 'AB4' ? 'ab4' : 'ot';
+        const key = `${group}_${depo === '2612-CLC' ? 'clp' : 'pwk'}`;
+        if (!reports[key]) reports[key] = { key, group, depo, rows: [], label: group === 'ab4' ? 'AB4' : 'AB2 AB3' };
+        reports[key].rows.push(row);
+      }
+    }
+    Object.values(reports).forEach(r => r.rows.sort((a, b) => a.displayOrder - b.displayOrder || a.code.localeCompare(b.code)));
+    state.date = combined.date;
+    state.route = derived.route;
+    state.week = derived.week;
+    state.dayName = derived.dayName;
+    state.sourceInfo = combined.sourceInfo;
+    state.recordsByDepot = combined.depots;
+    state.salesByDepot = salesByDepot;
+    state.reports = reports;
+    state.ready = true;
+    renderSummary(combined, derived);
+    renderReasonTable();
+    renderOutputs();
+  }
+
+  function renderSummary(combined, derived) {
+    const depots = combined.sourceInfo.map(x => x.depo).filter((v, i, a) => a.indexOf(v) === i);
+    const filesText = combined.sourceInfo.map(x => `${x.name} (${x.depo})`).join(' · ');
+    $('dwkStatus').innerHTML = `<b>Berhasil membaca ${combined.sourceInfo.length} file TXT.</b><br>${esc(filesText)}<br>Tanggal DWK: <b>${dateDisplay(combined.date)}</b> · Rute: <b>${derived.route}</b> · Pekan: <b>${derived.week}</b> · Hari: <b>${derived.dayName}</b>.<br>LL dihitung dari customer berstatus Aktif, DA Aktif, Depo, Rute/HP, dan Minggu yang sama dengan tanggal DWK.`;
+    const totalDAs = Object.values(state.salesByDepot).flat().length;
+    const totalCalls = Object.values(state.reports).flatMap(x => x.rows).reduce((n, r) => n + r.metric.calls, 0);
+    const totalLL = Object.values(state.reports).flatMap(x => x.rows).reduce((n, r) => n + r.metric.ll, 0);
+    const totalUnique = depots.reduce((n, depo) => n + [...state.recordsByDepot[depo].values()].reduce((s, da) => s + da.records.filter(x => x.isFirst).length, 0), 0);
+    $('dwkSummary').classList.remove('dwk-hidden');
+    $('dwkSummary').innerHTML = [
+      ['Tanggal DWK', dateDisplay(combined.date)], ['Rute / Pekan', `${derived.route} / ${derived.week}`], ['DA Aktif ditampilkan', totalDAs.toLocaleString('id-ID')], ['Total LL / CALL', `${totalLL.toLocaleString('id-ID')} / ${totalCalls.toLocaleString('id-ID')}`],
+    ].map(x => `<div class="dwk-kpi"><small>${esc(x[0])}</small><b>${esc(x[1])}</b></div>`).join('');
+    $('dwkOutputDate').textContent = `${dateDisplay(combined.date)} · Rute ${derived.route} · Pekan ${derived.week}`;
+  }
+
+  function renderReasonTable() {
+    const entries = Object.values(state.reports).flatMap(x => x.rows);
+    $('dwkReasonCount').textContent = `${entries.length} DA aktif · ${dateDisplay(state.date)}`;
+    if (!entries.length) { $('dwkReasonRows').innerHTML = '<tr><td colspan="9" class="dwk-muted">Belum ada data DA aktif dari Depo yang diproses.</td></tr>'; return; }
+    const orderDepo = { '2612-CLC': 1, '2613-PWK': 2 };
+    entries.sort((a, b) => (orderDepo[a.depo] || 9) - (orderDepo[b.depo] || 9) || a.displayOrder - b.displayOrder);
+    $('dwkReasonRows').innerHTML = entries.map(r => {
+      const m = r.metric;
+      const depLate = timeToSeconds(m.departure) !== null && timeToSeconds(m.departure) > thresholdSeconds('dwkThresholdDeparture', '08:00');
+      const firstLate = timeToSeconds(m.firstCall) !== null && timeToSeconds(m.firstCall) > thresholdSeconds('dwkThresholdFirstCall', '09:15');
+      const notStd = (depLate ? 1 : 0) + (firstLate ? 1 : 0);
+      const key = reasonKey(state.date, r.depo, r.code);
+      return `<tr><td>${esc(r.depo)}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.name)}</td><td>${esc(r.divisi)}</td><td>${esc(formatClock(m.departure))}</td><td>${esc(formatClock(m.firstCall))}</td><td>${notStd}</td><td>${esc(r.suggestion || '—')}</td><td><input class="dwk-reason-input" data-dwk-reason="${esc(key)}" value="${esc(r.manualReason)}" placeholder="Alasan manual…"></td></tr>`;
+    }).join('');
+  }
+
+  function renderOutputs() {
+    const keys = ['ot_clp', 'ot_pwk', 'ab4_clp', 'ab4_pwk'];
+    const depotHasData = new Set(state.sourceInfo.map(x => x.depo));
+    $('dwkOutputGrid').innerHTML = keys.map(key => {
+      const report = state.reports[key];
+      const labelMap = { ot_clp: 'OT CLP · AB2 / AB3', ot_pwk: 'OT PWK · AB2 / AB3', ab4_clp: 'AB4 CLP', ab4_pwk: 'AB4 PWK' };
+      const outputId = `dwkCanvas_${key}`;
+      if (!depotHasData.has(key.endsWith('_clp') ? '2612-CLC' : '2613-PWK')) {
+        return `<div class="card dwk-output-card"><div class="dwk-output-head"><h3>${labelMap[key]}</h3><span class="dwk-badge warn">TXT belum diunggah</span></div><div class="dwk-status">Unggah file TXT dari depo ini untuk membentuk laporan ${labelMap[key]}.</div></div>`;
+      }
+      return `<div class="card dwk-output-card"><div class="dwk-output-head"><div><h3>${labelMap[key]}</h3><div class="dwk-muted">${report ? `${report.rows.length} DA · ${dateDisplay(state.date)} · Rute ${state.route} · Pekan ${state.week}` : 'Tidak ada DA aktif untuk kelompok ini.'}</div></div><div class="dwk-output-actions"><button type="button" class="primary" data-dwk-copy="${key}" ${report && report.rows.length ? '' : 'disabled'}>▣ Copy gambar</button><button type="button" data-dwk-download="${key}" ${report && report.rows.length ? '' : 'disabled'}>⇩ Unduh PNG</button></div></div><div class="dwk-preview-wrap">${report && report.rows.length ? `<img id="${outputId}" class="dwk-preview" alt="Laporan DWK ${labelMap[key]}">` : '<div class="dwk-status">Tidak ada DA aktif pada kelompok ini.</div>'}</div></div>`;
+    }).join('');
+
+    keys.forEach(key => {
+      const report = state.reports[key];
+      if (report && report.rows.length) {
+        const canvas = drawReportCanvas(report);
+        state.canvases[key] = canvas;
+        const img = $(`dwkCanvas_${key}`);
+        if (img) img.src = canvas.toDataURL('image/png');
+      } else state.canvases[key] = null;
+    });
+
+    $('dwkOutputGrid').querySelectorAll('[data-dwk-copy]').forEach(btn => btn.addEventListener('click', () => copyReportImage(btn.dataset.dwkCopy)));
+    $('dwkOutputGrid').querySelectorAll('[data-dwk-download]').forEach(btn => btn.addEventListener('click', () => downloadReportImage(btn.dataset.dwkDownload)));
+  }
+
+  function drawReportCanvas(report) {
+    const columns = [
+      ['NO', 48, 'no'], ['Kode DA', 96, 'code'], ['Nama DA', 270, 'name'], ['Tim', 205, 'team'], [state.dayName, 78, 'day'],
+      ['LL', 55, 'll'], ['CALL', 64, 'calls'], ['% CALL', 72, 'callPct'], ['FLAG 3', 68, 'flag3'], ['% FLAG 3 VS CALL', 86, 'flagPct'], ['EC SESUAI RUTE', 88, 'ec'],
+      ['Jam Berangkat Dagang', 120, 'departure'], ['Jam Call Pertama', 120, 'firstCall'], ['JAM CALL TERAKHIR', 122, 'lastCall'], ['JAM PULANG KE DEPO', 122, 'returnTime'],
+      ['LAMA DI TOKO', 112, 'shop'], ['% LAMA DI TOKO', 84, 'shopPct'], ['RATA2 DI TOKO', 102, 'average'], ['TOTAL', 104, 'total'], ['LAMA DI JALAN', 112, 'road'], ['KETERANGAN', 440, 'keterangan'], ['LB', 55, 'lb'],
+    ];
+    const totalW = columns.reduce((n, c) => n + c[1], 0);
+    const titleH = 24, subH = 22, headerH = 34, rowH = 24, footerH = 22;
+    const totalH = titleH + subH + headerH + rowH * report.rows.length + footerH + 16;
+    const scale = 1;
+    const canvas = document.createElement('canvas'); canvas.width = totalW * scale; canvas.height = totalH * scale;
+    const ctx = canvas.getContext('2d'); ctx.scale(scale, scale);
+    const colors = { grid: '#686868', green: '#92D050', greenHead: '#A9D18E', cyan: '#00E5E5', yellow: '#FFFF00', white: '#FFFFFF', black: '#111111', alt: '#F6F8F5', red: '#FF1F1F', good: '#00D000', paleGreen: '#D9EAD3', paleRed: '#FCE4D6' };
+    ctx.fillStyle = colors.white; ctx.fillRect(0, 0, totalW, totalH);
+    ctx.fillStyle = colors.black; ctx.font = 'bold 15px Arial'; ctx.textAlign = 'center';
+    ctx.fillText('STD 2,5 JAM', totalW * 0.53, 27);
+    ctx.textAlign = 'left'; ctx.font = 'bold 15px Arial';
+    ctx.fillText(`Div : ${report.label}`, 12, titleH + 25);
+    const subY = titleH;
+    let leftOffset = columns.slice(0, 5).reduce((n, c) => n + c[1], 0);
+    ctx.fillStyle = colors.cyan; ctx.fillRect(leftOffset, subY, totalW - leftOffset, subH);
+    ctx.fillStyle = colors.black; ctx.font = 'bold 15px Arial'; ctx.textAlign = 'center';
+    ctx.fillText(state.dayName, leftOffset + (totalW - leftOffset) / 2, subY + 25);
+    ctx.font = 'bold 12px Arial'; ctx.textAlign = 'right';
+    ctx.fillText(`RUTE ${state.route} · PEKAN ${state.week} · ${dateDisplay(state.date)}`, totalW - 14, 17);
+    // Table header
+    const headerY = titleH + subH;
+    let x = 0;
+    columns.forEach((col, i) => {
+      const fill = i <= 3 ? colors.greenHead : i === 4 ? colors.cyan : i >= 5 && i <= 10 ? colors.yellow : i === 20 ? colors.green : '#B7DEE8';
+      ctx.fillStyle = fill; ctx.fillRect(x, headerY, col[1], headerH);
+      ctx.strokeStyle = colors.grid; ctx.lineWidth = 1; ctx.strokeRect(x, headerY, col[1], headerH);
+      ctx.fillStyle = colors.black; ctx.font = 'bold 13px Arial'; ctx.textAlign = 'center';
+      wrapCanvasText(ctx, col[0], x + 5, headerY + 13, col[1] - 10, 12, 3);
+      x += col[1];
+    });
+    const totals = { ll: 0, calls: 0, flag3: 0, ec: 0, shop: 0, road: 0, total: 0, lb: 0 };
+    report.rows.forEach((r, index) => {
+      const m = r.metric;
+      totals.ll += m.ll; totals.calls += m.calls; totals.flag3 += m.flag3; totals.ec += m.ec; totals.shop += m.shopSeconds; totals.road += m.roadSeconds; totals.total += m.totalSeconds; totals.lb += m.lb;
+      const values = [index + 1, r.code, r.name, r.team, state.dayName, m.ll, m.calls, formatPercent(m.callRatio), m.flag3, formatPercent(m.flagRatio), m.ec,
+        formatClock(m.departure, '0:00:00'), formatClock(m.firstCall, '0:00:00'), formatClock(m.lastCall, '0:00:00'), formatClock(m.returnTime, '0:00:00'), formatDuration(m.shopSeconds), formatPercent(m.shopRatio), formatDuration(m.averageShopSeconds), formatDuration(m.totalSeconds), formatDuration(m.roadSeconds), r.keterangan, m.lb || ''];
+      const y = headerY + headerH + index * rowH;
+      let cx = 0;
+      columns.forEach((col, colIndex) => {
+        let fill = index % 2 ? colors.alt : colors.white;
+        if (colIndex === 20) fill = '#E2F0D9';
+        if (colIndex === 11 && timeToSeconds(m.departure) !== null) fill = timeToSeconds(m.departure) > thresholdSeconds('dwkThresholdDeparture', '08:00') ? colors.red : colors.good;
+        if (colIndex === 12 && timeToSeconds(m.firstCall) !== null) fill = timeToSeconds(m.firstCall) > thresholdSeconds('dwkThresholdFirstCall', '09:15') ? colors.red : colors.good;
+        if (colIndex === 14 && m.returnTime) fill = '#D9EAD3';
+        ctx.fillStyle = fill; ctx.fillRect(cx, y, col[1], rowH);
+        ctx.strokeStyle = '#888888'; ctx.lineWidth = 0.7; ctx.strokeRect(cx, y, col[1], rowH);
+        ctx.fillStyle = colors.black; ctx.font = '14px Arial';
+        ctx.textAlign = [2, 3, 20].includes(colIndex) ? 'left' : 'center';
+        const textX = ctx.textAlign === 'left' ? cx + 6 : cx + col[1] / 2;
+        if (colIndex === 20) wrapCanvasText(ctx, String(values[colIndex] ?? ''), textX, y + 10, col[1] - 12, 11, 2);
+        else ctx.fillText(String(values[colIndex] ?? ''), textX, y + 16, col[1] - 8);
+        cx += col[1];
+      });
+    });
+    // Compact total row as in the workbook's TOTAL line.
+    const fy = headerY + headerH + report.rows.length * rowH;
+    let fx = 0;
+    columns.forEach((col, i) => {
+      ctx.fillStyle = i <= 3 ? '#B7D7A8' : i === 20 ? '#92D050' : '#D9EAD3';
+      ctx.fillRect(fx, fy, col[1], footerH); ctx.strokeStyle = colors.grid; ctx.strokeRect(fx, fy, col[1], footerH);
+      ctx.fillStyle = colors.black; ctx.font = 'bold 13px Arial'; ctx.textAlign = [2, 3, 20].includes(i) ? 'left' : 'center';
+      const totalValues = { 2: `${report.depo} · TOTAL ${report.label}`, 5: totals.ll, 6: totals.calls, 7: formatPercent(totals.ll ? totals.calls / totals.ll : null), 8: totals.flag3, 9: formatPercent(totals.calls ? totals.flag3 / totals.calls : null), 10: totals.ec, 15: formatDuration(totals.shop), 16: formatPercent(totals.total ? totals.shop / totals.total : null), 18: formatDuration(totals.total), 19: formatDuration(totals.road), 21: totals.lb || '' };
+      if (totalValues[i] !== undefined) {
+        const text = String(totalValues[i]);
+        if (i === 2) ctx.fillText(text, fx + 6, fy + 22, col[1] - 12); else ctx.fillText(text, fx + col[1] / 2, fy + 22, col[1] - 6);
+      }
+      fx += col[1];
+    });
+    ctx.textAlign = 'left'; ctx.font = '11px Arial'; ctx.fillStyle = '#555';
+    ctx.fillText(`CustomerStudio V95 · DWK ${dateDisplay(state.date)} · Rute ${state.route} · Pekan ${state.week}`, 10, totalH - 3);
+    return canvas;
+  }
+
+  function wrapCanvasText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
+    const words = String(text || '').split(/\s+/).filter(Boolean);
+    if (!words.length) return;
+    const lines = []; let line = '';
+    for (const word of words) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (ctx.measureText(candidate).width > maxWidth && line) { lines.push(line); line = word; } else line = candidate;
+    }
+    if (line) lines.push(line);
+    const shown = lines.slice(0, maxLines);
+    if (lines.length > maxLines && shown.length) shown[shown.length - 1] = shown[shown.length - 1].replace(/[.,;:]?$/, '…');
+    shown.forEach((ln, i) => ctx.fillText(ln, x, y + i * lineHeight, maxWidth));
+  }
+
+  async function copyReportImage(key) {
+    const canvas = state.canvases[key]; if (!canvas) return;
+    try {
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('PNG tidak dapat dibuat.');
+      if (!navigator.clipboard || typeof ClipboardItem === 'undefined') throw new Error('Clipboard gambar tidak didukung browser ini.');
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      notify('Gambar DWK berhasil disalin. Tempelkan langsung ke grup WhatsApp.', 'success');
+    } catch (e) {
+      downloadReportImage(key);
+      notify('Browser tidak mengizinkan salin gambar; PNG diunduh sebagai alternatif.', 'info');
+    }
+  }
+
+  function downloadReportImage(key) {
+    const canvas = state.canvases[key]; if (!canvas) return;
+    const link = document.createElement('a');
+    link.download = `DWK_${key.toUpperCase()}_${state.date || 'tanggal'}.png`;
+    link.href = canvas.toDataURL('image/png'); link.click();
+  }
+
+  function readTextFile(file) {
+    return file.arrayBuffer().then(buffer => {
+      try { return new TextDecoder('utf-8', { fatal: true }).decode(buffer); }
+      catch (_) { return new TextDecoder('windows-1252').decode(buffer); }
+    });
+  }
+
+  async function processFiles() {
+    const files = Array.from($('dwkFiles')?.files || []);
+    if (!files.length) { notify('Pilih minimal satu file TXT DWK.', 'error'); return; }
+    if (typeof db === 'undefined' || !db) { notify('Buka database utama CustomerStudio terlebih dahulu agar LL dapat dihitung.', 'error'); return; }
+    $('dwkProcess').disabled = true; $('dwkProcess').textContent = 'Memproses…';
+    $('dwkStatus').textContent = 'Membaca file TXT dan menyusun data per DA…';
+    try {
+      const parsedFiles = [];
+      for (const file of files) {
+        const content = await readTextFile(file);
+        parsedFiles.push(parseDWKText(content, file.name));
+      }
+      const combined = mergeParsedFiles(parsedFiles);
+      const derived = deriveRouteWeek(combined.date);
+      state.reasons = storageLoad();
+      buildState(combined);
+      storageSave();
+      const missingMaster = [];
+      for (const depo of ['2612-CLC', '2613-PWK']) {
+        const uploaded = combined.sourceInfo.some(x => x.depo === depo);
+        if (!uploaded) continue;
+        const importedCodes = new Set([...combined.depots[depo].keys()].map(upper));
+        const masterCodes = new Set((state.salesByDepot[depo] || []).map(x => upper(x.da_code)));
+        importedCodes.forEach(code => { if (/^\d{6}$/.test(code) && !masterCodes.has(code)) missingMaster.push(`${depo}: ${code}`); });
+      }
+      if (missingMaster.length) {
+        $('dwkStatus').innerHTML += `<div class="dwk-alert">Ada ${missingMaster.length} kode DA enam digit pada TXT yang tidak ditemukan sebagai DA aktif pada Master Sales. Kode tersebut tidak masuk empat output: ${esc(missingMaster.slice(0, 12).join(', '))}${missingMaster.length > 12 ? '…' : ''}.</div>`;
+      }
+      const extraMotoris = [...combined.depots['2612-CLC'].keys(), ...combined.depots['2613-PWK'].keys()].filter(x => !/^\d{6}$/.test(x));
+      if (extraMotoris.length) $('dwkStatus').innerHTML += `<div class="dwk-alert">${extraMotoris.length} kode non-6-digit (misalnya kode motoris) dibaca dari TXT, tetapi tidak dimasukkan ke laporan DA aktif.</div>`;
+      notify(`DWK ${dateDisplay(combined.date)} berhasil diproses.`, 'success');
+    } catch (e) {
+      console.error('DWK processing error:', e);
+      $('dwkStatus').textContent = `Proses DWK gagal: ${e.message || e}`;
+      notify(`Proses DWK gagal: ${e.message || e}`, 'error');
+    } finally {
+      $('dwkProcess').disabled = false; $('dwkProcess').textContent = 'Proses DWK';
+    }
+  }
+
+  function onReasonInput(event) {
+    const input = event.target.closest('[data-dwk-reason]');
+    if (!input) return;
+    const key = input.dataset.dwkReason;
+    state.reasons[key] = { value: input.value, manual: true };
+    storageSave();
+    for (const report of Object.values(state.reports)) {
+      for (const row of report.rows) {
+        if (reasonKey(state.date, row.depo, row.code) === key) {
+          row.manualReason = input.value;
+          row.keterangan = finalKeterangan(row.metric, row.manualReason);
+        }
+      }
+    }
+    clearTimeout(state._reasonTimer);
+    state._reasonTimer = setTimeout(renderOutputs, 180);
+  }
+
+  function onThresholdChange() {
+    if (!state.ready) return;
+    for (const report of Object.values(state.reports)) {
+      for (const row of report.rows) {
+        const key = reasonKey(state.date, row.depo, row.code);
+        const saved = state.reasons[key];
+        row.suggestion = suggestionFor(row.metric);
+        if (!saved || !saved.manual) {
+          state.reasons[key] = { value: row.suggestion || '', manual: false };
+          row.manualReason = row.suggestion || '';
+        }
+        row.keterangan = finalKeterangan(row.metric, row.manualReason);
+      }
+    }
+    storageSave(); renderReasonTable(); renderOutputs();
+  }
+
+  function clearModule() {
+    state.imported = []; state.date = ''; state.route = null; state.week = ''; state.dayName = '';
+    state.sourceInfo = []; state.recordsByDepot = { '2612-CLC': [], '2613-PWK': [] };
+    state.daByDepot = { '2612-CLC': new Map(), '2613-PWK': new Map() };
+    state.salesByDepot = { '2612-CLC': [], '2613-PWK': [] }; state.reports = {}; state.canvases = {}; state.ready = false;
+    $('dwkFiles').value = ''; $('dwkFileList').innerHTML = ''; $('dwkSummary').classList.add('dwk-hidden');
+    $('dwkStatus').textContent = 'Data DWK dikosongkan. Pilih TXT untuk memproses ulang.';
+    $('dwkOutputDate').textContent = 'Belum diproses.';
+    $('dwkReasonCount').textContent = 'Belum ada data.';
+    $('dwkReasonRows').innerHTML = '<tr><td colspan="9" class="dwk-muted">Belum ada rekap DWK.</td></tr>';
+    $('dwkOutputGrid').innerHTML = '<div class="dwk-status">Output akan muncul setelah TXT diproses.</div>';
+  }
+
+  function bindUI() {
+    $('dwkFiles').addEventListener('change', () => {
+      const files = Array.from($('dwkFiles').files || []);
+      $('dwkFileList').innerHTML = files.map(f => `<span class="dwk-chip">${esc(f.name)} · ${(f.size / 1024).toFixed(0)} KB</span>`).join('');
+      if (files.length) $('dwkStatus').textContent = `${files.length} file dipilih. Klik Proses DWK untuk membaca tanggal dan depo dari isi TXT.`;
+    });
+    $('dwkProcess').addEventListener('click', processFiles);
+    $('dwkClear').addEventListener('click', clearModule);
+    $('dwkReasonRows').addEventListener('input', onReasonInput);
+    ['dwkThresholdDeparture', 'dwkThresholdFirstCall', 'dwkThresholdLate'].forEach(id => $(id).addEventListener('change', onThresholdChange));
+    const prevSetPage = setPage;
+    setPage = function (p) {
+      prevSetPage(p);
+      if (p === 'dwkPage') {
+        if ($('pageTitle')) $('pageTitle').textContent = 'Laporan DWK';
+        const desc = $('pageTitle')?.parentElement?.querySelector('.desc');
+        if (desc) desc.textContent = 'Olah data mentah Daftar Waktu Kunjung dan buat gambar rekap untuk WhatsApp.';
+        if (typeof db === 'undefined' || !db) $('dwkStatus').textContent = 'Database utama belum terbuka. Buka database CustomerStudio sebelum memproses DWK agar LL dapat dihitung.';
+      }
+    };
+    window.setPage = setPage;
+    const prevAfterOpen = afterOpen;
+    afterOpen = function () {
+      prevAfterOpen();
+      if ($('dwkPage')?.classList.contains('active')) $('dwkStatus').textContent = 'Database aktif. Pilih file TXT DWK untuk diproses.';
+    };
+  }
+
+  function init() {
+    styleAndMarkup(); bindUI();
+    // Make sure DWK does not trigger the expensive global filter-fill logic on page open.
+    // It only queries active sales and active LL once the user explicitly processes TXT.
+  }
+
+  // Allow a lightweight Node.js parser check without needing a browser DOM.
+  if (typeof document === 'undefined') {
+    if (typeof module !== 'undefined' && module.exports) module.exports = { parseDWKText, mergeParsedFiles, deriveRouteWeek, computeDAMetrics, timeToSeconds };
+    return;
+  }
+  init();
+})();
