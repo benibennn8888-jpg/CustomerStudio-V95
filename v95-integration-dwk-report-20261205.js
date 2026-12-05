@@ -625,7 +625,7 @@
       ctx.rect(x + 3, headerY + 3, col[1] - 6, headerH - 6);
       ctx.clip();
       ctx.fillStyle = colors.black;
-      ctx.font = 'bold 18px Arial';
+      ctx.font = 'bold 12px Arial';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       drawWrappedHeader(ctx, col[0], x + 4, headerY + 3, col[1] - 8, headerH - 6);
@@ -709,8 +709,10 @@
         ctx.beginPath();
         ctx.rect(cx + 2, y + 1, col[1] - 4, rowH - 2);
         ctx.clip();
-        ctx.fillStyle = colors.black;
-        ctx.font = `${rowFont}px Arial`;
+        // Red/green conditional cells use white bold text for strong contrast.
+        const emphasizedCell = fill === colors.red || fill === colors.good;
+        ctx.fillStyle = emphasizedCell ? colors.white : colors.black;
+        ctx.font = emphasizedCell ? `bold ${rowFont}px Arial` : `${rowFont}px Arial`;
         ctx.textBaseline = 'middle';
         ctx.textAlign = [2, 3, 19].includes(colIndex) ? 'left' : 'center';
         const textX = ctx.textAlign === 'left' ? cx + 6 : cx + col[1] / 2;
