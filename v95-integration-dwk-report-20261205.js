@@ -523,8 +523,7 @@
   }
 
   function drawReportCanvas(report) {
-    // Layout aligned to the reference workbook: no standalone weekday column.
-    // The weekday remains in the cyan merged band above the metric columns.
+    // Match the workbook layout: weekday is only a merged cyan band, never a data column.
     const columns = [
       ['NO', 48, 'no'], ['Kode DA', 96, 'code'], ['Nama DA', 270, 'name'], ['Tim', 205, 'team'],
       ['LL', 55, 'll'], ['CALL', 64, 'calls'], ['% CALL', 72, 'callPct'], ['FLAG 3', 68, 'flag3'],
@@ -534,116 +533,254 @@
       ['LAMA DI TOKO', 112, 'shop'], ['% LAMA DI TOKO', 84, 'shopPct'], ['RATA2 DI TOKO', 102, 'average'],
       ['TOTAL', 104, 'total'], ['LAMA DI JALAN', 112, 'road'], ['KETERANGAN', 540, 'keterangan'], ['LB', 55, 'lb'],
     ];
+
     const totalW = columns.reduce((n, c) => n + c[1], 0);
-    const titleH = 50, subH = 25, headerH = 82, rowH = 30, footerH = 24;
-    const totalH = titleH + subH + headerH + rowH * report.rows.length + footerH + 16;
-    const scale = 1;
-    const canvas = document.createElement('canvas'); canvas.width = totalW * scale; canvas.height = totalH * scale;
-    const ctx = canvas.getContext('2d'); ctx.scale(scale, scale);
-    const colors = { grid: '#686868', green: '#92D050', greenHead: '#A9D18E', cyan: '#00E5E5', yellow: '#FFFF00', white: '#FFFFFF', black: '#111111', alt: '#F6F8F5', red: '#FF1F1F', good: '#00D000', paleGreen: '#D9EAD3', paleRed: '#FCE4D6' };
-    ctx.fillStyle = colors.white; ctx.fillRect(0, 0, totalW, totalH);
+    const titleH = 52, subH = 27, headerH = 98, footerH = 30;
+    const rowFont = 14;
+    const noteLineHeight = 18;
+    const noteWidth = columns[19][1] - 16;
+    const noteLines = report.rows.map(r => {
+      const probe = document.createElement('canvas').getContext('2d');
+      probe.font = `${rowFont}px Arial`;
+      const note = String(r.keterangan ?? '');
+      // Keep every line; long reasons increase the row height instead of being cut off.
+      return splitCanvasText(probe, note, noteWidth, Math.max(3, note.split(/\s+/).length));
+    });
+    const rowHeights = noteLines.map(lines => Math.max(32, lines.length * noteLineHeight + 10));
+    const bodyH = rowHeights.reduce((sum, h) => sum + h, 0);
+    const totalH = titleH + subH + headerH + bodyH + footerH + 18;
 
-    // Separate the report title area from the cyan weekday band and table.
-    // This prevents the division label from being painted over the table header.
+    const canvas = document.createElement('canvas');
+    canvas.width = totalW;
+    canvas.height = totalH;
+    const ctx = canvas.getContext('2d');
+    ctx.textBaseline = 'middle';
+
+    // Cell and header colors are sampled to match the supplied Excel example.
+    const colors = {
+      grid: '#686868', greenHead: '#C6E0B2', cyan: '#00FFFF',
+      yellow: '#FFFF00', white: '#FFFFFF', black: '#111111',
+      red: '#FF0000', good: '#00CC00', neutral: '#FFFFFF',
+      paleGreen: '#D9EAD3', blueHead: '#95AAD8',
+      ecHead: '#EAC2E6', redHead: '#FF0000',
+      shopHead: '#B9D9EC', avgHead: '#F4E4D8',
+      totalHead: '#B7DEE8', roadHead: '#FFC000',
+      noteHead: '#93D151', lbHead: '#B7DEE8'
+    };
+
+    ctx.fillStyle = colors.white;
+    ctx.fillRect(0, 0, totalW, totalH);
+
+    // Report labels occupy a separate band above the weekday and table headers.
     ctx.fillStyle = colors.black;
-    ctx.font = 'bold 14px Arial'; ctx.textAlign = 'center';
-    ctx.fillText('STD 2,5 JAM', totalW / 2, 20, 220);
-    ctx.font = 'bold 11px Arial'; ctx.textAlign = 'right';
-    ctx.fillText(`RUTE ${state.route} · PEKAN ${state.week} · ${dateDisplay(state.date)}`, totalW - 12, 20, 430);
-    ctx.font = 'bold 13px Arial'; ctx.textAlign = 'left';
-    ctx.fillText(`Div : ${report.label}`, 12, 42, 300);
+    ctx.font = 'bold 15px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('STD 2,5 JAM', totalW / 2, 19, 220);
+    ctx.font = 'bold 12px Arial';
+    ctx.textAlign = 'right';
+    ctx.fillText(`RUTE ${state.route} · PEKAN ${state.week} · ${dateDisplay(state.date)}`, totalW - 12, 19, 430);
+    ctx.font = 'bold 15px Arial';
+    ctx.textAlign = 'left';
+    ctx.fillText(`Div : ${report.label}`, 12, 42, 320);
 
-    // The weekday is a merged cyan heading, not a data column.
+    // Weekday label is merged over all columns to the right of Tim.
     const subY = titleH;
     const leftOffset = columns.slice(0, 4).reduce((n, c) => n + c[1], 0);
-    ctx.fillStyle = colors.cyan; ctx.fillRect(leftOffset, subY, totalW - leftOffset, subH);
-    ctx.strokeStyle = colors.grid; ctx.lineWidth = 1;
+    ctx.fillStyle = colors.cyan;
+    ctx.fillRect(leftOffset, subY, totalW - leftOffset, subH);
+    ctx.strokeStyle = colors.grid;
+    ctx.lineWidth = 1;
     ctx.strokeRect(leftOffset, subY, totalW - leftOffset, subH);
-    ctx.fillStyle = colors.black; ctx.font = 'bold 12px Arial'; ctx.textAlign = 'center';
-    ctx.fillText(state.dayName, leftOffset + (totalW - leftOffset) / 2, subY + 17, totalW - leftOffset - 16);
+    ctx.fillStyle = colors.black;
+    ctx.font = 'bold 14px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(state.dayName, leftOffset + (totalW - leftOffset) / 2, subY + subH / 2, totalW - leftOffset - 16);
 
-    // Table header: each title is wrapped, centered and clipped to its own cell.
     const headerY = titleH + subH;
+    const headerFill = (i) => {
+      if (i <= 3) return colors.greenHead;
+      if (i >= 4 && i <= 8) return colors.yellow;
+      if (i === 9) return colors.ecHead;
+      if (i === 10 || i === 11) return colors.blueHead;
+      if (i === 12 || i === 13) return colors.redHead;
+      if (i === 14 || i === 15) return colors.shopHead;
+      if (i === 16) return colors.avgHead;
+      if (i === 17) return colors.totalHead;
+      if (i === 18) return colors.roadHead;
+      if (i === 19) return colors.noteHead;
+      if (i === 20) return colors.lbHead;
+      return colors.blueHead;
+    };
+
     let x = 0;
     columns.forEach((col, i) => {
-      const fill = i <= 3 ? colors.greenHead : i >= 4 && i <= 9 ? colors.yellow : i === 19 ? colors.green : '#B7DEE8';
-      ctx.fillStyle = fill; ctx.fillRect(x, headerY, col[1], headerH);
-      ctx.strokeStyle = colors.grid; ctx.lineWidth = 1; ctx.strokeRect(x, headerY, col[1], headerH);
+      ctx.fillStyle = headerFill(i);
+      ctx.fillRect(x, headerY, col[1], headerH);
+      ctx.strokeStyle = colors.grid;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x, headerY, col[1], headerH);
       ctx.save();
-      ctx.beginPath(); ctx.rect(x + 3, headerY + 3, col[1] - 6, headerH - 6); ctx.clip();
-      ctx.fillStyle = colors.black; ctx.font = 'bold 13px Arial'; ctx.textAlign = 'center';
+      ctx.beginPath();
+      ctx.rect(x + 3, headerY + 3, col[1] - 6, headerH - 6);
+      ctx.clip();
+      ctx.fillStyle = colors.black;
+      ctx.font = 'bold 18px Arial';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
       drawWrappedHeader(ctx, col[0], x + 4, headerY + 3, col[1] - 8, headerH - 6);
       ctx.restore();
       x += col[1];
     });
 
     const totals = { ll: 0, calls: 0, flag3: 0, ec: 0, shop: 0, road: 0, total: 0, lb: 0 };
+    const callColor = (ratio) => {
+      if (ratio === null || ratio === undefined || !Number.isFinite(Number(ratio))) return colors.neutral;
+      const value = Number(ratio);
+      return value > 1 ? colors.red : value < 1 ? colors.good : colors.neutral;
+    };
+    let y = headerY + headerH;
+
     report.rows.forEach((r, index) => {
       const m = r.metric;
-      totals.ll += m.ll; totals.calls += m.calls; totals.flag3 += m.flag3; totals.ec += m.ec; totals.shop += m.shopSeconds; totals.road += m.roadSeconds; totals.total += m.totalSeconds; totals.lb += m.lb;
-      // Weekday removed from this array to match the reference table structure.
-      const values = [index + 1, r.code, r.name, r.team, m.ll, m.calls, formatPercent(m.callRatio), m.flag3, formatPercent(m.flagRatio), m.ec,
-        formatClock(m.departure, '0:00:00'), formatClock(m.firstCall, '0:00:00'), formatClock(m.lastCall, '0:00:00'), formatClock(m.returnTime, '0:00:00'), formatDuration(m.shopSeconds), formatPercent(m.shopRatio), formatDuration(m.averageShopSeconds), formatDuration(m.totalSeconds), formatDuration(m.roadSeconds), r.keterangan, m.lb || ''];
-      const y = headerY + headerH + index * rowH;
+      totals.ll += m.ll;
+      totals.calls += m.calls;
+      totals.flag3 += m.flag3;
+      totals.ec += m.ec;
+      totals.shop += m.shopSeconds;
+      totals.road += m.roadSeconds;
+      totals.total += m.totalSeconds;
+      totals.lb += m.lb;
+
+      // The weekday is shown only in the merged cyan band above the table.
+      const values = [
+        index + 1, r.code, r.name, r.team,
+        m.ll, m.calls, formatPercent(m.callRatio), m.flag3, formatPercent(m.flagRatio), m.ec,
+        formatClock(m.departure, '0:00:00'), formatClock(m.firstCall, '0:00:00'),
+        formatClock(m.lastCall, '0:00:00'), formatClock(m.returnTime, '0:00:00'),
+        formatDuration(m.shopSeconds), formatPercent(m.shopRatio),
+        formatDuration(m.averageShopSeconds), formatDuration(m.totalSeconds),
+        formatDuration(m.roadSeconds), r.keterangan, m.lb || ''
+      ];
+
+      const rowH = rowHeights[index];
       let cx = 0;
       columns.forEach((col, colIndex) => {
-        let fill = index % 2 ? colors.alt : colors.white;
-        if (colIndex === 19) fill = '#E2F0D9';
-        if (colIndex === 10 && timeToSeconds(m.departure) !== null) fill = timeToSeconds(m.departure) > thresholdSeconds('dwkThresholdDeparture', '08:00') ? colors.red : colors.good;
-        if (colIndex === 11 && timeToSeconds(m.firstCall) !== null) fill = timeToSeconds(m.firstCall) > thresholdSeconds('dwkThresholdFirstCall', '09:15') ? colors.red : colors.good;
-        if (colIndex === 13 && m.returnTime) fill = '#D9EAD3';
-        ctx.fillStyle = fill; ctx.fillRect(cx, y, col[1], rowH);
-        ctx.strokeStyle = '#888888'; ctx.lineWidth = 0.7; ctx.strokeRect(cx, y, col[1], rowH);
+        // Workbook sample uses white body cells; conditional colors are applied only where specified.
+        let fill = colors.white;
 
-        // Clip every body value to the cell; long notes wrap instead of crossing borders.
+        // CALL and % CALL: above 100% red, below 100% green.
+        if (colIndex === 5 || colIndex === 6) fill = callColor(m.callRatio);
+        // FLAG 3 and % FLAG 3 VS CALL: above 100% red, below 100% green.
+        if (colIndex === 7 || colIndex === 8) fill = callColor(m.flagRatio);
+
+        // Departure: later than 08:00 green; earlier than 08:00 red.
+        if (colIndex === 10) {
+          const seconds = timeToSeconds(m.departure);
+          if (seconds !== null) fill = seconds > 8 * 3600 ? colors.good : seconds < 8 * 3600 ? colors.red : colors.neutral;
+        }
+
+        // First call: >09:15 green; 09:00–09:15 yellow; <09:00 red.
+        if (colIndex === 11) {
+          const seconds = timeToSeconds(m.firstCall);
+          if (seconds !== null) {
+            if (seconds > 9 * 3600 + 15 * 60) fill = colors.good;
+            else if (seconds >= 9 * 3600) fill = colors.yellow;
+            else fill = colors.red;
+          }
+        }
+
+        // Shop duration standard is 2.5 hours = 02:30:00.
+        if (colIndex === 14 && Number(m.shopSeconds) > 0) {
+          fill = Number(m.shopSeconds) > 2.5 * 3600 ? colors.red : Number(m.shopSeconds) < 2.5 * 3600 ? colors.good : colors.neutral;
+        }
+
+        // Preserve the subtle return-to-depot highlight visible in the workbook example.
+        if (colIndex === 13 && m.returnTime) fill = colors.paleGreen;
+
+        ctx.fillStyle = fill;
+        ctx.fillRect(cx, y, col[1], rowH);
+        ctx.strokeStyle = '#888888';
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(cx, y, col[1], rowH);
+
+        // Every table cell is clipped and vertically centered like Excel's middle alignment.
         ctx.save();
-        ctx.beginPath(); ctx.rect(cx + 2, y + 1, col[1] - 4, rowH - 2); ctx.clip();
-        ctx.fillStyle = colors.black; ctx.font = '14px Arial';
+        ctx.beginPath();
+        ctx.rect(cx + 2, y + 1, col[1] - 4, rowH - 2);
+        ctx.clip();
+        ctx.fillStyle = colors.black;
+        ctx.font = `${rowFont}px Arial`;
+        ctx.textBaseline = 'middle';
         ctx.textAlign = [2, 3, 19].includes(colIndex) ? 'left' : 'center';
         const textX = ctx.textAlign === 'left' ? cx + 6 : cx + col[1] / 2;
-        if (colIndex === 19) wrapCanvasText(ctx, String(values[colIndex] ?? ''), textX, y, col[1] - 12, 14, 2, rowH);
-        else ctx.fillText(String(values[colIndex] ?? ''), textX, y + 19, col[1] - 10);
+        if (colIndex === 19) {
+          wrapCanvasText(ctx, String(values[colIndex] ?? ''), textX, y, col[1] - 12, noteLineHeight, Math.max(3, noteLines[index].length), rowH);
+        } else {
+          ctx.fillText(String(values[colIndex] ?? ''), textX, y + rowH / 2, col[1] - 10);
+        }
         ctx.restore();
         cx += col[1];
       });
+      y += rowH;
     });
 
-    // Compact total row. Values are re-indexed after removing the weekday column.
-    const fy = headerY + headerH + report.rows.length * rowH;
+    // Total row: align all values vertically in the middle of their cells.
+    const fy = headerY + headerH + bodyH;
+    const totalValues = {
+      2: `${report.depo} · TOTAL ${report.label}`,
+      4: totals.ll, 5: totals.calls,
+      6: formatPercent(totals.ll ? totals.calls / totals.ll : null),
+      7: totals.flag3,
+      8: formatPercent(totals.calls ? totals.flag3 / totals.calls : null),
+      9: totals.ec, 14: formatDuration(totals.shop),
+      15: formatPercent(totals.total ? totals.shop / totals.total : null),
+      17: formatDuration(totals.total), 18: formatDuration(totals.road), 20: totals.lb || ''
+    };
     let fx = 0;
-    const totalValues = { 2: `${report.depo} · TOTAL ${report.label}`, 4: totals.ll, 5: totals.calls, 6: formatPercent(totals.ll ? totals.calls / totals.ll : null), 7: totals.flag3, 8: formatPercent(totals.calls ? totals.flag3 / totals.calls : null), 9: totals.ec, 14: formatDuration(totals.shop), 15: formatPercent(totals.total ? totals.shop / totals.total : null), 17: formatDuration(totals.total), 18: formatDuration(totals.road), 20: totals.lb || '' };
     columns.forEach((col, i) => {
-      ctx.fillStyle = i <= 3 ? '#B7D7A8' : i === 19 ? '#92D050' : '#D9EAD3';
-      ctx.fillRect(fx, fy, col[1], footerH); ctx.strokeStyle = colors.grid; ctx.strokeRect(fx, fy, col[1], footerH);
-      ctx.save(); ctx.beginPath(); ctx.rect(fx + 2, fy + 1, col[1] - 4, footerH - 2); ctx.clip();
-      ctx.fillStyle = colors.black; ctx.font = 'bold 12px Arial'; ctx.textAlign = i === 2 ? 'left' : 'center';
+      const fill = i <= 3 ? '#B7D7A8' : i === 19 ? '#93D151' : i === 20 ? colors.lbHead : '#D9EAD3';
+      ctx.fillStyle = fill;
+      ctx.fillRect(fx, fy, col[1], footerH);
+      ctx.strokeStyle = colors.grid;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(fx, fy, col[1], footerH);
       if (totalValues[i] !== undefined) {
-        const text = String(totalValues[i]);
-        if (i === 2) ctx.fillText(text, fx + 6, fy + 16, col[1] - 12);
-        else ctx.fillText(text, fx + col[1] / 2, fy + 16, col[1] - 8);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(fx + 2, fy + 1, col[1] - 4, footerH - 2);
+        ctx.clip();
+        ctx.fillStyle = colors.black;
+        ctx.font = 'bold 13px Arial';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = i === 2 ? 'left' : 'center';
+        const value = String(totalValues[i]);
+        if (i === 2) ctx.fillText(value, fx + 6, fy + footerH / 2, col[1] - 12);
+        else ctx.fillText(value, fx + col[1] / 2, fy + footerH / 2, col[1] - 8);
+        ctx.restore();
       }
-      ctx.restore();
       fx += col[1];
     });
-    ctx.textAlign = 'left'; ctx.font = '11px Arial'; ctx.fillStyle = '#555';
-    ctx.fillText(`CustomerStudio V95 · DWK ${dateDisplay(state.date)} · Rute ${state.route} · Pekan ${state.week}`, 10, totalH - 3);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = '11px Arial';
+    ctx.fillStyle = '#555';
+    ctx.fillText(`CustomerStudio V95 · DWK ${dateDisplay(state.date)} · Rute ${state.route} · Pekan ${state.week}`, 10, totalH - 8);
     return canvas;
   }
 
-  function drawWrappedHeader(ctx, text, x, y, maxWidth, maxHeight) {
+  function splitCanvasText(ctx, text, maxWidth, maxLines = 3) {
     const words = String(text || '').split(/\s+/).filter(Boolean);
-    if (!words.length) return;
-    const lineHeight = 15.5;
-    const maxLines = Math.max(1, Math.floor((maxHeight - 6) / lineHeight));
-    const lines = []; let line = '';
+    if (!words.length) return [];
+    const lines = [];
+    let line = '';
     for (const word of words) {
       const candidate = line ? `${line} ${word}` : word;
       if (ctx.measureText(candidate).width > maxWidth && line) {
         lines.push(line);
         line = word;
-      } else {
-        line = candidate;
-      }
+      } else line = candidate;
     }
     if (line) lines.push(line);
     const shown = lines.slice(0, maxLines);
@@ -652,31 +789,32 @@
       while (last && ctx.measureText(`${last}…`).width > maxWidth) last = last.slice(0, -1);
       shown[shown.length - 1] = (last || '').replace(/[\s.,;:]+$/, '') + '…';
     }
-    const blockHeight = shown.length * lineHeight;
-    const firstBaseline = y + (maxHeight - blockHeight) / 2 + lineHeight * 0.85;
-    shown.forEach((lineText, i) => ctx.fillText(lineText, x + maxWidth / 2, firstBaseline + i * lineHeight, maxWidth));
+    return shown;
   }
 
-  function wrapCanvasText(ctx, text, x, y, maxWidth, lineHeight, maxLines, boxHeight = lineHeight * maxLines) {
-    const words = String(text || '').split(/\s+/).filter(Boolean);
-    if (!words.length) return;
-    const lines = []; let line = '';
-    for (const word of words) {
-      const candidate = line ? `${line} ${word}` : word;
-      if (ctx.measureText(candidate).width > maxWidth && line) { lines.push(line); line = word; }
-      else line = candidate;
-    }
-    if (line) lines.push(line);
-    const shown = lines.slice(0, maxLines);
-    if (lines.length > maxLines && shown.length) {
-      let last = shown[shown.length - 1];
-      while (last && ctx.measureText(`${last}…`).width > maxWidth) last = last.slice(0, -1);
-      shown[shown.length - 1] = (last || '').replace(/[\s.,;:]+$/, '') + '…';
-    }
-    // Vertically center one- or two-line notes inside the full cell height.
-    const blockHeight = shown.length * lineHeight;
-    const firstBaseline = y + (boxHeight - blockHeight) / 2 + lineHeight * 0.82;
-    shown.forEach((lineText, i) => ctx.fillText(lineText, x, firstBaseline + i * lineHeight, maxWidth));
+  function drawWrappedHeader(ctx, text, x, y, maxWidth, maxHeight) {
+    const lines = splitCanvasText(ctx, text, maxWidth, 4);
+    if (!lines.length) return;
+    const lineHeight = 20;
+    const blockHeight = lines.length * lineHeight;
+    const firstCenter = y + maxHeight / 2 - blockHeight / 2 + lineHeight / 2;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    lines.forEach((lineText, i) => {
+      ctx.fillText(lineText, x + maxWidth / 2, firstCenter + i * lineHeight, maxWidth);
+    });
+  }
+
+  function wrapCanvasText(ctx, text, x, y, maxWidth, lineHeight, maxLines, boxHeight) {
+    const lines = splitCanvasText(ctx, text, maxWidth, maxLines);
+    if (!lines.length) return;
+    const blockHeight = lines.length * lineHeight;
+    const firstCenter = y + boxHeight / 2 - blockHeight / 2 + lineHeight / 2;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    lines.forEach((lineText, i) => {
+      ctx.fillText(lineText, x, firstCenter + i * lineHeight, maxWidth);
+    });
   }
 
   async function copyReportImage(key) {
