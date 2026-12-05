@@ -532,10 +532,10 @@
       ['Jam Berangkat Dagang', 120, 'departure'], ['Jam Call Pertama', 120, 'firstCall'],
       ['JAM CALL TERAKHIR', 122, 'lastCall'], ['JAM PULANG KE DEPO', 122, 'returnTime'],
       ['LAMA DI TOKO', 112, 'shop'], ['% LAMA DI TOKO', 84, 'shopPct'], ['RATA2 DI TOKO', 102, 'average'],
-      ['TOTAL', 104, 'total'], ['LAMA DI JALAN', 112, 'road'], ['KETERANGAN', 440, 'keterangan'], ['LB', 55, 'lb'],
+      ['TOTAL', 104, 'total'], ['LAMA DI JALAN', 112, 'road'], ['KETERANGAN', 540, 'keterangan'], ['LB', 55, 'lb'],
     ];
     const totalW = columns.reduce((n, c) => n + c[1], 0);
-    const titleH = 50, subH = 25, headerH = 64, rowH = 24, footerH = 24;
+    const titleH = 50, subH = 25, headerH = 82, rowH = 30, footerH = 24;
     const totalH = titleH + subH + headerH + rowH * report.rows.length + footerH + 16;
     const scale = 1;
     const canvas = document.createElement('canvas'); canvas.width = totalW * scale; canvas.height = totalH * scale;
@@ -571,7 +571,7 @@
       ctx.strokeStyle = colors.grid; ctx.lineWidth = 1; ctx.strokeRect(x, headerY, col[1], headerH);
       ctx.save();
       ctx.beginPath(); ctx.rect(x + 3, headerY + 3, col[1] - 6, headerH - 6); ctx.clip();
-      ctx.fillStyle = colors.black; ctx.font = 'bold 10px Arial'; ctx.textAlign = 'center';
+      ctx.fillStyle = colors.black; ctx.font = 'bold 13px Arial'; ctx.textAlign = 'center';
       drawWrappedHeader(ctx, col[0], x + 4, headerY + 3, col[1] - 8, headerH - 6);
       ctx.restore();
       x += col[1];
@@ -601,8 +601,8 @@
         ctx.fillStyle = colors.black; ctx.font = '14px Arial';
         ctx.textAlign = [2, 3, 19].includes(colIndex) ? 'left' : 'center';
         const textX = ctx.textAlign === 'left' ? cx + 6 : cx + col[1] / 2;
-        if (colIndex === 19) wrapCanvasText(ctx, String(values[colIndex] ?? ''), textX, y + 10, col[1] - 12, 10, 2);
-        else ctx.fillText(String(values[colIndex] ?? ''), textX, y + 16, col[1] - 10);
+        if (colIndex === 19) wrapCanvasText(ctx, String(values[colIndex] ?? ''), textX, y, col[1] - 12, 14, 2, rowH);
+        else ctx.fillText(String(values[colIndex] ?? ''), textX, y + 19, col[1] - 10);
         ctx.restore();
         cx += col[1];
       });
@@ -633,7 +633,7 @@
   function drawWrappedHeader(ctx, text, x, y, maxWidth, maxHeight) {
     const words = String(text || '').split(/\s+/).filter(Boolean);
     if (!words.length) return;
-    const lineHeight = 11.5;
+    const lineHeight = 15.5;
     const maxLines = Math.max(1, Math.floor((maxHeight - 6) / lineHeight));
     const lines = []; let line = '';
     for (const word of words) {
@@ -657,18 +657,26 @@
     shown.forEach((lineText, i) => ctx.fillText(lineText, x + maxWidth / 2, firstBaseline + i * lineHeight, maxWidth));
   }
 
-  function wrapCanvasText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
+  function wrapCanvasText(ctx, text, x, y, maxWidth, lineHeight, maxLines, boxHeight = lineHeight * maxLines) {
     const words = String(text || '').split(/\s+/).filter(Boolean);
     if (!words.length) return;
     const lines = []; let line = '';
     for (const word of words) {
       const candidate = line ? `${line} ${word}` : word;
-      if (ctx.measureText(candidate).width > maxWidth && line) { lines.push(line); line = word; } else line = candidate;
+      if (ctx.measureText(candidate).width > maxWidth && line) { lines.push(line); line = word; }
+      else line = candidate;
     }
     if (line) lines.push(line);
     const shown = lines.slice(0, maxLines);
-    if (lines.length > maxLines && shown.length) shown[shown.length - 1] = shown[shown.length - 1].replace(/[.,;:]?$/, '…');
-    shown.forEach((ln, i) => ctx.fillText(ln, x, y + i * lineHeight, maxWidth));
+    if (lines.length > maxLines && shown.length) {
+      let last = shown[shown.length - 1];
+      while (last && ctx.measureText(`${last}…`).width > maxWidth) last = last.slice(0, -1);
+      shown[shown.length - 1] = (last || '').replace(/[\s.,;:]+$/, '') + '…';
+    }
+    // Vertically center one- or two-line notes inside the full cell height.
+    const blockHeight = shown.length * lineHeight;
+    const firstBaseline = y + (boxHeight - blockHeight) / 2 + lineHeight * 0.82;
+    shown.forEach((lineText, i) => ctx.fillText(lineText, x, firstBaseline + i * lineHeight, maxWidth));
   }
 
   async function copyReportImage(key) {
