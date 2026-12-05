@@ -530,7 +530,7 @@
       ['LAMA DI TOKO', 112, 'shop'], ['% LAMA DI TOKO', 84, 'shopPct'], ['RATA2 DI TOKO', 102, 'average'], ['TOTAL', 104, 'total'], ['LAMA DI JALAN', 112, 'road'], ['KETERANGAN', 440, 'keterangan'], ['LB', 55, 'lb'],
     ];
     const totalW = columns.reduce((n, c) => n + c[1], 0);
-    const titleH = 24, subH = 22, headerH = 34, rowH = 24, footerH = 22;
+    const titleH = 24, subH = 22, headerH = 50, rowH = 24, footerH = 22;
     const totalH = titleH + subH + headerH + rowH * report.rows.length + footerH + 16;
     const scale = 1;
     const canvas = document.createElement('canvas'); canvas.width = totalW * scale; canvas.height = totalH * scale;
@@ -555,8 +555,13 @@
       const fill = i <= 3 ? colors.greenHead : i === 4 ? colors.cyan : i >= 5 && i <= 10 ? colors.yellow : i === 20 ? colors.green : '#B7DEE8';
       ctx.fillStyle = fill; ctx.fillRect(x, headerY, col[1], headerH);
       ctx.strokeStyle = colors.grid; ctx.lineWidth = 1; ctx.strokeRect(x, headerY, col[1], headerH);
-      ctx.fillStyle = colors.black; ctx.font = 'bold 13px Arial'; ctx.textAlign = 'center';
-      wrapCanvasText(ctx, col[0], x + 5, headerY + 13, col[1] - 10, 12, 3);
+      // Keep every heading inside its own cell. The previous 34px header
+      // allowed the third wrapped line to descend into the first data row.
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x + 2, headerY + 1, col[1] - 4, headerH - 2); ctx.clip();
+      ctx.fillStyle = colors.black; ctx.font = 'bold 12px Arial'; ctx.textAlign = 'center';
+      drawWrappedHeader(ctx, col[0], x + 4, headerY + 1, col[1] - 8, headerH - 2);
+      ctx.restore();
       x += col[1];
     });
     const totals = { ll: 0, calls: 0, flag3: 0, ec: 0, shop: 0, road: 0, total: 0, lb: 0 };
@@ -600,6 +605,33 @@
     ctx.textAlign = 'left'; ctx.font = '11px Arial'; ctx.fillStyle = '#555';
     ctx.fillText(`CustomerStudio V95 · DWK ${dateDisplay(state.date)} · Rute ${state.route} · Pekan ${state.week}`, 10, totalH - 3);
     return canvas;
+  }
+
+  function drawWrappedHeader(ctx, text, x, y, maxWidth, maxHeight) {
+    const words = String(text || '').split(/\s+/).filter(Boolean);
+    if (!words.length) return;
+    const lineHeight = 13;
+    const maxLines = Math.max(1, Math.floor((maxHeight - 6) / lineHeight));
+    const lines = []; let line = '';
+    for (const word of words) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (ctx.measureText(candidate).width > maxWidth && line) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = candidate;
+      }
+    }
+    if (line) lines.push(line);
+    const shown = lines.slice(0, maxLines);
+    if (lines.length > maxLines && shown.length) {
+      let last = shown[shown.length - 1];
+      while (last && ctx.measureText(`${last}…`).width > maxWidth) last = last.slice(0, -1);
+      shown[shown.length - 1] = (last || '').replace(/[\s.,;:]+$/, '') + '…';
+    }
+    const blockHeight = (shown.length - 1) * lineHeight;
+    const firstBaseline = y + (maxHeight - blockHeight) / 2 + 4;
+    shown.forEach((lineText, i) => ctx.fillText(lineText, x + maxWidth / 2, firstBaseline + i * lineHeight, maxWidth));
   }
 
   function wrapCanvasText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
