@@ -429,6 +429,15 @@
     };
   }
 
+  // The base index.html assigns mvExportHistory.onclick before this add-on loads.
+  // Replacing the global mvExportSelected function does not replace that already-
+  // captured callback, so explicitly rebind the button to the processed-aware exporter.
+  const mvExportHistoryButton = document.getElementById('mvExportHistory');
+  if (mvExportHistoryButton) {
+    mvExportHistoryButton.onclick = mvExportSelected;
+    window.mvExportSelected = mvExportSelected;
+  }
+
   // Existing history edits should retain the manual processed flag.
   if(typeof mvSaveHistoryEdit==='function'){
     const originalSaveEdit=mvSaveHistoryEdit;
