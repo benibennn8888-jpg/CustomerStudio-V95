@@ -796,4 +796,212 @@
   ensureApplyButton();
   updateApplyButtonState();
 
+  // ---------------------------------------------------------------------------
+  // 4) Move Route history is shared through Supabase, not only browser SQLite.
+  //    Keep SQLite as the fast local view, but explicitly publish/pull history
+  //    when this page is opened or the user presses "Muat ulang riwayat".
+  // ---------------------------------------------------------------------------
+  let mvCloudHistorySyncPromise = null;
+
+  async function mvFetchAllCloudHistoryRows() {
+    const ownerId = String(v95Session?.user?.id || '');
+    if (!v95Client || !ownerId) throw new Error('Sesi Supabase belum tersedia.');
+    const all = [];
+    let offset = 0;
+    const pageSize = 500;
+    for (;;) {
+      const { data, error } = await v95Client
+        .from('move_route_history')
+        .select('id,process_date,created_at,customer_code,target_da,target_route,target_week,result_json')
+        .eq('owner_id', ownerId)
+        .order('id', { ascending: true })
+        .range(offset, offset + pageSize - 1);
+      if (error) throw new Error('Membaca riwayat Pindah Rute dari Supabase: ' + error.message);
+      const batch = data || [];
+      all.push(...batch);
+      if (batch.length < pageSize) break;
+      offset += batch.length;
+    }
+    return all;
+  }
+
+  function mvPendingHistoryIds() {
+    try {
+      return new Set(rows("SELECT pk_json FROM _v95_change_queue WHERE table_name='move_route_history'")
+        .map(x => { try { return String(JSON.parse(x.pk_json)); } catch (_) { return String(x.pk_json); } }));
+    } catch (_) { return new Set(); }
+  }
+
+  async function mvSyncHistoryAcrossDevices(options = {}) {
+    if (mvCloudHistorySyncPromise) return mvCloudHistorySyncPromise;
+    if (!db) throw new Error('Database lokal belum siap.');
+    if (!v95Client || !v95CloudReady || !v95Session?.user?.id) {
+      throw new Error('Supabase belum tersambung. Login kembali dan pastikan status aplikasi Online.');
+    }
+
+    mvCloudHistorySyncPromise = (async () => {
+      const ownerId = String(v95Session.user.id);
+      const selectedBefore = document.getElementById('mvHistoryDate')?.value || '';
+      const publishDate = String(options.publishDate || selectedBefore || '').trim();
+      let pushQueueError = '';
+      let publishedMissing = 0;
+      let received = 0;
+      let skippedPending = 0;
+
+      // First send ordinary local V95 changes. The queue is revision-safe and
+      // retains failed writes for retry.
+      if (typeof v95SyncChanges === 'function') {
+        try { await v95SyncChanges(); }
+        catch (e) { pushQueueError = e.message || String(e); }
+      }
+
+      // Recovery path for this selected date: upload only local IDs that are
+      // genuinely absent in Supabase. Never overwrite a cloud row from a stale
+      // cache; edits to existing IDs must go through the normal V95 change queue.
+      let cloudRows = await mvFetchAllCloudHistoryRows();
+      const cloudIds = new Set(cloudRows.map(x => String(x.id)));
+      if (publishDate && !pushQueueError) {
+        const localRows = rows(
+          'SELECT id,process_date,created_at,customer_code,target_da,target_route,target_week,result_json FROM move_route_history WHERE process_date=? ORDER BY id',
+          [publishDate]
+        );
+        const missing = localRows.filter(x => !cloudIds.has(String(x.id)));
+        for (let i = 0; i < missing.length; i += 100) {
+          const payload = missing.slice(i, i + 100).map(x => ({ ...x, owner_id: ownerId }));
+          const { error } = await v95Client.from('move_route_history').upsert(payload, { onConflict: 'id' });
+          if (error) throw new Error('Mengirim riwayat tanggal ' + publishDate + ' ke Supabase: ' + error.message);
+          publishedMissing += payload.length;
+        }
+        if (publishedMissing) cloudRows = await mvFetchAllCloudHistoryRows();
+      }
+
+      // Pull the canonical cloud history into this device's SQLite cache.
+      // Do not overwrite a row that still has a local pending change/delete.
+      const pendingIds = mvPendingHistoryIds();
+      const columns = ['id','process_date','created_at','customer_code','target_da','target_route','target_week','result_json'];
+      const insertSql = `INSERT OR REPLACE INTO move_route_history (${columns.map(c => '"' + c + '"').join(',')}) VALUES (${columns.map(() => '?').join(',')})`;
+      let changed = 0;
+      const priorApplying = v95ApplyingCloud;
+      v95ApplyingCloud = true;
+      try {
+        db.run('BEGIN');
+        try {
+          for (const remote of cloudRows) {
+            const id = String(remote.id);
+            if (pendingIds.has(id)) { skippedPending++; continue; }
+            const local = rows('SELECT process_date,created_at,customer_code,target_da,target_route,target_week,result_json FROM move_route_history WHERE id=?', [Number(remote.id)])[0];
+            const same = local
+              && columns.slice(1).every(c => String(local[c] ?? '') === String(remote[c] ?? ''));
+            if (same) continue;
+            db.run(insertSql, columns.map(c => remote[c] === undefined ? null : remote[c]));
+            changed++;
+          }
+          db.run('COMMIT');
+        } catch (e) { try { db.run('ROLLBACK'); } catch (_) {} throw e; }
+      } finally { v95ApplyingCloud = priorApplying; }
+
+      if (changed && typeof v95OriginalPersist === 'function') await v95OriginalPersist();
+
+      // Keep the current selected date unless the user explicitly asked to
+      // reload to the newest date. The dropdown is rebuilt from the merged cache.
+      const dateEl = document.getElementById('mvHistoryDate');
+      if (options.preferLatest && dateEl) {
+        const latest = rows('SELECT MAX(process_date) AS d FROM move_route_history')[0]?.d || '';
+        const current = selectedBefore || dateEl.value || '';
+        if (latest && (!current || latest > current)) {
+          mvSelectedHistory = latest;
+          dateEl.value = latest;
+        }
+      }
+      if (typeof mvLoadHistory === 'function') mvLoadHistory();
+      if (typeof mvShowHistory === 'function') mvShowHistory();
+
+      const status = document.getElementById('mvStatus');
+      if (status) {
+        const cloudDateCount = new Set(cloudRows.map(x => String(x.process_date || ''))).size;
+        const note = pushQueueError ? ' · antrean V95 masih perlu retry: ' + pushQueueError : '';
+        status.textContent = `Riwayat Supabase tersambung · ${cloudRows.length.toLocaleString('id-ID')} baris pada ${cloudDateCount} tanggal · ${changed} diperbarui di perangkat ini · ${publishedMissing} dikirim ulang · ${skippedPending} konflik lokal ditahan.${note}`;
+      }
+      return { cloudRows: cloudRows.length, changed, publishedMissing, skippedPending, pushQueueError };
+    })();
+
+    try { return await mvCloudHistorySyncPromise; }
+    finally { mvCloudHistorySyncPromise = null; }
+  }
+
+  window.mvSyncHistoryAcrossDevices = mvSyncHistoryAcrossDevices;
+
+  // PC: after processing a batch, explicitly flush the V95 queue and publish
+  // any missing history rows for today's date. This closes the local-only gap.
+  if (typeof mvProcess === 'function') {
+    const mvProcessBeforeCloudHistory = mvProcess;
+    mvProcess = async function (...args) {
+      await mvProcessBeforeCloudHistory.apply(this, args);
+      try {
+        await mvSyncHistoryAcrossDevices({ publishDate: typeof mvToday === 'function' ? mvToday() : '', preferLatest: true });
+        if (typeof toast === 'function') toast('Riwayat proses sudah diperiksa dan disinkronkan ke Supabase.');
+      } catch (e) {
+        const status = document.getElementById('mvStatus');
+        if (status) status.textContent = 'Riwayat tersimpan di SQLite lokal, tetapi belum terkonfirmasi di Supabase: ' + (e.message || e);
+        console.error('Move-route history cloud publish failed:', e);
+      }
+    };
+    window.mvProcess = mvProcess;
+    const runButton = document.getElementById('mvRun');
+    if (runButton) runButton.onclick = mvProcess;
+  }
+
+  // The existing reload button used to read SQLite only. It now performs a
+  // push-then-pull round trip so dates created on PC can appear on Android.
+  const reloadHistoryButton = document.getElementById('mvRefreshHistory');
+  if (reloadHistoryButton) {
+    reloadHistoryButton.onclick = async () => {
+      reloadHistoryButton.disabled = true;
+      const oldText = reloadHistoryButton.textContent;
+      reloadHistoryButton.textContent = 'Menyinkronkan riwayat…';
+      try {
+        const date = document.getElementById('mvHistoryDate')?.value || '';
+        const result = await mvSyncHistoryAcrossDevices({ publishDate: date, preferLatest: true });
+        if (typeof toast === 'function') toast(`Riwayat diperbarui dari Supabase · ${result.cloudRows} baris · ${result.changed} data baru/berubah.`);
+      } catch (e) {
+        alert('Gagal menyinkronkan riwayat Pindah Rute: ' + (e.message || e));
+      } finally {
+        reloadHistoryButton.disabled = false;
+        reloadHistoryButton.textContent = oldText || 'Muat ulang riwayat';
+      }
+    };
+  }
+
+  // Opening the module on Android/PC also refreshes the shared history. This is
+  // throttled per tab so frequent navigation does not repeatedly download it.
+  let mvLastPageCloudRefreshAt = 0;
+  const setPageBeforeMoveRouteCloud = window.setPage;
+  if (typeof setPageBeforeMoveRouteCloud === 'function' && !window.__mvRouteCloudSetPageWrapped) {
+    window.__mvRouteCloudSetPageWrapped = true;
+    window.setPage = function (page, ...args) {
+      const result = setPageBeforeMoveRouteCloud.apply(this, [page, ...args]);
+      if (page === 'moveRoutePage' && Date.now() - mvLastPageCloudRefreshAt > 30000) {
+        mvLastPageCloudRefreshAt = Date.now();
+        setTimeout(() => mvSyncHistoryAcrossDevices({ publishDate: document.getElementById('mvHistoryDate')?.value || '', preferLatest: true })
+          .catch(e => { const status = document.getElementById('mvStatus'); if (status) status.textContent = 'Riwayat lokal aktif · sinkronisasi Supabase tertunda: ' + (e.message || e); }), 250);
+      }
+      return result;
+    };
+  }
+
+  // When regular delta sync applies a move_route_history change, refresh the
+  // date dropdown immediately if this page is currently visible.
+  if (typeof v95RunBackgroundSync === 'function' && !window.__mvRouteCloudBackgroundWrapped) {
+    window.__mvRouteCloudBackgroundWrapped = true;
+    const runBackgroundSyncBeforeMoveRoute = v95RunBackgroundSync;
+    v95RunBackgroundSync = async function (...args) {
+      const result = await runBackgroundSyncBeforeMoveRoute.apply(this, args);
+      const page = document.getElementById('moveRoutePage');
+      if (result?.applied && page?.classList.contains('active')) {
+        try { if (typeof mvLoadHistory === 'function') mvLoadHistory(); } catch (e) { console.warn('Refresh daftar tanggal riwayat:', e); }
+      }
+      return result;
+    };
+  }
+
 })();
