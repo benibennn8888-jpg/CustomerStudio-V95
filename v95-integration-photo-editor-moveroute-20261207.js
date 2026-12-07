@@ -405,10 +405,14 @@
       const recs=mvGetFilteredHistory();
       const counts=recs.reduce((a,x)=>(a[x.detail?.proses]=(a[x.detail?.proses]||0)+1,a),{});
       const autoDone=recs.filter(x=>x._dbCheck?.match).length,manualDone=recs.filter(x=>x._manualProcessed&&!x._dbCheck?.match).length;
-      const pending=recs.filter(x=>['CR','PR'].includes(x.detail?.proses)&&!x._done).length;
+      // Export readiness follows the manual same-day checkbox and exact-route skips.
+      const pendingExport=recs.filter(x=>['CR','PR'].includes(x.detail?.proses)&&!x._done).length;
+      // Apply readiness MUST follow the live Data Customer status only.
+      // A manual checkbox is for CSV batching and must never suppress CR/PR apply.
+      const pendingApply=recs.filter(x=>['CR','PR'].includes(x.detail?.proses)&&!x._dbCheck?.match).length;
       const site=document.getElementById('mvHistorySite')?.value||'';
       const summary=document.getElementById('mvHistorySummary');
-      if(summary)summary.innerHTML=`<b>${esc(date)}</b> · ${site?('Site Tobe '+esc(site)+' · '):''}${recs.length.toLocaleString('id-ID')} customer · <span class="mv-pill mv-CR">CR ${counts.CR||0}</span> <span class="mv-pill mv-PR">PR ${counts.PR||0}</span> <span class="mv-pill mv-Tetap">Tetap ${counts.Tetap||0}</span><br><b>Validasi Data Customer:</b> ${autoDone} sudah ada pada rute · <b>Ditandai sudah proses:</b> ${manualDone} · <b>Siap ekspor:</b> ${pending}`;
+      if(summary)summary.innerHTML=`<b>${esc(date)}</b> · ${site?('Site Tobe '+esc(site)+' · '):''}${recs.length.toLocaleString('id-ID')} customer · <span class="mv-pill mv-CR">CR ${counts.CR||0}</span> <span class="mv-pill mv-PR">PR ${counts.PR||0}</span> <span class="mv-pill mv-Tetap">Tetap ${counts.Tetap||0}</span><br><b>Validasi Data Customer:</b> ${autoDone} sudah ada pada rute · <b>Ditandai sudah proses:</b> ${manualDone} · <b>Siap ekspor:</b> ${pendingExport} · <b>Siap diterapkan:</b> ${pendingApply}`;
       if(body)body.innerHTML=recs.map((x,i)=>{
         const d=x.detail||{},dbCheck=x._dbCheck||{match:false,status:'Belum diperiksa'},checked=x._done?'checked':'',disabled=(x._dbCheck?.match||x._dataApplied)?'disabled':'';
         const dbBadge=dbCheck.match?`<span class="mv-db-ok" title="${esc(dbCheck.detail)}">✓ ${esc(dbCheck.status)}</span>`:
@@ -709,8 +713,10 @@
       return alert('Supabase belum tersambung. Login/refresh sesi dan pastikan status aplikasi Online sebelum menerapkan CR/PR.');
     }
     const records = mvGetFilteredHistory();
-    const pending = records.filter(x => ['CR', 'PR'].includes(String(x.detail?.proses || '').toUpperCase()) && !x._done);
-    if (!pending.length) return alert('Tidak ada CR/PR yang menunggu diterapkan. Baris yang sudah cocok di Data Customer atau sudah ditandai proses akan dilewati.');
+    // Apply CR/PR based exclusively on Data Customer route validation.
+    // Checkbox / _done is only an export batching marker and is deliberately ignored here.
+    const pending = records.filter(x => ['CR', 'PR'].includes(String(x.detail?.proses || '').toUpperCase()) && !x._dbCheck?.match);
+    if (!pending.length) return alert('Tidak ada CR/PR yang perlu diterapkan. Semua usulan CR/PR sudah berstatus “Sudah ada pada rute” di Data Customer.');
     const crCount = pending.filter(x => x.detail.proses === 'CR').length;
     const prCount = pending.filter(x => x.detail.proses === 'PR').length;
     const site = document.getElementById('mvHistorySite')?.selectedOptions?.[0]?.textContent || 'Semua Depo/Site Tobe';
@@ -784,10 +790,12 @@
     if (!button) return;
     const date = document.getElementById('mvHistoryDate')?.value || '';
     const recs = date && db && typeof mvGetFilteredHistory === 'function' ? mvGetFilteredHistory() : [];
-    const pending = recs.filter(x => ['CR', 'PR'].includes(String(x.detail?.proses || '').toUpperCase()) && !x._done).length;
+    // The apply button counts only rows whose current Data Customer status is NOT exact.
+    // Manual processed checkbox does not affect this count.
+    const pending = recs.filter(x => ['CR', 'PR'].includes(String(x.detail?.proses || '').toUpperCase()) && !x._dbCheck?.match).length;
     button.disabled = !pending;
-    button.textContent = pending ? `Terapkan ${pending} CR/PR ke Data Customer` : 'Tidak ada CR/PR yang menunggu';
-    button.title = pending ? 'CR menambah assignment baru; PR memperbarui assignment pada DA Tobe.' : 'Semua CR/PR pada filter ini sudah cocok atau sudah ditandai proses.';
+    button.textContent = pending ? `Terapkan ${pending} CR/PR ke Data Customer` : 'Semua CR/PR sudah ada pada rute';
+    button.title = pending ? 'Hanya status Data Customer yang menentukan penerapan. Ceklis Sudah Proses hanya untuk ekspor CSV.' : 'Semua CR/PR sudah berstatus Sudah ada pada rute di Data Customer.';
   }
 
   // Show a distinct badge when the row was applied through this button.
