@@ -356,6 +356,12 @@ let v95BackgroundSyncTimer=null;
 let v95BackgroundPollTimer=null;
 let v95CloudDeltaAvailable=null;
 let v95CacheRestoreReason='';
+// A legacy Android cache can have a large one-time changelog backlog. Keep the
+// page stable while batches are applied and refresh the visible module only
+// once, after the backlog has been drained.
+let v95CatchupUiRefreshPending=false;
+let v95CatchupBatchStreak=0;
+let v95CatchupTotalApplied=0;
 function v95CloudCursorKey(){return V95_CLOUD_CURSOR_PREFIX+String(v95Session?.user?.id||'');}
 function v95GetLocalCloudCursor(){
   try{const raw=localStorage.getItem(v95CloudCursorKey());return raw===null?null:Math.max(0,Number(raw)||0);}catch(_){return null;}
@@ -387,14 +393,16 @@ async function v95PullCloudChanges(afterId=null, options={}){
     .eq('owner_id',v95Session.user.id)
     .gt('id',cursor)
     .order('id',{ascending:true})
-    .limit(BATCH_SIZE);
+    .limit(BATCH_SIZE+1);
   const {data,error}=await query;
   if(error){
     if(v95IsMissingSyncTable(error)){v95CloudDeltaAvailable=false;return {available:false,applied:0,cursor,hasMore:false};}
     throw new Error('Mengambil perubahan cloud: '+error.message);
   }
-  const events=data||[];
-  if(!events.length){v95CloudDeltaAvailable=true;return {available:true,applied:0,externalChanged:false,cursor,hasMore:false,fetched:0};}
+  const fetchedRows=data||[];
+  if(!fetchedRows.length){v95CloudDeltaAvailable=true;return {available:true,applied:0,externalChanged:false,cursor,hasMore:false,fetched:0};}
+  const hasMore=fetchedRows.length>BATCH_SIZE;
+  const events=fetchedRows.slice(0,BATCH_SIZE);
 
   // Process only one small page. Older builds tried to drain the entire cursor
   // in a single tab event; stale Android caches could therefore freeze while
@@ -460,48 +468,73 @@ async function v95PullCloudChanges(afterId=null, options={}){
   if(applied)await v95OriginalPersist();
   v95SaveLocalCloudCursor(readCursor);
   v95CloudDeltaAvailable=true;
-  return {available:true,applied,externalChanged,cursor:readCursor,hasMore:events.length===BATCH_SIZE,fetched:events.length};
+  return {available:true,applied,externalChanged,cursor:readCursor,hasMore,fetched:events.length};
 }
 async function v95RunBackgroundSync(reason='startup'){
   if(!v95CloudReady||!v95Session||!v95Client||!db)return {available:false,applied:0};
   if(v95DeltaSyncPromise)return v95DeltaSyncPromise;
   v95DeltaSyncPromise=(async()=>{
     try{
-      // Push offline/local edits first. The server changelog records the upserts;
-      // the pull that follows advances the local cursor without a full download.
+      // Local edits are pushed first. The push itself is bounded to 100 rows.
       await v95SyncChanges();
       let cursor=v95GetLocalCloudCursor();
       if(cursor===null)cursor=0;
-      const result=await v95PullCloudChanges(cursor);
+      const result=await v95PullCloudChanges(cursor,{batchSize:100});
       if(!result.available){
-        v95SetCloudStatus('Online · cache lokal aktif · jalankan migrasi sinkronisasi V95 untuk update cloud otomatis',false);
+        v95SetCloudStatus('Online · cache lokal aktif · migrasi sinkronisasi V95 perlu diperiksa',false);
         return result;
       }
-      const status=result.applied
-        ?`Online · ${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan`
-        :result.externalChanged?'Online · metadata foto/survey diperbarui dari Supabase':'Online · cache lokal tersinkron dengan Supabase';
-      v95SetCloudStatus(status,true);
-      const runtime=document.getElementById('runtimeStatus');
-      if(runtime)runtime.textContent=result.applied
-        ?`${result.applied.toLocaleString('id-ID')} perubahan terbaru Supabase diterapkan ke cache IndexedDB.`
-        :'Cache IndexedDB sudah diperiksa; tidak ada perubahan cloud baru.';
-      if(result.externalChanged){v95DashboardCache.at=0;}
-      if(result.applied){window.__v95BaseFiltersReady=false;}
-      if((result.applied||result.externalChanged)&&document.getElementById('dashboard')?.classList.contains('active')){
-        try{dashboard();}catch(e){console.warn('Refresh dashboard setelah sync:',e.message||e);}
+
+      const changed=!!(result.applied||result.externalChanged);
+      if(changed){
+        v95CatchupUiRefreshPending=true;
+        v95CatchupTotalApplied+=Number(result.applied||0);
+        window.__v95BaseFiltersReady=false;
+        if(result.externalChanged&&typeof v95DashboardCache!=='undefined')v95DashboardCache.at=0;
       }
-      if(result.applied){
+
+      if(result.hasMore){
+        // Do NOT rebuild Dashboard, Input Survey or Move Route after each 100-row
+        // page. On Android these full renders were the source of repeated refreshes.
+        v95CatchupBatchStreak++;
+        v95SetCloudStatus('Sinkronisasi cloud bertahap berjalan · halaman tetap aktif',true);
+        const runtime=document.getElementById('runtimeStatus');
+        if(runtime)runtime.textContent='Sedang menyelaraskan perubahan cloud lama secara bertahap. Modul tidak dimuat ulang sampai proses pengejaran selesai.';
+        const slowDevice=Number(navigator.deviceMemory||0)>0&&Number(navigator.deviceMemory)<=4;
+        const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
+        let delay=(mobile||slowDevice)?5000:2500;
+        // Briefly yield more often after every 8 batches to keep mobile devices responsive.
+        if(v95CatchupBatchStreak>=8){delay=15000;v95CatchupBatchStreak=0;}
+        if(v95CloudReady&&!document.hidden)v95ScheduleBackgroundSync(delay,'bounded-delta-continuation');
+        return {...result,catchup:true,totalApplied:v95CatchupTotalApplied};
+      }
+
+      // The cursor has reached the current end. Refresh the visible page once,
+      // not once per batch. New changes arriving afterward use Realtime's
+      // single-row handler and do not enter this full-page refresh path.
+      v95CatchupBatchStreak=0;
+      const shouldRefresh=v95CatchupUiRefreshPending;
+      v95CatchupUiRefreshPending=false;
+      const totalApplied=v95CatchupTotalApplied;
+      v95CatchupTotalApplied=0;
+      if(shouldRefresh){
         const active=document.querySelector('.page.active')?.id;
-        if(active==='moveRoutePage'&&typeof window.mvLoadHistory==='function'){
+        if(document.getElementById('dashboard')?.classList.contains('active')){
+          try{dashboard();}catch(e){console.warn('Refresh dashboard setelah sinkronisasi:',e.message||e);}
+        }else if(active==='moveRoutePage'&&typeof window.mvLoadHistory==='function'){
           try{window.mvLoadHistory();}catch(e){console.warn('Refresh riwayat pindah rute:',e.message||e);}
         }else if(['customers','sales','cover','routeRecap'].includes(active)){
           try{setPage(active);}catch(e){console.warn('Refresh modul setelah sinkronisasi:',e.message||e);}
-        }else if(active==='inputSurveyPage'){
+        }else if(active==='inputSurveyPage'&&typeof v95FieldOpenPage==='function'){
           try{v95FieldOpenPage();}catch(e){console.warn('Refresh Input Survey setelah sinkronisasi:',e.message||e);}
         }
       }
-      if(result.hasMore&&v95CloudReady&&!document.hidden)v95ScheduleBackgroundSync(1400,'bounded-delta-continuation');
-      return result;
+      const runtime=document.getElementById('runtimeStatus');
+      if(runtime)runtime.textContent=shouldRefresh
+        ?`Sinkronisasi selesai · ${totalApplied.toLocaleString('id-ID')} perubahan diterapkan ke cache.`
+        :'Cache lokal sudah tersinkron dengan Supabase.';
+      v95SetCloudStatus('Online · semua perubahan cloud tersinkron',true);
+      return {...result,catchup:false,totalApplied};
     }catch(e){
       v95SetCloudStatus('Cache lokal aktif · sinkronisasi tertunda: '+(e.message||String(e)),false);
       console.warn('V95 background sync tertunda:',e.message||e);

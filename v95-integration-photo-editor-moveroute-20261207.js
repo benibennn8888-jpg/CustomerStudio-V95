@@ -1157,6 +1157,21 @@
 
   window.mvSyncHistoryAcrossDevices = mvSyncHistoryAcrossDevices;
 
+  let mvRealtimeUiRefreshTimer = null;
+  let mvRealtimeUiRefreshPending = false;
+  function mvScheduleRealtimeUiRefresh() {
+    mvRealtimeUiRefreshPending = true;
+    if (mvRealtimeUiRefreshTimer) clearTimeout(mvRealtimeUiRefreshTimer);
+    mvRealtimeUiRefreshTimer = setTimeout(() => {
+      mvRealtimeUiRefreshTimer = null;
+      if (!mvRealtimeUiRefreshPending) return;
+      mvRealtimeUiRefreshPending = false;
+      if (!document.getElementById('moveRoutePage')?.classList.contains('active')) return;
+      if (typeof mvLoadHistory === 'function') mvLoadHistory();
+      else if (typeof mvShowHistory === 'function') mvShowHistory();
+    }, 650);
+  }
+
   async function mvHandleRealtimeLogChange(log) {
     if (!log || !db || !v95Client || !v95Session) return;
     mvRealtimeApplyQueue = mvRealtimeApplyQueue.then(async () => {
@@ -1191,10 +1206,7 @@
             }
           }
         }
-        if (document.getElementById('moveRoutePage')?.classList.contains('active')) {
-          if (typeof mvLoadHistory === 'function') mvLoadHistory();
-          else if (typeof mvShowHistory === 'function') mvShowHistory();
-        }
+        mvScheduleRealtimeUiRefresh();
         return;
       }
 
@@ -1214,7 +1226,7 @@
         db.run("DELETE FROM _v95_change_queue WHERE table_name='assignments' AND pk_json=?",[JSON.stringify(id)]);
       } finally { v95ApplyingCloud = priorApplying; }
       if (!same || op === 'D') await v95OriginalPersist();
-      if (document.getElementById('moveRoutePage')?.classList.contains('active') && typeof mvShowHistory === 'function') mvShowHistory();
+      if (!same || op === 'D') mvScheduleRealtimeUiRefresh();
     }).catch(e => { console.warn('V95 targeted realtime sync:',e.message||e); });
     return mvRealtimeApplyQueue;
   }
