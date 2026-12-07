@@ -1676,46 +1676,133 @@ async function v95FetchAllSupabaseRows(table,columns,configure){
   return all;
 }
 
-async function v95RenderActiveDashboard(force=false){
-  if(!db||!v95Client||!v95Session)return;
-  const host=document.getElementById('v95ActiveByDepo'),divHost=document.getElementById('v95ActiveByDivision'),quality=document.getElementById('v95ActiveQuality');
-  if(!host||!divHost||!quality)return;
-  const dashboardStorageKey='cdsV95ActiveDashboard:'+String(v95Session?.user?.id||'');
-  if(!v95DashboardCache.value){
-    try{const cached=JSON.parse(localStorage.getItem(dashboardStorageKey)||'null');if(cached?.value){v95DashboardCache={at:Number(cached.at)||0,value:cached.value};v95PaintActiveDashboard(cached.value);}}catch(e){}
-  }
-  if(!force&&v95DashboardCache.value&&Date.now()-v95DashboardCache.at<5*60*1000){v95PaintActiveDashboard(v95DashboardCache.value);return;}
-  if(!v95DashboardCache.value)host.innerHTML='<div class="muted" style="padding:12px">Menghitung customer aktif…</div>';
+let v95DashboardQualityPromise=null;
+let v95DashboardActiveRowsCache=null;
+function v95DashboardStorageKey(){return 'cdsV95ActiveDashboard:'+String(v95Session?.user?.id||'');}
+function v95DashboardQualityStorageKey(){return 'cdsV95ActiveDashboardQuality:'+String(v95Session?.user?.id||'');}
+function v95DashboardReadQualityCache(){
   try{
-    const activeRows=rows(`SELECT DISTINCT c.customer_code,c.no_identitas,
+    const cached=JSON.parse(localStorage.getItem(v95DashboardQualityStorageKey())||'null');
+    return cached&&cached.value?cached:null;
+  }catch(_){return null;}
+}
+function v95DashboardSavePayload(payload){
+  v95DashboardCache={at:Date.now(),value:payload};
+  try{localStorage.setItem(v95DashboardStorageKey(),JSON.stringify(v95DashboardCache));}catch(_){}
+}
+function v95DashboardSaveQuality(value){
+  const record={at:Date.now(),value};
+  try{localStorage.setItem(v95DashboardQualityStorageKey(),JSON.stringify(record));}catch(_){}
+  return record;
+}
+function v95DashboardBuildLocalBase(){
+  if(!db)throw new Error('Cache SQLite belum siap.');
+  // Keep the expensive join/distinct work inside SQLite. Returning only grouped
+  // aggregates avoids allocating 100k+ JS objects and Sets on mobile browsers.
+  db.run('DROP TABLE IF EXISTS temp.v95_active_dashboard_rows');
+  db.run(`CREATE TEMP TABLE v95_active_dashboard_rows AS
+    SELECT DISTINCT
+      c.customer_code AS customer_code,
+      COALESCE(c.no_identitas,'') AS no_identitas,
       upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,''))) AS depo,
       upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) AS divisi
-      FROM assignments a
-      JOIN customers c ON c.customer_code=a.customer_code
-      JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
-      WHERE upper(trim(COALESCE(c.status_customer,'')))='AKTIF'
-       AND COALESCE(NULLIF(upper(trim(s.status_da)),''),CASE WHEN upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
-       AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
-       AND (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB4','SPC BB')
-         OR (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))='AB23' AND upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,'')))='2443-PWK'))`);
-    const customers=new Map();
-    const depots=new Map();
-    const divisions=new Map(V95_ACTIVE_DIVISIONS.map(x=>[x,new Set()]));
-    for(const r of activeRows){
-      const code=String(r.customer_code);if(!customers.has(code))customers.set(code,String(r.no_identitas||''));
-      const depo=String(r.depo||'(kosong)');if(!depots.has(depo))depots.set(depo,new Map(V95_ACTIVE_DIVISIONS.map(x=>[x,new Set()])));
-      if(divisions.has(r.divisi)){divisions.get(r.divisi).add(code);depots.get(depo).get(r.divisi).add(code);}
+    FROM assignments a
+    JOIN customers c ON c.customer_code=a.customer_code
+    JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
+    WHERE upper(trim(COALESCE(c.status_customer,'')))='AKTIF'
+      AND COALESCE(NULLIF(upper(trim(s.status_da)),''),
+        CASE WHEN upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))
+          IN ('AB2','AB3','AB23','AB4','SPC BB','HGT')
+        THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
+      AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
+      AND (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))
+          IN ('AB2','AB3','AB4','SPC BB')
+        OR (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))='AB23'
+          AND upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,'')))='2443-PWK'))`);
+  const depoRows=rows(`SELECT depo,
+    COUNT(DISTINCT CASE WHEN divisi='AB2' THEN customer_code END) AS AB2,
+    COUNT(DISTINCT CASE WHEN divisi='AB3' THEN customer_code END) AS AB3,
+    COUNT(DISTINCT CASE WHEN divisi='AB4' THEN customer_code END) AS AB4,
+    COUNT(DISTINCT CASE WHEN divisi='SPC BB' THEN customer_code END) AS "SPC BB",
+    COUNT(DISTINCT CASE WHEN divisi='AB23' THEN customer_code END) AS AB23,
+    COUNT(DISTINCT customer_code) AS total
+    FROM temp.v95_active_dashboard_rows GROUP BY depo`);
+  const divRows=rows(`SELECT divisi,COUNT(DISTINCT customer_code) AS total
+    FROM temp.v95_active_dashboard_rows GROUP BY divisi`)
+    .filter(x=>V95_ACTIVE_DIVISIONS.includes(x.divisi));
+  const totals=val('SELECT COUNT(DISTINCT customer_code) AS totalUnique FROM temp.v95_active_dashboard_rows');
+  const missing=val(`SELECT COUNT(*) AS missingId FROM (
+    SELECT customer_code,MAX(no_identitas) AS nik
+    FROM temp.v95_active_dashboard_rows GROUP BY customer_code
+  ) WHERE trim(COALESCE(nik,''))='' OR trim(nik)='0'`);
+  const activeRows=rows(`SELECT customer_code,MAX(no_identitas) AS no_identitas
+    FROM temp.v95_active_dashboard_rows GROUP BY customer_code`);
+  const depOrder=['2612-CLC','2613-PWK','2443-PWK'];
+  depoRows.sort((a,b)=>{const ia=depOrder.indexOf(a.depo),ib=depOrder.indexOf(b.depo);return (ia<0?99:ia)-(ib<0?99:ib)||String(a.depo||'').localeCompare(String(b.depo||''));});
+  const order=Object.fromEntries(V95_ACTIVE_DIVISIONS.map((x,i)=>[x,i]));
+  divRows.sort((a,b)=>(order[a.divisi]??99)-(order[b.divisi]??99));
+  v95DashboardActiveRowsCache=activeRows;
+  return {depoRows,divRows,totalUnique:Number(totals?.totalUnique||0),missingId:Number(missing?.missingId||0)};
+}
+async function v95FetchDashboardRowsParallel(table,columns,configure,options={}){
+  const pageSize=Math.max(250,Number(options.pageSize)||1000);
+  const concurrency=Math.max(1,Math.min(4,Number(options.concurrency)||3));
+  let countQuery=v95Client.from(table).select('id',{count:'exact',head:true});
+  if(configure)countQuery=configure(countQuery);
+  const countResult=await countQuery;
+  if(countResult.error)throw new Error(`${table}: ${countResult.error.message}`);
+  const total=Number(countResult.count||0);
+  if(!total)return [];
+  const starts=[];for(let from=0;from<total;from+=pageSize)starts.push(from);
+  const out=new Array(starts.length);
+  for(let i=0;i<starts.length;i+=concurrency){
+    const batch=starts.slice(i,i+concurrency);
+    const pageResults=await Promise.all(batch.map(async(from,j)=>{
+      let q=v95Client.from(table).select(columns);
+      if(configure)q=configure(q);
+      q=q.order('id',{ascending:true}).range(from,Math.min(total-1,from+pageSize-1));
+      const {data,error}=await q;
+      if(error)throw new Error(`${table} halaman ${Math.floor(from/pageSize)+1}: ${error.message}`);
+      return {index:i+j,rows:data||[]};
+    }));
+    for(const item of pageResults)out[item.index]=item.rows;
+  }
+  return out.flat();
+}
+async function v95RefreshDashboardQuality(basePayload,force=false){
+  if(v95DashboardQualityPromise)return v95DashboardQualityPromise;
+  if(!v95Client||!v95Session||!v95CloudReady||!db)return;
+  v95DashboardQualityPromise=(async()=>{
+    if(!v95DashboardActiveRowsCache){
+      // TEMP tables do not survive a browser reload / IndexedDB export. Rebuild
+      // the compact active-customer list if a cached dashboard payload was
+      // painted before this page session created the TEMP table.
+      v95DashboardBuildLocalBase();
     }
-    const [photoRows,surveyRows]=await Promise.all([
-      v95FetchAllSupabaseRows('customer_photos','customer_code,photo_type,category,is_latest',q=>q.eq('photo_type','STORE').eq('is_latest',true)),
-      v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date')
+    const activeRows=v95DashboardActiveRowsCache||[];
+    const activeCodes=new Set(activeRows.map(x=>String(x.customer_code)));
+    if(!activeCodes.size){
+      const empty={noPhoto:0,noSurvey:0,noPhotoOrSurvey:0,incomplete:0};
+      v95DashboardSaveQuality(empty);
+      const merged={...basePayload,...empty,qualityLoaded:true};v95DashboardSavePayload(merged);v95PaintActiveDashboard(merged);return merged;
+    }
+    const [photoRows,historyRows,entryRows]=await Promise.all([
+      v95FetchDashboardRowsParallel('customer_photos','customer_code,photo_type,category,is_latest',q=>q.eq('photo_type','STORE').eq('is_latest',true)),
+      v95FetchDashboardRowsParallel('customer_survey_history','customer_code,survey_date'),
+      v95FetchDashboardRowsParallel('customer_survey_entries','customer_code,survey_date')
     ]);
     const photosByCustomer=new Map();
-    for(const p of photoRows){if(!photosByCustomer.has(p.customer_code))photosByCustomer.set(p.customer_code,new Set());if(V95_STORE_CATEGORIES.includes(p.category))photosByCustomer.get(p.customer_code).add(p.category);}
-    const surveyed=new Set(surveyRows.map(x=>String(x.customer_code)));
-    let missingId=0,noPhoto=0,noSurvey=0,noPhotoOrSurvey=0,incomplete=0;
-    for(const [code,nik] of customers){
-      if(!String(nik).trim()||String(nik).trim()==='0')missingId++;
+    for(const p of photoRows){
+      const code=String(p.customer_code||'');if(!activeCodes.has(code))continue;
+      if(!photosByCustomer.has(code))photosByCustomer.set(code,new Set());
+      if(V95_STORE_CATEGORIES.includes(p.category))photosByCustomer.get(code).add(p.category);
+    }
+    const surveyed=new Set();
+    for(const p of [...historyRows,...entryRows]){
+      const code=String(p.customer_code||'');if(code&&activeCodes.has(code))surveyed.add(code);
+    }
+    let noPhoto=0,noSurvey=0,noPhotoOrSurvey=0,incomplete=0;
+    for(const code of activeCodes){
       const cats=photosByCustomer.get(code)||new Set();
       const hasAny=cats.size>0,hasAll=V95_STORE_CATEGORIES.every(x=>cats.has(x)),hasSurvey=surveyed.has(code);
       if(!hasAny)noPhoto++;
@@ -1723,23 +1810,71 @@ async function v95RenderActiveDashboard(force=false){
       if(!hasAny||!hasSurvey)noPhotoOrSurvey++;
       if(!hasAll)incomplete++;
     }
-    const depOrder=['2612-CLC','2613-PWK','2443-PWK'];
-    const depoRows=[...depots.entries()].sort((a,b)=>{const ia=depOrder.indexOf(a[0]),ib=depOrder.indexOf(b[0]);return (ia<0?99:ia)-(ib<0?99:ib)||a[0].localeCompare(b[0]);}).map(([depo,cols])=>({depo,...Object.fromEntries(V95_ACTIVE_DIVISIONS.map(d=>[d,cols.get(d).size])),total:new Set([...cols.values()].flatMap(s=>[...s])).size}));
-    const divRows=V95_ACTIVE_DIVISIONS.map(divisi=>({divisi,total:divisions.get(divisi).size})).filter(x=>x.total>0);
-    const payload={depoRows,divRows,totalUnique:customers.size,missingId,noPhoto,noSurvey,noPhotoOrSurvey,incomplete};
-    v95DashboardCache={at:Date.now(),value:payload};try{localStorage.setItem(dashboardStorageKey,JSON.stringify(v95DashboardCache));}catch(e){}v95PaintActiveDashboard(payload);
+    const quality={noPhoto,noSurvey,noPhotoOrSurvey,incomplete};
+    v95DashboardSaveQuality(quality);
+    const merged={...basePayload,...quality,qualityLoaded:true};
+    v95DashboardSavePayload(merged);
+    v95PaintActiveDashboard(merged);
+    return merged;
+  })().catch(e=>{
+    console.warn('Dashboard quality metadata:',e.message||e);
+    const qualityHost=document.getElementById('v95ActiveQuality');
+    if(qualityHost&&!qualityHost.dataset.v95QualityReady){
+      qualityHost.querySelectorAll('.metric').forEach(x=>{if(x.textContent==='…')x.textContent='—';});
+    }
+    const foot=document.getElementById('v95ActiveDashboardFoot');
+    if(foot)foot.textContent='Rekap utama sudah dihitung dari cache SQLite. Data foto/survey belum berhasil diperbarui dari Supabase; nilai terakhir yang tersimpan tetap digunakan.';
+    return null;
+  }).finally(()=>{v95DashboardQualityPromise=null;});
+  return v95DashboardQualityPromise;
+}
+async function v95RenderActiveDashboard(force=false){
+  if(!db||!v95Client||!v95Session)return;
+  const host=document.getElementById('v95ActiveByDepo'),divHost=document.getElementById('v95ActiveByDivision'),qualityHost=document.getElementById('v95ActiveQuality');
+  if(!host||!divHost||!qualityHost)return;
+  const now=Date.now();
+  let cachedQuality=v95DashboardReadQualityCache();
+  let cachedBase=null;
+  if(!v95DashboardCache.value){
+    try{
+      const cached=JSON.parse(localStorage.getItem(v95DashboardStorageKey())||'null');
+      if(cached?.value){v95DashboardCache={at:Number(cached.at)||0,value:cached.value};cachedBase=cached.value;v95PaintActiveDashboard(cached.value);}
+    }catch(_){}
+  }else cachedBase=v95DashboardCache.value;
+  if(!cachedQuality&&cachedBase&&cachedBase.qualityLoaded){
+    cachedQuality={at:v95DashboardCache.at,value:{noPhoto:cachedBase.noPhoto,noSurvey:cachedBase.noSurvey,noPhotoOrSurvey:cachedBase.noPhotoOrSurvey,incomplete:cachedBase.incomplete}};
+  }
+  const qualityFresh=!!cachedQuality&&now-Number(cachedQuality.at||0)<30*60*1000;
+  if(!force&&cachedBase&&now-Number(v95DashboardCache.at||0)<5*60*1000){
+    v95PaintActiveDashboard({...cachedBase,...(cachedQuality?.value||{}),qualityLoaded:!!cachedQuality});
+    if(!qualityFresh)v95RefreshDashboardQuality(cachedBase,false).catch(e=>console.warn(e));
+    return;
+  }
+  if(!cachedBase)host.innerHTML='<div class="muted" style="padding:12px">Menghitung rekap dari cache SQLite…</div>';
+  try{
+    const base=v95DashboardBuildLocalBase();
+    const withCachedQuality={...base,...(cachedQuality?.value||{}),qualityLoaded:!!cachedQuality};
+    v95DashboardSavePayload(withCachedQuality);
+    v95PaintActiveDashboard(withCachedQuality);
+    // The visible recap is complete from local SQLite before photo/survey
+    // metadata starts loading. Quality cards refresh separately in background.
+    if(!qualityFresh||force)v95RefreshDashboardQuality(base,force).catch(e=>console.warn(e));
   }catch(e){
     host.innerHTML=`<div class="notice" style="margin:8px">Gagal membuat rekap: ${v95Esc(e.message||e)}</div>`;
-    divHost.innerHTML='';quality.querySelectorAll('.metric').forEach(x=>x.textContent='—');
+    divHost.innerHTML='';qualityHost.querySelectorAll('.metric').forEach(x=>x.textContent='—');
   }
 }
 function v95PaintActiveDashboard(x){
   const host=document.getElementById('v95ActiveByDepo'),divHost=document.getElementById('v95ActiveByDivision'),quality=document.getElementById('v95ActiveQuality');if(!host||!divHost||!quality)return;
-  host.innerHTML=`<table><thead><tr><th>Depo</th><th>AB2</th><th>AB3</th><th>AB4</th><th>SPC BB</th><th>AB23</th><th>Total customer unik</th></tr></thead><tbody>${x.depoRows.map(r=>`<tr><td>${v95Esc(r.depo)}</td>${V95_ACTIVE_DIVISIONS.map(d=>`<td>${v95FormatNumber(r[d])}</td>`).join('')}<td><b>${v95FormatNumber(r.total)}</b></td></tr>`).join('')||'<tr><td colspan="7">Tidak ada data customer aktif.</td></tr>'}</tbody></table>`;
-  divHost.innerHTML=`<table><thead><tr><th>Divisi</th><th>Customer aktif unik</th></tr></thead><tbody>${x.divRows.map(r=>`<tr><td>${v95Esc(r.divisi)}</td><td><b>${v95FormatNumber(r.total)}</b></td></tr>`).join('')}</tbody></table><div class="notice" style="margin-top:8px"><b>Total single counting seluruh depo/divisi: ${v95FormatNumber(x.totalUnique)} customer.</b> Customer yang muncul pada lebih dari satu divisi hanya dihitung satu kali pada total gabungan.</div>`;
-  const metrics=[['Customer aktif unik',x.totalUnique],['No. Identitas kosong',x.missingId],['Belum ada foto toko',x.noPhoto],['Belum disurvei',x.noSurvey],['Belum ada foto ATAU belum disurvei',x.noPhotoOrSurvey],['Foto toko belum lengkap',x.incomplete]];
-  quality.innerHTML=metrics.map(([label,n])=>`<div class="card"><div class="kpi-label">${label}</div><div class="metric">${v95FormatNumber(n)}</div></div>`).join('');
-  const foot=document.getElementById('v95ActiveDashboardFoot');if(foot)foot.textContent='Aktif = Customer status AKTIF + DA status aktif sesuai Master Sales + HP/Rute 1–6. Divisi AB23 hanya Depo 2443-PWK. Foto dan tanggal survey diambil dari Supabase / Google Drive.';
+  host.innerHTML=`<table><thead><tr><th>Depo</th><th>AB2</th><th>AB3</th><th>AB4</th><th>SPC BB</th><th>AB23</th><th>Total customer unik</th></tr></thead><tbody>${(x.depoRows||[]).map(r=>`<tr><td>${v95Esc(r.depo||'(kosong)')}</td>${V95_ACTIVE_DIVISIONS.map(d=>`<td>${v95FormatNumber(r[d])}</td>`).join('')}<td><b>${v95FormatNumber(r.total)}</b></td></tr>`).join('')||'<tr><td colspan="7">Tidak ada data customer aktif.</td></tr>'}</tbody></table>`;
+  divHost.innerHTML=`<table><thead><tr><th>Divisi</th><th>Customer aktif unik</th></tr></thead><tbody>${(x.divRows||[]).map(r=>`<tr><td>${v95Esc(r.divisi)}</td><td><b>${v95FormatNumber(r.total)}</b></td></tr>`).join('')||'<tr><td colspan="2">Tidak ada data.</td></tr>'}</tbody></table><div class="notice" style="margin-top:8px"><b>Total single counting seluruh depo/divisi: ${v95FormatNumber(x.totalUnique)} customer.</b> Customer yang muncul pada lebih dari satu divisi hanya dihitung satu kali pada total gabungan.</div>`;
+  const qualityValue=key=>x.qualityLoaded&&x[key]!==undefined?v95FormatNumber(x[key]):'…';
+  const metrics=[['Customer aktif unik',x.totalUnique],['No. Identitas kosong',x.missingId],['Belum ada foto toko',qualityValue('noPhoto')],['Belum disurvei',qualityValue('noSurvey')],['Belum ada foto ATAU belum disurvei',qualityValue('noPhotoOrSurvey')],['Foto toko belum lengkap (LRR/DLM/CHL/PJG)',qualityValue('incomplete')]];
+  quality.innerHTML=metrics.map(([label,n])=>`<div class="card"><div class="kpi-label">${label}</div><div class="metric">${n===undefined?'—':n}</div></div>`).join('');
+  const foot=document.getElementById('v95ActiveDashboardFoot');
+  if(foot)foot.textContent=x.qualityLoaded
+    ?'Aktif = Customer status AKTIF + DA status aktif sesuai Master Sales + HP/Rute 1–6. Divisi AB23 hanya Depo 2443-PWK. Data foto/survey diperbarui dari Supabase.'
+    :'Rekap customer aktif dihitung langsung dari cache SQLite. Pemeriksaan metadata foto/survey berjalan di latar belakang.';
 }
 const v95DashboardBeforeRelease=dashboard;
 dashboard=function(){v95DashboardBeforeRelease();if(v95Client&&v95Session&&v95CloudReady)v95RenderActiveDashboard().catch(e=>console.warn(e));};
