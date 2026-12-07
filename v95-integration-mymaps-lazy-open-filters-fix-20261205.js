@@ -197,9 +197,11 @@ async function v95SyncChanges(){
   if(v95SyncPromise)return v95SyncPromise;
   let pushCompleted=false;
   v95SyncPromise=(async()=>{
-    const snapshot=rows('SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue ORDER BY id');
+    const PUSH_BATCH_SIZE=100;
+    const snapshot=rows('SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue ORDER BY id LIMIT ?', [PUSH_BATCH_SIZE]);
     if(!snapshot.length){v95SetCloudStatus('Supabase tersambung · semua perubahan tersinkron',true);return;}
-    v95SetCloudStatus(`Mengirim ${snapshot.length.toLocaleString('id-ID')} perubahan…`,false);
+    const totalPending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||snapshot.length);
+    v95SetCloudStatus(`Mengirim ${snapshot.length.toLocaleString('id-ID')} dari ${totalPending.toLocaleString('id-ID')} perubahan…`,false);
     try{
       const groups=new Map();
       for(const item of snapshot){if(!groups.has(item.table_name))groups.set(item.table_name,[]);groups.get(item.table_name).push(item);}
@@ -236,7 +238,10 @@ async function v95SyncChanges(){
       }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
       await v95OriginalPersist();
       pushCompleted=true;
-      v95SetCloudStatus('Supabase tersambung · semua perubahan tersinkron',true);
+      const remainingAfterPush=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+      v95SetCloudStatus(remainingAfterPush
+        ?`Supabase tersambung · ${snapshot.length} perubahan terkirim · ${remainingAfterPush} menunggu batch berikutnya`
+        :'Supabase tersambung · semua perubahan tersinkron',true);
     }catch(e){
       // Queue has deliberately not been cleared on failure. Retrying is idempotent.
       v95SetCloudStatus('Belum tersinkron · '+(e.message||String(e)),false);
@@ -250,7 +255,7 @@ async function v95SyncChanges(){
     // immediately schedule a second pass for the still-pending revisions.
     if(pushCompleted&&v95CloudReady&&db){
       const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
-      if(remaining)v95ScheduleBackgroundSync(350,'new-local-edits-after-push');
+      if(remaining)v95ScheduleBackgroundSync(900,'bounded-local-push-continuation');
     }
   }
 }
@@ -373,28 +378,40 @@ function v95SqlitePkValue(table,value){
   const numeric=['area_cover','assignments','lpd_records','move_route_history','pw_area_adjustment_approval','pw_area_history','pw_area_map','pw_exclusions','pw_pw_review','pw_records','pw_runs','pw_uploads','sales_name_update_log'];
   return numeric.includes(table)?Number(value):String(value);
 }
-async function v95PullCloudChanges(afterId=null){
-  if(!v95Client||!v95Session||!db)return {available:false,applied:0,cursor:afterId||0};
-  let cursor=Math.max(0,Number(afterId)||0),readCursor=cursor;
+async function v95PullCloudChanges(afterId=null, options={}){
+  if(!v95Client||!v95Session||!db)return {available:false,applied:0,cursor:afterId||0,hasMore:false};
+  const BATCH_SIZE=Math.max(25,Math.min(200,Number(options.batchSize)||100));
+  const cursor=Math.max(0,Number(afterId)||0);
+  const query=v95Client.from('v95_sync_changes')
+    .select('id,table_name,pk_value,operation')
+    .eq('owner_id',v95Session.user.id)
+    .gt('id',cursor)
+    .order('id',{ascending:true})
+    .limit(BATCH_SIZE);
+  const {data,error}=await query;
+  if(error){
+    if(v95IsMissingSyncTable(error)){v95CloudDeltaAvailable=false;return {available:false,applied:0,cursor,hasMore:false};}
+    throw new Error('Mengambil perubahan cloud: '+error.message);
+  }
+  const events=data||[];
+  if(!events.length){v95CloudDeltaAvailable=true;return {available:true,applied:0,externalChanged:false,cursor,hasMore:false,fetched:0};}
+
+  // Process only one small page. Older builds tried to drain the entire cursor
+  // in a single tab event; stale Android caches could therefore freeze while
+  // hundreds/thousands of rows were fetched and applied at once.
   const latest=new Map();
   let externalChanged=false;
   const externalTables=new Set(['customer_photos','customer_survey_history','customer_survey_entries','app_settings']);
-  for(;;){
-    let query=v95Client.from('v95_sync_changes').select('id,table_name,pk_value,operation').eq('owner_id',v95Session.user.id).gt('id',readCursor).order('id',{ascending:true}).limit(1000);
-    const {data,error}=await query;
-    if(error){if(v95IsMissingSyncTable(error)){v95CloudDeltaAvailable=false;return {available:false,applied:0,cursor};}throw new Error('Mengambil perubahan cloud: '+error.message);}
-    if(!data?.length)break;
-    for(const ev of data){
-      const id=Number(ev.id)||readCursor;
-      readCursor=Math.max(readCursor,id);
-      const table=String(ev.table_name||''),pk=String(ev.pk_value??'');
-      if(!pk)continue;
-      if(!V95_TABLES[table]){if(externalTables.has(table))externalChanged=true;continue;}
-      latest.set(table+'|'+pk,{id,table,pk,operation:ev.operation==='D'?'D':'U'});
-    }
-    if(data.length<1000)break;
+  let readCursor=cursor;
+  for(const ev of events){
+    const id=Number(ev.id)||readCursor;
+    readCursor=Math.max(readCursor,id);
+    const table=String(ev.table_name||''),pk=String(ev.pk_value??'');
+    if(!pk)continue;
+    if(!V95_TABLES[table]){if(externalTables.has(table))externalChanged=true;continue;}
+    latest.set(table+'|'+pk,{id,table,pk,operation:ev.operation==='D'?'D':'U'});
   }
-  if(readCursor===cursor){v95CloudDeltaAvailable=true;return {available:true,applied:0,externalChanged:false,cursor};}
+
   const localPending=new Set(rows('SELECT table_name,pk_json FROM _v95_change_queue').map(x=>{
     let v;try{v=JSON.parse(x.pk_json)}catch(_){v=x.pk_json;}
     return String(x.table_name)+'|'+String(v);
@@ -406,18 +423,19 @@ async function v95PullCloudChanges(afterId=null){
     groups.get(ev.table).push(ev);
   }
   let applied=0;
-  for(const [table,events] of groups){
-    const meta=V95_TABLES[table],cols=rows(`PRAGMA table_info("${table}")`).map(x=>x.name);
-    for(const batch of v95Chunks(events,80)){
+  for(const [table,groupEvents] of groups){
+    const meta=V95_TABLES[table];
+    const cols=rows(`PRAGMA table_info("${table}")`).map(x=>x.name);
+    for(const batch of v95Chunks(groupEvents,40)){
       const updateKeys=batch.filter(x=>x.operation!=='D').map(x=>v95SqlitePkValue(table,x.pk));
       let remoteRows=[];
       if(updateKeys.length){
-        const {data,error}=await v95Client.from(table).select('*').in(meta.pk,updateKeys);
-        if(error)throw new Error(`Mengambil perubahan ${table}: ${error.message}`);
-        remoteRows=data||[];
+        const {data:remoteData,error:remoteError}=await v95Client.from(table).select('*').in(meta.pk,updateKeys);
+        if(remoteError)throw new Error(`Mengambil perubahan ${table}: ${remoteError.message}`);
+        remoteRows=remoteData||[];
       }
       const rowMap=new Map(remoteRows.map(r=>[String(r[meta.pk]),r]));
-      v95ApplyingCloud=true;
+      const priorApplying=v95ApplyingCloud;v95ApplyingCloud=true;
       try{
         db.run('BEGIN');
         try{
@@ -425,28 +443,24 @@ async function v95PullCloudChanges(afterId=null){
             const key=v95SqlitePkValue(table,ev.pk),remote=rowMap.get(String(ev.pk));
             const pendingNow=rows('SELECT 1 AS yes FROM _v95_change_queue WHERE table_name=? AND pk_json=? LIMIT 1',[table,JSON.stringify(key)]).length>0;
             if(pendingNow)continue;
-            if(ev.operation==='D'||!remote){
-              db.run(`DELETE FROM "${table}" WHERE "${meta.pk}"=?`,[key]);
-            }else{
+            if(ev.operation==='D'||!remote){db.run(`DELETE FROM "${table}" WHERE "${meta.pk}"=?`,[key]);}
+            else{
               const values=cols.map(c=>remote[c]===undefined?null:remote[c]);
               db.run(`INSERT OR REPLACE INTO "${table}" (${cols.map(c=>'"'+c+'"').join(',')}) VALUES (${cols.map(()=>'?').join(',')})`,values);
             }
-            // SQLite triggers mark a remote-applied row as local. Remove only this
-            // exact event; rows that already had a local pending edit were skipped.
+            // A remote mirror must never be echoed back as a local edit.
             db.run('DELETE FROM _v95_change_queue WHERE table_name=? AND pk_json=?',[table,JSON.stringify(key)]);
             applied++;
           }
           db.run('COMMIT');
         }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
-      }finally{v95ApplyingCloud=false;}
+      }finally{v95ApplyingCloud=priorApplying;}
     }
   }
-  // Persist changed SQLite rows before advancing the cursor. If the browser
-  // closes during export/write, the next launch can safely replay the same delta.
   if(applied)await v95OriginalPersist();
   v95SaveLocalCloudCursor(readCursor);
   v95CloudDeltaAvailable=true;
-  return {available:true,applied,externalChanged,cursor:readCursor};
+  return {available:true,applied,externalChanged,cursor:readCursor,hasMore:events.length===BATCH_SIZE,fetched:events.length};
 }
 async function v95RunBackgroundSync(reason='startup'){
   if(!v95CloudReady||!v95Session||!v95Client||!db)return {available:false,applied:0};
@@ -478,12 +492,15 @@ async function v95RunBackgroundSync(reason='startup'){
       }
       if(result.applied){
         const active=document.querySelector('.page.active')?.id;
-        if(['customers','sales','cover','routeRecap'].includes(active)){
+        if(active==='moveRoutePage'&&typeof window.mvLoadHistory==='function'){
+          try{window.mvLoadHistory();}catch(e){console.warn('Refresh riwayat pindah rute:',e.message||e);}
+        }else if(['customers','sales','cover','routeRecap'].includes(active)){
           try{setPage(active);}catch(e){console.warn('Refresh modul setelah sinkronisasi:',e.message||e);}
         }else if(active==='inputSurveyPage'){
           try{v95FieldOpenPage();}catch(e){console.warn('Refresh Input Survey setelah sinkronisasi:',e.message||e);}
         }
       }
+      if(result.hasMore&&v95CloudReady&&!document.hidden)v95ScheduleBackgroundSync(1400,'bounded-delta-continuation');
       return result;
     }catch(e){
       v95SetCloudStatus('Cache lokal aktif · sinkronisasi tertunda: '+(e.message||String(e)),false);
@@ -505,7 +522,14 @@ function v95StartRealtimeSync(){
   if(!v95Client||!v95Session||!v95CloudReady||!v95Client.channel)return;
   try{
     if(v95RealtimeChannel){v95Client.removeChannel(v95RealtimeChannel).catch(()=>{});v95RealtimeChannel=null;}
-    const onLogChange=()=>v95ScheduleBackgroundSync(350,'realtime');
+    const onLogChange=(payload)=>{
+      const log=payload?.new||payload?.record||null;
+      if(log&&['move_route_history','assignments'].includes(String(log.table_name||''))&&typeof window.mvHandleRealtimeLogChange==='function'){
+        window.mvHandleRealtimeLogChange(log).catch(e=>console.warn('Realtime V95 one-row apply:',e.message||e));
+        return;
+      }
+      v95ScheduleBackgroundSync(500,'realtime');
+    };
     v95RealtimeChannel=v95Client.channel('v95-sync-'+v95Session.user.id)
       .on('postgres_changes',{event:'INSERT',schema:'public',table:'v95_sync_changes',filter:'owner_id=eq.'+v95Session.user.id},onLogChange)
       // The bounded changelog reuses one row per owner/table/key. Existing keys
