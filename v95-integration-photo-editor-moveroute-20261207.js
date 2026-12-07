@@ -345,13 +345,28 @@
     try{
       const rec=rows('SELECT result_json FROM move_route_history WHERE id=?',[id])[0];if(!rec)throw new Error('Riwayat tidak ditemukan.');
       const obj=JSON.parse(rec.result_json||'{}');obj.detail=obj.detail||{};
+      const now=new Date().toISOString();
       obj.detail.manual_processed=!!checked;
-      obj.detail.manual_processed_at=checked?new Date().toISOString():'';
+      // Timestamp both check AND uncheck so devices can resolve stale copies.
+      obj.detail.manual_processed_at=now;
+      obj.detail.manual_processed_updated_at=now;
       db.run('UPDATE move_route_history SET result_json=? WHERE id=?',[JSON.stringify(obj),id]);
       await persist();
+      let cloudOk=false;
+      if(typeof window.mvSyncHistoryAcrossDevices==='function'){
+        await window.mvSyncHistoryAcrossDevices({publishDate:document.getElementById('mvHistoryDate')?.value||''});
+        cloudOk=true;
+      }else if(typeof v95SyncChanges==='function'){
+        await v95SyncChanges();cloudOk=true;
+      }
       if(typeof mvShowHistory==='function')mvShowHistory();
-      if(typeof toast==='function')toast(checked?'Ditandai sudah diproses. Baris ini tidak akan ikut ekspor CSV berikutnya.':'Tanda proses dibatalkan. Baris dapat ikut ekspor jika belum sesuai database.');
-    }catch(e){alert('Gagal menyimpan tanda proses: '+(e.message||e));}
+      if(typeof toast==='function')toast(cloudOk
+        ?(checked?'Tanda proses tersimpan dan tersinkron ke semua perangkat.':'Tanda proses dibatalkan dan tersinkron ke semua perangkat.')
+        :'Tanda proses tersimpan lokal; sinkronisasi cloud belum tersedia.');
+    }catch(e){
+      if(typeof mvShowHistory==='function')mvShowHistory();
+      alert('Tanda proses tersimpan di perangkat ini, tetapi belum terkonfirmasi di Supabase: '+(e.message||e)+'. Coba Muat ulang riwayat saat koneksi tersedia.');
+    }
   };
 
   // Protect same-day input queue from adding the exact same proposal twice.
@@ -683,6 +698,7 @@
     obj.detail.data_applied_message = result.message || '';
     obj.detail.manual_processed = true;
     obj.detail.manual_processed_at = now;
+    obj.detail.manual_processed_updated_at = now;
     db.run('UPDATE move_route_history SET result_json=? WHERE id=?', [JSON.stringify(obj), record._historyId]);
   }
 
@@ -798,8 +814,9 @@
 
   // ---------------------------------------------------------------------------
   // 4) Move Route history is shared through Supabase, not only browser SQLite.
-  //    Keep SQLite as the fast local view, but explicitly publish/pull history
-  //    when this page is opened or the user presses "Muat ulang riwayat".
+  //    Cloud is canonical. Remote-applied rows must NOT be re-queued as local
+  //    edits by SQLite triggers, and newer cloud edits must beat stale device
+  //    copies that were queued by earlier versions of this add-on.
   // ---------------------------------------------------------------------------
   let mvCloudHistorySyncPromise = null;
 
@@ -825,11 +842,156 @@
     return all;
   }
 
-  function mvPendingHistoryIds() {
+  function mvHistoryVersionMs(row) {
+    const times = [Date.parse(String(row?.created_at || '')) || 0];
     try {
-      return new Set(rows("SELECT pk_json FROM _v95_change_queue WHERE table_name='move_route_history'")
-        .map(x => { try { return String(JSON.parse(x.pk_json)); } catch (_) { return String(x.pk_json); } }));
-    } catch (_) { return new Set(); }
+      const obj = typeof row?.result_json === 'string' ? JSON.parse(row.result_json || '{}') : (row?.result_json || {});
+      const d = obj?.detail || {};
+      for (const key of ['manual_processed_updated_at','manual_processed_at','data_applied_at','edited_at','updated_at']) {
+        const n = Date.parse(String(d[key] || ''));
+        if (Number.isFinite(n)) times.push(n);
+      }
+    } catch (_) {}
+    return Math.max(0, ...times);
+  }
+
+  function mvHistoryRowsEqual(local, remote) {
+    if (!local || !remote) return false;
+    return ['process_date','created_at','customer_code','target_da','target_route','target_week','result_json']
+      .every(k => String(local[k] ?? '') === String(remote[k] ?? ''));
+  }
+
+  function mvHistoryQueueSnapshot() {
+    try {
+      return rows("SELECT id,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue WHERE table_name='move_route_history'");
+    } catch (_) { return []; }
+  }
+
+  function mvHistoryQueueKey(value) {
+    try { return String(JSON.parse(value)); } catch (_) { return String(value ?? ''); }
+  }
+
+  function mvClearHistoryQueueForId(id) {
+    // SQLite queue stores json_quote(NEW.id); accept numeric or string JSON keys.
+    const numeric = JSON.stringify(Number(id));
+    const textual = JSON.stringify(String(id));
+    db.run("DELETE FROM _v95_change_queue WHERE table_name='move_route_history' AND pk_json IN (?,?)", [numeric, textual]);
+  }
+
+  async function mvReconcileCloudHistoryRows(cloudRows) {
+    const queueById = new Map(mvHistoryQueueSnapshot().map(q => [mvHistoryQueueKey(q.pk_json), q]));
+    const columns = ['id','process_date','created_at','customer_code','target_da','target_route','target_week','result_json'];
+    const insertSql = `INSERT OR REPLACE INTO move_route_history (${columns.map(c => '"' + c + '"').join(',')}) VALUES (${columns.map(() => '?').join(',')})`;
+    let changed = 0, clearedStaleQueue = 0, keptNewerLocal = 0, skippedLocalDelete = 0;
+    const priorApplying = v95ApplyingCloud;
+    v95ApplyingCloud = true;
+    try {
+      db.run('BEGIN');
+      try {
+        for (const remote of cloudRows || []) {
+          const id = String(remote.id);
+          const local = rows('SELECT id,process_date,created_at,customer_code,target_da,target_route,target_week,result_json FROM move_route_history WHERE id=?', [Number(remote.id)])[0];
+          const queued = queueById.get(id);
+          if (queued?.op === 'D') { skippedLocalDelete++; continue; }
+
+          const same = mvHistoryRowsEqual(local, remote);
+          if (queued && queued.op !== 'D' && local && !same) {
+            const localVersion = mvHistoryVersionMs(local);
+            const cloudVersion = mvHistoryVersionMs(remote);
+            if (localVersion > cloudVersion) {
+              // Genuine newer edit made on this device: leave it queued for push.
+              keptNewerLocal++;
+              continue;
+            }
+          }
+
+          if (!same) {
+            db.run(insertSql, columns.map(c => remote[c] === undefined ? null : remote[c]));
+            changed++;
+          }
+          // INSERT OR REPLACE fires SQLite queue triggers. Remove the queue row
+          // generated by this remote write, or later it could overwrite the cloud.
+          if (queued || !same) {
+            mvClearHistoryQueueForId(remote.id);
+            if (queued) clearedStaleQueue++;
+          }
+        }
+        db.run('COMMIT');
+      } catch (e) { try { db.run('ROLLBACK'); } catch (_) {} throw e; }
+    } finally { v95ApplyingCloud = priorApplying; }
+
+    if (changed && typeof v95OriginalPersist === 'function') await v95OriginalPersist();
+    return { changed, clearedStaleQueue, keptNewerLocal, skippedLocalDelete };
+  }
+
+  async function mvRefreshAssignmentsForHistoryRows(cloudRows, date) {
+    const targetDate = String(date || '').trim();
+    if (!targetDate) return { refreshed: 0, deleted: 0, skippedPending: 0 };
+    const customerCodes = [...new Set((cloudRows || [])
+      .filter(r => String(r.process_date || '') === targetDate)
+      .map(r => String(r.customer_code || '').trim())
+      .filter(Boolean))];
+    if (!customerCodes.length) return { refreshed: 0, deleted: 0, skippedPending: 0 };
+
+    const ownerId = String(v95Session?.user?.id || '');
+    const remoteRows = [];
+    for (let i = 0; i < customerCodes.length; i += 60) {
+      const batch = customerCodes.slice(i, i + 60);
+      const { data, error } = await v95Client.from('assignments').select('*')
+        .eq('owner_id', ownerId).in('customer_code', batch);
+      if (error) throw new Error('Memperbarui penugasan untuk validasi riwayat: ' + error.message);
+      remoteRows.push(...(data || []));
+    }
+
+    const placeholders = customerCodes.map(() => '?').join(',');
+    const localRows = rows(
+      `SELECT assignment_id,customer_code FROM assignments WHERE customer_code IN (${placeholders})`,
+      customerCodes
+    );
+    const pending = new Map();
+    try {
+      for (const q of rows("SELECT pk_json,op FROM _v95_change_queue WHERE table_name='assignments'")) {
+        const key = mvHistoryQueueKey(q.pk_json);
+        pending.set(key, q.op);
+      }
+    } catch (_) {}
+    const remoteById = new Map(remoteRows.map(r => [String(r.assignment_id), r]));
+    const cols = rows('PRAGMA table_info("assignments")').map(x => x.name);
+    const sql = `INSERT OR REPLACE INTO assignments (${cols.map(c => '"' + c + '"').join(',')}) VALUES (${cols.map(() => '?').join(',')})`;
+    let refreshed = 0, deleted = 0, skippedPending = 0;
+    const priorApplying = v95ApplyingCloud;
+    v95ApplyingCloud = true;
+    try {
+      db.run('BEGIN');
+      try {
+        for (const local of localRows) {
+          const id = String(local.assignment_id);
+          if (pending.has(id)) { skippedPending++; continue; }
+          if (!remoteById.has(id)) {
+            db.run('DELETE FROM assignments WHERE assignment_id=?', [Number(local.assignment_id)]);
+            db.run("DELETE FROM _v95_change_queue WHERE table_name='assignments' AND pk_json=?", [JSON.stringify(Number(local.assignment_id))]);
+            deleted++;
+          }
+        }
+        for (const remote of remoteRows) {
+          const id = String(remote.assignment_id);
+          if (pending.has(id)) { skippedPending++; continue; }
+          const local = rows('SELECT * FROM assignments WHERE assignment_id=?', [Number(remote.assignment_id)])[0];
+          const same = local && cols.every(c => String(local[c] ?? '') === String(remote[c] ?? ''));
+          if (!same) {
+            db.run(sql, cols.map(c => remote[c] === undefined ? null : remote[c]));
+            refreshed++;
+          }
+          // A remote upsert fires the SQLite assignment queue trigger. Clear the
+          // exact mirror event so it cannot be pushed back as a stale local edit.
+          db.run("DELETE FROM _v95_change_queue WHERE table_name='assignments' AND pk_json=?", [JSON.stringify(Number(remote.assignment_id))]);
+        }
+        db.run('COMMIT');
+      } catch (e) { try { db.run('ROLLBACK'); } catch (_) {} throw e; }
+    } finally { v95ApplyingCloud = priorApplying; }
+
+    if ((refreshed || deleted) && typeof v95OriginalPersist === 'function') await v95OriginalPersist();
+    return { refreshed, deleted, skippedPending };
   }
 
   async function mvSyncHistoryAcrossDevices(options = {}) {
@@ -843,24 +1005,36 @@
       const ownerId = String(v95Session.user.id);
       const selectedBefore = document.getElementById('mvHistoryDate')?.value || '';
       const publishDate = String(options.publishDate || selectedBefore || '').trim();
-      let pushQueueError = '';
       let publishedMissing = 0;
-      let received = 0;
-      let skippedPending = 0;
 
-      // First send ordinary local V95 changes. The queue is revision-safe and
-      // retains failed writes for retry.
-      if (typeof v95SyncChanges === 'function') {
-        try { await v95SyncChanges(); }
-        catch (e) { pushQueueError = e.message || String(e); }
+      // Fetch cloud first, then discard stale queue entries left by older builds.
+      // A genuinely newer local edit is preserved and will be pushed below.
+      let cloudRows = await mvFetchAllCloudHistoryRows();
+      const firstReconcile = await mvReconcileCloudHistoryRows(cloudRows);
+
+      // Pull current cloud deltas as well, especially assignments. Without this
+      // step PC and Android can validate a route against different SQLite copies.
+      if (typeof v95RunBackgroundSync === 'function') {
+        const delta = await v95RunBackgroundSync('move-route-history');
+        if (!delta?.available || delta?.error) {
+          throw new Error(delta?.error?.message || 'Delta sync V95 belum tersedia atau gagal. Periksa status Supabase.');
+        }
+      } else if (typeof v95SyncChanges === 'function') {
+        await v95SyncChanges();
       }
 
-      // Recovery path for this selected date: upload only local IDs that are
-      // genuinely absent in Supabase. Never overwrite a cloud row from a stale
-      // cache; edits to existing IDs must go through the normal V95 change queue.
-      let cloudRows = await mvFetchAllCloudHistoryRows();
+      cloudRows = await mvFetchAllCloudHistoryRows();
+      // History status badges are computed against SQLite assignments. Refresh
+      // the exact customers in this selected date from Supabase so PC and Android
+      // do not show different route/week matches when one cache was stale.
+      const assignmentRefresh = await mvRefreshAssignmentsForHistoryRows(
+        cloudRows, publishDate || selectedBefore
+      );
       const cloudIds = new Set(cloudRows.map(x => String(x.id)));
-      if (publishDate && !pushQueueError) {
+
+      // Recovery: publish local rows for this date only when their IDs are absent
+      // in cloud. Never overwrite an existing cloud row from a stale cache.
+      if (publishDate) {
         const localRows = rows(
           'SELECT id,process_date,created_at,customer_code,target_da,target_route,target_week,result_json FROM move_route_history WHERE process_date=? ORDER BY id',
           [publishDate]
@@ -875,35 +1049,9 @@
         if (publishedMissing) cloudRows = await mvFetchAllCloudHistoryRows();
       }
 
-      // Pull the canonical cloud history into this device's SQLite cache.
-      // Do not overwrite a row that still has a local pending change/delete.
-      const pendingIds = mvPendingHistoryIds();
-      const columns = ['id','process_date','created_at','customer_code','target_da','target_route','target_week','result_json'];
-      const insertSql = `INSERT OR REPLACE INTO move_route_history (${columns.map(c => '"' + c + '"').join(',')}) VALUES (${columns.map(() => '?').join(',')})`;
-      let changed = 0;
-      const priorApplying = v95ApplyingCloud;
-      v95ApplyingCloud = true;
-      try {
-        db.run('BEGIN');
-        try {
-          for (const remote of cloudRows) {
-            const id = String(remote.id);
-            if (pendingIds.has(id)) { skippedPending++; continue; }
-            const local = rows('SELECT process_date,created_at,customer_code,target_da,target_route,target_week,result_json FROM move_route_history WHERE id=?', [Number(remote.id)])[0];
-            const same = local
-              && columns.slice(1).every(c => String(local[c] ?? '') === String(remote[c] ?? ''));
-            if (same) continue;
-            db.run(insertSql, columns.map(c => remote[c] === undefined ? null : remote[c]));
-            changed++;
-          }
-          db.run('COMMIT');
-        } catch (e) { try { db.run('ROLLBACK'); } catch (_) {} throw e; }
-      } finally { v95ApplyingCloud = priorApplying; }
+      const finalReconcile = await mvReconcileCloudHistoryRows(cloudRows);
+      if (typeof v95OriginalPersist === 'function') await v95OriginalPersist();
 
-      if (changed && typeof v95OriginalPersist === 'function') await v95OriginalPersist();
-
-      // Keep the current selected date unless the user explicitly asked to
-      // reload to the newest date. The dropdown is rebuilt from the merged cache.
       const dateEl = document.getElementById('mvHistoryDate');
       if (options.preferLatest && dateEl) {
         const latest = rows('SELECT MAX(process_date) AS d FROM move_route_history')[0]?.d || '';
@@ -917,12 +1065,19 @@
       if (typeof mvShowHistory === 'function') mvShowHistory();
 
       const status = document.getElementById('mvStatus');
+      const storageStatus = document.getElementById('mvHistoryCloudStatus');
+      if (storageStatus) storageStatus.textContent = 'Supabase Cloud tersinkron · SQLite lokal sebagai cache';
       if (status) {
         const cloudDateCount = new Set(cloudRows.map(x => String(x.process_date || ''))).size;
-        const note = pushQueueError ? ' · antrean V95 masih perlu retry: ' + pushQueueError : '';
-        status.textContent = `Riwayat Supabase tersambung · ${cloudRows.length.toLocaleString('id-ID')} baris pada ${cloudDateCount} tanggal · ${changed} diperbarui di perangkat ini · ${publishedMissing} dikirim ulang · ${skippedPending} konflik lokal ditahan.${note}`;
+        status.textContent = `Sinkronisasi berhasil · ${cloudRows.length.toLocaleString('id-ID')} riwayat · ${cloudDateCount} tanggal · riwayat diperbarui ${finalReconcile.changed} · assignment diperbarui ${assignmentRefresh.refreshed}, dihapus ${assignmentRefresh.deleted}, konflik lokal ${assignmentRefresh.skippedPending} · antrean lama dibersihkan ${firstReconcile.clearedStaleQueue + finalReconcile.clearedStaleQueue} · edit lokal lebih baru ${finalReconcile.keptNewerLocal} · riwayat baru dikirim ${publishedMissing}.`;
       }
-      return { cloudRows: cloudRows.length, changed, publishedMissing, skippedPending, pushQueueError };
+      return {
+        cloudRows: cloudRows.length,
+        changed: firstReconcile.changed + finalReconcile.changed,
+        publishedMissing,
+        clearedStaleQueue: firstReconcile.clearedStaleQueue + finalReconcile.clearedStaleQueue,
+        keptNewerLocal: finalReconcile.keptNewerLocal
+      };
     })();
 
     try { return await mvCloudHistorySyncPromise; }
@@ -931,15 +1086,14 @@
 
   window.mvSyncHistoryAcrossDevices = mvSyncHistoryAcrossDevices;
 
-  // PC: after processing a batch, explicitly flush the V95 queue and publish
-  // any missing history rows for today's date. This closes the local-only gap.
+  // PC: after processing a batch, publish today's history and refresh assignments.
   if (typeof mvProcess === 'function') {
     const mvProcessBeforeCloudHistory = mvProcess;
     mvProcess = async function (...args) {
       await mvProcessBeforeCloudHistory.apply(this, args);
       try {
         await mvSyncHistoryAcrossDevices({ publishDate: typeof mvToday === 'function' ? mvToday() : '', preferLatest: true });
-        if (typeof toast === 'function') toast('Riwayat proses sudah diperiksa dan disinkronkan ke Supabase.');
+        if (typeof toast === 'function') toast('Riwayat dan Data Customer sudah diperiksa serta disinkronkan ke Supabase.');
       } catch (e) {
         const status = document.getElementById('mvStatus');
         if (status) status.textContent = 'Riwayat tersimpan di SQLite lokal, tetapi belum terkonfirmasi di Supabase: ' + (e.message || e);
@@ -951,20 +1105,22 @@
     if (runButton) runButton.onclick = mvProcess;
   }
 
-  // The existing reload button used to read SQLite only. It now performs a
-  // push-then-pull round trip so dates created on PC can appear on Android.
+  // Reload always performs one round trip: push local edits, pull all deltas, then
+  // merge cloud history. This fixes the old button that only read SQLite locally.
   const reloadHistoryButton = document.getElementById('mvRefreshHistory');
   if (reloadHistoryButton) {
     reloadHistoryButton.onclick = async () => {
       reloadHistoryButton.disabled = true;
       const oldText = reloadHistoryButton.textContent;
-      reloadHistoryButton.textContent = 'Menyinkronkan riwayat…';
+      reloadHistoryButton.textContent = 'Menyinkronkan PC ↔ Android…';
       try {
         const date = document.getElementById('mvHistoryDate')?.value || '';
         const result = await mvSyncHistoryAcrossDevices({ publishDate: date, preferLatest: true });
-        if (typeof toast === 'function') toast(`Riwayat diperbarui dari Supabase · ${result.cloudRows} baris · ${result.changed} data baru/berubah.`);
+        if (typeof toast === 'function') toast(`Sinkronisasi selesai · ${result.cloudRows} riwayat · ${result.changed} diperbarui · ${result.clearedStaleQueue} antrean lama dibersihkan.`);
       } catch (e) {
-        alert('Gagal menyinkronkan riwayat Pindah Rute: ' + (e.message || e));
+        const status = document.getElementById('mvStatus');
+        if (status) status.textContent = 'Sinkronisasi gagal: ' + (e.message || e);
+        alert('Gagal menyinkronkan riwayat Pindah Rute dan Data Customer: ' + (e.message || e));
       } finally {
         reloadHistoryButton.disabled = false;
         reloadHistoryButton.textContent = oldText || 'Muat ulang riwayat';
@@ -972,8 +1128,7 @@
     };
   }
 
-  // Opening the module on Android/PC also refreshes the shared history. This is
-  // throttled per tab so frequent navigation does not repeatedly download it.
+  // Opening the module on PC/Android also refreshes shared history and assignments.
   let mvLastPageCloudRefreshAt = 0;
   const setPageBeforeMoveRouteCloud = window.setPage;
   if (typeof setPageBeforeMoveRouteCloud === 'function' && !window.__mvRouteCloudSetPageWrapped) {
@@ -989,8 +1144,8 @@
     };
   }
 
-  // When regular delta sync applies a move_route_history change, refresh the
-  // date dropdown immediately if this page is currently visible.
+  // A bounded changelog updates an existing log row (UPDATE) while moving its ID
+  // forward. The main V95 sync listener must also react to UPDATE, not only INSERT.
   if (typeof v95RunBackgroundSync === 'function' && !window.__mvRouteCloudBackgroundWrapped) {
     window.__mvRouteCloudBackgroundWrapped = true;
     const runBackgroundSyncBeforeMoveRoute = v95RunBackgroundSync;
@@ -1005,3 +1160,4 @@
   }
 
 })();
+

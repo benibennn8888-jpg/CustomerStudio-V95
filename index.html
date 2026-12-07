@@ -1533,7 +1533,7 @@ body.v95-tools-modal-open{overflow:hidden}
   <div id="mvStatus" class="hint" style="margin-top:8px">Database belum diperiksa.</div>
  </div>
  <div class="card" style="margin-bottom:12px">
-  <div class="sectiontitle"><h3>3. Rekap riwayat per tanggal</h3><span class="hint">Riwayat tersimpan di SQLite lokal</span></div>
+  <div class="sectiontitle"><h3>3. Rekap riwayat per tanggal</h3><span class="hint" id="mvHistoryCloudStatus">Riwayat Supabase Cloud · SQLite lokal sebagai cache</span></div>
   <div class="filters" style="grid-template-columns:minmax(180px,280px) minmax(180px,240px) auto">
    <select id="mvHistoryDate"><option value="">Pilih tanggal proses</option></select>
    <select id="mvHistorySite"><option value="">Semua Depo/Site Tobe</option><option value="222612">222612 · CLP</option><option value="222613">222613 · PWK</option></select>
@@ -6985,5 +6985,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 </script>
 <script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261207-jwt-delta-bounded-1"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
-<script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261207-moveroute-cloud-history-sync-1"></script>
+<script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261207-moveroute-cloud-history-sync-fix-2"></script>
 </body></html>
