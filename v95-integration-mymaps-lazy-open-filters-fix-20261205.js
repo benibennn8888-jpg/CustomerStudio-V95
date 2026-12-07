@@ -17,6 +17,11 @@ let v95Session = null;
 let v95CloudReady = false;
 let v95Hydrating = false;
 let v95SyncPromise = null;
+// One shared refresh promise prevents concurrent expired requests from rotating
+// the Supabase refresh token multiple times.
+let v95AuthRefreshPromise = null;
+let v95AuthSubscription = null;
+const v95NativeFetch = window.fetch.bind(window);
 let v95GoogleAccessToken = '';
 let v95GoogleTokenExpires = 0;
 let v95GoogleTokenOwnerId = '';
@@ -609,6 +614,114 @@ async function v95RefreshCloudDatabase(){
     if(button){button.disabled=!v95CloudReady;button.textContent='↻ Periksa update';}
   }
 }
+function v95RequestUrl(input){
+  try{
+    const raw=(typeof Request!=='undefined'&&input instanceof Request)?input.url:String(input);
+    return new URL(raw,window.location.href).href;
+  }catch(_){return String(input||'');}
+}
+function v95RequestBearer(request){
+  try{
+    const value=request.headers.get('Authorization')||'';
+    return value.replace(/^Bearer\s+/i,'').trim();
+  }catch(_){return '';}
+}
+function v95IsFatalRefreshError(error){
+  const message=String(error?.message||error||'').toLowerCase();
+  return /invalid refresh token|refresh token.*(expired|invalid)|refresh_token_not_found|session_not_found|auth session missing|refresh token not found/.test(message);
+}
+function v95RequireSupabaseLogin(error){
+  const form=document.getElementById('v95LoginForm');
+  if(form)form.style.display='block';
+  const progress=document.getElementById('v95LoadProgress');
+  if(progress)progress.style.display='none';
+  v95SetCloudStatus('Sesi Supabase perlu login ulang',false);
+  v95SetAuthStatus('Sesi Supabase sudah tidak dapat diperbarui. Silakan login kembali. Cache lokal dan data customer tidak dihapus. '+(error?.message||''),true);
+  v95ShowAuthWall(true);
+}
+async function v95RefreshSupabaseSession(failedAccessToken=''){
+  if(!v95Client?.auth)throw new Error('Koneksi autentikasi Supabase belum siap.');
+  if(v95AuthRefreshPromise)return v95AuthRefreshPromise;
+  v95AuthRefreshPromise=(async()=>{
+    const {data,error}=await v95Client.auth.getSession();
+    if(error)throw error;
+    const current=data?.session;
+    if(!current?.refresh_token)throw new Error('Sesi Supabase tidak memiliki refresh token.');
+    const expiresAt=Number(current.expires_at||0)*1000;
+    // Another request/tab may already have refreshed the token while this
+    // request was returning 401. Reuse that newer token instead of rotating again.
+    if(failedAccessToken&&current.access_token&&current.access_token!==failedAccessToken&&(!expiresAt||expiresAt>Date.now()+15000)){
+      v95Session=current;
+      return current;
+    }
+    // Proactive calls only refresh when the access token is close to expiry.
+    if(!failedAccessToken&&expiresAt>Date.now()+90000){
+      v95Session=current;
+      return current;
+    }
+    const refreshed=await v95Client.auth.refreshSession({refresh_token:current.refresh_token});
+    if(refreshed.error)throw refreshed.error;
+    if(!refreshed.data?.session?.access_token)throw new Error('Supabase tidak mengembalikan sesi baru setelah refresh token.');
+    v95Session=refreshed.data.session;
+    return refreshed.data.session;
+  })();
+  try{return await v95AuthRefreshPromise;}
+  finally{v95AuthRefreshPromise=null;}
+}
+async function v95AuthAwareFetch(input,init){
+  let request;
+  try{
+    request=(typeof Request!=='undefined'&&input instanceof Request)?input.clone():new Request(input,init);
+  }catch(_){
+    return v95NativeFetch(input,init);
+  }
+  const url=v95RequestUrl(request);
+  const response=await v95NativeFetch(request.clone());
+  // Do not intercept Supabase Auth endpoints; GoTrue must handle its own errors.
+  if(response.status!==401||url.toLowerCase().includes('/auth/v1/'))return response;
+  const failedToken=v95RequestBearer(request);
+  try{
+    const session=await v95RefreshSupabaseSession(failedToken);
+    if(!session?.access_token)return response;
+    const headers=new Headers(request.headers);
+    headers.set('Authorization','Bearer '+session.access_token);
+    const retryRequest=new Request(request,{headers});
+    return await v95NativeFetch(retryRequest);
+  }catch(error){
+    console.warn('Supabase JWT refresh gagal:',error?.message||error);
+    if(v95IsFatalRefreshError(error))v95RequireSupabaseLogin(error);
+    else v95SetCloudStatus('Sesi Supabase belum dapat diperbarui · periksa koneksi',false);
+    return response;
+  }
+}
+function v95BindSupabaseAuthLifecycle(){
+  if(!v95Client?.auth||v95AuthSubscription)return;
+  try{
+    const result=v95Client.auth.onAuthStateChange((event,session)=>{
+      // Keep the application-level session pointer current after TOKEN_REFRESHED.
+      // Do not await work inside this callback; Supabase auth callbacks run under
+      // its internal lock.
+      if(session){
+        v95Session=session;
+        if(event==='TOKEN_REFRESHED'&&v95Client?.realtime?.setAuth){
+          Promise.resolve().then(()=>v95Client.realtime.setAuth(session.access_token)).catch(e=>console.warn('Realtime auth update:',e.message||e));
+        }
+      }else if(event==='SIGNED_OUT')v95Session=null;
+    });
+    v95AuthSubscription=result?.data?.subscription||null;
+  }catch(error){console.warn('Supabase auth state listener:',error?.message||error);}
+  if(!document.documentElement.dataset.v95AuthLifecycleBound){
+    document.documentElement.dataset.v95AuthLifecycleBound='1';
+    const refreshWhenActive=()=>{
+      if(!document.hidden&&v95CloudReady&&v95Client){
+        v95RefreshSupabaseSession().catch(e=>console.warn('Proactive Supabase session refresh:',e.message||e));
+      }
+    };
+    document.addEventListener('visibilitychange',refreshWhenActive);
+    window.addEventListener('online',refreshWhenActive);
+  }
+}
+
 async function v95Init(){
   try{
     if(!window.initSqlJs)throw new Error('SQLite WASM belum termuat.');
@@ -616,7 +729,13 @@ async function v95Init(){
     const missing=v95ConfigCheck();
     if(missing.length){v95ShowAuthWall(true);v95SetAuthStatus('Konfigurasi belum lengkap: '+missing.join(', ')+'. Isi file v95-config.js terlebih dahulu.',true);return;}
     if(!window.supabase?.createClient)throw new Error('Supabase JS library belum termuat.');
-    v95Client=window.supabase.createClient(V95_CFG.SUPABASE_URL,V95_CFG.SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+    v95Client=window.supabase.createClient(V95_CFG.SUPABASE_URL,V95_CFG.SUPABASE_PUBLISHABLE_KEY,{
+      auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true},
+      // Retry a single Supabase REST request after a 401/JWT expiry using a
+      // freshly rotated access token. Google Drive OAuth remains independent.
+      global:{fetch:v95AuthAwareFetch}
+    });
+    v95BindSupabaseAuthLifecycle();
     const form=document.getElementById('v95LoginForm');
     form.addEventListener('submit',async e=>{
       e.preventDefault();
