@@ -192,6 +192,23 @@ function v95InstallChangeQueue(targetDb){
   return changed;
 }
 function v95Chunks(arr,size){const out=[];for(let i=0;i<arr.length;i+=size)out.push(arr.slice(i,i+size));return out;}
+// Run independent cloud requests in a small worker pool. Promise.all() over every
+// page can overload low-memory Android devices; a bounded pool overlaps network
+// latency without opening dozens of simultaneous Supabase requests.
+async function v95RunLimited(items,limit,worker){
+  let next=0,firstError=null;
+  const count=Math.max(1,Math.min(items.length||1,Number(limit)||1));
+  const runners=Array.from({length:count},async()=>{
+    while(!firstError){
+      const index=next++;
+      if(index>=items.length)return;
+      try{await worker(items[index],index);}
+      catch(error){if(!firstError)firstError=error;}
+    }
+  });
+  await Promise.all(runners);
+  if(firstError)throw firstError;
+}
 async function v95SyncChanges(){
   if(!db||!v95Client||!v95Session||!v95CloudReady)return;
   if(v95SyncPromise)return v95SyncPromise;
@@ -453,8 +470,12 @@ async function v95RefreshExistingCacheFromCloud(snapshotCursor){
     for(const [triggerName] of rows("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'v95q_%'" ).map(x=>[x.name])){
       db.run(`DROP TRIGGER IF EXISTS "${String(triggerName).replace(/"/g,'""')}"`);
     }
-    for(let tableIndex=0;tableIndex<tables.length;tableIndex++){
-      const [table,meta]=tables[tableIndex];
+    const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
+    const lowMemory=Number(navigator.deviceMemory||0)>0&&Number(navigator.deviceMemory)<=4;
+    // Most baseline time is network wait between 1,000-row Supabase pages.
+    // Process independent tables concurrently, but keep Android concurrency low.
+    const tableConcurrency=(mobile||lowMemory)?2:4;
+    await v95RunLimited(tables,tableConcurrency,async([table,meta],tableIndex)=>{
       const cols=rows(`PRAGMA table_info("${table}")`).map(x=>x.name);
       const pk=meta.pk;
       const pendingRows=rows('SELECT pk_json FROM _v95_change_queue WHERE table_name=?',[table]);
@@ -513,7 +534,9 @@ async function v95RefreshExistingCacheFromCloud(snapshotCursor){
           }
         }finally{del.free();}
       }
-    }
+      const runtime=document.getElementById('runtimeStatus');
+      if(runtime)runtime.textContent=`Baseline ${tableIndex+1}/${tables.length} tabel selesai · ${totalFetched.toLocaleString('id-ID')} baris diperiksa`;
+    });
   }finally{
     // Recreate the original queue triggers before normal app interaction resumes.
     for(const sql of triggerSql){try{db.exec(sql)}catch(e){console.error('Restore V95 local sync trigger failed:',e.message||e);throw e;}}
@@ -538,7 +561,8 @@ async function v95PullCloudChanges(afterId=null, options={}){
   const lowMemory=Number(navigator.deviceMemory||0)>0&&Number(navigator.deviceMemory)<=4;
   const defaultBatch=(mobile||lowMemory)?700:900;
   const BATCH_SIZE=Math.max(100,Math.min(900,Number(options.batchSize)||defaultBatch));
-  const REMOTE_FETCH_SIZE=120;
+  const REMOTE_FETCH_SIZE=160;
+  const REMOTE_FETCH_CONCURRENCY=(mobile||lowMemory)?2:4;
   const cursor=Math.max(0,Number(afterId)||0);
   const query=v95Client.from('v95_sync_changes')
     .select('id,table_name,pk_value,operation')
@@ -586,9 +610,11 @@ async function v95PullCloudChanges(afterId=null, options={}){
   for(const [table,groupEvents] of groups){
     const meta=V95_TABLES[table];
     const cols=rows(`PRAGMA table_info("${table}")`).map(x=>x.name);
-    // Fetch more changed records per request on mobile. The queue is checked
-    // again after network fetch, so edits made during the request still win.
-    for(const batch of v95Chunks(groupEvents,REMOTE_FETCH_SIZE)){
+    // Fetch independent key groups concurrently with a small mobile worker pool.
+    // Keep SQLite writes serialized below, so transactions never overlap.
+    const batches=v95Chunks(groupEvents,REMOTE_FETCH_SIZE);
+    const fetchedBatches=new Array(batches.length);
+    await v95RunLimited(batches,REMOTE_FETCH_CONCURRENCY,async(batch,batchIndex)=>{
       const updateKeys=batch.filter(x=>x.operation!=='D').map(x=>v95SqlitePkValue(table,x.pk));
       let remoteRows=[];
       if(updateKeys.length){
@@ -596,7 +622,11 @@ async function v95PullCloudChanges(afterId=null, options={}){
         if(remoteError)throw new Error(`Mengambil perubahan ${table}: ${remoteError.message}`);
         remoteRows=remoteData||[];
       }
-      const rowMap=new Map(remoteRows.map(r=>[String(r[meta.pk]),r]));
+      fetchedBatches[batchIndex]={batch,rowMap:new Map(remoteRows.map(r=>[String(r[meta.pk]),r]))};
+    });
+    for(const fetched of fetchedBatches){
+      const batch=fetched.batch;
+      const rowMap=fetched.rowMap;
       const keyPairs=batch.map(ev=>({ev,key:v95SqlitePkValue(table,ev.pk),pkJson:JSON.stringify(v95SqlitePkValue(table,ev.pk))}));
       const pendingJson=keyPairs.map(x=>x.pkJson);
       let pendingNowSet=new Set();
