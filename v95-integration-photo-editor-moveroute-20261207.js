@@ -961,7 +961,7 @@
         db.run('COMMIT');
       } catch (e) { try { db.run('ROLLBACK'); } catch (_) {} throw e; }
     } finally { v95ApplyingCloud = priorApplying; }
-    if (changed || idCollisions) await v95OriginalPersist();
+    if (changed || idCollisions) v95ScheduleCloudMirrorPersist(1600);
     return { changed, clearedStaleQueue, keptNewerLocal, skippedLocalDelete, idCollisions };
   }
 
@@ -998,7 +998,7 @@
         db.run('COMMIT');
       } catch (e) { try { db.run('ROLLBACK'); } catch (_) {} throw e; }
     } finally { v95ApplyingCloud = priorApplying; }
-    if (deleted) await v95OriginalPersist();
+    if (deleted) v95ScheduleCloudMirrorPersist(1600);
     return { deleted, pendingDeletes };
   }
 
@@ -1050,7 +1050,7 @@
         db.run('COMMIT');
       } catch (e) { try { db.run('ROLLBACK'); } catch (_) {} throw e; }
     } finally { v95ApplyingCloud = priorApplying; }
-    if (refreshed || deleted) await v95OriginalPersist();
+    if (refreshed || deleted) v95ScheduleCloudMirrorPersist(1600);
     return { refreshed, deleted, skippedPending };
   }
 
@@ -1131,14 +1131,15 @@
         for (const row of payload) mvClearHistoryQueueForId(row.id);
         published += payload.length;
       }
-      if (push.length) await v95OriginalPersist();
+      if (push.length) v95CloudMirrorPersistRequested = true;
 
       cloudRows = await mvFetchCloudHistoryRows(targetDate);
       reconcile = await mvReconcileCloudHistoryRows(cloudRows);
       const assignmentRefresh = options.skipAssignments
         ? {refreshed:0,deleted:0,skippedPending:0}
         : await mvRefreshAssignmentsForHistoryRows(cloudRows,targetDate);
-      if (typeof v95OriginalPersist === 'function') await v95OriginalPersist();
+      const historyCacheChanged = !!(published || pendingDateDeletes.length || reconcile.changed || reconcile.clearedStaleQueue || reconcile.idCollisions || tombstones.deleted || assignmentRefresh.refreshed || assignmentRefresh.deleted);
+      if (historyCacheChanged && typeof window.v95FlushCloudMirrorPersist === 'function') await window.v95FlushCloudMirrorPersist(true);
 
       const dateEl = document.getElementById('mvHistoryDate');
       if (dateEl && targetDate) { mvSelectedHistory = targetDate; dateEl.value = targetDate; }
@@ -1188,7 +1189,7 @@
           const priorApplying = v95ApplyingCloud; v95ApplyingCloud = true;
           try { db.run('DELETE FROM move_route_history WHERE id=?',[id]); mvClearHistoryQueueForId(id); }
           finally { v95ApplyingCloud = priorApplying; }
-          await v95OriginalPersist();
+          v95ScheduleCloudMirrorPersist(1200);
         } else {
           const { data, error } = await v95Client.from('move_route_history')
             .select(mvHistoryColumns.join(',')).eq('owner_id',v95Session.user.id).eq('id',id).maybeSingle();
@@ -1225,7 +1226,7 @@
         else if (!same) db.run(`INSERT OR REPLACE INTO assignments (${cols.map(c=>'"'+c+'"').join(',')}) VALUES (${cols.map(()=>'?').join(',')})`,cols.map(c=>data[c]===undefined?null:data[c]));
         db.run("DELETE FROM _v95_change_queue WHERE table_name='assignments' AND pk_json=?",[JSON.stringify(id)]);
       } finally { v95ApplyingCloud = priorApplying; }
-      if (!same || op === 'D') await v95OriginalPersist();
+      if (!same || op === 'D') v95ScheduleCloudMirrorPersist(1200);
       if (!same || op === 'D') mvScheduleRealtimeUiRefresh();
     }).catch(e => { console.warn('V95 targeted realtime sync:',e.message||e); });
     return mvRealtimeApplyQueue;

@@ -197,7 +197,7 @@ async function v95SyncChanges(){
   if(v95SyncPromise)return v95SyncPromise;
   let pushCompleted=false;
   v95SyncPromise=(async()=>{
-    const PUSH_BATCH_SIZE=100;
+    const PUSH_BATCH_SIZE=(window.matchMedia?.('(max-width: 760px)')?.matches||false)?300:500;
     const snapshot=rows('SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue ORDER BY id LIMIT ?', [PUSH_BATCH_SIZE]);
     if(!snapshot.length){v95SetCloudStatus('Supabase tersambung · semua perubahan tersinkron',true);return;}
     const totalPending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||snapshot.length);
@@ -236,9 +236,12 @@ async function v95SyncChanges(){
         }
         db.run('COMMIT');
       }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
-      await v95OriginalPersist();
       pushCompleted=true;
       const remainingAfterPush=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+      // Queue deletions are idempotent: if the browser closes before the final
+      // checkpoint, the previous IndexedDB snapshot simply re-sends these rows.
+      // Export the full SQLite database once when the push queue is drained.
+      if(!remainingAfterPush)await v95OriginalPersist();
       v95SetCloudStatus(remainingAfterPush
         ?`Supabase tersambung · ${snapshot.length} perubahan terkirim · ${remainingAfterPush} menunggu batch berikutnya`
         :'Supabase tersambung · semua perubahan tersinkron',true);
@@ -362,12 +365,69 @@ let v95CacheRestoreReason='';
 let v95CatchupUiRefreshPending=false;
 let v95CatchupBatchStreak=0;
 let v95CatchupTotalApplied=0;
+// Keep a volatile cursor while applying many cloud pages. The durable cursor is
+// advanced only after the SQLite snapshot has been committed to IndexedDB.
+// This avoids exporting the entire (large) SQLite database after every 100 rows.
+let v95WorkingCloudCursor=null;
+let v95WorkingCloudCursorOwner='';
+let v95CatchupUncheckpointedEvents=0;
+const V95_CLOUD_CHECKPOINT_EVENTS=50000;
+let v95CloudMirrorPersistTimer=null;
+let v95CloudMirrorPersistPromise=null;
+let v95CloudMirrorPersistRequested=false;
+let v95CloudMirrorPersistLastAt=0;
 function v95CloudCursorKey(){return V95_CLOUD_CURSOR_PREFIX+String(v95Session?.user?.id||'');}
+function v95GetWorkingCloudCursor(){
+  const owner=String(v95Session?.user?.id||'');
+  if(owner!==v95WorkingCloudCursorOwner){
+    v95WorkingCloudCursorOwner=owner;
+    v95WorkingCloudCursor=v95GetLocalCloudCursor();
+    v95CatchupUncheckpointedEvents=0;
+  }
+  if(v95WorkingCloudCursor===null)v95WorkingCloudCursor=v95GetLocalCloudCursor();
+  return v95WorkingCloudCursor===null?0:v95WorkingCloudCursor;
+}
+function v95ScheduleCloudMirrorPersist(delay=1400){
+  if(!db)return;
+  v95CloudMirrorPersistRequested=true;
+  if(v95CloudMirrorPersistTimer)clearTimeout(v95CloudMirrorPersistTimer);
+  v95CloudMirrorPersistTimer=setTimeout(()=>{
+    v95CloudMirrorPersistTimer=null;
+    v95FlushCloudMirrorPersist().catch(e=>console.warn('Simpan cache cloud tertunda:',e.message||e));
+  },Math.max(250,Number(delay)||1400));
+}
+async function v95FlushCloudMirrorPersist(force=false){
+  if(!db)return;
+  if(force)v95CloudMirrorPersistRequested=true;
+  if(v95CloudMirrorPersistTimer){clearTimeout(v95CloudMirrorPersistTimer);v95CloudMirrorPersistTimer=null;}
+  if(v95CloudMirrorPersistPromise){
+    await v95CloudMirrorPersistPromise;
+    if(v95CloudMirrorPersistRequested)return v95FlushCloudMirrorPersist(false);
+    return;
+  }
+  if(!v95CloudMirrorPersistRequested)return;
+  v95CloudMirrorPersistPromise=(async()=>{
+    // Re-check after each full export: realtime may enqueue another mirror
+    // update while IndexedDB's write transaction is completing.
+    while(v95CloudMirrorPersistRequested){
+      v95CloudMirrorPersistRequested=false;
+      await v95OriginalPersist();
+      v95CloudMirrorPersistLastAt=Date.now();
+    }
+  })();
+  try{return await v95CloudMirrorPersistPromise;}
+  finally{v95CloudMirrorPersistPromise=null;}
+}
+window.v95ScheduleCloudMirrorPersist=v95ScheduleCloudMirrorPersist;
+window.v95FlushCloudMirrorPersist=v95FlushCloudMirrorPersist;
 function v95GetLocalCloudCursor(){
   try{const raw=localStorage.getItem(v95CloudCursorKey());return raw===null?null:Math.max(0,Number(raw)||0);}catch(_){return null;}
 }
 function v95SaveLocalCloudCursor(value){
-  try{localStorage.setItem(v95CloudCursorKey(),String(Math.max(0,Number(value)||0)));}catch(e){console.warn('Simpan cursor sinkronisasi:',e.message||e);}
+  const safe=Math.max(0,Number(value)||0);
+  v95WorkingCloudCursor=safe;
+  v95WorkingCloudCursorOwner=String(v95Session?.user?.id||'');
+  try{localStorage.setItem(v95CloudCursorKey(),String(safe));}catch(e){console.warn('Simpan cursor sinkronisasi:',e.message||e);}
 }
 function v95IsMissingSyncTable(error){
   const m=String(error?.message||error||'').toLowerCase();
@@ -380,13 +440,105 @@ async function v95ReadCloudHighWater(){
   v95CloudDeltaAvailable=true;
   return Number(data?.[0]?.id||0);
 }
+async function v95RefreshExistingCacheFromCloud(snapshotCursor){
+  if(!db||!v95Client||!v95Session)throw new Error('Cache atau sesi Supabase belum siap untuk baseline cepat.');
+  const tables=Object.entries(V95_TABLES);
+  let totalFetched=0,totalInserted=0,totalDeleted=0;
+  // The login/auth wall is still active. Temporarily remove SQLite queue triggers
+  // so mirrored server rows do not become hundreds of thousands of fake local
+  // edits. Restore the exact trigger SQL even if one table fails.
+  const triggerSql=rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'v95q_%' AND sql IS NOT NULL").map(x=>x.sql);
+  const priorApplying=v95ApplyingCloud;v95ApplyingCloud=true;
+  try{
+    for(const [triggerName] of rows("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'v95q_%'" ).map(x=>[x.name])){
+      db.run(`DROP TRIGGER IF EXISTS "${String(triggerName).replace(/"/g,'""')}"`);
+    }
+    for(let tableIndex=0;tableIndex<tables.length;tableIndex++){
+      const [table,meta]=tables[tableIndex];
+      const cols=rows(`PRAGMA table_info("${table}")`).map(x=>x.name);
+      const pk=meta.pk;
+      const pendingRows=rows('SELECT pk_json FROM _v95_change_queue WHERE table_name=?',[table]);
+      const pendingKeys=new Set(pendingRows.map(x=>String(x.pk_json)));
+      const seenKeys=new Set();
+      const insert=db.prepare(`INSERT OR REPLACE INTO "${table}" (${cols.map(c=>'"'+c+'"').join(',')}) VALUES (${cols.map(()=>'?').join(',')})`);
+      let offset=0,tableFetched=0;
+      try{
+        for(;;){
+          let query=v95Client.from(table).select(cols.join(','));
+          for(const col of meta.order)query=query.order(col,{ascending:true,nullsFirst:false});
+          const {data,error}=await query.range(offset,offset+999);
+          if(error)throw new Error(`Baseline ${table}: ${error.message}`);
+          const page=data||[];
+          if(!page.length)break;
+          // Recheck queued edits after the network wait with one indexed lookup
+          // per table/page. Avoid a 1,000-placeholder IN clause on mobile SQLite.
+          const pendingNow=new Set(rows('SELECT pk_json FROM _v95_change_queue WHERE table_name=?',[table]).map(x=>String(x.pk_json)));
+          db.run('BEGIN');
+          try{
+            for(let i=0;i<page.length;i++){
+              const row=page[i],key=v95SqlitePkValue(table,row[pk]),keyJson=JSON.stringify(key);
+              seenKeys.add(keyJson);
+              if(pendingNow.has(keyJson)||pendingKeys.has(keyJson))continue;
+              insert.run(cols.map(c=>row[c]===undefined?null:row[c]));
+              db.run('DELETE FROM _v95_change_queue WHERE table_name=? AND pk_json=?',[table,keyJson]);
+              totalInserted++;
+            }
+            db.run('COMMIT');
+          }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
+          tableFetched+=page.length;totalFetched+=page.length;offset+=page.length;
+          const runtime=document.getElementById('runtimeStatus');
+          if(runtime)runtime.textContent=`Penyelarasan awal Android · ${table} ${tableFetched.toLocaleString('id-ID')} baris · total ${totalFetched.toLocaleString('id-ID')}`;
+          v95SetCloudStatus(`Menyiapkan cache Android dari Supabase · ${table} ${tableFetched.toLocaleString('id-ID')} baris`,false);
+          await new Promise(resolve=>setTimeout(resolve,0));
+          if(page.length<1000)break;
+        }
+      }finally{insert.free();}
+
+      // Remove cloud-deleted rows only when the device has no pending local edit.
+      const localKeys=rows(`SELECT "${pk}" AS k FROM "${table}"`);
+      const pendingAfterFetch=new Set(rows('SELECT pk_json FROM _v95_change_queue WHERE table_name=?',[table]).map(x=>String(x.pk_json)));
+      const toDelete=[];
+      for(const item of localKeys){
+        const key=v95SqlitePkValue(table,item.k),keyJson=JSON.stringify(key);
+        if(seenKeys.has(keyJson)||pendingKeys.has(keyJson)||pendingAfterFetch.has(keyJson))continue;
+        toDelete.push(key);
+      }
+      if(toDelete.length){
+        const del=db.prepare(`DELETE FROM "${table}" WHERE "${pk}"=?`);
+        try{
+          for(let i=0;i<toDelete.length;i+=1000){
+            const group=toDelete.slice(i,i+1000);db.run('BEGIN');
+            try{for(const key of group){del.run([key]);db.run('DELETE FROM _v95_change_queue WHERE table_name=? AND pk_json=?',[table,JSON.stringify(key)]);totalDeleted++;}db.run('COMMIT');}
+            catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
+          }
+        }finally{del.free();}
+      }
+    }
+  }finally{
+    // Recreate the original queue triggers before normal app interaction resumes.
+    for(const sql of triggerSql){try{db.exec(sql)}catch(e){console.error('Restore V95 local sync trigger failed:',e.message||e);throw e;}}
+    v95ApplyingCloud=priorApplying;
+  }
+  // One database snapshot per baseline, then move the durable cursor. Any cloud
+  // changes committed during this snapshot have IDs above snapshotCursor and are
+  // picked up by the ordinary delta pass immediately afterward.
+  await v95OriginalPersist();
+  v95SaveLocalCloudCursor(snapshotCursor);
+  v95CatchupUncheckpointedEvents=0;
+  v95CloudMirrorPersistRequested=false;
+  return {fetched:totalFetched,upserted:totalInserted,deleted:totalDeleted,cursor:snapshotCursor};
+}
 function v95SqlitePkValue(table,value){
   const numeric=['area_cover','assignments','lpd_records','move_route_history','pw_area_adjustment_approval','pw_area_history','pw_area_map','pw_exclusions','pw_pw_review','pw_records','pw_runs','pw_uploads','sales_name_update_log'];
   return numeric.includes(table)?Number(value):String(value);
 }
 async function v95PullCloudChanges(afterId=null, options={}){
   if(!v95Client||!v95Session||!db)return {available:false,applied:0,cursor:afterId||0,hasMore:false};
-  const BATCH_SIZE=Math.max(25,Math.min(200,Number(options.batchSize)||100));
+  const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
+  const lowMemory=Number(navigator.deviceMemory||0)>0&&Number(navigator.deviceMemory)<=4;
+  const defaultBatch=(mobile||lowMemory)?700:900;
+  const BATCH_SIZE=Math.max(100,Math.min(900,Number(options.batchSize)||defaultBatch));
+  const REMOTE_FETCH_SIZE=120;
   const cursor=Math.max(0,Number(afterId)||0);
   const query=v95Client.from('v95_sync_changes')
     .select('id,table_name,pk_value,operation')
@@ -434,7 +586,9 @@ async function v95PullCloudChanges(afterId=null, options={}){
   for(const [table,groupEvents] of groups){
     const meta=V95_TABLES[table];
     const cols=rows(`PRAGMA table_info("${table}")`).map(x=>x.name);
-    for(const batch of v95Chunks(groupEvents,40)){
+    // Fetch more changed records per request on mobile. The queue is checked
+    // again after network fetch, so edits made during the request still win.
+    for(const batch of v95Chunks(groupEvents,REMOTE_FETCH_SIZE)){
       const updateKeys=batch.filter(x=>x.operation!=='D').map(x=>v95SqlitePkValue(table,x.pk));
       let remoteRows=[];
       if(updateKeys.length){
@@ -443,21 +597,29 @@ async function v95PullCloudChanges(afterId=null, options={}){
         remoteRows=remoteData||[];
       }
       const rowMap=new Map(remoteRows.map(r=>[String(r[meta.pk]),r]));
+      const keyPairs=batch.map(ev=>({ev,key:v95SqlitePkValue(table,ev.pk),pkJson:JSON.stringify(v95SqlitePkValue(table,ev.pk))}));
+      const pendingJson=keyPairs.map(x=>x.pkJson);
+      let pendingNowSet=new Set();
+      if(pendingJson.length){
+        const placeholders=pendingJson.map(()=>'?').join(',');
+        const pendingRows=rows(`SELECT pk_json FROM _v95_change_queue WHERE table_name=? AND pk_json IN (${placeholders})`,[table,...pendingJson]);
+        pendingNowSet=new Set(pendingRows.map(x=>String(x.pk_json)));
+      }
       const priorApplying=v95ApplyingCloud;v95ApplyingCloud=true;
       try{
         db.run('BEGIN');
         try{
-          for(const ev of batch){
-            const key=v95SqlitePkValue(table,ev.pk),remote=rowMap.get(String(ev.pk));
-            const pendingNow=rows('SELECT 1 AS yes FROM _v95_change_queue WHERE table_name=? AND pk_json=? LIMIT 1',[table,JSON.stringify(key)]).length>0;
-            if(pendingNow)continue;
+          for(const pair of keyPairs){
+            const {ev,key,pkJson}=pair;
+            if(pendingNowSet.has(pkJson))continue;
+            const remote=rowMap.get(String(ev.pk));
             if(ev.operation==='D'||!remote){db.run(`DELETE FROM "${table}" WHERE "${meta.pk}"=?`,[key]);}
             else{
               const values=cols.map(c=>remote[c]===undefined?null:remote[c]);
               db.run(`INSERT OR REPLACE INTO "${table}" (${cols.map(c=>'"'+c+'"').join(',')}) VALUES (${cols.map(()=>'?').join(',')})`,values);
             }
             // A remote mirror must never be echoed back as a local edit.
-            db.run('DELETE FROM _v95_change_queue WHERE table_name=? AND pk_json=?',[table,JSON.stringify(key)]);
+            db.run('DELETE FROM _v95_change_queue WHERE table_name=? AND pk_json=?',[table,pkJson]);
             applied++;
           }
           db.run('COMMIT');
@@ -465,21 +627,37 @@ async function v95PullCloudChanges(afterId=null, options={}){
       }finally{v95ApplyingCloud=priorApplying;}
     }
   }
-  if(applied)await v95OriginalPersist();
-  v95SaveLocalCloudCursor(readCursor);
+  // Cursor in memory can move on page-by-page, but the durable cursor only
+  // moves after an IndexedDB snapshot succeeds. A reload replays at most one
+  // checkpoint window; it never skips cloud changes after an interrupted save.
+  v95WorkingCloudCursor=readCursor;
+  v95WorkingCloudCursorOwner=String(v95Session?.user?.id||'');
+  v95CatchupUncheckpointedEvents+=events.length;
+  if(applied)v95CloudMirrorPersistRequested=true;
+  const checkpointDue=!hasMore||v95CatchupUncheckpointedEvents>=V95_CLOUD_CHECKPOINT_EVENTS;
+  if(checkpointDue){
+    // Persist the large SQLite snapshot only at a 50k-event checkpoint or at
+    // the end of catch-up, not after every 100/700-row page. If interrupted,
+    // the durable cursor remains behind and the last uncheckpointed window is
+    // safely replayed on the next launch.
+    if(v95CloudMirrorPersistRequested)await v95FlushCloudMirrorPersist();
+    v95SaveLocalCloudCursor(readCursor);
+    v95CatchupUncheckpointedEvents=0;
+  }
   v95CloudDeltaAvailable=true;
-  return {available:true,applied,externalChanged,cursor:readCursor,hasMore,fetched:events.length};
+  return {available:true,applied,externalChanged,cursor:readCursor,hasMore,fetched:events.length,checkpointed:checkpointDue};
 }
 async function v95RunBackgroundSync(reason='startup'){
   if(!v95CloudReady||!v95Session||!v95Client||!db)return {available:false,applied:0};
   if(v95DeltaSyncPromise)return v95DeltaSyncPromise;
   v95DeltaSyncPromise=(async()=>{
     try{
-      // Local edits are pushed first. The push itself is bounded to 100 rows.
+      // Local edits are pushed first in 300-row mobile / 500-row desktop batches.
       await v95SyncChanges();
-      let cursor=v95GetLocalCloudCursor();
-      if(cursor===null)cursor=0;
-      const result=await v95PullCloudChanges(cursor,{batchSize:100});
+      const cursor=v95GetWorkingCloudCursor();
+      const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
+      const lowMemory=Number(navigator.deviceMemory||0)>0&&Number(navigator.deviceMemory)<=4;
+      const result=await v95PullCloudChanges(cursor,{batchSize:(mobile||lowMemory)?700:900});
       if(!result.available){
         v95SetCloudStatus('Online · cache lokal aktif · migrasi sinkronisasi V95 perlu diperiksa',false);
         return result;
@@ -502,9 +680,10 @@ async function v95RunBackgroundSync(reason='startup'){
         if(runtime)runtime.textContent='Sedang menyelaraskan perubahan cloud lama secara bertahap. Modul tidak dimuat ulang sampai proses pengejaran selesai.';
         const slowDevice=Number(navigator.deviceMemory||0)>0&&Number(navigator.deviceMemory)<=4;
         const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
-        let delay=(mobile||slowDevice)?5000:2500;
-        // Briefly yield more often after every 8 batches to keep mobile devices responsive.
-        if(v95CatchupBatchStreak>=8){delay=15000;v95CatchupBatchStreak=0;}
+        // Larger mobile pages plus a short yield replace the old 5-second wait
+        // after every 100 rows. Every 10 pages we yield briefly to the browser.
+        let delay=(mobile||slowDevice)?120:60;
+        if(v95CatchupBatchStreak>=12){delay=500;v95CatchupBatchStreak=0;}
         if(v95CloudReady&&!document.hidden)v95ScheduleBackgroundSync(delay,'bounded-delta-continuation');
         return {...result,catchup:true,totalApplied:v95CatchupTotalApplied};
       }
@@ -548,8 +727,11 @@ function v95ScheduleBackgroundSync(delay=900,reason='scheduled'){
   v95BackgroundSyncTimer=setTimeout(()=>{
     v95BackgroundSyncTimer=null;
     const run=()=>v95RunBackgroundSync(reason);
-    if('requestIdleCallback' in window)requestIdleCallback(run,{timeout:4000});else run();
-  },delay);
+    const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
+    // On Android, requestIdleCallback can defer a task by several seconds for
+    // every page. Use the already-yielded timer directly instead.
+    if(!mobile&&'requestIdleCallback' in window)requestIdleCallback(run,{timeout:1500});else run();
+  },Math.max(0,Number(delay)||0));
 }
 function v95StartRealtimeSync(){
   if(!v95Client||!v95Session||!v95CloudReady||!v95Client.channel)return;
@@ -600,6 +782,12 @@ async function v95FetchFullRemoteDatabase(){
 }
 async function v95BootSession(session){
   v95Session=session;
+  const nextOwner=String(session?.user?.id||'');
+  if(nextOwner!==v95WorkingCloudCursorOwner){
+    v95WorkingCloudCursorOwner=nextOwner;
+    v95WorkingCloudCursor=v95GetLocalCloudCursor();
+    v95CatchupUncheckpointedEvents=0;
+  }
   v95CloudReady=false;
   v95Hydrating=true;
   v95ShowAuthWall(true);
@@ -617,6 +805,25 @@ async function v95BootSession(session){
       if(cached.schemaUpgraded||queueUpgraded){
         v95SetLoadProgress(82,'Menyimpan peningkatan cache lokal…');
         await v95OriginalPersist();
+      }
+      // Older Android caches may have no durable delta cursor, or may be so far
+      // behind that replaying hundreds of thousands of individual log entries is
+      // wasteful. Build one paginated current snapshot instead, then catch up only
+      // changes written after its high-water mark.
+      try{
+        const localCursor=v95GetLocalCloudCursor();
+        const highWater=await v95ReadCloudHighWater();
+        const backlog=highWater===null?0:highWater-(localCursor===null?0:localCursor);
+        if(highWater!==null&&(localCursor===null||backlog>50000)){
+          v95SetLoadProgress(67,'Cache Android tertinggal jauh · menyelaraskan tabel secara bertahap…');
+          const baseline=await v95RefreshExistingCacheFromCloud(highWater);
+          v95SetLoadProgress(92,`Cache Android selesai diselaraskan · ${baseline.fetched.toLocaleString('id-ID')} baris diperiksa. Menyiapkan aplikasi…`);
+        }
+      }catch(snapshotError){
+        // If snapshot bootstrap is unavailable, do not discard the local cache.
+        // Leave its durable cursor unchanged and fall back to safe delta catch-up.
+        console.warn('Baseline cache Android dilewati; lanjut delta:',snapshotError.message||snapshotError);
+        v95SetCloudStatus('Cache lokal aktif · baseline cepat tertunda: '+(snapshotError.message||snapshotError),false);
       }
       v95Hydrating=false;
       v95CloudReady=true;
