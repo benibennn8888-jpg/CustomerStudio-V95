@@ -1511,7 +1511,7 @@ body.v95-tools-modal-open{overflow:hidden}
      <small class="mv-input-hint">DA aktif tampil lebih dahulu sesuai urutan Master Sales. Kode lain tetap bisa diketik manual.</small>
     </label>
     <label>Rute usulan<select id="mvRoute"><option value="">Pilih rute</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
-    <label>Pekan usulan<select id="mvWeek"><option value="">Pilih pekan</option><option value="1-3">1-3</option><option value="2-4">2-4</option></select></label>
+    <label>Pekan usulan<select id="mvWeek"><option value="">Pilih pekan</option><option value="1-3">1-3</option><option value="2-4">2-4</option><option value="1-2-3-4">1-2-3-4 (semua pekan)</option></select></label>
    </div>
    <div class="mv-manual-actions">
     <button type="button" id="mvAdd" class="primary">Tambah & Lanjut (Enter)</button>
@@ -1546,7 +1546,7 @@ body.v95-tools-modal-open{overflow:hidden}
 </section>
 
 
-<div id="mvHistoryEditModal" class="modal"><div class="modalbox" style="max-width:620px"><div class="modalhead"><h2>Edit Riwayat Pindah Rute</h2><button type="button" onclick="mvCloseHistoryEdit()">Tutup</button></div><p class="muted small">Perubahan akan memperbarui satu baris riwayat saja. Klasifikasi CR/PR/Tetap dan kolom ekspor dihitung ulang dari database.</p><div class="filters" style="grid-template-columns:1fr 1fr"><label>Kode Customer<input id="mvEditCode" placeholder="Kode customer"></label><label>DA Tobe<input id="mvEditDA" list="mvDAOptions" placeholder="Kode DA tujuan"></label><label>Rute Tobe<select id="mvEditRoute"><option value="">Pilih rute</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label><label>Pekan Tobe<select id="mvEditWeek"><option value="">Pilih pekan</option><option value="1-3">1-3</option><option value="2-4">2-4</option></select></label></div><div class="actions" style="justify-content:flex-end;margin-top:14px"><button type="button" onclick="mvCloseHistoryEdit()">Batal</button><button type="button" class="primary" id="mvSaveHistoryEdit">Simpan perubahan</button></div></div></div>
+<div id="mvHistoryEditModal" class="modal"><div class="modalbox" style="max-width:620px"><div class="modalhead"><h2>Edit Riwayat Pindah Rute</h2><button type="button" onclick="mvCloseHistoryEdit()">Tutup</button></div><p class="muted small">Perubahan akan memperbarui satu baris riwayat saja. Klasifikasi CR/PR/Tetap dan kolom ekspor dihitung ulang dari database.</p><div class="filters" style="grid-template-columns:1fr 1fr"><label>Kode Customer<input id="mvEditCode" placeholder="Kode customer"></label><label>DA Tobe<input id="mvEditDA" list="mvDAOptions" placeholder="Kode DA tujuan"></label><label>Rute Tobe<select id="mvEditRoute"><option value="">Pilih rute</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label><label>Pekan Tobe<select id="mvEditWeek"><option value="">Pilih pekan</option><option value="1-3">1-3</option><option value="2-4">2-4</option><option value="1-2-3-4">1-2-3-4 (semua pekan)</option></select></label></div><div class="actions" style="justify-content:flex-end;margin-top:14px"><button type="button" onclick="mvCloseHistoryEdit()">Batal</button><button type="button" class="primary" id="mvSaveHistoryEdit">Simpan perubahan</button></div></div></div>
 
 <section id="myMapsPage" class="page">
 <div class="sectiontitle"><h2>My Maps Generator</h2><span class="hint">Paste kode customer → cocokkan database → Excel siap My Maps</span></div>
@@ -3369,7 +3369,7 @@ function mvAddManualAndContinue(){
 function mvNormCode(v){return String(v??'').trim().replace(/\.0$/,'')}
 function mvAddRow(code,da,route,week){
  code=mvNormCode(code);da=mvNormalizeTargetDA(da);route=String(route??'').trim();week=String(week??'').trim();
- if(!code||!da||!['1','2','3','4','5','6','7'].includes(route)||!['1-3','2-4'].includes(week))throw Error('Format tidak valid. Isi kode customer, DA, rute 1–7, dan pekan 1-3 atau 2-4.');
+ if(!code||!da||!['1','2','3','4','5','6','7'].includes(route)||!['1-3','2-4','1-2-3-4'].includes(week))throw Error('Format tidak valid. Isi kode customer, DA, rute 1–7, dan pekan 1-3, 2-4, atau 1-2-3-4.');
  const dup=mvQueue.find(x=>x.code===code&&x.da===da&&x.route===route&&x.week===week);
  if(dup)throw Error('Data yang sama sudah ada di antrean.');
  mvQueue.push({code,da,route,week});mvRenderQueue();
@@ -3403,7 +3403,7 @@ function mvGetCustomerDepot(code){
  // kosong, gunakan depo Master Sales berdasarkan kode DA tanpa membedakan kapital.
  return found.find(x=>mvSiteFromDepot(x.depo))?.depo || found.find(x=>x.depo)?.depo || '';
 }
-function mvWeekFlags(w){return w==='1-3'?['yes','no','yes','no']:['no','yes','no','yes']}
+function mvWeekFlags(w){return w==='1-3'?['yes','no','yes','no']:w==='1-2-3-4'?['yes','yes','yes','yes']:['no','yes','no','yes']}
 function mvQuoteCsv(v){let s=String(v??'');return /[;"\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}
 function mvCsv(rowsData){
  const lines=[];
@@ -3485,7 +3485,7 @@ function mvBuildResult(item){
  row[32]='Masuk';row[34]=daTobe?.team||'';row[35]=daTobe?.area||'';
  row[36]=mvAreaCheck(kec,{...daTobe,da_code:item.da});
  row[38]=kec;
- return {row,detail:{code:item.code,name,asis_da:asis?.da_code||'',asis_route:asis?.hp||'',asis_week:asisWeek,asis_site:row[5],asis_depo:mvGetCustomerDepot(item.code)||asis?.resolved_depo||asis?.depo||asis?.sales_depo||'',target_site:row[15],target_da:item.da,target_route:item.route,target_week:item.week,proses,area_check:row[36],nik:row[29],nik_status:row[29]?'Ada':'Tidak ada',customer_found:!!c}};
+ return {row,detail:{code:item.code,name,asis_assignment_id:asis?.assignment_id||null,asis_da:asis?.da_code||'',asis_route:asis?.hp||'',asis_week:asisWeek,nuk_tobe:item.week==='1-2-3-4'?'0-0-0-0':'0-0',asis_site:row[5],asis_depo:mvGetCustomerDepot(item.code)||asis?.resolved_depo||asis?.depo||asis?.sales_depo||'',target_site:row[15],target_da:item.da,target_route:item.route,target_week:item.week,proses,area_check:row[36],nik:row[29],nik_status:row[29]?'Ada':'Tidak ada',customer_found:!!c}};
 }
 function mvSaveResults(results){
  mvEnsureStore();const date=mvToday(),now=new Date().toISOString();
@@ -3546,7 +3546,7 @@ function mvCloseHistoryEdit(){ $('mvHistoryEditModal').classList.remove('show');
 async function mvSaveHistoryEdit(){
  if(!mvEditingHistoryId)return;
  const code=mvNormCode($('mvEditCode').value),da=mvNormCode($('mvEditDA').value),route=$('mvEditRoute').value,week=$('mvEditWeek').value;
- if(!code||!da||!['1','2','3','4','5','6','7'].includes(route)||!['1-3','2-4'].includes(week))return alert('Lengkapi kode customer, DA, rute, dan pekan dengan benar.');
+ if(!code||!da||!['1','2','3','4','5','6','7'].includes(route)||!['1-3','2-4','1-2-3-4'].includes(week))return alert('Lengkapi kode customer, DA, rute, dan pekan dengan benar.');
  try{
   const old=rows('SELECT process_date FROM move_route_history WHERE id=?',[mvEditingHistoryId])[0];
   if(!old)throw Error('Riwayat tidak ditemukan.');
@@ -3570,7 +3570,7 @@ function mvPrepareCsvRow(historyRecord){
  row[9]=d.asis_route??row[9]??'';
  row[10]=0;
  const week=String(d.asis_week??'').trim().replace(/\\s+/g,'').replace(/[–—]/g,'-');
- const flags=week==='1-3'?['yes','no','yes','no']:week==='2-4'?['no','yes','no','yes']:['no','no','no','no'];
+ const flags=week==='1-3'?['yes','no','yes','no']:week==='2-4'?['no','yes','no','yes']:['yes','yes','yes','yes'];
  for(let i=0;i<4;i++)row[11+i]=flags[i];
  return row;
 }
@@ -6985,5 +6985,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 </script>
 <script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261207-jwt-delta-bounded-1"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
-<script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261207-photo-route-status-1"></script>
+<script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261207-cr-pr-apply-1"></script>
 </body></html>

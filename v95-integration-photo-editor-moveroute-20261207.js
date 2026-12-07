@@ -332,7 +332,8 @@
         let item={};try{item=JSON.parse(rec.result_json||'{}')}catch(_){}
         item.detail=item.detail||{};item._historyId=Number(rec.id);item._historyCreatedAt=rec.created_at;
         item._dbCheck=mvCheckCurrentDatabase(item.detail);item._manualProcessed=!!item.detail.manual_processed;
-        item._done=item._dbCheck.match||item._manualProcessed;
+        item._dataApplied=!!item.detail.data_applied;
+        item._done=item._dbCheck.match||item._manualProcessed||item._dataApplied;
         return item;
       });
       if(site)recs=recs.filter(x=>String(x.row?.[15]||x.detail?.target_site||'')===site);
@@ -394,7 +395,7 @@
       const summary=document.getElementById('mvHistorySummary');
       if(summary)summary.innerHTML=`<b>${esc(date)}</b> · ${site?('Site Tobe '+esc(site)+' · '):''}${recs.length.toLocaleString('id-ID')} customer · <span class="mv-pill mv-CR">CR ${counts.CR||0}</span> <span class="mv-pill mv-PR">PR ${counts.PR||0}</span> <span class="mv-pill mv-Tetap">Tetap ${counts.Tetap||0}</span><br><b>Validasi Data Customer:</b> ${autoDone} sudah ada pada rute · <b>Ditandai sudah proses:</b> ${manualDone} · <b>Siap ekspor:</b> ${pending}`;
       if(body)body.innerHTML=recs.map((x,i)=>{
-        const d=x.detail||{},dbCheck=x._dbCheck||{match:false,status:'Belum diperiksa'},checked=x._done?'checked':'',disabled=x._dbCheck?.match?'disabled':'';
+        const d=x.detail||{},dbCheck=x._dbCheck||{match:false,status:'Belum diperiksa'},checked=x._done?'checked':'',disabled=(x._dbCheck?.match||x._dataApplied)?'disabled':'';
         const dbBadge=dbCheck.match?`<span class="mv-db-ok" title="${esc(dbCheck.detail)}">✓ ${esc(dbCheck.status)}</span>`:
           dbCheck.status.includes('berbeda')?`<span class="mv-db-warn" title="${esc(dbCheck.detail)}">! ${esc(dbCheck.status)}</span>`:
           `<span class="mv-db-miss" title="${esc(dbCheck.detail)}">○ ${esc(dbCheck.status)}</span>`;
@@ -442,6 +443,23 @@
     };
   }
 
+
+  if (typeof mvOpenHistoryEdit === 'function') {
+    const previousOpenHistoryEdit = mvOpenHistoryEdit;
+    mvOpenHistoryEdit = function(id) {
+      try {
+        const rec = rows('SELECT result_json FROM move_route_history WHERE id=?', [id])[0];
+        const detail = JSON.parse(rec?.result_json || '{}').detail || {};
+        if (detail.data_applied) {
+          alert('Usulan ini sudah diterapkan ke Data Customer. Jangan ubah riwayatnya agar catatan proses tetap sesuai dengan assignment yang tersimpan. Bila perlu perubahan baru, buat usulan baru.');
+          return;
+        }
+      } catch (_) {}
+      return previousOpenHistoryEdit(id);
+    };
+    window.mvOpenHistoryEdit = mvOpenHistoryEdit;
+  }
+
   // Inform users that the afternoon export contains only unchecked/unmatched rows.
   const historySummary=document.getElementById('mvHistorySummary');
   if(historySummary&&!historySummary.dataset.v95ProcessedHint){
@@ -452,4 +470,321 @@
   // Ensure the added columns are present whenever the route page is shown.
   ensureMoveRouteHeader();
   if(typeof mvShowHistory==='function'&&document.getElementById('mvHistoryDate')?.value){try{mvShowHistory();}catch(e){console.warn('Move-route status refresh:',e.message||e);}}
+
+  // ---------------------------------------------------------------------------
+  // 3) Apply CR / PR history rows into the canonical Customer Data assignments.
+  //    CR inserts a NEW assignment row for the same customer code (customers is
+  //    a unique master table and must not be duplicated). PR updates the exact
+  //    existing assignment on the target DA. The Supabase server supplies the
+  //    assignment_id for CR so two devices cannot invent colliding IDs.
+  // ---------------------------------------------------------------------------
+  function mvApplyNormalizeWeek(value) {
+    const s = String(value ?? '').trim().replace(/\s+/g, '').replace(/[–—]/g, '-');
+    if (['1-3', '1,3', '1/3'].includes(s)) return '1-3';
+    if (['2-4', '2,4', '2/4'].includes(s)) return '2-4';
+    if (['1-2-3-4', '1,2,3,4', '1234', '1-4', 'ALL'].includes(s.toUpperCase())) return 'ALL';
+    return s;
+  }
+  function mvApplyWeekStored(value) {
+    return mvApplyNormalizeWeek(value) === 'ALL' ? '1-2-3-4' : mvApplyNormalizeWeek(value);
+  }
+  function mvApplyTableColumns(table) {
+    return rows(`PRAGMA table_info("${table}")`).map(x => x.name);
+  }
+  function mvApplyCustomer(code) {
+    return rows('SELECT * FROM customers WHERE trim(customer_code)=trim(?) LIMIT 1', [code])[0] || null;
+  }
+  function mvApplySales(da) {
+    return rows('SELECT * FROM sales WHERE upper(trim(da_code))=upper(trim(?)) ORDER BY rowid LIMIT 1', [da])[0] || null;
+  }
+  function mvApplySourceAssignment(detail) {
+    const code = String(detail?.code || '').trim();
+    const id = Number(detail?.asis_assignment_id || 0);
+    if (id) {
+      const byId = rows('SELECT * FROM assignments WHERE assignment_id=? AND trim(customer_code)=trim(?) LIMIT 1', [id, code])[0];
+      if (byId) return byId;
+    }
+    const candidates = rows('SELECT * FROM assignments WHERE trim(customer_code)=trim(?) ORDER BY CASE WHEN CAST(COALESCE(NULLIF(trim(hp),\'\'),\'0\') AS INTEGER) BETWEEN 1 AND 6 THEN 0 ELSE 1 END, assignment_id DESC', [code]);
+    if (detail?.asis_da) {
+      const same = candidates.find(x => String(x.da_code || '').trim().toUpperCase() === String(detail.asis_da).trim().toUpperCase()
+        && String(x.hp ?? '').trim() === String(detail.asis_route ?? '').trim()
+        && mvApplyNormalizeWeek(x.minggu) === mvApplyNormalizeWeek(detail.asis_week));
+      if (same) return same;
+    }
+    return candidates[0] || null;
+  }
+  function mvApplyPayloadForCR(detail, customer, source, sales) {
+    const cols = mvApplyTableColumns('assignments');
+    const payload = {};
+    // Start with the current customer assignment, then fill customer master data.
+    for (const col of cols) {
+      if (col === 'assignment_id') continue;
+      let value = source?.[col];
+      if ((value === undefined || value === null || value === '') && customer && customer[col] !== undefined) value = customer[col];
+      payload[col] = value === undefined ? null : value;
+    }
+    const week = mvApplyNormalizeWeek(detail.target_week);
+    const values = {
+      customer_code: String(detail.code),
+      customer_label: customer?.customer_label || source?.customer_label || detail.name || String(detail.code),
+      da_code: String(detail.target_da),
+      hp: String(detail.target_route),
+      minggu: mvApplyWeekStored(detail.target_week),
+      depo: sales.depo || source?.depo || '',
+      area: sales.area || source?.area || '',
+      team: sales.team || source?.team || '',
+      divisi: sales.divisi || source?.divisi || '',
+      nama_da: sales.nama_da || source?.nama_da || '',
+      urut: sales.urut ?? source?.urut ?? '',
+      status_customer: customer?.status_customer || source?.status_customer || '',
+      alamat: customer?.alamat || source?.alamat || '',
+      kecamatan: customer?.kecamatan || source?.kecamatan || '',
+      kelurahan: customer?.kelurahan || source?.kelurahan || '',
+      lk: customer?.lk || source?.lk || '',
+      tipe_rute: customer?.tipe_rute || source?.tipe_rute || '',
+      gps: customer?.gps || source?.gps || '',
+      gps_lat: customer?.gps_lat ?? source?.gps_lat ?? null,
+      gps_lon: customer?.gps_lon ?? source?.gps_lon ?? null,
+      nuk: week === 'ALL' ? '0-0-0-0' : '0-0'
+    };
+    for (const [key, value] of Object.entries(values)) if (cols.includes(key)) payload[key] = value;
+    return payload;
+  }
+  function mvApplyPayloadForPR(detail, current, customer, sales) {
+    const cols = mvApplyTableColumns('assignments');
+    const values = {
+      hp: String(detail.target_route),
+      minggu: mvApplyWeekStored(detail.target_week),
+      depo: sales.depo || current.depo || '',
+      area: sales.area || current.area || '',
+      team: sales.team || current.team || '',
+      divisi: sales.divisi || current.divisi || '',
+      nama_da: sales.nama_da || current.nama_da || '',
+      urut: sales.urut ?? current.urut ?? '',
+      customer_label: customer?.customer_label || current.customer_label || detail.name || String(detail.code),
+      status_customer: customer?.status_customer || current.status_customer || '',
+      alamat: customer?.alamat || current.alamat || '',
+      kecamatan: customer?.kecamatan || current.kecamatan || '',
+      kelurahan: customer?.kelurahan || current.kelurahan || '',
+      lk: customer?.lk || current.lk || '',
+      tipe_rute: customer?.tipe_rute || current.tipe_rute || '',
+      gps: customer?.gps || current.gps || '',
+      gps_lat: customer?.gps_lat ?? current.gps_lat ?? null,
+      gps_lon: customer?.gps_lon ?? current.gps_lon ?? null
+    };
+    return Object.fromEntries(Object.entries(values).filter(([key]) => cols.includes(key)));
+  }
+  function mvApplyLocalUpsertAssignment(remoteRow) {
+    const cols = mvApplyTableColumns('assignments');
+    if (!remoteRow || remoteRow.assignment_id === undefined || remoteRow.assignment_id === null) throw new Error('Supabase tidak mengembalikan assignment_id.');
+    const values = cols.map(col => remoteRow[col] === undefined ? null : remoteRow[col]);
+    db.run(`INSERT OR REPLACE INTO assignments (${cols.map(c => `"${c}"`).join(',')}) VALUES (${cols.map(() => '?').join(',')})`, values);
+  }
+  function mvApplyLocalUpdateAssignment(assignmentId, patch) {
+    const cols = mvApplyTableColumns('assignments');
+    const keys = Object.keys(patch).filter(key => cols.includes(key));
+    if (!keys.length) throw new Error('Tidak ada kolom assignment yang dapat diperbarui.');
+    db.run(`UPDATE assignments SET ${keys.map(key => `"${key}"=?`).join(',')} WHERE assignment_id=?`, [...keys.map(key => patch[key]), assignmentId]);
+    const changed = rows('SELECT changes() AS n')[0]?.n || 0;
+    if (!Number(changed)) throw new Error(`Assignment ${assignmentId} tidak ditemukan lagi pada cache lokal.`);
+  }
+  function mvApplyFindExact(assignments, detail) {
+    const route = String(detail.target_route ?? '').trim();
+    const week = mvApplyNormalizeWeek(detail.target_week);
+    return (assignments || []).find(a => String(a.hp ?? '').trim() === route
+      && (mvApplyNormalizeWeek(a.minggu) === week || mvApplyNormalizeWeek(a.minggu) === 'ALL')) || null;
+  }
+  async function mvApplyRemoteTargetRows(code, da) {
+    const { data, error } = await v95Client.from('assignments').select('*')
+      .eq('customer_code', String(code)).eq('da_code', String(da));
+    if (error) throw new Error('Gagal memeriksa penugasan Supabase: ' + error.message);
+    return data || [];
+  }
+  async function mvApplyOneHistoryRecord(record) {
+    const detail = record.detail || {};
+    const code = String(detail.code || '').trim();
+    const da = String(detail.target_da || '').trim();
+    if (!code || !da) throw new Error('Kode customer atau DA Tobe kosong.');
+    if (!['CR', 'PR'].includes(String(detail.proses || '').toUpperCase())) throw new Error('Hanya jenis CR dan PR yang dapat diterapkan.');
+
+    const customer = mvApplyCustomer(code);
+    const sales = mvApplySales(da);
+    if (!sales) throw new Error(`DA ${da} tidak ditemukan pada Master Sales.`);
+    if (!customer && !mvApplySourceAssignment(detail)) throw new Error(`Customer ${code} tidak ditemukan pada Data Customer dan tidak memiliki assignment sumber.`);
+
+    const remoteRows = await mvApplyRemoteTargetRows(code, da);
+    const remoteExact = mvApplyFindExact(remoteRows, detail);
+    if (remoteExact) {
+      // Cloud already has the exact target route/week; repair local cache and
+      // mark the proposal complete without creating a duplicate assignment.
+      mvApplyLocalUpsertAssignment(remoteExact);
+      return { kind: 'already', assignmentId: Number(remoteExact.assignment_id), message: 'Penugasan target sudah ada di Supabase; cache lokal diselaraskan.' };
+    }
+
+    if (String(detail.proses).toUpperCase() === 'CR') {
+      if (remoteRows.length) throw new Error('Supabase sudah memiliki penugasan pada DA Tobe, tetapi Rute/Pekan berbeda. Muat ulang riwayat agar klasifikasi CR/PR diperbarui; baris tidak ditambahkan untuk mencegah duplikasi.');
+      const source = mvApplySourceAssignment(detail);
+      const payload = mvApplyPayloadForCR(detail, customer, source, sales);
+      // The server assigns the primary key. This avoids collisions when the
+      // browser's cached assignment_id sequence is behind another device.
+      payload.owner_id = v95Session?.user?.id;
+      const { data, error } = await v95Client.from('assignments').insert(payload).select('*').single();
+      if (error) throw new Error('Gagal menambahkan assignment CR ke Supabase: ' + error.message);
+      if (!data?.assignment_id) throw new Error('Assignment CR berhasil dikirim tetapi ID baru tidak diterima. Periksa Data Customer sebelum mengulangi.');
+      mvApplyLocalUpsertAssignment(data);
+      return { kind: 'created', assignmentId: Number(data.assignment_id), message: 'Assignment CR baru ditambahkan dari customer sumber dan Master Sales.' };
+    }
+
+    // PR updates the existing assignment row for this customer + target DA.
+    const preferredId = Number(detail.asis_assignment_id || 0);
+    let current = preferredId ? remoteRows.find(x => Number(x.assignment_id) === preferredId) : null;
+    if (!current) {
+      const candidates = remoteRows.filter(x => String(x.hp ?? '').trim() === String(detail.asis_route ?? '').trim()
+        && mvApplyNormalizeWeek(x.minggu) === mvApplyNormalizeWeek(detail.asis_week));
+      if (candidates.length > 1) throw new Error(`Ada ${candidates.length} assignment DA ${da} dengan Rute/Pekan asal yang sama. Tidak diubah otomatis agar penugasan lain tidak tertimpa.`);
+      current = candidates[0] || null;
+    }
+    if (!current) throw new Error('Assignment asal untuk PR tidak ditemukan di Supabase. Muat ulang data dan proses ulang usulan ini.');
+    if (String(current.hp ?? '').trim() !== String(detail.asis_route ?? '').trim()
+        || mvApplyNormalizeWeek(current.minggu) !== mvApplyNormalizeWeek(detail.asis_week)) {
+      throw new Error(`Assignment ${current.assignment_id} sudah berubah di Supabase sejak usulan dibuat (sekarang Rute ${current.hp || '-'} · Pekan ${current.minggu || '-'}). Tidak ditimpa otomatis.`);
+    }
+    const patch = mvApplyPayloadForPR(detail, current, customer, sales);
+    const { data, error } = await v95Client.from('assignments').update(patch)
+      .eq('assignment_id', current.assignment_id)
+      .eq('customer_code', code)
+      .eq('da_code', da)
+      .select('*').maybeSingle();
+    if (error) throw new Error('Gagal memperbarui assignment PR di Supabase: ' + error.message);
+    if (!data) throw new Error('Assignment PR tidak berubah karena baris sudah diubah/dihapus oleh proses lain. Muat ulang riwayat.');
+    mvApplyLocalUpsertAssignment(data);
+    return { kind: 'updated', assignmentId: Number(data.assignment_id), message: 'Assignment pada DA Tobe diperbarui ke Rute/Pekan usulan.' };
+  }
+
+  function mvApplyMarkHistory(record, result) {
+    const old = rows('SELECT result_json FROM move_route_history WHERE id=?', [record._historyId])[0];
+    if (!old) throw new Error('Baris riwayat tidak ditemukan saat menyimpan status.');
+    const obj = JSON.parse(old.result_json || '{}');
+    obj.detail = obj.detail || {};
+    const now = new Date().toISOString();
+    obj.detail.data_applied = true;
+    obj.detail.data_applied_at = now;
+    obj.detail.data_applied_assignment_id = result.assignmentId || null;
+    obj.detail.data_applied_result = result.kind;
+    obj.detail.data_applied_message = result.message || '';
+    obj.detail.manual_processed = true;
+    obj.detail.manual_processed_at = now;
+    db.run('UPDATE move_route_history SET result_json=? WHERE id=?', [JSON.stringify(obj), record._historyId]);
+  }
+
+  async function mvApplySelectedHistoryToCustomer() {
+    const date = document.getElementById('mvHistoryDate')?.value || '';
+    if (!date || !db) return alert('Pilih tanggal riwayat terlebih dahulu.');
+    if (typeof v95Client === 'undefined' || !v95Client || !v95CloudReady || !v95Session?.user?.id) {
+      return alert('Supabase belum tersambung. Login/refresh sesi dan pastikan status aplikasi Online sebelum menerapkan CR/PR.');
+    }
+    const records = mvGetFilteredHistory();
+    const pending = records.filter(x => ['CR', 'PR'].includes(String(x.detail?.proses || '').toUpperCase()) && !x._done);
+    if (!pending.length) return alert('Tidak ada CR/PR yang menunggu diterapkan. Baris yang sudah cocok di Data Customer atau sudah ditandai proses akan dilewati.');
+    const crCount = pending.filter(x => x.detail.proses === 'CR').length;
+    const prCount = pending.filter(x => x.detail.proses === 'PR').length;
+    const site = document.getElementById('mvHistorySite')?.selectedOptions?.[0]?.textContent || 'Semua Depo/Site Tobe';
+    const ok = confirm(
+      `Terapkan ${pending.length} usulan ke Data Customer?\n\n` +
+      `CR: ${crCount} assignment baru (customer master tetap satu; yang ditambah adalah penugasan).\n` +
+      `PR: ${prCount} assignment lama diperbarui pada DA Tobe.\n` +
+      `Filter: ${site}\n\n` +
+      `CR mengisi NUK 0-0, atau 0-0-0-0 untuk Pekan 1-2-3-4.\n` +
+      `Perubahan dikirim ke Supabase dan disimpan pada riwayat. Lanjutkan?`
+    );
+    if (!ok) return;
+
+    const applyButton = document.getElementById('mvApplyToCustomer');
+    if (applyButton) { applyButton.disabled = true; applyButton.textContent = 'Menerapkan…'; }
+    let created = 0, updated = 0, already = 0;
+    const failures = [];
+    try {
+      // Flush older edits first. This prevents applying on top of stale pending
+      // local assignments from the same browser.
+      if (typeof v95SyncChanges === 'function') await v95SyncChanges();
+      for (const record of pending) {
+        try {
+          const result = await mvApplyOneHistoryRecord(record);
+          // Assignment mutation and history completion are committed together
+          // in the local cache. Cloud writes above are idempotent on retry.
+          db.run('BEGIN');
+          try {
+            mvApplyMarkHistory(record, result);
+            db.run('COMMIT');
+          } catch (e) { try { db.run('ROLLBACK'); } catch (_) {} throw e; }
+          if (result.kind === 'created') created++;
+          else if (result.kind === 'updated') updated++;
+          else already++;
+        } catch (e) {
+          failures.push(`${record.detail?.code || '?'} / ${record.detail?.proses || '?'}: ${e.message || e}`);
+        }
+      }
+      // Persist local assignments and history flags. The normal V95 change
+      // queue upserts the same server-generated assignment IDs idempotently.
+      await persist();
+      let cloudMessage = 'Perubahan lokal tersimpan.';
+      if (typeof v95SyncChanges === 'function') {
+        try { await v95SyncChanges(); cloudMessage = 'Sinkronisasi Supabase berhasil.'; }
+        catch (e) { cloudMessage = 'Perubahan tersimpan di cache dan menunggu sinkronisasi: ' + (e.message || e); }
+      }
+      if (typeof mvShowHistory === 'function') mvShowHistory();
+      if (typeof toast === 'function') toast(`CR baru ${created} · PR diperbarui ${updated} · sudah ada ${already} · gagal ${failures.length}.`);
+      const status = document.getElementById('mvStatus');
+      if (status) status.textContent = `Penerapan selesai · CR baru ${created} · PR diperbarui ${updated} · sudah ada ${already} · gagal ${failures.length}. ${cloudMessage}`;
+      if (failures.length) alert(`Sebagian usulan belum diterapkan (${failures.length}):\n\n${failures.slice(0, 15).join('\n')}${failures.length > 15 ? '\n…' : ''}`);
+    } finally {
+      if (applyButton) { applyButton.disabled = false; updateApplyButtonState(); }
+    }
+  }
+  window.mvApplyHistoryToCustomer = mvApplySelectedHistoryToCustomer;
+
+  function ensureApplyButton() {
+    const exportButton = document.getElementById('mvExportHistory');
+    if (!exportButton || document.getElementById('mvApplyToCustomer')) return;
+    const holder = exportButton.parentElement;
+    const button = document.createElement('button');
+    button.type = 'button'; button.id = 'mvApplyToCustomer'; button.className = 'primary';
+    button.textContent = 'Terapkan CR/PR ke Data Customer';
+    button.addEventListener('click', mvApplySelectedHistoryToCustomer);
+    holder.insertBefore(button, exportButton);
+  }
+  function updateApplyButtonState() {
+    ensureApplyButton();
+    const button = document.getElementById('mvApplyToCustomer');
+    if (!button) return;
+    const date = document.getElementById('mvHistoryDate')?.value || '';
+    const recs = date && db && typeof mvGetFilteredHistory === 'function' ? mvGetFilteredHistory() : [];
+    const pending = recs.filter(x => ['CR', 'PR'].includes(String(x.detail?.proses || '').toUpperCase()) && !x._done).length;
+    button.disabled = !pending;
+    button.textContent = pending ? `Terapkan ${pending} CR/PR ke Data Customer` : 'Tidak ada CR/PR yang menunggu';
+    button.title = pending ? 'CR menambah assignment baru; PR memperbarui assignment pada DA Tobe.' : 'Semua CR/PR pada filter ini sudah cocok atau sudah ditandai proses.';
+  }
+
+  // Show a distinct badge when the row was applied through this button.
+  const originalMvShowHistoryForApply = mvShowHistory;
+  if (typeof originalMvShowHistoryForApply === 'function') {
+    mvShowHistory = function () {
+      originalMvShowHistoryForApply();
+      const body = document.getElementById('mvHistoryBody');
+      if (body) {
+        const recs = typeof mvGetFilteredHistory === 'function' ? mvGetFilteredHistory() : [];
+        recs.forEach((x, i) => {
+          if (!x.detail?.data_applied) return;
+          const tr = body.children[i];
+          const statusCell = tr?.children?.[11];
+          if (statusCell) statusCell.innerHTML = `<span class="mv-db-ok" title="${esc(x.detail.data_applied_message || 'Assignment tersimpan di Data Customer.')}">✓ Sudah diterapkan ke Data Customer</span>`;
+        });
+      }
+      updateApplyButtonState();
+    };
+    window.mvShowHistory = mvShowHistory;
+  }
+  ensureApplyButton();
+  updateApplyButtonState();
+
 })();
