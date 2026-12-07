@@ -505,8 +505,12 @@ function v95StartRealtimeSync(){
   if(!v95Client||!v95Session||!v95CloudReady||!v95Client.channel)return;
   try{
     if(v95RealtimeChannel){v95Client.removeChannel(v95RealtimeChannel).catch(()=>{});v95RealtimeChannel=null;}
+    const onLogChange=()=>v95ScheduleBackgroundSync(350,'realtime');
     v95RealtimeChannel=v95Client.channel('v95-sync-'+v95Session.user.id)
-      .on('postgres_changes',{event:'INSERT',schema:'public',table:'v95_sync_changes',filter:'owner_id=eq.'+v95Session.user.id},()=>v95ScheduleBackgroundSync(350,'realtime'))
+      .on('postgres_changes',{event:'INSERT',schema:'public',table:'v95_sync_changes',filter:'owner_id=eq.'+v95Session.user.id},onLogChange)
+      // The bounded changelog reuses one row per owner/table/key. Existing keys
+      // therefore emit UPDATE rather than INSERT when their latest event moves.
+      .on('postgres_changes',{event:'UPDATE',schema:'public',table:'v95_sync_changes',filter:'owner_id=eq.'+v95Session.user.id},onLogChange)
       .subscribe(status=>{if(status==='CHANNEL_ERROR'||status==='TIMED_OUT')console.warn('Realtime V95 tidak tersedia; sinkronisasi tetap berjalan saat aplikasi dibuka/aktif.');});
   }catch(e){console.warn('Realtime V95:',e.message||e);}
 }
