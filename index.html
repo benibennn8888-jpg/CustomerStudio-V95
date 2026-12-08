@@ -5583,6 +5583,89 @@ async function pwBuildDetailCache(targetDb=db,lookupEnabled=!!pwAreaDaLookupEnab
  await pwDetailYield();
  assertActive();
 
+ // TEMP lookup tables can be invalidated independently from pw_detail_cache
+ // when a cache rebuild overlaps a database lifecycle event. Revalidate them
+ // immediately before every INSERT batch, and recreate any missing tables on
+ // the same SQLite connection. No event-loop yield occurs between this check
+ // and the batch query.
+ const detailLookupSql={
+  pw_d_rkp:`DROP TABLE IF EXISTS temp.pw_d_rkp;
+   CREATE TEMP TABLE pw_d_rkp AS
+    SELECT r.*,upper(trim(r.divisi)) AS divkey
+    FROM pw_records r
+    JOIN (SELECT customer_code,upper(trim(divisi)) divkey,MAX(id) max_id
+          FROM pw_records WHERE module='naikturun'
+          GROUP BY customer_code,upper(trim(divisi))) x ON x.max_id=r.id;
+   CREATE INDEX idx_pw_d_rkp_key ON pw_d_rkp(customer_code,divkey);`,
+  pw_d_usulan:`DROP TABLE IF EXISTS temp.pw_d_usulan;
+   CREATE TEMP TABLE pw_d_usulan AS
+    SELECT r.*,upper(trim(r.divisi)) AS divkey
+    FROM pw_records r
+    JOIN (SELECT customer_code,upper(trim(divisi)) divkey,MAX(id) max_id
+          FROM pw_records WHERE module='usulan'
+          GROUP BY customer_code,upper(trim(divisi))) x ON x.max_id=r.id;
+   CREATE INDEX idx_pw_d_usulan_key ON pw_d_usulan(customer_code,divkey);`,
+  pw_d_gabung:`DROP TABLE IF EXISTS temp.pw_d_gabung;
+   CREATE TEMP TABLE pw_d_gabung AS
+    SELECT r.* FROM pw_records r
+    JOIN (SELECT customer_code,MAX(id) max_id FROM pw_records
+          WHERE module='gabung' GROUP BY customer_code) x ON x.max_id=r.id;
+   CREATE INDEX idx_pw_d_gabung_key ON pw_d_gabung(customer_code);`,
+  pw_d_cover:`DROP TABLE IF EXISTS temp.pw_d_cover;
+   CREATE TEMP TABLE pw_d_cover AS
+    SELECT customer_code,upper(trim(divisi)) divkey,COUNT(*) duplicate_count
+    FROM assignments GROUP BY customer_code,upper(trim(divisi));
+   CREATE INDEX idx_pw_d_cover_key ON pw_d_cover(customer_code,divkey);`,
+  pw_d_route:`DROP TABLE IF EXISTS temp.pw_d_route;
+   CREATE TEMP TABLE pw_d_route AS
+    SELECT depo,divisi,team,da_code,CAST(trim(hp) AS INTEGER) route_num,minggu,kecamatan,
+           COUNT(DISTINCT customer_code) jumlah
+    FROM assignments
+    WHERE CAST(trim(hp) AS INTEGER) BETWEEN 1 AND 6
+     AND upper(trim(divisi)) IN ('AB2','AB3','AB4','SPC BB')
+     AND ((upper(trim(divisi)) IN ('AB2','AB3') AND
+        (instr(' '||replace(upper(trim(team)),'-',' ')||' ',' BINTANG ')>0
+         OR instr(' '||replace(upper(trim(team)),'-',' ')||' ',' OT ')>0))
+       OR upper(trim(divisi)) IN ('AB4','SPC BB'))
+    GROUP BY depo,divisi,team,da_code,CAST(trim(hp) AS INTEGER),minggu,kecamatan;
+   CREATE INDEX idx_pw_d_route_key ON pw_d_route(depo,divisi,team,da_code,route_num,minggu,kecamatan);`,
+  pw_d_ll:`DROP TABLE IF EXISTS temp.pw_d_ll;
+   CREATE TEMP TABLE pw_d_ll AS
+    SELECT da_code,CAST(trim(hp) AS INTEGER) route_num,minggu,kecamatan,COUNT(*) jumlah
+    FROM assignments WHERE CAST(trim(hp) AS INTEGER) BETWEEN 1 AND 6
+    GROUP BY da_code,CAST(trim(hp) AS INTEGER),minggu,kecamatan;
+   CREATE INDEX idx_pw_d_ll_key ON pw_d_ll(da_code,route_num,minggu,kecamatan);`,
+  pw_d_area:`DROP TABLE IF EXISTS temp.pw_d_area;
+   CREATE TEMP TABLE pw_d_area AS
+    SELECT m.*,upper(trim(m.divisi)) divkey,upper(trim(m.team)) teamkey,
+     upper(trim(m.depo)) depokey,
+     upper(trim(substr(m.kec2,instr(m.kec2,'-')+1))) keckey
+    FROM pw_area_map m
+    JOIN (SELECT MAX(id) max_id FROM pw_area_map WHERE active=1
+      GROUP BY upper(trim(divisi)),upper(trim(team)),upper(trim(depo)),
+       upper(trim(substr(kec2,instr(kec2,'-')+1)))) x ON x.max_id=m.id;
+   CREATE INDEX idx_pw_d_area_key ON pw_d_area(divkey,teamkey,depokey,keckey);`,
+  pw_d_sales:`DROP TABLE IF EXISTS temp.pw_d_sales;
+   CREATE TEMP TABLE pw_d_sales AS
+    SELECT da_code,MIN(COALESCE(display_order,2147483647)) da_order
+    FROM sales GROUP BY da_code;
+   CREATE INDEX idx_pw_d_sales_key ON pw_d_sales(da_code);`
+ };
+ const detailLookupNames=Object.keys(detailLookupSql);
+ const ensureDetailLookupTables=(forceNames=[])=>{
+  assertActive();
+  const placeholders=detailLookupNames.map(()=>'?').join(',');
+  const present=new Set(detailRows(
+   `SELECT name FROM sqlite_temp_master WHERE type='table' AND name IN (${placeholders})`,
+   detailLookupNames
+  ).map(x=>String(x.name)));
+  const force=new Set(forceNames);
+  for(const name of detailLookupNames){
+   if(!present.has(name)||force.has(name))activeDb.exec(detailLookupSql[name]);
+  }
+  assertActive();
+ };
+
  // The visible result cache stores only the source and calculated fields used by the 113-column layout.
  activeDb.exec(`
   DROP TABLE IF EXISTS temp.pw_detail_cache;
@@ -5701,7 +5784,16 @@ async function pwBuildDetailCache(targetDb=db,lookupEnabled=!!pwAreaDaLookupEnab
   while(lastRow<maxRow){
    const edge=Number(detailVal(`SELECT MAX(rowid) edge FROM (SELECT rowid FROM assignments WHERE rowid>? ORDER BY rowid LIMIT ?)`,[lastRow,batchSize]).edge||0);
    if(!edge||edge<=lastRow)break;
-   activeDb.run(insertSql,[lastRow,edge]);
+   ensureDetailLookupTables();
+   try{
+    activeDb.run(insertSql,[lastRow,edge]);
+   }catch(batchError){
+    const missingLookup=String(batchError?.message||batchError).match(/no such table:\s*(?:temp\.)?(pw_d_[a-z0-9_]+)/i);
+    if(!missingLookup)throw batchError;
+    // Recreate the full lookup set, then retry this same batch exactly once.
+    ensureDetailLookupTables(detailLookupNames);
+    activeDb.run(insertSql,[lastRow,edge]);
+   }
    done=Number(detailVal('SELECT changes() n').n||0);
    lastRow=edge;
    const cached=Number(detailVal('SELECT COUNT(*) n FROM pw_detail_cache').n||0);
@@ -7131,5 +7223,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261208-traffic-bintang-top2-same-da-autosp-v8"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261208-traffic-temp-lookup-recovery-v9"></script>
 </body></html>
