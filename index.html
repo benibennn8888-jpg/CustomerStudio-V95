@@ -1696,9 +1696,9 @@ body.v95-tools-modal-open{overflow:hidden}
   <div class="panel">
    <div class="pw-cardhead"><div><h3>DA-KEC & Perubahan Area</h3><span class="pw-muted">Tampilan mengikuti struktur DA-KEC: Wil, Depo, Kecamatan, PODES, lima cover DA ASIS–DA TOBE, lalu ASP Cover untuk Area TOBE ASP.</span></div><span id="pwAreaBadge" class="pw-pill">Belum diimport</span></div>
    <div class="pw-uploadbox"><div class="pw-uploadgrid"><label>File Excel/CSV<input id="pwAreaFile" type="file" accept=".xlsx,.xls,.csv"></label><label>Sheet sumber<select id="pwAreaSheet"><option value="DA-KEC">DA-KEC</option></select></label><button type="button" class="primary" id="pwAreaImport">Import DA-KEC</button><button type="button" class="pw-template-btn" id="pwAreaTemplate">Unduh Template</button></div><div id="pwAreaFileMeta" class="pw-filemeta">Format Area Kecamatan: header utama baris 1, nama tim COVER baris 2, data dimulai baris 3. Format lama DA-KEC juga masih dapat diimpor.</div></div>
-   <div class="pw-notice">DA TOBE mengikuti perubahan pada modul Pecah Wilayah. ASP Cover di kolom paling kanan adalah target ASP untuk kecamatan tersebut; referensinya diatur pada modul Trafik Kiriman bagian Area ASP TOBE. Perubahan ini tidak mengubah assignment ASIS.</div>
+   <div class="pw-notice">Kolom COVER DA TOBE menjadi sumber Area TOBE DA untuk simulasi Trafik Kiriman. ASP Cover setelah B6-PILOT AB4 PRINCIPLE menetapkan ASP TOBE untuk kecamatan tersebut; daftar dan area ASP tujuan diatur terpisah pada Trafik Kiriman (termasuk penambahan ASP6 dan seterusnya). Perubahan ini menjadi rancangan TOBE dan tidak mengubah assignment customer sampai proses penerapan Pecah Wilayah dijalankan.</div>
    <div class="pw-runbar"><input id="pwAreaSearch" placeholder="Cari kecamatan / DA..." style="min-width:180px;flex:1"><select id="pwAreaDivFilter"><option value="">Semua Divisi</option></select><button type="button" id="pwAreaAddToggle">＋ Tambah Pemetaan</button><button type="button" id="pwAreaSyncNames">Sinkron Nama DA</button><button type="button" id="pwAreaHistoryBtn">Riwayat Area</button></div>
-   <div class="pw-notice" id="pwAreaSyncStatus">Nama DA pada lima kolom COVER ditampilkan dari Master Sales. Pilih ASP Cover setelah kolom B6-PILOT AB4 PRINCIPLE untuk menetapkan ASP tujuan kecamatan; referensi ASP TOBE dapat ditambah pada modul Trafik Kiriman.</div>
+   <div class="pw-notice" id="pwAreaSyncStatus">Nama DA pada lima kolom COVER ditampilkan dari Master Sales. Lima COVER DA TOBE menjadi acuan perubahan area DA. Pilih ASP Cover setelah kolom B6-PILOT AB4 PRINCIPLE untuk menetapkan ASP tujuan kecamatan; daftar dan cakupan ASP TOBE dapat ditambah atau diubah pada modul Trafik Kiriman. Perubahan hanya digunakan sebagai simulasi sebelum diterapkan ke assignment customer.</div>
    <div class="pw-runbar pw-area-exportbar"><label for="pwAreaExportDepo">Export Depo</label><select id="pwAreaExportDepo"><option value="">Semua Depo</option></select><button type="button" id="pwAreaExport" class="pw-template-btn">Export Excel</button></div>
    <div id="pwAreaDirtyInfo" class="pw-muted" style="margin:0 0 8px">Belum ada perubahan yang belum diterapkan.</div>
    <div id="pwAreaAddPanel" class="pw-addpanel">
@@ -4559,7 +4559,7 @@ function pwImportArea(){
   prepared.forEach(o=>st.run([o.wil,o.depo,o.kec1,o.kec2,o.kemendagri,o.podes,o.divisi,o.team,o.da_asis,o.da_tobe,o.da_asis,o.bp,o.ll_value,o.asp_cover,o.source_order,now]));
   st.free();db.run('COMMIT');
  }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e}
- persist().then(()=>{pwAreaEditMode=false;pwRefreshAll();toast(`DA-KEC berhasil diimport: ${prepared.length.toLocaleString('id-ID')} pemetaan.`)});
+ persist().then(()=>{pwAreaEditMode=false;pwRefreshAll();window.v95TrafficRefresh?.('*');toast(`DA-KEC berhasil diimport: ${prepared.length.toLocaleString('id-ID')} pemetaan. Bangun ulang simulasi Trafik Kiriman.`)});
 }
 function pwCount(module){return Number(val('SELECT COUNT(*) n FROM pw_records WHERE module=?',[module]).n||0)}
 function pwRenderUploads(){
@@ -4727,7 +4727,8 @@ async function pwSaveAreaKecamatan(){
   await persist();
   pwCloseAreaKecamatanEditor();
   pwRefreshAll();
-  toast(`Kecamatan dan pemetaan DA COVER berhasil disimpan untuk ${maps.length} pemetaan awal.`);
+  window.v95TrafficRefresh?.(depoForSave);
+  toast(`Kecamatan dan pemetaan DA COVER berhasil disimpan untuk ${maps.length} pemetaan awal. Bangun ulang simulasi Trafik Kiriman.`);
 
  }catch(e){
   pw$('pwAreaKecError').textContent=e.message||String(e);
@@ -4814,10 +4815,11 @@ async function pwSetAreaAspCover(ids,value){
  const list=String(ids||'').split(',').map(Number).filter(x=>Number.isInteger(x)&&x>0);
  if(!list.length)return;
  const marks=list.map(()=>'?').join(',');
+ const target=val(`SELECT depo FROM pw_area_map WHERE id IN (${marks}) LIMIT 1`,list);
  db.run(`UPDATE pw_area_map SET asp_cover=?,updated_at=? WHERE id IN (${marks})`,[String(value||'').trim(),pwNow(),...list]);
  await persist();pwRenderArea();
- const traffic=window.v95TrafficRefresh;if(typeof traffic==='function')traffic();
- toast('ASP Cover TOBE pada DA-KEC berhasil diperbarui.');
+ const traffic=window.v95TrafficRefresh;if(typeof traffic==='function')traffic(target.depo||'*');
+ toast('ASP Cover TOBE pada DA-KEC berhasil diperbarui. Bangun ulang simulasi Trafik Kiriman agar perubahan ini digunakan.');
 }
 function pwRenderArea(){
  if(!db)return;
@@ -5028,7 +5030,7 @@ function pwAddArea(){
   const newKecs=[pwDistrictKey(o.kec1),pwDistrictKey(o.kec2)].filter(Boolean);
   if(existing.some(x=>[pwDistrictKey(x.kec1),pwDistrictKey(x.kec2)].some(k=>k&&newKecs.includes(k))))throw new Error('Pemetaan kecamatan untuk depo/divisi/tim ini sudah ada. Gunakan Perubahan Area untuk mengubah DA TOBE.');
   db.run('INSERT INTO pw_area_map(wil,depo,kec1,kec2,kemendagri,podes,divisi,team,da_asis,da_tobe,applied_da_tobe,bp,asp_cover,active,source_order,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,999999,?)',[o.wil,o.depo,o.kec1,o.kec2,o.kemendagri,o.podes,o.div,o.team,o.da,o.tobe,o.da,o.bp,'',pwNow()]);
-  persist().then(()=>{pw$('pwAreaAddPanel').classList.remove('show');pwRefreshAll();toast('Pemetaan baru ditambahkan.');});
+  persist().then(()=>{pw$('pwAreaAddPanel').classList.remove('show');pwRefreshAll();window.v95TrafficRefresh?.(o.depo);toast('Pemetaan baru ditambahkan. Bangun ulang simulasi Trafik Kiriman.');});
  }catch(e){alert('Tidak dapat menambah pemetaan: '+e.message)}
 }
 function pwSetAreaDA(mapId,value){
@@ -5037,8 +5039,9 @@ function pwSetAreaDA(mapId,value){
  const da=pwDaCode(value);if(!da)return;
  if(options.length&&!options.includes(da)){alert('Pilih DA dari Master Sales pada divisi dan tim yang sama.');pwRenderArea();return;}
  db.run('UPDATE pw_area_map SET da_tobe=?,updated_at=? WHERE id=?',[da,pwNow(),mapId]);pwRenderArea();
+ persist().then(()=>{window.v95TrafficRefresh?.(m.depo);toast('DA TOBE pada DA-KEC diperbarui. Bangun ulang simulasi Trafik Kiriman.');}).catch(err=>alert('Gagal menyimpan DA TOBE: '+(err.message||err)));
 }
-function pwDeleteArea(ids){if(!ids)return;if(!confirm('Hapus seluruh pemetaan cover pada kecamatan ini? Tindakan ini hanya menghapus data modul DA-KEC.'))return;const list=ids.split(',').map(Number).filter(Number.isFinite);list.forEach(id=>db.run('UPDATE pw_area_map SET active=0,updated_at=? WHERE id=?',[pwNow(),id]));persist().then(()=>{pwRefreshAll();toast('Pemetaan area dinonaktifkan.')});}
+function pwDeleteArea(ids){if(!ids)return;if(!confirm('Hapus seluruh pemetaan cover pada kecamatan ini? Tindakan ini hanya menghapus data modul DA-KEC.'))return;const list=ids.split(',').map(Number).filter(Number.isFinite),scope=list.length?val(`SELECT depo FROM pw_area_map WHERE id IN (${list.map(()=>'?').join(',')}) LIMIT 1`,list).depo:'*';list.forEach(id=>db.run('UPDATE pw_area_map SET active=0,updated_at=? WHERE id=?',[pwNow(),id]));persist().then(()=>{pwRefreshAll();window.v95TrafficRefresh?.(scope||'*');toast('Pemetaan area dinonaktifkan. Bangun ulang simulasi Trafik Kiriman.')});}
 let pwDetailType='pecah',pwDetailPage=0,pwDetailLastRows=[],pwDetailLastHeaders=[];
 let pwDetailFilterCacheStamp='';
 let pwDetailCacheStamp='';
@@ -7046,10 +7049,10 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261208-traffic-tobe-sync-v2"></script>
+<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261208-traffic-scope-v3b"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261208-traffic-pecah-tobe-v3"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261208-traffic-live-only-v4"></script>
 </body></html>
