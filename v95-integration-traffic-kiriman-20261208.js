@@ -232,19 +232,16 @@
     }
     let conflicts=0;
     for(const row of rows){
-      const list=index.get(dbllChangeKey(row.da_asis,row.rute_asis,row.pekan_asis,row.district_label))||[];
+      // Manual switch origin is the live TOBE slot immediately before the
+      // drag, not necessarily the original ASIS slot (RKP/DA-KEC may already
+      // have changed DA/R/P). Match DB LL on its pre-manual TOBE coordinates.
+      const list=index.get(dbllChangeKey(row.da_tobe||row.da_asis,row.rute_tobe||row.rute_asis,row.pekan_tobe||row.pekan_asis,row.district_label))||[];
       if(!list.length)continue;
       let chosen=null;
-      if(list.length===1)chosen=list[0];
-      else{
-        // Prefer a unique item whose DA TOBE still matches the live detail row.
-        const sameDa=list.filter(c=>String(c.tobe_da||'')===String(row.da_tobe||''));
-        if(sameDa.length===1)chosen=sameDa[0];
-        else{
-          const sameTarget=sameDa.filter(c=>String(c.tobe_route||'')===String(row.rute_tobe||'')&&normalizeWeek(c.tobe_week)===normalizeWeek(row.pekan_tobe));
-          if(sameTarget.length===1)chosen=sameTarget[0];
-        }
-      }
+      const sameOrigin=list.filter(c=>String(c.asis_da||'')===String(row.da_tobe||row.da_asis||'')&&
+        String(c.asis_route||'')===String(row.rute_tobe||row.rute_asis||'')&&
+        normalizeWeek(c.asis_week)===normalizeWeek(row.pekan_tobe||row.pekan_asis));
+      if(sameOrigin.length===1)chosen=sameOrigin[0];
       if(!chosen){conflicts++;row._dbll_conflict=true;continue;}
       row.da_tobe=String(chosen.tobe_da||row.da_tobe||'');
       row.rute_tobe=String(chosen.tobe_route||row.rute_tobe||row.rute_asis||'');
@@ -682,16 +679,34 @@
       :`ASP belum dapat ditentukan otomatis: ${aspResult.detail}. Silakan pilih ASP pada jadwal TOBE.`);
     return old.join(' ');
   }
-  async function swapSameDaRoutes(sourceId,targetId){
+  function findSameDaTargetSlot(source,targetRoute,targetWeek){
+    if(!source)return null;
+    const matches=currentItems.filter(x=>x.scenario==='TOBE'&&x.id!==source.id&&
+      String(x.da_code)===String(source.da_code)&&
+      Number(x.route_no)===Number(targetRoute)&&
+      String(x.week_code)===String(targetWeek));
+    return matches.length===1?matches[0]:null;
+  }
+  async function swapSameDaRoutes(sourceId,targetRoute,targetWeek){
     if(!currentPlanId)throw new Error('Bangun atau pilih simulasi terlebih dahulu.');
     if(!planReferencesCurrent(currentPlan))throw new Error('Referensi DA-KEC atau Area ASP TOBE sudah berubah. Bangun ulang simulasi sebelum switch.');
     const source=currentItems.find(x=>x.id===sourceId&&x.scenario==='TOBE');
-    const target=currentItems.find(x=>x.id===targetId&&x.scenario==='TOBE');
-    if(!source||!target)throw new Error('Jadwal DA yang akan ditukar tidak ditemukan pada Trafik TOBE.');
-    if(source.id===target.id)return;
-    if(String(source.da_code)!==String(target.da_code))throw new Error('Switch hanya untuk DA yang sama. Seret jadwal ke kartu DA dengan kode yang sama pada rute lain.');
-    if(source.week_code!==target.week_code)throw new Error('Switch hanya dapat dilakukan pada pekan yang sama.');
-    const fromSource=Number(source.route_no),fromTarget=Number(target.route_no);
+    if(!source)throw new Error('Jadwal DA yang akan dipindahkan tidak ditemukan pada Trafik TOBE.');
+    const fromSource=Number(source.route_no),fromTarget=Number(targetRoute);
+    const week=String(targetWeek||source.week_code);
+    if(week!==String(source.week_code))throw new Error('Switch hanya dapat dilakukan pada pekan yang sama.');
+    if(!Number.isInteger(fromTarget)||fromTarget<1||fromTarget>6)throw new Error('Kolom tujuan bukan rute kiriman yang valid.');
+    if(fromSource===fromTarget)return;
+    // The user drops on a DAY COLUMN, not on another DA card. Find the
+    // matching same-DA slot in that target route, regardless of which ASP
+    // table currently contains it. Requiring exactly one counterpart keeps
+    // the schedule a closed swap: no empty or duplicate DA route is created.
+    const target=findSameDaTargetSlot(source,fromTarget,week);
+    if(!target){
+      const count=currentItems.filter(x=>x.scenario==='TOBE'&&String(x.da_code)===String(source.da_code)&&Number(x.route_no)===fromTarget&&String(x.week_code)===week).length;
+      if(count>1)throw new Error(`DA ${source.da_code} memiliki lebih dari satu slot pada R${fromTarget}.${week}; switch dibatalkan agar tidak membuat rute ganda.`);
+      throw new Error(`Tidak ditemukan pasangan DA ${source.da_code} pada R${fromTarget}.${week}. Switch dibatalkan agar tidak ada rute kosong atau ganda.`);
+    }
     if(fromSource===fromTarget)throw new Error('Pilih jadwal DA yang sama pada nomor rute berbeda.');
     const excluded=[source.id,target.id],load=buildTobeRouteLoad(excluded),stamp=nowIso();
     const sourceAsp=resolveAspForMovedItem(source,fromTarget,load);
@@ -722,21 +737,29 @@
   function renderEditableSchedule(scenario){
     const wk=$('v95TrafficWeekView')?.value||'1-3';const host=$(scenario==='ASIS'?'v95TrafficAsisTable':'v95TrafficTobeTable');if(!host)return;
     const list=routeRows(scenario,wk);const aspList=aspRefsFor(scenario).slice();if(list.some(x=>!x.asp_code)&&!aspList.some(x=>!x.asp_code))aspList.push({asp_code:'',asp_name:'Belum ditentukan',nopol:'',vehicle_type:''});
-    const groupsByAsp=new Map(aspList.map(x=>[x.asp_code,[]]));
-    for(const x of list){if(!groupsByAsp.has(x.asp_code))groupsByAsp.set(x.asp_code,[]);groupsByAsp.get(x.asp_code).push(x);}
-    let out='<div class="tablewrap"><table class="v95-traffic-schedule"><thead><tr><th>Nama ASP / Kendaraan</th><th>ASP</th>'+[1,2,3,4,5,6].map((d)=>`<th>R${d} · ${['Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'][d-1]}</th>`).join('')+'</tr></thead><tbody>';
+    const dayNames=['Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];
+    const targetAttrs=(day)=>scenario==='TOBE'?`data-v95-traffic-day-target="${day}" data-v95-traffic-day-week="${esc(wk)}" title="Drop di kolom ini untuk menukar rute DA yang sama"`:'';
+    let out='<div class="tablewrap"><table class="v95-traffic-schedule"><thead><tr><th>Nama ASP / Kendaraan</th><th>ASP</th>'+[1,2,3,4,5,6].map((d)=>`<th ${targetAttrs(d)}>R${d} · ${dayNames[d-1]}</th>`).join('')+'</tr></thead><tbody>';
     for(const asp of aspList){
       const byDay=[1,2,3,4,5,6].map(day=>list.filter(x=>x.asp_code===asp.asp_code&&x.route_no===day).sort((a,b)=>b.customer_count-a.customer_count||a.da_code.localeCompare(b.da_code)));
       const max=Math.max(1,...byDay.map(a=>a.length));
       for(let ix=0;ix<max;ix++){
         out+=`<tr><td>${ix===0?`<b>${esc(asp.asp_name)}</b><div class="hint">${esc(asp.nopol)} · ${esc(asp.vehicle_type)}</div>`:''}</td><td>${ix===0?esc(asp.asp_code):''}</td>`;
-        byDay.forEach((day)=>{const x=day[ix];if(!x){out+='<td></td>';return;}const opts=aspList.map(a=>`<option value="${esc(a.asp_code)}" ${a.asp_code===x.asp_code?'selected':''}>${esc(a.asp_code)} · ${esc(a.asp_name)}</option>`).join('');const drag=scenario==='TOBE';const dragAttrs=drag?`data-v95-traffic-drop-id="${esc(x.id)}" data-v95-traffic-drop-week="${esc(x.week_code)}" data-v95-traffic-drop-route="${esc(x.route_no)}"`:'';const handle=drag?`<span class="v95-traffic-drag-handle" draggable="true" data-v95-traffic-drag-handle="${esc(x.id)}" title="Seret ke jadwal DA yang sama pada rute lain" aria-label="Seret untuk switch rute DA yang sama">⠿</span>`:'';out+=`<td><div class="v95-traffic-dayitem ${drag?'v95-traffic-draggable':''}" ${dragAttrs}>${handle}<b>${esc(x.da_code)}</b> · ${esc(x.da_name)}<small>${esc(x.district_list)}</small><small>${fmt(x.customer_count)} customer</small>${x.notes?`<small class="v95-traffic-item-note">${esc(x.notes)}</small>`:''}<select data-v95-traffic-asp-change="${esc(x.id)}" data-v95-traffic-scenario="${scenario}"><option value="">Belum ditentukan</option>${opts}</select></div></td>`;});
+        byDay.forEach((day,dayIndex)=>{
+          const routeNo=dayIndex+1,x=day[ix],drop=targetAttrs(routeNo);
+          if(!x){out+=`<td class="v95-traffic-day-slot ${scenario==='TOBE'?'v95-traffic-day-dropzone':''}" ${drop}></td>`;return;}
+          const opts=aspList.map(a=>`<option value="${esc(a.asp_code)}" ${a.asp_code===x.asp_code?'selected':''}>${esc(a.asp_code)} · ${esc(a.asp_name)}</option>`).join('');
+          const drag=scenario==='TOBE';
+          const dragAttrs=drag?`data-v95-traffic-drag-source="${esc(x.id)}"`:'';
+          const handle=drag?`<span class="v95-traffic-drag-handle" data-v95-traffic-drag-handle="${esc(x.id)}" title="Pegangan drag; lepaskan pada kolom rute tujuan" aria-label="Seret jadwal DA">⠿</span>`:'';
+          out+=`<td class="${drag?'v95-traffic-day-dropzone':''}" ${drop}><div class="v95-traffic-dayitem ${drag?'v95-traffic-draggable':''}" ${dragAttrs}>${handle}<b>${esc(x.da_code)}</b> · ${esc(x.da_name)}<small>${esc(x.district_list)}</small><small>${fmt(x.customer_count)} customer</small>${x.notes?`<small class="v95-traffic-item-note">${esc(x.notes)}</small>`:''}<select data-v95-traffic-asp-change="${esc(x.id)}" data-v95-traffic-scenario="${scenario}"><option value="">Belum ditentukan</option>${opts}</select></div></td>`;
+        });
         out+='</tr>';
       }
     }
     out+='</tbody></table></div>';
     const stats=[];for(const asp of aspList){for(let day=1;day<=6;day++){const n=list.filter(x=>x.asp_code===asp.asp_code&&x.route_no===day).length;if(!n)continue;const min=Number($('v95TrafficTargetMin').value||3),max=Number($('v95TrafficTargetMax').value||4);const km=estimateKm(list.filter(x=>x.asp_code===asp.asp_code&&x.route_no===day),$('v95TrafficKmSame').value,$('v95TrafficKmDifferent').value);stats.push(`<span class="pill">${esc(asp.asp_code)} R${day}: ${n} DA · ±${fmt(km)} km · ${n<min?'Kurang':n>max?'Padat':'Sesuai'}</span>`);}}
-    host.innerHTML=`${scenario==='TOBE'?'<div class="v95-traffic-note">Switch rute: seret ikon ⠿ pada satu jadwal ke jadwal lain dengan kode DA yang sama pada rute berbeda dan pekan yang sama. Kedua jadwal milik DA tersebut saling bertukar rute; ASP masing-masing dihitung ulang otomatis berdasarkan Area ASP TOBE dan kecamatan pada jadwalnya. DA berbeda tidak dapat ditukar. Pada tim BINTANG, tabel menampilkan maksimal dua kecamatan teratas. Pada tim OT dan divisi AB4, tabel menampilkan satu kecamatan teratas. Urutan berdasarkan jumlah customer/toko terbanyak; perhitungan cover ASP tetap memakai semua kecamatan.</div>':''}<div class="v95-traffic-workload">${stats.join(' ')||'Belum ada susunan untuk pekan ini.'}</div>${out}`;
+    host.innerHTML=`${scenario==='TOBE'?'<div class="v95-traffic-note">Cara switch: seret kartu DA (atau ikon ⠿) ke kolom rute tujuan, misalnya R3 · Rabu. Sistem otomatis mencari jadwal DA yang sama pada rute tujuan dalam pekan yang sama, lalu menukar kedua rute dan menghitung ulang ASP berdasarkan Area ASP TOBE serta kecamatan masing-masing. Tidak ada slot yang dikosongkan dan DA tidak didobel. Jika pasangan DA pada rute tujuan tidak ditemukan, switch ditolak.</div>':''}<div class="v95-traffic-workload">${stats.join(' ')||'Belum ada susunan untuk pekan ini.'}</div>${out}`;
   }
   function renderExportSummary(){const p=currentPlan;if(!p)return;}
   function renderAllTabs(){renderAreaTobe();renderDetail();renderEditableSchedule('ASIS');renderEditableSchedule('TOBE');renderChanges();updateSummary();}
@@ -800,57 +823,64 @@
   }
   function bind(){
     const host=$('v95TrafficModule');if(!host||host.dataset.bound)return;host.dataset.bound='1';
-    let draggedTobeItemId='';
     let pointerDrag=null;
-    const dropTargetFromEvent=e=>e.target?.closest?.('[data-v95-traffic-drop-id]')||null;
-    const canSwapDrop=(sourceId,targetEl)=>{
-      if(!sourceId||!targetEl)return false;
-      const source=currentItems.find(x=>x.id===sourceId&&x.scenario==='TOBE');
-      const target=currentItems.find(x=>x.id===targetEl.dataset.v95TrafficDropId&&x.scenario==='TOBE');
-      return !!(source&&target&&source.id!==target.id&&String(source.da_code)===String(target.da_code)&&source.week_code===target.week_code&&Number(source.route_no)!==Number(target.route_no));
+    const dropColumnFromPoint=(x,y)=>{
+      const el=document.elementFromPoint(x,y);
+      return el?.closest?.('[data-v95-traffic-day-target]')||null;
+    };
+    const sourceRow=id=>currentItems.find(x=>x.id===id&&x.scenario==='TOBE');
+    const canDropOnColumn=(sourceId,column)=>{
+      if(!sourceId||!column)return false;
+      const source=sourceRow(sourceId);if(!source)return false;
+      const targetRoute=Number(column.dataset.v95TrafficDayTarget),targetWeek=String(column.dataset.v95TrafficDayWeek||'');
+      if(!Number.isInteger(targetRoute)||targetRoute<1||targetRoute>6||targetRoute===Number(source.route_no)||targetWeek!==String(source.week_code))return false;
+      return currentItems.filter(x=>x.scenario==='TOBE'&&x.id!==source.id&&
+        String(x.da_code)===String(source.da_code)&&Number(x.route_no)===targetRoute&&String(x.week_code)===targetWeek).length===1;
     };
     const clearDragStyles=()=>host.querySelectorAll('.v95-traffic-is-dragging,.v95-traffic-drop-target').forEach(el=>el.classList.remove('v95-traffic-is-dragging','v95-traffic-drop-target'));
-    const finishSwap=(sourceId,targetId)=>{
-      draggedTobeItemId='';pointerDrag=null;clearDragStyles();
-      if(sourceId&&targetId&&sourceId!==targetId)swapSameDaRoutes(sourceId,targetId).catch(err=>{setStatus(err.message||String(err),true);renderSchedule('TOBE');});
+    const finishSwap=(sourceId,targetRoute,targetWeek)=>{
+      pointerDrag=null;clearDragStyles();
+      if(sourceId&&targetRoute)swapSameDaRoutes(sourceId,targetRoute,targetWeek).catch(err=>{setStatus(err.message||String(err),true);renderSchedule('TOBE');});
     };
-    host.addEventListener('dragstart',e=>{
-      const handle=e.target.closest('[data-v95-traffic-drag-handle]');if(!handle)return;
-      draggedTobeItemId=handle.dataset.v95TrafficDragHandle||'';
-      const card=handle.closest('[data-v95-traffic-drop-id]');card?.classList.add('v95-traffic-is-dragging');
-      if(e.dataTransfer){e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',draggedTobeItemId);}
-    });
-    host.addEventListener('dragover',e=>{
-      const target=dropTargetFromEvent(e);const source=draggedTobeItemId||(e.dataTransfer?.getData('text/plain')||'');
-      if(!canSwapDrop(source,target))return;e.preventDefault();if(e.dataTransfer)e.dataTransfer.dropEffect='move';
-      host.querySelectorAll('.v95-traffic-drop-target').forEach(el=>el.classList.remove('v95-traffic-drop-target'));target.classList.add('v95-traffic-drop-target');
-    });
-    host.addEventListener('drop',e=>{
-      const target=dropTargetFromEvent(e);const source=draggedTobeItemId||(e.dataTransfer?.getData('text/plain')||'');
-      if(!canSwapDrop(source,target))return;e.preventDefault();finishSwap(source,target.dataset.v95TrafficDropId);
-    });
-    host.addEventListener('dragend',()=>{draggedTobeItemId='';clearDragStyles();});
-    // Touch/pen fallback: long-press/drag the grip handle, then release over another DA card.
+    // Use Pointer Events for mouse, pen and touch. This avoids the fragile
+    // HTML5 dragstart/drop behavior inside horizontally-scrolling schedule tables.
     host.addEventListener('pointerdown',e=>{
-      const handle=e.target.closest('[data-v95-traffic-drag-handle]');if(!handle||e.pointerType==='mouse')return;
-      const sourceId=handle.dataset.v95TrafficDragHandle||'';if(!sourceId)return;
-      pointerDrag={sourceId,pointerId:e.pointerId,startX:e.clientX,startY:e.clientY,active:false,targetId:''};
-      try{handle.setPointerCapture(e.pointerId);}catch(_){}
+      const handle=e.target.closest('[data-v95-traffic-drag-handle]');
+      const card=e.target.closest('[data-v95-traffic-drag-source]');
+      // Touch/pen starts from the grip so vertical page scrolling stays usable.
+      if(e.pointerType!=='mouse'&&!handle)return;
+      if(e.target.closest('select,option,input,button'))return;
+      const sourceId=handle?.dataset.v95TrafficDragHandle||card?.dataset.v95TrafficDragSource||'';
+      if(!sourceId)return;
+      const node=handle||card;
+      pointerDrag={sourceId,pointerId:e.pointerId,startX:e.clientX,startY:e.clientY,active:false,targetRoute:0,targetWeek:''};
+      try{node.setPointerCapture(e.pointerId);}catch(_){}
     });
     host.addEventListener('pointermove',e=>{
       if(!pointerDrag||pointerDrag.pointerId!==e.pointerId)return;
-      if(!pointerDrag.active&&Math.hypot(e.clientX-pointerDrag.startX,e.clientY-pointerDrag.startY)>7){pointerDrag.active=true;host.querySelector(`[data-v95-traffic-drop-id="${pointerDrag.sourceId}"]`)?.classList.add('v95-traffic-is-dragging');}
+      if(!pointerDrag.active&&Math.hypot(e.clientX-pointerDrag.startX,e.clientY-pointerDrag.startY)>6){
+        pointerDrag.active=true;
+        host.querySelector(`[data-v95-traffic-drag-source="${pointerDrag.sourceId}"]`)?.classList.add('v95-traffic-is-dragging');
+      }
       if(!pointerDrag.active)return;
-      e.preventDefault();const under=document.elementFromPoint(e.clientX,e.clientY);const target=under?.closest?.('[data-v95-traffic-drop-id]')||null;
+      e.preventDefault();
+      const column=dropColumnFromPoint(e.clientX,e.clientY);
       host.querySelectorAll('.v95-traffic-drop-target').forEach(el=>el.classList.remove('v95-traffic-drop-target'));
-      if(canSwapDrop(pointerDrag.sourceId,target)){target.classList.add('v95-traffic-drop-target');pointerDrag.targetId=target.dataset.v95TrafficDropId;}else pointerDrag.targetId='';
+      if(canDropOnColumn(pointerDrag.sourceId,column)){
+        column.classList.add('v95-traffic-drop-target');
+        pointerDrag.targetRoute=Number(column.dataset.v95TrafficDayTarget);
+        pointerDrag.targetWeek=String(column.dataset.v95TrafficDayWeek||'');
+      }else{pointerDrag.targetRoute=0;pointerDrag.targetWeek='';}
     },{passive:false});
     host.addEventListener('pointerup',e=>{
       if(!pointerDrag||pointerDrag.pointerId!==e.pointerId)return;
-      const source=pointerDrag.sourceId,wasActive=pointerDrag.active;
-      const under=document.elementFromPoint(e.clientX,e.clientY);const target=under?.closest?.('[data-v95-traffic-drop-id]')||null;
-      const targetId=canSwapDrop(source,target)?target.dataset.v95TrafficDropId:(pointerDrag.targetId||'');
-      pointerDrag=null;clearDragStyles();if(wasActive)finishSwap(source,targetId);
+      const state={...pointerDrag};
+      const column=dropColumnFromPoint(e.clientX,e.clientY);
+      const valid=canDropOnColumn(state.sourceId,column);
+      const targetRoute=valid?Number(column.dataset.v95TrafficDayTarget):0;
+      const targetWeek=valid?String(column.dataset.v95TrafficDayWeek||''):'';
+      pointerDrag=null;clearDragStyles();
+      if(state.active&&targetRoute)finishSwap(state.sourceId,targetRoute,targetWeek);
     });
     host.addEventListener('pointercancel',()=>{pointerDrag=null;clearDragStyles();});
     host.addEventListener('click',e=>{const tab=e.target.closest('[data-v95-traffic-tab]');if(tab){setTab(tab.dataset.v95TrafficTab);return;}});
@@ -889,11 +919,14 @@
       #v95TrafficModule .v95-traffic-schedule{min-width:1480px;font-size:11px}
       #v95TrafficModule .v95-traffic-schedule th{white-space:nowrap}
       #v95TrafficModule .v95-traffic-dayitem{min-width:150px;max-width:210px;white-space:normal;line-height:1.3}
-      #v95TrafficModule .v95-traffic-draggable{position:relative;padding-left:24px;border:1px dashed #9db6e7;border-radius:7px;background:#fbfdff}
+      #v95TrafficModule .v95-traffic-draggable{position:relative;padding-left:24px;border:1px dashed #9db6e7;border-radius:7px;background:#fbfdff;cursor:grab;user-select:none}
+      #v95TrafficModule .v95-traffic-day-dropzone{min-width:155px;min-height:58px}
+      #v95TrafficModule .v95-traffic-day-dropzone:empty{background:repeating-linear-gradient(135deg,#fafcff,#fafcff 6px,#f2f6fc 6px,#f2f6fc 12px)}
+      #v95TrafficModule .v95-traffic-day-dropzone[data-v95-traffic-day-target]{transition:background .1s,outline .1s}
       #v95TrafficModule .v95-traffic-drag-handle{position:absolute;left:5px;top:5px;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;font-size:18px;font-weight:700;color:var(--blue,#315efb);cursor:grab;user-select:none;touch-action:none}
       #v95TrafficModule .v95-traffic-drag-handle:active{cursor:grabbing}
       #v95TrafficModule .v95-traffic-is-dragging{opacity:.42}
-      #v95TrafficModule .v95-traffic-drop-target{outline:2px dashed var(--blue,#315efb);outline-offset:2px;background:#edf4ff!important}
+      #v95TrafficModule .v95-traffic-drop-target{outline:2px dashed var(--blue,#315efb);outline-offset:-2px;background:#edf4ff!important}
       #v95TrafficModule .v95-traffic-dayitem small{display:block;color:var(--muted);margin:2px 0}
       #v95TrafficModule .v95-traffic-dayitem .v95-traffic-item-note{color:#8a5a12;background:#fff7e6;padding:3px 5px;border-radius:5px;white-space:normal}
       #v95TrafficModule .v95-traffic-dayitem select{width:100%;min-width:130px;margin-top:3px}
