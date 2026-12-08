@@ -162,6 +162,15 @@
     if(!records.length)throw new Error(`Detail Pecah Wilayah V95 tidak menghasilkan data untuk ${depo} pada Rute 1–6.`);
     return aggregateCustomerRows(records,!!(typeof pwAreaDaLookupEnabled!=='undefined'&&pwAreaDaLookupEnabled));
   }
+  function scheduleDistrictsForDisplay(group){
+    // Presentation-only district cap. Keep group.districts complete for ASP coverage scoring.
+    // AB4 and OT teams show only the busiest district; BINTANG shows the top two.
+    const isAb4=[...(group.divisionSet||[])].some(v=>/^AB4$/i.test(String(v).trim()));
+    const isOt=[...(group.teamSet||[])].some(v=>/\bOT\b/i.test(String(v)));
+    const isBintang=[...(group.teamSet||[])].some(v=>/\bBINTANG\b/i.test(String(v)));
+    const limit=(isAb4||isOt)?1:(isBintang?2:Infinity);
+    return Number.isFinite(limit)?group.districts.slice(0,limit):group.districts;
+  }
   function groupRouteRows(raw,scenario,aspRows,planOptions,aspMetadata=[]){
     const grouped=new Map();
     for(const r of raw){
@@ -246,11 +255,8 @@
       g.districts=[...g.districtMap.values()].sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'id'));
       g.division_list=[...g.divisionSet].sort().join(', ');
       g.team_list=[...g.teamSet].sort().join(', ');
-      // For BINTANG teams, schedule text shows only the two busiest districts.
-      // Keep g.districts complete: ASP coverage scoring and route reasoning still
-      // use every district; this limit is presentation-only.
-      const isBintang=[...g.teamSet].some(t=>/\bBINTANG\b/i.test(String(t)));
-      const districtsForSchedule=isBintang?g.districts.slice(0,2):g.districts;
+      // Display cap only; never prune the complete district list used for ASP coverage.
+      const districtsForSchedule=scheduleDistrictsForDisplay(g);
       g.district_list=districtsForSchedule.map(x=>x.label).join(', ');
       g.district_list_count=g.districts.length;
       g.district_display_count=districtsForSchedule.length;
@@ -627,7 +633,7 @@
     }
     out+='</tbody></table></div>';
     const stats=[];for(const asp of aspList){for(let day=1;day<=6;day++){const n=list.filter(x=>x.asp_code===asp.asp_code&&x.route_no===day).length;if(!n)continue;const min=Number($('v95TrafficTargetMin').value||3),max=Number($('v95TrafficTargetMax').value||4);const km=estimateKm(list.filter(x=>x.asp_code===asp.asp_code&&x.route_no===day),$('v95TrafficKmSame').value,$('v95TrafficKmDifferent').value);stats.push(`<span class="pill">${esc(asp.asp_code)} R${day}: ${n} DA · ±${fmt(km)} km · ${n<min?'Kurang':n>max?'Padat':'Sesuai'}</span>`);}}
-    host.innerHTML=`${scenario==='TOBE'?'<div class="v95-traffic-note">Switch rute: seret ikon ⠿ pada satu jadwal ke jadwal lain dengan kode DA yang sama pada rute berbeda dan pekan yang sama. Kedua jadwal milik DA tersebut saling bertukar rute; ASP masing-masing dihitung ulang otomatis berdasarkan Area ASP TOBE dan kecamatan pada jadwalnya. DA berbeda tidak dapat ditukar. Pada tim BINTANG, tabel menampilkan maksimal dua kecamatan dengan customer terbanyak untuk setiap rute.</div>':''}<div class="v95-traffic-workload">${stats.join(' ')||'Belum ada susunan untuk pekan ini.'}</div>${out}`;
+    host.innerHTML=`${scenario==='TOBE'?'<div class="v95-traffic-note">Switch rute: seret ikon ⠿ pada satu jadwal ke jadwal lain dengan kode DA yang sama pada rute berbeda dan pekan yang sama. Kedua jadwal milik DA tersebut saling bertukar rute; ASP masing-masing dihitung ulang otomatis berdasarkan Area ASP TOBE dan kecamatan pada jadwalnya. DA berbeda tidak dapat ditukar. Pada tim BINTANG, tabel menampilkan maksimal dua kecamatan teratas. Pada tim OT dan divisi AB4, tabel menampilkan satu kecamatan teratas. Urutan berdasarkan jumlah customer/toko terbanyak; perhitungan cover ASP tetap memakai semua kecamatan.</div>':''}<div class="v95-traffic-workload">${stats.join(' ')||'Belum ada susunan untuk pekan ini.'}</div>${out}`;
   }
   function buildChangesWithAsp(changes,asis,tobe){return buildChangeGroups(changes,asis,tobe);}
   function renderExportSummary(){const p=currentPlan;if(!p)return;}
