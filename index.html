@@ -1772,12 +1772,7 @@ body.v95-tools-modal-open{overflow:hidden}
     <button type="button" id="pwAreaApprovalManage">Kelola ACC Pusat</button>
     <span id="pwAreaDaSafetyInfo" class="pw-muted">OFF: DA-KEC tidak mengubah DA TOBE. Customer yang membutuhkan penyesuaian akan ditandai menunggu persetujuan.</span>
    </div>
-   <div id="pwAreaDaSafetyBar" class="pw-area-safety-bar" style="display:none">
-    <label class="pw-area-safety-toggle"><input type="checkbox" id="pwAreaDaLookupToggle"><span>Lookup penyesuaian DA dari DA-KEC</span></label>
-    <span id="pwAreaDaLookupState" class="pw-pill warn">OFF</span>
-    <button type="button" id="pwAreaApprovalManage">Kelola ACC Pusat</button>
-    <span id="pwAreaDaSafetyInfo" class="pw-muted">OFF: DA-KEC tidak mengubah DA TOBE. Customer yang membutuhkan penyesuaian akan ditandai menunggu persetujuan.</span>
-   </div>
+  
    <div class="pw-detail-searchline">
     <input id="pwDetailSearch" placeholder="Cari kode customer, nama, kecamatan..." aria-label="Pencarian detail">
     <select id="pwFilterDepo" title="Filter Depo"><option value="">Semua Depo</option></select>
@@ -1801,27 +1796,17 @@ body.v95-tools-modal-open{overflow:hidden}
   <div class="pw-raw-box" style="width:min(1200px,98vw);max-height:94vh">
    <div class="pw-raw-head"><div><b>Persetujuan Penyesuaian DA-KEC</b><div class="pw-muted">Setiap customer harus disetujui satu per satu oleh atasan pusat. Hanya status ACC Pusat dengan nomor/referensi persetujuan yang dapat mengubah DA TOBE.</div></div><button type="button" id="pwAreaApprovalClose">Tutup</button></div>
    <div class="pw-raw-body">
-    <div class="pw-runbar" style="margin-bottom:10px"><input id="pwAreaApprovalSearch" placeholder="Cari customer / nama / kecamatan / DA..." style="min-width:220px;flex:1"><span id="pwAreaApprovalSummary" class="pw-muted">Belum dimuat.</span><button type="button" id="pwAreaApprovalRefresh">Muat ulang</button><button type="button" id="pwAreaApprovalSaveAll" class="primary">Simpan Semua Perubahan (Daftar Tampil)</button></div>
+    <div class="pw-runbar" style="margin-bottom:10px"><input id="pwAreaApprovalSearch" placeholder="Cari customer / nama / kecamatan / DA..." style="min-width:220px;flex:1"><span id="pwAreaApprovalSummary" class="pw-muted">Belum dimuat.</span><button type="button" id="pwAreaApprovalRefresh">Muat ulang</button><button type="button" id="pwAreaApprovalSaveAll" class="primary">Simpan Perubahan (50 Baris Ini)</button></div>
     <div class="pw-tablewrap" style="max-height:62vh">
      <table class="pw-table"><thead><tr><th>Customer</th><th>Nama</th><th>Depo</th><th>Divisi / Tim</th><th>Kecamatan</th><th>DA ASIS</th><th>DA Rencana</th><th>Persetujuan Pusat</th><th>No. / Referensi ACC</th></tr></thead>
-      <tbody id="pwAreaApprovalRows"><tr><td colspan="10" class="pw-empty">Belum ada kandidat.</td></tr></tbody></table>
+      <tbody id="pwAreaApprovalRows"><tr><td colspan="9" class="pw-empty">Belum ada kandidat.</td></tr></tbody></table>
     </div>
-    <div class="pw-editor-footnote">PENDING dan DITOLAK tidak akan mengubah DA TOBE. Jika DA rencana pada DA-KEC berubah, persetujuan lama otomatis tidak berlaku untuk target DA yang baru.</div>
-    <div class="pw-editor-error" id="pwAreaApprovalError" role="alert"></div>
-   </div>
-   <div class="pw-editor-actions"><button type="button" id="pwAreaApprovalCloseBottom">Tutup</button></div>
-  </div>
- </div>
-
- <div id="pwAreaApprovalModal" class="pw-raw-modal pw-editor-modal" role="dialog" aria-modal="true">
-  <div class="pw-raw-box" style="width:min(1200px,98vw);max-height:94vh">
-   <div class="pw-raw-head"><div><b>Persetujuan Penyesuaian DA-KEC</b><div class="pw-muted">Setiap customer harus disetujui satu per satu oleh atasan pusat. Hanya status ACC Pusat dengan nomor/referensi persetujuan yang dapat mengubah DA TOBE.</div></div><button type="button" id="pwAreaApprovalClose">Tutup</button></div>
-   <div class="pw-raw-body">
-    <div class="pw-runbar" style="margin-bottom:10px"><input id="pwAreaApprovalSearch" placeholder="Cari customer / nama / kecamatan / DA..." style="min-width:220px;flex:1"><span id="pwAreaApprovalSummary" class="pw-muted">Belum dimuat.</span><button type="button" id="pwAreaApprovalRefresh">Muat ulang</button></div>
-    <div class="pw-tablewrap" style="max-height:62vh">
-     <table class="pw-table"><thead><tr><th>Customer</th><th>Nama</th><th>Depo</th><th>Divisi / Tim</th><th>Kecamatan</th><th>DA ASIS</th><th>DA Rencana</th><th>Persetujuan Pusat</th><th>No. / Referensi ACC</th><th>Aksi</th></tr></thead><tbody id="pwAreaApprovalRows"><tr><td colspan="10" class="pw-empty">Belum ada kandidat.</td></tr></tbody></table>
+    <div class="pw-actions" style="justify-content:flex-end;align-items:center;margin-top:8px">
+     <span id="pwAreaApprovalPageInfo" class="pw-muted" style="margin-right:auto">Menampilkan 50 kandidat per halaman.</span>
+     <button type="button" id="pwAreaApprovalPrev" disabled>‹ Sebelumnya</button>
+     <button type="button" id="pwAreaApprovalNext" disabled>Berikutnya ›</button>
     </div>
-    <div class="pw-editor-footnote">PENDING dan DITOLAK tidak akan mengubah DA TOBE. Jika DA rencana pada DA-KEC berubah, persetujuan lama otomatis tidak berlaku untuk target DA yang baru.</div>
+    <div class="pw-editor-footnote">Daftar dimuat 50 kandidat per halaman agar pembukaan lebih ringan. PENDING dan DITOLAK tidak akan mengubah DA TOBE. Jika DA rencana pada DA-KEC berubah, persetujuan lama otomatis tidak berlaku untuk target DA yang baru.</div>
     <div class="pw-editor-error" id="pwAreaApprovalError" role="alert"></div>
    </div>
    <div class="pw-editor-actions"><button type="button" id="pwAreaApprovalCloseBottom">Tutup</button></div>
@@ -5064,6 +5049,8 @@ let pwDetailRenderToken=0;
 let pwDetailSearchTimer=null;
 
 let pwAreaDaLookupEnabled=false; // Always reset to OFF on a fresh page load.
+let pwAreaApprovalPage=0,pwAreaApprovalPageRows=[],pwAreaApprovalHasNext=false,pwAreaApprovalSearchTimer=null,pwAreaApprovalIndexDb=null;
+const pwAreaApprovalPageSize=50;
 async function pwDownloadUsulanTemplate(){
  if(!window.ExcelJS)throw new Error('Library ExcelJS belum siap. Periksa koneksi internet.');
  const workbook=new ExcelJS.Workbook();workbook.creator='Customer Data Studio';workbook.subject='Template Import Usulan Pecah Wilayah';workbook.title='Template Import Usulan';
@@ -5340,17 +5327,50 @@ function pwDetailSearchWhere(type){
  return {sql:clauses.length?' WHERE '+clauses.join(' AND '):'',params};
 }
 
+function pwEnsureAreaApprovalIndexes(){
+ pwRequireDB();
+ if(pwAreaApprovalIndexDb===db)return;
+ db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_assign_area_approval_fast ON assignments(
+   upper(trim(divisi)),upper(trim(team)),upper(trim(depo)),
+   upper(trim(substr(kecamatan,instr(kecamatan,'-')+1))),CAST(trim(hp) AS INTEGER),customer_code,assignment_id
+  );
+  CREATE INDEX IF NOT EXISTS idx_pw_area_map_approval_fast ON pw_area_map(
+   active,upper(trim(divisi)),upper(trim(team)),upper(trim(depo)),
+   upper(trim(substr(kec2,instr(kec2,'-')+1))),id,da_tobe
+  );
+  CREATE INDEX IF NOT EXISTS idx_pw_records_naikturun_approval_fast ON pw_records(
+   module,customer_code,upper(trim(divisi)),id
+  );
+  CREATE INDEX IF NOT EXISTS idx_pw_area_approval_join_fast ON pw_area_adjustment_approval(
+   assignment_id,map_id,customer_code,divisi,da_tobe
+  );
+ `);
+ pwAreaApprovalIndexDb=db;
+}
 function pwAreaApprovalCandidates(){
  pwRequireDB();
- return rows(`SELECT a.assignment_id,a.customer_code,a.customer_label,a.divisi,a.team,a.depo,a.kecamatan,
+ pwEnsureAreaApprovalIndexes();
+ const q=String(pw$('pwAreaApprovalSearch')?.value||'').trim();
+ const whereSearch=q?` AND (
+  a.customer_code LIKE ? OR a.customer_label LIKE ? OR a.depo LIKE ? OR a.divisi LIKE ? OR
+  a.team LIKE ? OR a.kecamatan LIKE ? OR a.da_code LIKE ? OR m.da_tobe LIKE ?
+ )`:'';
+ const params=[];
+ if(q)params.push(...Array(8).fill('%'+q+'%'));
+ params.push(pwAreaApprovalPageSize+1,pwAreaApprovalPage*pwAreaApprovalPageSize);
+ const found=rows(`SELECT a.assignment_id,a.customer_code,a.customer_label,a.divisi,a.team,a.depo,a.kecamatan,
   a.da_code da_asis,m.da_tobe da_tobe,m.id map_id,
   COALESCE(ap.approval_status,'PENDING') approval_status,COALESCE(ap.approval_ref,'') approval_ref
  FROM assignments a
- JOIN pw_area_map m ON m.active=1
-  AND upper(trim(m.divisi))=upper(trim(a.divisi))
-  AND upper(trim(m.team))=upper(trim(a.team))
-  AND upper(trim(m.depo))=upper(trim(a.depo))
-  AND upper(trim(substr(m.kec2,instr(m.kec2,'-')+1)))=upper(trim(substr(a.kecamatan,instr(a.kecamatan,'-')+1)))
+ JOIN pw_area_map m ON m.id=(
+  SELECT MAX(m2.id) FROM pw_area_map m2
+  WHERE m2.active=1
+   AND upper(trim(m2.divisi))=upper(trim(a.divisi))
+   AND upper(trim(m2.team))=upper(trim(a.team))
+   AND upper(trim(m2.depo))=upper(trim(a.depo))
+   AND upper(trim(substr(m2.kec2,instr(m2.kec2,'-')+1)))=upper(trim(substr(a.kecamatan,instr(a.kecamatan,'-')+1)))
+ )
  LEFT JOIN pw_area_adjustment_approval ap ON ap.assignment_id=a.assignment_id AND ap.map_id=m.id
   AND ap.customer_code=a.customer_code AND upper(trim(ap.divisi))=upper(trim(a.divisi))
   AND trim(COALESCE(ap.da_tobe,''))=trim(COALESCE(m.da_tobe,''))
@@ -5364,25 +5384,51 @@ function pwAreaApprovalCandidates(){
        OR upper(trim(a.divisi)) IN ('AB4','SPC BB'))
   AND NOT EXISTS(SELECT 1 FROM pw_records r WHERE r.module='naikturun'
    AND r.customer_code=a.customer_code AND upper(trim(r.divisi))=upper(trim(a.divisi)))
- ORDER BY CASE upper(trim(COALESCE(a.depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, a.depo COLLATE NOCASE,CASE upper(trim(a.divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 ELSE 4 END,
-  a.team,a.kecamatan,a.customer_code`);
+  ${whereSearch}
+ ORDER BY CASE upper(trim(COALESCE(a.depo,''))) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 ELSE 4 END,
+  a.depo COLLATE NOCASE,CASE upper(trim(a.divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 ELSE 4 END,
+  a.team,a.kecamatan,a.customer_code,a.assignment_id LIMIT ? OFFSET ?`,params);
+ return {rows:found.slice(0,pwAreaApprovalPageSize),hasNext:found.length>pwAreaApprovalPageSize,query:q};
 }
 function pwRenderAreaApprovalRows(){
- const all=pwAreaApprovalCandidates(),query=pwNorm(pw$('pwAreaApprovalSearch')?.value||'');
- const filtered=query?all.filter(x=>pwNorm([x.customer_code,x.customer_label,x.depo,x.divisi,x.team,x.kecamatan,x.da_asis,x.da_tobe].join(' ')).includes(query)):all;
- pw$('pwAreaApprovalSummary').textContent=`${all.length} calon penyesuaian · ${all.filter(x=>x.approval_status==='ACC').length} ACC · ${all.filter(x=>x.approval_status==='PENDING').length} menunggu · ${all.filter(x=>x.approval_status==='DITOLAK').length} ditolak`;
- pw$('pwAreaApprovalRows').innerHTML=filtered.length?filtered.map(x=>`<tr data-area-approval-row data-assignment="${x.assignment_id}" data-map="${x.map_id}">
+ const result=pwAreaApprovalCandidates(),pageRows=result.rows;
+ pwAreaApprovalPageRows=pageRows;
+ pwAreaApprovalHasNext=result.hasNext;
+ const acc=pageRows.filter(x=>x.approval_status==='ACC').length;
+ const pending=pageRows.filter(x=>x.approval_status==='PENDING').length;
+ const rejected=pageRows.filter(x=>x.approval_status==='DITOLAK').length;
+ pw$('pwAreaApprovalSummary').textContent=`${fmt(pageRows.length)} baris halaman ini · ${acc} ACC · ${pending} menunggu · ${rejected} ditolak`;
+ pw$('pwAreaApprovalPageInfo').textContent=`Halaman ${pwAreaApprovalPage+1} · maksimal ${pwAreaApprovalPageSize} kandidat per halaman${result.query?' · pencarian: '+result.query:''}`;
+ const prev=pw$('pwAreaApprovalPrev'),next=pw$('pwAreaApprovalNext');
+ if(prev)prev.disabled=pwAreaApprovalPage===0;
+ if(next)next.disabled=!result.hasNext;
+ pw$('pwAreaApprovalRows').innerHTML=pageRows.length?pageRows.map(x=>`<tr data-area-approval-row data-assignment="${x.assignment_id}" data-map="${x.map_id}">
   <td>${pwEscape(x.customer_code)}</td><td>${pwEscape(x.customer_label)}</td><td>${pwEscape(x.depo)}</td>
   <td>${pwEscape(x.divisi)}<br><span class="pw-muted">${pwEscape(x.team)}</span></td><td>${pwEscape(x.kecamatan)}</td>
   <td>${pwEscape(x.da_asis)}</td><td><b>${pwEscape(x.da_tobe)}</b></td>
   <td><select data-area-approval-status><option value="PENDING" ${x.approval_status==='PENDING'?'selected':''}>Menunggu ACC</option><option value="ACC" ${x.approval_status==='ACC'?'selected':''}>ACC Pusat</option><option value="DITOLAK" ${x.approval_status==='DITOLAK'?'selected':''}>Ditolak</option></select></td>
   <td><input data-area-approval-ref value="${pwEscape(x.approval_ref||'')}" placeholder="Nomor surat / referensi ACC"></td>
-  </tr>`).join(''):'<tr><td colspan="9" class="pw-empty">Tidak ada customer yang membutuhkan penyesuaian DA-KEC.</td></tr>';
+  </tr>`).join(''):'<tr><td colspan="9" class="pw-empty">Tidak ada kandidat pada halaman/pencarian ini.</td></tr>';
  pw$('pwAreaApprovalError').textContent='';
 }
 function pwOpenAreaApprovalModal(){
- try{pwRequireDB();pwRenderAreaApprovalRows();pw$('pwAreaApprovalModal').classList.add('show')}
- catch(e){alert('Tidak dapat membuka daftar persetujuan: '+(e.message||e))}
+ try{
+  pwRequireDB();
+  pwAreaApprovalPage=0;
+  const modal=pw$('pwAreaApprovalModal');
+  // Show the modal before the first indexed query. On a large customer DB,
+  // building the supporting indexes can take a moment; do not leave the user
+  // looking at an unresponsive page with no indication that the click worked.
+  modal.classList.add('show');
+  pw$('pwAreaApprovalSummary').textContent='Menyiapkan daftar kandidat…';
+  pw$('pwAreaApprovalPageInfo').textContent='Memuat maksimal 50 kandidat per halaman.';
+  pw$('pwAreaApprovalRows').innerHTML='<tr><td colspan="9" class="pw-empty">Menyiapkan indeks dan memuat 50 kandidat pertama…</td></tr>';
+  setTimeout(()=>{
+   if(!modal.classList.contains('show'))return;
+   try{pwRenderAreaApprovalRows()}
+   catch(e){pw$('pwAreaApprovalError').textContent=e.message||String(e);pw$('pwAreaApprovalSummary').textContent='Daftar gagal dimuat.';}
+  },30);
+ }catch(e){alert('Tidak dapat membuka daftar persetujuan: '+(e.message||e))}
 }
 function pwCloseAreaApprovalModal(){pw$('pwAreaApprovalModal').classList.remove('show')}
 
@@ -5392,7 +5438,7 @@ async function pwSaveAreaApprovalRows(){
   pwRequireDB();
   const trs=[...pw$('pwAreaApprovalRows').querySelectorAll('tr[data-area-approval-row]')];
   if(!trs.length){toast('Tidak ada perubahan persetujuan untuk disimpan.');return}
-  const candidates=pwAreaApprovalCandidates();
+  const candidates=pwAreaApprovalCandidates().rows;
   const byKey=new Map(candidates.map(x=>[`${x.assignment_id}|${x.map_id}`,x]));
   const changes=[];
   for(const tr of trs){
@@ -7171,7 +7217,13 @@ function pwBind(){
  pw$('pwAreaApprovalCloseBottom').onclick=pwCloseAreaApprovalModal;
  pw$('pwAreaApprovalRefresh').onclick=pwRenderAreaApprovalRows;
  pw$('pwAreaApprovalSaveAll').onclick=pwSaveAreaApprovalRows;
- pw$('pwAreaApprovalSearch').addEventListener('input',pwRenderAreaApprovalRows);
+ pw$('pwAreaApprovalSearch').addEventListener('input',()=>{
+  pwAreaApprovalPage=0;
+  if(pwAreaApprovalSearchTimer)clearTimeout(pwAreaApprovalSearchTimer);
+  pwAreaApprovalSearchTimer=setTimeout(()=>{pwAreaApprovalSearchTimer=null;pwRenderAreaApprovalRows()},180);
+ });
+ pw$('pwAreaApprovalPrev').onclick=()=>{if(pwAreaApprovalPage>0){pwAreaApprovalPage--;pwRenderAreaApprovalRows()}};
+ pw$('pwAreaApprovalNext').onclick=()=>{if(pwAreaApprovalHasNext){pwAreaApprovalPage++;pwRenderAreaApprovalRows()}};
  pw$('pwAreaApprovalModal').addEventListener('click',e=>{if(e.target.id==='pwAreaApprovalModal')pwCloseAreaApprovalModal()});
 
  pw$('pwDetailSearch').addEventListener('input',()=>{pwDetailPage=0;if(pwDetailSearchTimer)clearTimeout(pwDetailSearchTimer);pwDetailSearchTimer=setTimeout(()=>{pwDetailSearchTimer=null;pwRenderDetail()},220)});['pwFilterDepo','pwFilterDA','pwFilterLPD','pwFilterProses','pwFilterIdentifikasi','pwFilterFinalAcc','pwFilterKeputusan'].forEach(id=>pw$(id).addEventListener('change',()=>{pwDetailPage=0;pwRenderDetail()}));pw$('pwDetailPageSize').onchange=()=>{pwDetailPage=0;pwRenderDetail()};pw$('pwDetailRefresh').onclick=pwRenderDetail;pw$('pwDetailPrev').onclick=()=>{pwDetailPage=Math.max(0,pwDetailPage-1);pwRenderDetail()};pw$('pwDetailNext').onclick=()=>{pwDetailPage++;pwRenderDetail()};pw$('pwDetailExport').onclick=pwExportDetail;
@@ -7233,5 +7285,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-traffic-column-drop-same-da-v14"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-traffic-dbll-50-approval-50-v15"></script>
 </body></html>

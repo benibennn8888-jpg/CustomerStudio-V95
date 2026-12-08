@@ -1,5 +1,7 @@
-/* CustomerStudio V95 — Trafik Kiriman V12 DB LL ↔ TOBE schedule consistency
-   Live Detail Pecah Wilayah source, customer-level DB LL output, and schedule-level route overrides. */
+/* CustomerStudio V95 — Trafik Kiriman V15
+   DB LL includes all active AB2/AB3/AB4 assignments, starts ASIS from resolved
+   Pecah Wilayah TOBE coordinates, and derives DB LL TOBE from Traffic TOBE switches.
+   DB LL view pages 50 rows at a time; export and schedule aggregation retain all rows. */
 (function installV95TrafficModule(){
   'use strict';
   if(window.__v95TrafficModuleInstalled)return;
@@ -24,6 +26,8 @@
   let currentRefs={aspTobe:[],areasTobe:[]};
   let isBusy=false;
   let activeTab='areaTobe';
+  let dbllPage=0;
+  const dbllPageSize=50;
 
   function ensurePecahStoreForTraffic(){
     if(!db)throw new Error('Database CustomerStudio belum siap.');
@@ -107,7 +111,7 @@
   function markRefsDirty(message='Referensi DA/ASP TOBE berubah. Bangun ulang simulasi sebelum menyimpan atau export.',depo=currentDepot()){
     const scope=String(depo||'*').trim();try{localStorage.setItem(refDirtyKey(scope),'1');}catch(_){}
     if(db&&$('v95TrafficModule')?.dataset.ready&&(!scope||scope==='*'||scope===currentDepot())){
-      loadRefs();currentPlanId='';currentPlan=null;currentItems=[];currentDbllRows=[];loadPlans();renderAllTabsAndSummary();setStatus(message);
+      loadRefs();currentPlanId='';currentPlan=null;currentItems=[];currentDbllRows=[];dbllPage=0;loadPlans();renderAllTabsAndSummary();setStatus(message);
     }
   }
   function planReferencesCurrent(plan){return !!(plan&&plan.reference_signature&&!refsAreDirty()&&plan.reference_signature===referenceSignature());}
@@ -116,10 +120,8 @@
   function normalizeWeek(v){const s=String(v||'').replace(/\s/g,'').replace(/[–—]/g,'-');if(['1-3','2-4','1-2-3-4'].includes(s))return s;return s;}
   function weekSlots(v){const w=normalizeWeek(v);if(w==='1-2-3-4')return ['1-3','2-4'];if(w==='1-3'||w==='2-4')return [w];return [];}
   function divTeamActiveSql(alias='a'){
-    return `((upper(trim(COALESCE(${alias}.divisi,''))) IN ('AB2','AB3') AND
-      (instr(' '||replace(upper(trim(COALESCE(${alias}.team,''))),'-',' ')||' ',' BINTANG ')>0 OR
-       instr(' '||replace(upper(trim(COALESCE(${alias}.team,''))),'-',' ')||' ',' OT ')>0))
-      OR upper(trim(COALESCE(${alias}.divisi,''))) IN ('AB4','SPC BB'))`;
+    // Trafik scope: all active HP 1-6 assignments in these three divisions.
+    return `upper(trim(COALESCE(${alias}.divisi,''))) IN ('AB2','AB3','AB4') AND CAST(trim(COALESCE(${alias}.hp,'')) AS INTEGER) BETWEEN 1 AND 6`;
   }
   function aggregateCustomerRows(records,bulk=false){
     const grouped=(kind)=>{
@@ -142,36 +144,70 @@
     const ensureDetailCache=window.v95EnsureDetailCache;
     if(typeof ensureDetailCache!=='function')throw new Error('Jembatan cache Detail Pecah Wilayah V95 tidak ditemukan. Pastikan index.html V95 terbaru digunakan.');
     await ensureDetailCache();
-    let cacheTable=localRows("SELECT name FROM sqlite_temp_master WHERE type='table' AND name='pw_detail_cache'");
-    if(!cacheTable.length){
+    const requiredTemps=['pw_detail_cache','pw_d_rkp','pw_d_area'];
+    let missing=requiredTemps.filter(name=>!localRows("SELECT name FROM sqlite_temp_master WHERE type='table' AND name=?",[name]).length);
+    if(missing.length){
       await ensureDetailCache();
-      cacheTable=localRows("SELECT name FROM sqlite_temp_master WHERE type='table' AND name='pw_detail_cache'");
+      missing=requiredTemps.filter(name=>!localRows("SELECT name FROM sqlite_temp_master WHERE type='table' AND name=?",[name]).length);
     }
-    if(!cacheTable.length)throw new Error('Cache Detail Pecah Wilayah belum tersedia pada database aktif. Coba bangun ulang setelah sinkronisasi selesai.');
+    if(missing.length)throw new Error(`Cache/lookup Detail Pecah Wilayah belum tersedia (${missing.join(', ')}). Muat ulang Detail Pecah Wilayah lalu coba kembali.`);
   }
   async function queryTrafficDbllRows(depo){
     await ensureTrafficDetailCacheReady();
-    return localRows(`SELECT
-        d.customer_code,d.customer_label,d.alamat,d.kecamatan district_label,d.kelurahan,d.lk,d.nuk,
-        d.rute_asis,d.pekan_asis,d.da_asis,d.nama_da da_name_asis,
-        CASE WHEN COALESCE(trim(st.nama_da),'')<>'' THEN trim(d.resolved_da_tobe)||'-'||trim(st.nama_da)
-             ELSE trim(COALESCE(d.resolved_da_tobe,'')) END da_tobe_label,
-        d.urut,d.gps,d.hb,d.no_identitas,
-        d.status_customer,d.tipe_rute,d.depo,d.area,d.team,d.divisi,
-        d.resolved_da_tobe da_tobe,
-        d.rute_tobe,d.pekan_tobe,COALESCE(m.asp_cover,'') asp_cover,d.sumber_proses,
-        d.da_asis||'-'||COALESCE(d.nama_da,d.da_asis) da_asis_label
-      FROM (
-        SELECT src.*,
-          CASE WHEN instr(COALESCE(src.sumber_proses,''),'Naik Turun')>0 THEN src.da_tobe
-               WHEN src.area_map_id IS NOT NULL AND COALESCE(src.area_da_rejected,0)=0 THEN COALESCE(NULLIF(src.area_da_candidate,''),src.da_tobe)
-               ELSE src.da_tobe END resolved_da_tobe
-        FROM pw_detail_cache src
-      ) d
-      LEFT JOIN pw_area_map m ON m.id=d.area_map_id
-      LEFT JOIN sales st ON trim(st.da_code)=trim(d.resolved_da_tobe)
-      WHERE trim(COALESCE(d.depo,''))=? AND CAST(trim(d.rute_asis) AS INTEGER) BETWEEN 1 AND 6
-      ORDER BY d.divisi,d.team,d.da_asis,CAST(d.rute_asis AS INTEGER),d.pekan_asis,d.kecamatan,d.customer_code`,[depo]);
+    const areaLookupEnabled=!!(typeof pwAreaDaLookupEnabled!=='undefined'&&pwAreaDaLookupEnabled);
+    const targetExpr=`CASE
+      WHEN NULLIF(trim(COALESCE(rkp.da_tobe,'')),'') IS NOT NULL THEN trim(rkp.da_tobe)
+      WHEN m.id IS NOT NULL AND (${areaLookupEnabled?'1=1':"COALESCE(ap.approval_status,'')='ACC'"})
+        THEN COALESCE(NULLIF(trim(m.da_tobe),''),a.da_code)
+      ELSE a.da_code END`;
+    // DB LL ASIS is anchored to Pecah Wilayah's resolved DA TOBE / RUTE TOBE / PEKAN TOBE.
+    // Traffic TOBE starts from that baseline and is changed only by the Traffic schedule switches.
+    return localRows(`WITH resolved AS (
+      SELECT a.assignment_id,a.customer_code,COALESCE(NULLIF(trim(c.customer_label),''),a.customer_label) customer_label,
+        COALESCE(NULLIF(trim(a.alamat),''),c.alamat,'') alamat,
+        COALESCE(NULLIF(trim(a.kecamatan),''),c.kecamatan,'') district_label,
+        COALESCE(NULLIF(trim(a.kelurahan),''),c.kelurahan,'') kelurahan,
+        COALESCE(NULLIF(trim(a.lk),''),c.lk,'') lk,
+        COALESCE(NULLIF(trim(a.nuk),''),c.nuk,'') nuk,
+        COALESCE(NULLIF(trim(a.hp),''),'') hp_original,COALESCE(NULLIF(trim(a.minggu),''),'') week_original,
+        a.da_code da_original,COALESCE(NULLIF(trim(a.nama_da),''),'') da_name_original,
+        a.urut,a.gps,a.hb,c.no_identitas,COALESCE(NULLIF(trim(a.status_customer),''),c.status_customer,'') status_customer,
+        COALESCE(NULLIF(trim(a.tipe_rute),''),c.tipe_rute,'') tipe_rute,
+        a.depo,a.area,a.team,a.divisi,
+        ${targetExpr} resolved_da_tobe,
+        COALESCE(NULLIF(trim(rkp.rute_tobe),''),a.hp) resolved_route_tobe,
+        COALESCE(NULLIF(trim(rkp.pekan_tobe),''),a.minggu) resolved_week_tobe,
+        COALESCE(m.asp_cover,'') asp_cover,
+        CASE WHEN rkp.id IS NOT NULL THEN 'Naik Turun'
+             WHEN m.id IS NOT NULL AND trim(COALESCE(m.da_tobe,''))<>trim(COALESCE(a.da_code,''))
+               AND ${areaLookupEnabled?'1=1':"COALESCE(ap.approval_status,'')='ACC'"} THEN 'Perubahan Area'
+             ELSE '' END sumber_proses
+      FROM assignments a
+      LEFT JOIN customers c ON c.customer_code=a.customer_code
+      LEFT JOIN temp.pw_d_rkp rkp ON rkp.customer_code=a.customer_code AND rkp.divkey=upper(trim(a.divisi))
+      LEFT JOIN temp.pw_d_area m ON m.divkey=upper(trim(a.divisi)) AND m.teamkey=upper(trim(a.team))
+        AND m.depokey=upper(trim(a.depo))
+        AND m.keckey=upper(trim(substr(a.kecamatan,instr(a.kecamatan,'-')+1)))
+      LEFT JOIN pw_area_adjustment_approval ap ON ap.assignment_id=a.assignment_id AND ap.map_id=m.id
+        AND ap.customer_code=a.customer_code AND upper(trim(ap.divisi))=upper(trim(a.divisi))
+        AND trim(COALESCE(ap.da_tobe,''))=trim(COALESCE(m.da_tobe,''))
+      WHERE trim(COALESCE(a.depo,''))=?
+        AND upper(trim(COALESCE(a.divisi,''))) IN ('AB2','AB3','AB4')
+        AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
+    )
+    SELECT r.assignment_id,r.customer_code,r.customer_label,r.alamat,r.district_label,r.kelurahan,r.lk,r.nuk,
+      r.resolved_route_tobe rute_asis,r.resolved_week_tobe pekan_asis,r.resolved_da_tobe da_asis,
+      COALESCE(NULLIF(trim(sa.nama_da),''),CASE WHEN trim(r.resolved_da_tobe)=trim(r.da_original) THEN r.da_name_original ELSE '' END) da_name_asis,
+      CASE WHEN COALESCE(trim(sa.nama_da),'')<>'' THEN trim(r.resolved_da_tobe)||'-'||trim(sa.nama_da)
+           ELSE trim(COALESCE(r.resolved_da_tobe,'')) END da_tobe_label,
+      r.urut,r.gps,r.hb,r.no_identitas,r.status_customer,r.tipe_rute,r.depo,r.area,r.team,r.divisi,
+      r.resolved_da_tobe da_tobe,r.resolved_route_tobe rute_tobe,r.resolved_week_tobe pekan_tobe,
+      r.asp_cover,r.sumber_proses,
+      r.resolved_da_tobe||'-'||COALESCE(NULLIF(trim(sa.nama_da),''),CASE WHEN trim(r.resolved_da_tobe)=trim(r.da_original) THEN r.da_name_original ELSE '' END,'') da_asis_label
+    FROM resolved r
+    LEFT JOIN sales sa ON upper(trim(sa.da_code))=upper(trim(r.resolved_da_tobe))
+    ORDER BY CASE upper(trim(r.divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 ELSE 9 END,
+      r.team,r.resolved_da_tobe,CAST(trim(r.resolved_route_tobe) AS INTEGER),r.resolved_week_tobe,r.district_label,r.customer_code,r.assignment_id`,[depo]);
   }
   async function queryTrafficDetail(depo){
     const dbllRows=await queryTrafficDbllRows(depo);
@@ -267,14 +303,17 @@
   async function renderDbll(){
     const host=$('v95TrafficDbllTable');if(!host)return;
     try{
-      host.innerHTML='<div class="empty">Memuat DB LL customer-level dari Detail Pecah Wilayah V95…</div>';
+      host.innerHTML='<div class="empty">Memuat DB LL customer-level dari semua customer aktif AB2, AB3, dan AB4…</div>';
       if(!currentDbllRows.length)currentDbllRows=await queryTrafficDbllRows(currentDepot());
       const applied=applyCurrentChangesToDbll(currentDbllRows,currentItems);
       const list=applied.rows;
       const changed=list.filter(x=>x.keterangan!=='Tetap');
       const routeChanged=list.filter(x=>String(x.rute_asis)!==String(x.rute_tobe)||normalizeWeek(x.pekan_asis)!==normalizeWeek(x.pekan_tobe));
-      const shown=[...changed,...list.filter(x=>x.keterangan==='Tetap')].slice(0,160);
-      host.innerHTML=`<div class="v95-traffic-workload"><span class="pill">${fmt(list.length)} customer DB LL</span><span class="pill">${fmt(changed.length)} berubah</span><span class="pill">${fmt(routeChanged.length)} perubahan rute/pekan (PR)</span></div>${applied.conflicts?`<div class="notice">Ada ${fmt(applied.conflicts)} baris dengan mapping perubahan ganda yang belum dapat dipastikan. Baris tersebut mempertahankan nilai TOBE sumber.</div>`:''}<div class="v95-traffic-note">Kolom DA TOBE, R TOBE, dan P TOBE adalah sumber susunan TRAFIK TOBE. Status PR menunjukkan perbedaan R/P dari sumber Detail Pecah Wilayah; status ini bukan otomatis catatan switch manual. Tab PERUBAHAN hanya mencatat switch manual yang kamu lakukan pada jadwal TOBE. Switch manual juga tercermin di DB LL dan Excel export. Ditampilkan ${fmt(shown.length)} baris pertama; Excel memuat seluruh baris.</div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama</th><th>Kecamatan</th><th>DA ASIS</th><th>R ASIS</th><th>P ASIS</th><th>DA TOBE</th><th>R TOBE</th><th>P TOBE</th><th>Keterangan</th></tr></thead><tbody>${shown.map(x=>`<tr><td>${esc(x.customer_code)}</td><td>${esc(x.customer_label)}</td><td>${esc(x.district_label)}</td><td>${esc(x.da_asis)}</td><td>${esc(x.rute_asis)}</td><td>${esc(x.pekan_asis)}</td><td>${esc(x.da_tobe)}</td><td><b>${esc(x.rute_tobe)}</b></td><td>${esc(x.pekan_tobe)}</td><td>${esc(x.keterangan)}</td></tr>`).join('')}</tbody></table></div>`;
+      const pageCount=Math.max(1,Math.ceil(list.length/dbllPageSize));
+      dbllPage=Math.max(0,Math.min(dbllPage,pageCount-1));
+      const start=dbllPage*dbllPageSize,shown=list.slice(start,start+dbllPageSize);
+      const from=list.length?start+1:0,to=Math.min(start+dbllPageSize,list.length);
+      host.innerHTML=`<div class="v95-traffic-workload"><span class="pill">${fmt(list.length)} customer DB LL · AB2/AB3/AB4</span><span class="pill">${fmt(changed.length)} berubah karena switch manual</span><span class="pill">${fmt(routeChanged.length)} berbeda rute/pekan dari baseline</span></div>${applied.conflicts?`<div class="notice">Ada ${fmt(applied.conflicts)} baris dengan mapping perubahan ganda yang belum dapat dipastikan. Baris tersebut mempertahankan nilai TOBE sumber.</div>`:''}<div class="v95-traffic-note">DB LL memuat seluruh assignment aktif (HP 1–6) divisi AB2, AB3, dan AB4 untuk depo terpilih, tanpa membatasi tim BINTANG/OT. Kolom ASIS mengambil DA TOBE, RUTE TOBE, dan PEKAN TOBE hasil Pecah Wilayah sebagai baseline. Kolom TOBE memakai rute/pekan jadwal Trafik TOBE; awalnya sama dengan baseline dan berubah hanya setelah switch pada Trafik TOBE. Ditampilkan ${fmt(from)}–${fmt(to)} dari ${fmt(list.length)} customer; 50 baris per halaman. Export Excel tetap memuat seluruh customer.</div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama</th><th>Kecamatan</th><th>DA ASIS</th><th>R ASIS</th><th>P ASIS</th><th>DA TOBE</th><th>R TOBE</th><th>P TOBE</th><th>Keterangan</th></tr></thead><tbody>${shown.map(x=>`<tr><td>${esc(x.customer_code)}</td><td>${esc(x.customer_label)}</td><td>${esc(x.district_label)}</td><td>${esc(x.da_asis)}</td><td>${esc(x.rute_asis)}</td><td>${esc(x.pekan_asis)}</td><td>${esc(x.da_tobe)}</td><td><b>${esc(x.rute_tobe)}</b></td><td>${esc(x.pekan_tobe)}</td><td>${esc(x.keterangan)}</td></tr>`).join('')||'<tr><td colspan="10" class="empty">Tidak ada customer aktif AB2/AB3/AB4 pada depo ini.</td></tr>'}</tbody></table></div><div class="v95-traffic-dbll-pager"><span>Halaman ${fmt(dbllPage+1)} dari ${fmt(pageCount)} · ${fmt(from)}–${fmt(to)} / ${fmt(list.length)}</span><div><button type="button" data-v95-traffic-dbll-page="prev" ${dbllPage===0?'disabled':''}>‹ Sebelumnya</button><button type="button" data-v95-traffic-dbll-page="next" ${dbllPage>=pageCount-1?'disabled':''}>Berikutnya ›</button></div></div>`;
     }catch(e){host.innerHTML=`<div class="empty">DB LL gagal dimuat: ${esc(e.message||e)}</div>`;}
   }
   function scheduleDistrictsForDisplay(group){
@@ -470,7 +509,7 @@
 
   function loadPlan(id){
     const p=localRows('SELECT * FROM traffic_plans WHERE id=?',[id])[0];if(!p)throw new Error('Simulasi tidak ditemukan.');
-    currentPlan=p;currentPlanId=id;currentItems=localRows('SELECT * FROM traffic_plan_items WHERE plan_id=? ORDER BY scenario,week_code,route_no,asp_code,sort_no',[id]);currentDbllRows=[];
+    currentPlan=p;currentPlanId=id;currentItems=localRows('SELECT * FROM traffic_plan_items WHERE plan_id=? ORDER BY scenario,week_code,route_no,asp_code,sort_no',[id]);currentDbllRows=[];dbllPage=0;
     $('v95TrafficPlanName').value=p.plan_name||'';$('v95TrafficPeriod').value=p.period_label||'';$('v95TrafficTargetMin').value=p.target_min_da||3;$('v95TrafficTargetMax').value=p.target_max_da||4;$('v95TrafficKmSame').value=p.km_same_district||5;$('v95TrafficKmDifferent').value=p.km_different_district||10;
     renderAllTabs();if(activeTab==='dbll')renderDbll();setStatus(planReferencesCurrent(p)?`Simulasi ${p.plan_name} berhasil dimuat · ${fmt(currentItems.length)} baris detail.`:`Simulasi ${p.plan_name} adalah arsip dengan referensi lama. Untuk jadwal terbaru, bangun ulang simulasi sebelum simpan/export.`);
   }
@@ -537,7 +576,7 @@
     setBusy(true,'Menyiapkan Detail Pecah Wilayah V95…');await new Promise(r=>setTimeout(r,40));
     try{
       const raw=await queryTrafficDetail(depo);
-      currentDbllRows=raw.dbllRows||[];
+      currentDbllRows=raw.dbllRows||[];dbllPage=0;
       if(!raw.asis.length)throw new Error(`Tidak ditemukan customer pada ${depo} dengan aturan Detail Pecah Wilayah (Rute 1–6).`);
       const areasTobe=currentRefs.areasTobe;
       setStatus(`Menyusun rute ASIS… ${fmt(raw.asis.length)} kombinasi DA/rute/kecamatan.`);await new Promise(r=>setTimeout(r,40));
@@ -883,7 +922,11 @@
       if(state.active&&targetRoute)finishSwap(state.sourceId,targetRoute,targetWeek);
     });
     host.addEventListener('pointercancel',()=>{pointerDrag=null;clearDragStyles();});
-    host.addEventListener('click',e=>{const tab=e.target.closest('[data-v95-traffic-tab]');if(tab){setTab(tab.dataset.v95TrafficTab);return;}});
+    host.addEventListener('click',e=>{
+      const dbllPager=e.target.closest('[data-v95-traffic-dbll-page]');
+      if(dbllPager){if(dbllPager.disabled)return;dbllPage=Math.max(0,dbllPage+(dbllPager.dataset.v95TrafficDbllPage==='next'?1:-1));renderDbll();return;}
+      const tab=e.target.closest('[data-v95-traffic-tab]');if(tab){setTab(tab.dataset.v95TrafficTab);return;}
+    });
     host.addEventListener('change',e=>{
       const b=e.target.closest('[data-v95-traffic-asp-change]');if(b){updateAsp(b.dataset.v95TrafficAspChange,b.dataset.v95TrafficScenario,b.value).catch(err=>setStatus(err.message,true));return;}
       const move=e.target.closest('[data-v95-traffic-move-area]');if(move)moveAreaTobe(move.dataset.v95TrafficMoveArea,move.value).catch(err=>{setStatus(err.message,true);renderAreaTobe();});
@@ -893,7 +936,7 @@
       if(e.target.id==='v95TrafficAddAreaTobe'){addAreaTobe().catch(err=>setStatus(err.message,true));return;}
       const del=e.target.closest('[data-v95-traffic-del-area]');if(del){deleteAreaTobe(del.dataset.v95TrafficDelArea).catch(err=>setStatus(err.message,true));return;}
     });
-    $('v95TrafficDepot')?.addEventListener('change',()=>{currentPlanId='';currentPlan=null;currentItems=[];currentDbllRows=[];loadRefs();loadPlans();renderAllTabsAndSummary();restorePlanForCurrentDepot();});
+    $('v95TrafficDepot')?.addEventListener('change',()=>{currentPlanId='';currentPlan=null;currentItems=[];currentDbllRows=[];dbllPage=0;loadRefs();loadPlans();renderAllTabsAndSummary();restorePlanForCurrentDepot();});
     $('v95TrafficPlanSelect')?.addEventListener('change',e=>{if(e.target.value)try{loadPlan(e.target.value)}catch(err){setStatus(err.message,true)}});
     $('v95TrafficWeekView')?.addEventListener('change',()=>{renderSchedule('ASIS');renderSchedule('TOBE')});
     $('v95TrafficBuild')?.addEventListener('click',()=>buildSimulation().catch(err=>{console.error('Trafik Kiriman:',err);setStatus('Simulasi gagal: '+(err.message||err),true)}));
@@ -931,13 +974,15 @@
       #v95TrafficModule .v95-traffic-dayitem .v95-traffic-item-note{color:#8a5a12;background:#fff7e6;padding:3px 5px;border-radius:5px;white-space:normal}
       #v95TrafficModule .v95-traffic-dayitem select{width:100%;min-width:130px;margin-top:3px}
       #v95TrafficModule .v95-traffic-note{font-size:11px;color:var(--muted);line-height:1.45;margin-top:8px}
+      #v95TrafficModule .v95-traffic-dbll-pager{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:11px;color:var(--muted)}
+      #v95TrafficModule .v95-traffic-dbll-pager>div{display:flex;gap:6px}
       #v95TrafficModule .v95-traffic-actions{display:flex;gap:7px;flex-wrap:wrap;align-items:end}
       #v95TrafficModule .v95-traffic-formrow{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:10px 0;padding:10px;background:#f8fafc;border:1px solid var(--line);border-radius:8px}
       #v95TrafficModule .v95-traffic-formrow label{min-width:115px;flex:1}
       @media(max-width:850px){#v95TrafficModule .v95-traffic-kpi{grid-template-columns:repeat(2,minmax(0,1fr))}#v95TrafficModule .v95-traffic-toolbar{align-items:stretch}#v95TrafficModule .v95-traffic-toolbar>*{flex:1 1 130px}}
     </style>
     <div class="sectiontitle"><div><h2>Trafik Kiriman</h2><span class="hint">Susunan kiriman otomatis dari Detail Pecah Wilayah V95 dengan Area ASP TOBE sebagai referensi tujuan.</span></div><span class="pill">CustomerStudio V95</span></div>
-    <div class="notice"><b>Prinsip simulasi:</b> data customer, DA ASIS, Rute ASIS, dan Pekan ASIS diambil langsung dari cache Detail Pecah Wilayah V95. Area ASP TOBE diisi di modul ini dan digunakan untuk memetakan ASP pada jadwal awal maupun tujuan. DB LL customer-level menjadi sumber susunan TOBE melalui DA TOBE, R TOBE, dan P TOBE. Nilai tersebut mengikuti RKP Naik Turun dan DA-KEC &amp; Perubahan Area; ASP Cover di DA-KEC menjadi prioritas penempatan ASP tujuan. Simulasi dan switch rute hanya mengubah skenario Trafik, bukan assignment customer.</div>
+    <div class="notice"><b>Prinsip simulasi:</b> DB LL memuat seluruh customer aktif divisi AB2, AB3, dan AB4. ASIS Trafik memakai DA TOBE, Rute TOBE, dan Pekan TOBE dari Pecah Wilayah sebagai baseline. Area ASP TOBE diisi di modul ini dan digunakan untuk memetakan ASP pada jadwal awal maupun tujuan. TOBE Trafik memakai rute dan pekan hasil jadwal Trafik TOBE, tidak mengambil ulang Rute/Pekan TOBE Pecah Wilayah setelah baseline ASIS dibentuk; ASP Cover di DA-KEC menjadi prioritas penempatan ASP tujuan. Simulasi dan switch rute hanya mengubah skenario Trafik, bukan assignment customer.</div>
     <div class="v95-traffic-toolbar">
       <label>Depo<select id="v95TrafficDepot"></select></label>
       <label>Nama simulasi<input id="v95TrafficPlanName" value="Trafik ${esc(periodDefault())}" style="min-width:190px"></label>
