@@ -40,6 +40,9 @@
       .v95-multi-trigger.has-selection{border-color:var(--primary,#315efb)!important;background:var(--soft,#f4f7ff)!important}
       .v95-multi-menu{position:absolute;z-index:15000;top:calc(100% + 5px);left:0;width:min(340px,calc(100vw - 28px));min-width:min(260px,calc(100vw - 28px));max-height:min(390px,68vh);display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--line,#d7deea);border-radius:11px;background:var(--panel,#fff);color:var(--ink,#1f2937);box-shadow:0 14px 36px rgba(15,23,42,.2)}
       .v95-multi-menu[hidden]{display:none!important}
+      /* Open menus are portalled to BODY so sticky/overflow/transform ancestors
+         cannot clip them or paint them underneath tables and mobile navigation. */
+      .v95-multi-menu.v95-multi-menu-portal{position:fixed!important;z-index:2147483000!important;left:var(--v95-filter-left,10px)!important;right:auto!important;top:var(--v95-filter-top,10px)!important;bottom:auto!important;width:var(--v95-filter-width,340px)!important;min-width:0!important;max-width:calc(100vw - 20px)!important;max-height:var(--v95-filter-max-height,390px)!important;overflow-y:auto!important;overscroll-behavior:contain;isolation:isolate;}
       .v95-multi-menu[data-align=right]{left:auto;right:0}
       .v95-multi-search input{width:100%;min-height:36px;padding:7px 9px;border:1px solid var(--line,#d7deea);border-radius:7px;background:var(--bg,#fff);color:var(--ink,#1f2937);font-size:12px}
       .v95-multi-actions{display:flex;gap:7px}
@@ -146,8 +149,62 @@
   function escapeHtml(value){
     return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   }
+  function restoreMenuToFilter(ui){
+    if(!ui)return;
+    if(ui.menu.parentElement===document.body){
+      ui.wrap.appendChild(ui.menu);
+    }
+    ui.menu.classList.remove('v95-multi-menu-portal');
+    ui.menu.style.removeProperty('--v95-filter-left');
+    ui.menu.style.removeProperty('--v95-filter-top');
+    ui.menu.style.removeProperty('--v95-filter-width');
+    ui.menu.style.removeProperty('--v95-filter-max-height');
+  }
+  function positionPortalMenu(button,menu){
+    if(!button||!menu)return;
+    const rect=button.getBoundingClientRect();
+    const vw=Math.max(320,document.documentElement.clientWidth||window.innerWidth||320);
+    const vh=Math.max(320,window.innerHeight||document.documentElement.clientHeight||320);
+    const margin=10;
+    let left=margin,top=margin,width=Math.min(340,vw-margin*2),maxHeight=Math.min(390,vh-margin*2);
+    if(vw<=650){
+      // On phones use a readable bottom sheet. This avoids menus being hidden
+      // behind the sticky navigation or clipped by horizontally scrolling panels.
+      width=vw-margin*2;
+      maxHeight=Math.min(460,Math.round(vh*.62));
+      left=margin;
+      top=Math.max(margin,vh-maxHeight-margin);
+    }else{
+      left=Math.max(margin,Math.min(rect.left,vw-width-margin));
+      const below=Math.max(0,vh-rect.bottom-margin);
+      const above=Math.max(0,rect.top-margin);
+      const preferred=Math.min(390,Math.max(230,menu.scrollHeight||300));
+      if(below>=Math.min(preferred,190)||below>=above){
+        top=Math.min(vh-margin-120,rect.bottom+5);
+        maxHeight=Math.max(120,Math.min(390,vh-top-margin));
+      }else{
+        maxHeight=Math.max(120,Math.min(390,above));
+        top=Math.max(margin,rect.top-maxHeight-5);
+      }
+    }
+    menu.classList.add('v95-multi-menu-portal');
+    menu.style.setProperty('--v95-filter-left',`${Math.round(left)}px`);
+    menu.style.setProperty('--v95-filter-top',`${Math.round(top)}px`);
+    menu.style.setProperty('--v95-filter-width',`${Math.round(width)}px`);
+    menu.style.setProperty('--v95-filter-max-height',`${Math.round(maxHeight)}px`);
+  }
   function closeAll(exceptId=''){
-    for(const [id,ui] of controls){ if(id!==exceptId){ui.menu.hidden=true;ui.button.setAttribute('aria-expanded','false');} }
+    for(const [id,ui] of controls){
+      if(id===exceptId)continue;
+      ui.menu.hidden=true;
+      ui.button.setAttribute('aria-expanded','false');
+      restoreMenuToFilter(ui);
+    }
+  }
+  function repositionOpenMenus(){
+    for(const ui of controls.values()){
+      if(!ui.menu.hidden&&ui.menu.parentElement===document.body)positionPortalMenu(ui.button,ui.menu);
+    }
   }
   function initializeSelect(select){
     if(!select || select.dataset.v95MultiReady==='1') return;
@@ -181,20 +238,36 @@
     const ui={wrap,button,buttonText:button.querySelector('.v95-multi-trigger-text'),counter:button.querySelector('.v95-multi-counter'),menu,search:menu.querySelector('input'),list:menu.querySelector('.v95-multi-list')};
     controls.set(select.id,ui);
     button.addEventListener('click',()=>{
-      const open=menu.hidden;closeAll(select.id);menu.hidden=!open;button.setAttribute('aria-expanded',open?'true':'false');
-      if(open){
-        // The legacy V95 cascades lazily load select options on focus. The visible
-        // multi-filter button must trigger the same path before rendering choices.
-        select.dispatchEvent(new Event('focus'));
-        const rect=button.getBoundingClientRect();
-        menu.dataset.align=(rect.left+Math.min(340,window.innerWidth-28)>window.innerWidth-12)?'right':'left';
-        ui.search.value='';setTimeout(()=>{refreshControl(select);renderOptions(select);ui.search.focus({preventScroll:true});},0);
+      const open=menu.hidden;
+      closeAll(select.id);
+      if(!open){
+        menu.hidden=true;
+        button.setAttribute('aria-expanded','false');
+        restoreMenuToFilter(ui);
+        return;
       }
+      menu.hidden=false;
+      button.setAttribute('aria-expanded','true');
+      // Legacy V95 cascades lazily load native options on focus.
+      select.dispatchEvent(new Event('focus'));
+      // Move the visible menu to BODY. A large z-index alone cannot escape
+      // overflow clipping or a transformed/sticky stacking context.
+      document.body.appendChild(menu);
+      ui.search.value='';
+      positionPortalMenu(button,menu);
+      setTimeout(()=>{
+        refreshControl(select);
+        renderOptions(select);
+        positionPortalMenu(button,menu);
+        try{ui.search.focus({preventScroll:true});}catch(_){ui.search.focus();}
+      },0);
     });
     ui.search.addEventListener('input',()=>renderOptions(select));
     menu.querySelector('[data-v95-multi-all]').addEventListener('click',()=>setValues(select,optionsFor(select).map(o=>String(o.value)),true));
     menu.querySelector('[data-v95-multi-clear]').addEventListener('click',()=>setValues(select,[],true));
-    menu.querySelector('[data-v95-multi-done]').addEventListener('click',()=>{menu.hidden=true;button.setAttribute('aria-expanded','false');button.focus();});
+    menu.querySelector('[data-v95-multi-done]').addEventListener('click',()=>{
+      menu.hidden=true;button.setAttribute('aria-expanded','false');restoreMenuToFilter(ui);button.focus();
+    });
     refreshControl(select);
   }
   function refreshSelect(select){
@@ -206,9 +279,11 @@
     setValues(select,kept,false);
   }
   document.addEventListener('click',e=>{
-    if(!e.target.closest('.v95-multi-filter'))closeAll();
+    if(!e.target.closest('.v95-multi-filter')&&!e.target.closest('.v95-multi-menu'))closeAll();
   });
   document.addEventListener('keydown',e=>{if(e.key==='Escape')closeAll();});
+  window.addEventListener('resize',repositionOpenMenus,{passive:true});
+  document.addEventListener('scroll',repositionOpenMenus,true);
   function scan(root=document){
     if(root===document){for(const id of FILTER_IDS){const el=$(id);if(el)refreshSelect(el);}return;}
     if(root instanceof HTMLSelectElement && FILTER_IDS.includes(root.id))refreshSelect(root);
@@ -219,7 +294,7 @@
     for(const record of records){
       if(record.type!=='childList')continue;
       // Ignore the checkbox-list updates created by this add-on itself.
-      if(record.target instanceof Element && record.target.closest('.v95-multi-filter'))continue;
+      if(record.target instanceof Element && (record.target.closest('.v95-multi-filter')||record.target.closest('.v95-multi-menu')))continue;
       for(const node of [...record.addedNodes]){
         if(node instanceof Element)scan(node);
       }
