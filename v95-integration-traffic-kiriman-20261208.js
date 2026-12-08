@@ -228,9 +228,16 @@
       g.asp_code=selected?.code||'';
       if(g.asp_code){const k=`${g.asp_code}|${weekKey}`;load.set(k,(load.get(k)||0)+1);}
       g.districts=[...g.districtMap.values()].sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'id'));
-      g.district_list=g.districts.map(x=>x.label).join(', ');
       g.division_list=[...g.divisionSet].sort().join(', ');
       g.team_list=[...g.teamSet].sort().join(', ');
+      // For BINTANG teams, schedule text shows only the two busiest districts.
+      // Keep g.districts complete: ASP coverage scoring and route reasoning still
+      // use every district; this limit is presentation-only.
+      const isBintang=[...g.teamSet].some(t=>/\bBINTANG\b/i.test(String(t)));
+      const districtsForSchedule=isBintang?g.districts.slice(0,2):g.districts;
+      g.district_list=districtsForSchedule.map(x=>x.label).join(', ');
+      g.district_list_count=g.districts.length;
+      g.district_display_count=districtsForSchedule.length;
       const notes=[];
       if(g.asp_cover_conflict)notes.push('ASP Cover pada kecamatan DA ini berbeda-beda; gunakan penetapan manual di jadwal atau samakan ASP Cover di DA-KEC.');
       if(forcedCode&&!forcedMeta)notes.push(`ASP Cover ${forcedCode} belum terdaftar pada Area ASP TOBE.`);
@@ -451,6 +458,141 @@
     }
     await persist();renderSchedule(scenario);renderDetail();renderChanges();setStatus(`ASP untuk ${row.da_code} diperbarui menjadi ${aspCode||'Belum ditetapkan'}.`);
   }
+  function describeChangeItem(x,manualRoute=false){
+    const reasons=[];
+    if(String(x.asis_da)!==String(x.tobe_da))reasons.push(`DA berubah (${x.asis_da} → ${x.tobe_da})`);
+    if(Number(x.asis_route)!==Number(x.tobe_route))reasons.push(manualRoute?'Rute berubah (switch manual)':'Rute berubah');
+    const sameWeek=normalizeWeek(x.asis_week)===normalizeWeek(x.tobe_week);
+    if(!sameWeek)reasons.push('Pekan berubah');
+    if(String(x.asp_code||'')!==String(x.tobe_asp_code||''))reasons.push(`ASP berubah (${x.asp_code||'belum ditetapkan'} → ${x.tobe_asp_code||'belum ditetapkan'})`);
+    return reasons.length?[sameWeek?'Pekan Sama':'Pekan Berubah',...reasons].join(' · '):'';
+  }
+  function persistChangeItem(x,stamp){
+    x.notes=describeChangeItem(x,true);x.updated_at=stamp;
+    db.run('UPDATE traffic_plan_items SET tobe_route=?,tobe_week=?,tobe_asp_code=?,notes=?,updated_at=? WHERE id=?',[
+      String(x.tobe_route),String(x.tobe_week),String(x.tobe_asp_code||''),x.notes,stamp,x.id
+    ]);
+  }
+  function getChangeRowsForTobeSlot(daCode,routeNo,weekCode){
+    return currentItems.filter(x=>x.scenario==='CHANGE'&&String(x.tobe_da)===String(daCode)&&
+      Number(x.tobe_route)===Number(routeNo)&&
+      (normalizeWeek(x.tobe_week)===normalizeWeek(weekCode)||weekSlots(x.tobe_week).includes(weekCode)));
+  }
+  function createManualChangeForMovedSlot(row,fromRoute,toRoute,newAsp,stamp){
+    // A manual row is needed when the original ASIS→TOBE comparison did not
+    // already contain a change for this DA/route slot.
+    const asis=currentItems.find(x=>x.scenario==='ASIS'&&String(x.da_code)===String(row.da_code)&&
+      x.week_code===row.week_code&&Number(x.route_no)===Number(fromRoute))||
+      currentItems.find(x=>x.scenario==='ASIS'&&String(x.da_code)===String(row.da_code)&&x.week_code===row.week_code);
+    if(!asis)return;
+    const change={
+      id:mkId(),plan_id:currentPlanId,scenario:'CHANGE',week_code:asis.week_code,route_no:Number(asis.route_no),
+      asp_code:String(asis.asp_code||''),da_code:asis.da_code,da_name:asis.da_name,
+      district_list:row.district_list||asis.district_list,customer_count:Number(row.customer_count||asis.customer_count||0),
+      division_list:row.division_list||asis.division_list||'',team_list:row.team_list||asis.team_list||'',asp_candidates:'[]',
+      asis_da:asis.da_code,asis_route:String(asis.route_no),asis_week:asis.week_code,
+      tobe_da:row.da_code,tobe_route:String(toRoute),tobe_week:row.week_code,tobe_asp_code:String(newAsp||''),
+      locked:0,sort_no:Math.max(0,...currentItems.map(x=>Number(x.sort_no)||0))+1,notes:'',updated_at:stamp
+    };
+    change.notes=describeChangeItem(change,true);
+    if(!change.notes)return;
+    db.run(`INSERT INTO traffic_plan_items(id,plan_id,scenario,week_code,route_no,asp_code,da_code,da_name,district_list,customer_count,division_list,team_list,asp_candidates,asis_da,asis_route,asis_week,tobe_da,tobe_route,tobe_week,tobe_asp_code,locked,sort_no,notes,updated_at)
+      VALUES(${Array(24).fill('?').join(',')})`,[
+      change.id,change.plan_id,change.scenario,change.week_code,change.route_no,change.asp_code,change.da_code,change.da_name,
+      change.district_list,change.customer_count,change.division_list,change.team_list,change.asp_candidates,change.asis_da,
+      change.asis_route,change.asis_week,change.tobe_da,change.tobe_route,change.tobe_week,change.tobe_asp_code,
+      change.locked,change.sort_no,change.notes,change.updated_at
+    ]);
+    currentItems.push(change);
+  }
+  function applyChangeRowsForMovedSlot(rows,row,fromRoute,toRoute,newAsp,stamp){
+    if(!rows.length){createManualChangeForMovedSlot(row,fromRoute,toRoute,newAsp,stamp);return;}
+    for(const x of rows.slice()){
+      x.tobe_route=String(toRoute);
+      x.tobe_asp_code=String(newAsp||'');
+      const note=describeChangeItem(x,true);
+      if(!note){
+        db.run('DELETE FROM traffic_plan_items WHERE id=?',[x.id]);
+        currentItems=currentItems.filter(y=>y.id!==x.id);
+      }else persistChangeItem(x,stamp);
+    }
+  }
+  function buildTobeRouteLoad(excludeIds){
+    const excluded=new Set(excludeIds||[]),load=new Map();
+    for(const x of currentItems){
+      if(x.scenario!=='TOBE'||excluded.has(x.id)||!x.asp_code)continue;
+      const key=[x.asp_code,x.week_code,x.route_no].join('|');
+      load.set(key,(load.get(key)||0)+1);
+    }
+    return load;
+  }
+  function resolveAspForMovedItem(row,targetRoute,load){
+    const forced=String(row.notes||'').match(/ASP Cover\s+(.+?)\s+dari DA-KEC diprioritaskan/i);
+    if(forced)return {code:forced[1].trim(),detail:'ASP Cover DA-KEC'};
+    let candidates=[];
+    try{candidates=Array.isArray(row.asp_candidates)?row.asp_candidates:JSON.parse(row.asp_candidates||'[]');}catch(_){candidates=[];}
+    const active=new Set(currentRefs.aspTobe.map(x=>String(x.asp_code)));
+    const viable=candidates.filter(c=>c&&c.code&&c.eligible!==false&&!c.forced_missing&&active.has(String(c.code))&&Number(c.score||0)>0);
+    viable.sort((a,b)=>{
+      const la=load.get([a.code,row.week_code,targetRoute].join('|'))||0;
+      const lb=load.get([b.code,row.week_code,targetRoute].join('|'))||0;
+      return la-lb||Number(b.score||0)-Number(a.score||0)||Number(a.km||999)-Number(b.km||999)||String(a.code).localeCompare(String(b.code));
+    });
+    if(viable.length){const chosen=viable[0];return {code:String(chosen.code),detail:`cakupan ${Math.round(Number(chosen.coverPct||0)*100)}%`};}
+    // Older saved plans may not contain candidate metadata. Preserve their
+    // known ASP instead of silently assigning a DA outside its covered area.
+    if(!Array.isArray(candidates)||!candidates.length){
+      const existing=String(row.asp_code||'');
+      if(existing&&active.has(existing))return {code:existing,detail:'ASP tersimpan (kandidat area tidak tersedia)'};
+    }
+    return {code:'',detail:'tidak ada ASP TOBE dengan cakupan kecamatan yang sesuai'};
+  }
+  function notesAfterAutoAsp(row,aspResult){
+    const old=String(row.notes||'').split(/(?<=[.!])\s+/).map(x=>x.trim()).filter(Boolean)
+      .filter(x=>!/^Beban \d+ DA (?:melebihi target|masih di bawah target)/i.test(x))
+      .filter(x=>!/^ASP otomatis disesuaikan/i.test(x));
+    old.push(aspResult.code
+      ?`ASP otomatis disesuaikan ke ${aspResult.code} berdasarkan Area ASP TOBE (${aspResult.detail}).`
+      :`ASP belum dapat ditentukan otomatis: ${aspResult.detail}. Silakan pilih ASP pada jadwal TOBE.`);
+    return old.join(' ');
+  }
+  async function swapSameDaRoutes(sourceId,targetId){
+    if(!currentPlanId)throw new Error('Bangun atau pilih simulasi terlebih dahulu.');
+    if(!planReferencesCurrent(currentPlan))throw new Error('Referensi DA-KEC atau Area ASP TOBE sudah berubah. Bangun ulang simulasi sebelum switch.');
+    const source=currentItems.find(x=>x.id===sourceId&&x.scenario==='TOBE');
+    const target=currentItems.find(x=>x.id===targetId&&x.scenario==='TOBE');
+    if(!source||!target)throw new Error('Jadwal DA yang akan ditukar tidak ditemukan pada Trafik TOBE.');
+    if(source.id===target.id)return;
+    if(String(source.da_code)!==String(target.da_code))throw new Error('Switch hanya untuk DA yang sama. Seret jadwal ke kartu DA dengan kode yang sama pada rute lain.');
+    if(source.week_code!==target.week_code)throw new Error('Switch hanya dapat dilakukan pada pekan yang sama.');
+    const fromSource=Number(source.route_no),fromTarget=Number(target.route_no);
+    if(fromSource===fromTarget)throw new Error('Pilih jadwal DA yang sama pada nomor rute berbeda.');
+    const excluded=[source.id,target.id],load=buildTobeRouteLoad(excluded),stamp=nowIso();
+    const sourceAsp=resolveAspForMovedItem(source,fromTarget,load);
+    if(sourceAsp.code)load.set([sourceAsp.code,source.week_code,fromTarget].join('|'),(load.get([sourceAsp.code,source.week_code,fromTarget].join('|'))||0)+1);
+    const targetAsp=resolveAspForMovedItem(target,fromSource,load);
+    const sourceNotes=notesAfterAutoAsp(source,sourceAsp),targetNotes=notesAfterAutoAsp(target,targetAsp);
+    // Capture both route-linked change groups before either route is updated.
+    // This prevents the first same-DA move from being picked up by the second.
+    const sourceChanges=getChangeRowsForTobeSlot(source.da_code,fromSource,source.week_code);
+    const targetChanges=getChangeRowsForTobeSlot(target.da_code,fromTarget,target.week_code);
+    db.run('BEGIN');
+    try{
+      db.run('UPDATE traffic_plan_items SET route_no=?,tobe_route=?,asp_code=?,locked=1,notes=?,updated_at=? WHERE id=?',
+        [fromTarget,String(fromTarget),sourceAsp.code,sourceNotes,stamp,source.id]);
+      db.run('UPDATE traffic_plan_items SET route_no=?,tobe_route=?,asp_code=?,locked=1,notes=?,updated_at=? WHERE id=?',
+        [fromSource,String(fromSource),targetAsp.code,targetNotes,stamp,target.id]);
+      source.route_no=fromTarget;source.tobe_route=String(fromTarget);source.asp_code=sourceAsp.code;source.notes=sourceNotes;source.locked=1;source.updated_at=stamp;
+      target.route_no=fromSource;target.tobe_route=String(fromSource);target.asp_code=targetAsp.code;target.notes=targetNotes;target.locked=1;target.updated_at=stamp;
+      applyChangeRowsForMovedSlot(sourceChanges,source,fromSource,fromTarget,sourceAsp.code,stamp);
+      applyChangeRowsForMovedSlot(targetChanges,target,fromTarget,fromSource,targetAsp.code,stamp);
+      db.run('COMMIT');
+    }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
+    await persist();
+    renderSchedule('TOBE');renderDetail();renderChanges();updateSummary();
+    const da=source.da_code;
+    setStatus(`Switch DA ${da} berhasil: R${fromSource}.${source.week_code} ↔ R${fromTarget}.${source.week_code}. ASP dihitung ulang berdasarkan kecamatan: ${sourceAsp.code||'belum ditentukan'} untuk R${fromTarget}, ${targetAsp.code||'belum ditentukan'} untuk R${fromSource}.`);
+  }
   function renderEditableSchedule(scenario){
     const wk=$('v95TrafficWeekView')?.value||'1-3';const host=$(scenario==='ASIS'?'v95TrafficAsisTable':'v95TrafficTobeTable');if(!host)return;
     const list=routeRows(scenario,wk);const aspList=aspRefsFor(scenario).slice();if(list.some(x=>!x.asp_code)&&!aspList.some(x=>!x.asp_code))aspList.push({asp_code:'',asp_name:'Belum ditentukan',nopol:'',vehicle_type:''});
@@ -462,13 +604,13 @@
       const max=Math.max(1,...byDay.map(a=>a.length));
       for(let ix=0;ix<max;ix++){
         out+=`<tr><td>${ix===0?`<b>${esc(asp.asp_name)}</b><div class="hint">${esc(asp.nopol)} · ${esc(asp.vehicle_type)}</div>`:''}</td><td>${ix===0?esc(asp.asp_code):''}</td>`;
-        byDay.forEach((day)=>{const x=day[ix];if(!x){out+='<td></td>';return;}const opts=aspList.map(a=>`<option value="${esc(a.asp_code)}" ${a.asp_code===x.asp_code?'selected':''}>${esc(a.asp_code)} · ${esc(a.asp_name)}</option>`).join('');out+=`<td><div class="v95-traffic-dayitem"><b>${esc(x.da_code)}</b> · ${esc(x.da_name)}<small>${esc(x.district_list)}</small><small>${fmt(x.customer_count)} customer</small>${x.notes?`<small class="v95-traffic-item-note">${esc(x.notes)}</small>`:''}<select data-v95-traffic-asp-change="${esc(x.id)}" data-v95-traffic-scenario="${scenario}"><option value="">Belum ditentukan</option>${opts}</select></div></td>`;});
+        byDay.forEach((day)=>{const x=day[ix];if(!x){out+='<td></td>';return;}const opts=aspList.map(a=>`<option value="${esc(a.asp_code)}" ${a.asp_code===x.asp_code?'selected':''}>${esc(a.asp_code)} · ${esc(a.asp_name)}</option>`).join('');const drag=scenario==='TOBE';const dragAttrs=drag?`data-v95-traffic-drop-id="${esc(x.id)}" data-v95-traffic-drop-week="${esc(x.week_code)}" data-v95-traffic-drop-route="${esc(x.route_no)}"`:'';const handle=drag?`<span class="v95-traffic-drag-handle" draggable="true" data-v95-traffic-drag-handle="${esc(x.id)}" title="Seret ke jadwal DA yang sama pada rute lain" aria-label="Seret untuk switch rute DA yang sama">⠿</span>`:'';out+=`<td><div class="v95-traffic-dayitem ${drag?'v95-traffic-draggable':''}" ${dragAttrs}>${handle}<b>${esc(x.da_code)}</b> · ${esc(x.da_name)}<small>${esc(x.district_list)}</small><small>${fmt(x.customer_count)} customer</small>${x.notes?`<small class="v95-traffic-item-note">${esc(x.notes)}</small>`:''}<select data-v95-traffic-asp-change="${esc(x.id)}" data-v95-traffic-scenario="${scenario}"><option value="">Belum ditentukan</option>${opts}</select></div></td>`;});
         out+='</tr>';
       }
     }
     out+='</tbody></table></div>';
     const stats=[];for(const asp of aspList){for(let day=1;day<=6;day++){const n=list.filter(x=>x.asp_code===asp.asp_code&&x.route_no===day).length;if(!n)continue;const min=Number($('v95TrafficTargetMin').value||3),max=Number($('v95TrafficTargetMax').value||4);const km=estimateKm(list.filter(x=>x.asp_code===asp.asp_code&&x.route_no===day),$('v95TrafficKmSame').value,$('v95TrafficKmDifferent').value);stats.push(`<span class="pill">${esc(asp.asp_code)} R${day}: ${n} DA · ±${fmt(km)} km · ${n<min?'Kurang':n>max?'Padat':'Sesuai'}</span>`);}}
-    host.innerHTML=`<div class="v95-traffic-workload">${stats.join(' ')||'Belum ada susunan untuk pekan ini.'}</div>${out}`;
+    host.innerHTML=`${scenario==='TOBE'?'<div class="v95-traffic-note">Switch rute: seret ikon ⠿ pada satu jadwal ke jadwal lain dengan kode DA yang sama pada rute berbeda dan pekan yang sama. Kedua jadwal milik DA tersebut saling bertukar rute; ASP masing-masing dihitung ulang otomatis berdasarkan Area ASP TOBE dan kecamatan pada jadwalnya. DA berbeda tidak dapat ditukar. Pada tim BINTANG, tabel menampilkan maksimal dua kecamatan dengan customer terbanyak untuk setiap rute.</div>':''}<div class="v95-traffic-workload">${stats.join(' ')||'Belum ada susunan untuk pekan ini.'}</div>${out}`;
   }
   function buildChangesWithAsp(changes,asis,tobe){return buildChangeGroups(changes,asis,tobe);}
   function renderExportSummary(){const p=currentPlan;if(!p)return;}
@@ -527,6 +669,59 @@
   }
   function bind(){
     const host=$('v95TrafficModule');if(!host||host.dataset.bound)return;host.dataset.bound='1';
+    let draggedTobeItemId='';
+    let pointerDrag=null;
+    const dropTargetFromEvent=e=>e.target?.closest?.('[data-v95-traffic-drop-id]')||null;
+    const canSwapDrop=(sourceId,targetEl)=>{
+      if(!sourceId||!targetEl)return false;
+      const source=currentItems.find(x=>x.id===sourceId&&x.scenario==='TOBE');
+      const target=currentItems.find(x=>x.id===targetEl.dataset.v95TrafficDropId&&x.scenario==='TOBE');
+      return !!(source&&target&&source.id!==target.id&&String(source.da_code)===String(target.da_code)&&source.week_code===target.week_code&&Number(source.route_no)!==Number(target.route_no));
+    };
+    const clearDragStyles=()=>host.querySelectorAll('.v95-traffic-is-dragging,.v95-traffic-drop-target').forEach(el=>el.classList.remove('v95-traffic-is-dragging','v95-traffic-drop-target'));
+    const finishSwap=(sourceId,targetId)=>{
+      draggedTobeItemId='';pointerDrag=null;clearDragStyles();
+      if(sourceId&&targetId&&sourceId!==targetId)swapSameDaRoutes(sourceId,targetId).catch(err=>{setStatus(err.message||String(err),true);renderSchedule('TOBE');});
+    };
+    host.addEventListener('dragstart',e=>{
+      const handle=e.target.closest('[data-v95-traffic-drag-handle]');if(!handle)return;
+      draggedTobeItemId=handle.dataset.v95TrafficDragHandle||'';
+      const card=handle.closest('[data-v95-traffic-drop-id]');card?.classList.add('v95-traffic-is-dragging');
+      if(e.dataTransfer){e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',draggedTobeItemId);}
+    });
+    host.addEventListener('dragover',e=>{
+      const target=dropTargetFromEvent(e);const source=draggedTobeItemId||(e.dataTransfer?.getData('text/plain')||'');
+      if(!canSwapDrop(source,target))return;e.preventDefault();if(e.dataTransfer)e.dataTransfer.dropEffect='move';
+      host.querySelectorAll('.v95-traffic-drop-target').forEach(el=>el.classList.remove('v95-traffic-drop-target'));target.classList.add('v95-traffic-drop-target');
+    });
+    host.addEventListener('drop',e=>{
+      const target=dropTargetFromEvent(e);const source=draggedTobeItemId||(e.dataTransfer?.getData('text/plain')||'');
+      if(!canSwapDrop(source,target))return;e.preventDefault();finishSwap(source,target.dataset.v95TrafficDropId);
+    });
+    host.addEventListener('dragend',()=>{draggedTobeItemId='';clearDragStyles();});
+    // Touch/pen fallback: long-press/drag the grip handle, then release over another DA card.
+    host.addEventListener('pointerdown',e=>{
+      const handle=e.target.closest('[data-v95-traffic-drag-handle]');if(!handle||e.pointerType==='mouse')return;
+      const sourceId=handle.dataset.v95TrafficDragHandle||'';if(!sourceId)return;
+      pointerDrag={sourceId,pointerId:e.pointerId,startX:e.clientX,startY:e.clientY,active:false,targetId:''};
+      try{handle.setPointerCapture(e.pointerId);}catch(_){}
+    });
+    host.addEventListener('pointermove',e=>{
+      if(!pointerDrag||pointerDrag.pointerId!==e.pointerId)return;
+      if(!pointerDrag.active&&Math.hypot(e.clientX-pointerDrag.startX,e.clientY-pointerDrag.startY)>7){pointerDrag.active=true;host.querySelector(`[data-v95-traffic-drop-id="${pointerDrag.sourceId}"]`)?.classList.add('v95-traffic-is-dragging');}
+      if(!pointerDrag.active)return;
+      e.preventDefault();const under=document.elementFromPoint(e.clientX,e.clientY);const target=under?.closest?.('[data-v95-traffic-drop-id]')||null;
+      host.querySelectorAll('.v95-traffic-drop-target').forEach(el=>el.classList.remove('v95-traffic-drop-target'));
+      if(canSwapDrop(pointerDrag.sourceId,target)){target.classList.add('v95-traffic-drop-target');pointerDrag.targetId=target.dataset.v95TrafficDropId;}else pointerDrag.targetId='';
+    },{passive:false});
+    host.addEventListener('pointerup',e=>{
+      if(!pointerDrag||pointerDrag.pointerId!==e.pointerId)return;
+      const source=pointerDrag.sourceId,wasActive=pointerDrag.active;
+      const under=document.elementFromPoint(e.clientX,e.clientY);const target=under?.closest?.('[data-v95-traffic-drop-id]')||null;
+      const targetId=canSwapDrop(source,target)?target.dataset.v95TrafficDropId:(pointerDrag.targetId||'');
+      pointerDrag=null;clearDragStyles();if(wasActive)finishSwap(source,targetId);
+    });
+    host.addEventListener('pointercancel',()=>{pointerDrag=null;clearDragStyles();});
     host.addEventListener('click',e=>{const tab=e.target.closest('[data-v95-traffic-tab]');if(tab){setTab(tab.dataset.v95TrafficTab);return;}});
     host.addEventListener('change',e=>{
       const b=e.target.closest('[data-v95-traffic-asp-change]');if(b){updateAsp(b.dataset.v95TrafficAspChange,b.dataset.v95TrafficScenario,b.value).catch(err=>setStatus(err.message,true));return;}
@@ -563,6 +758,11 @@
       #v95TrafficModule .v95-traffic-schedule{min-width:1480px;font-size:11px}
       #v95TrafficModule .v95-traffic-schedule th{white-space:nowrap}
       #v95TrafficModule .v95-traffic-dayitem{min-width:150px;max-width:210px;white-space:normal;line-height:1.3}
+      #v95TrafficModule .v95-traffic-draggable{position:relative;padding-left:24px;border:1px dashed #9db6e7;border-radius:7px;background:#fbfdff}
+      #v95TrafficModule .v95-traffic-drag-handle{position:absolute;left:5px;top:5px;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;font-size:18px;font-weight:700;color:var(--blue,#315efb);cursor:grab;user-select:none;touch-action:none}
+      #v95TrafficModule .v95-traffic-drag-handle:active{cursor:grabbing}
+      #v95TrafficModule .v95-traffic-is-dragging{opacity:.42}
+      #v95TrafficModule .v95-traffic-drop-target{outline:2px dashed var(--blue,#315efb);outline-offset:2px;background:#edf4ff!important}
       #v95TrafficModule .v95-traffic-dayitem small{display:block;color:var(--muted);margin:2px 0}
       #v95TrafficModule .v95-traffic-dayitem .v95-traffic-item-note{color:#8a5a12;background:#fff7e6;padding:3px 5px;border-radius:5px;white-space:normal}
       #v95TrafficModule .v95-traffic-dayitem select{width:100%;min-width:130px;margin-top:3px}
