@@ -2854,7 +2854,7 @@ function v95FieldRenderCustomerResults(searchText=''){
  const host=document.getElementById('v95FieldSurveyCustomerResults');if(!host)return;
  // Keep this value in the render function's own scope. The filtered-customer
  // helper has a separate local variable and it is not visible here.
- const statusFilter=document.getElementById('v95FieldSurveyStatusFilter')?.value||'all';
+ const statusValues=window.v95MultiFilterValues?window.v95MultiFilterValues('v95FieldSurveyStatusFilter'):[],statusFilter=statusValues.length===1?statusValues[0]:'all';
  const list=v95FieldFilteredCustomers(searchText),shown=list.slice(0,40);
  host.innerHTML=shown.length?shown.map(x=>{
   const matched=x._matchedCoverage?.length?x._matchedCoverage:v95FieldAreaRows(x);
@@ -2867,7 +2867,7 @@ function v95FieldRenderCustomerResults(searchText=''){
   <span class="v95-field-distance">${!v95FieldSurveyStatusLoaded?'Memuat status survey…':v95FieldSurveyStatusByCustomer.get(String(x.customer_code))?`Sudah survey · terakhir ${v95Esc(v95DateDisplay(v95FieldSurveyStatusByCustomer.get(String(x.customer_code))))}`:'Belum survey'}</span>
   ${x.distanceKm!==undefined&&x.distanceKm!==null?`<span class="v95-field-distance">${x.distanceKm.toFixed(2)} km dari GPS HP</span>`:''}
  </button>`;
- }).join(''):`<div class="notice">${String(searchText||'').trim()||Object.values(v95FieldSelectedFilterValues()).some(Boolean)?'Customer tidak ditemukan sesuai pencarian/filter.':'Tidak ada customer aktif.'}</div>`;
+ }).join(''):`<div class="notice">${String(searchText||'').trim()||Object.values(v95FieldSelectedFilterValues()).some(v=>Array.isArray(v)?v.length>0:!!v)?'Customer tidak ditemukan sesuai pencarian/filter.':'Tidak ada customer aktif.'}</div>`;
  if(list.length>40)host.innerHTML+=`<div class="hint" style="grid-column:1/-1">Menampilkan 40 dari ${v95FormatNumber(list.length)} hasil. Persempit filter atau pencarian.</div>`;
  const info=document.getElementById('v95FieldSurveySearchInfo');
  if(info){

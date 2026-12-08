@@ -1510,8 +1510,8 @@ body.v95-tools-modal-open{overflow:hidden}
      <datalist id="mvDAOptions"></datalist>
      <small class="mv-input-hint">DA aktif tampil lebih dahulu sesuai urutan Master Sales. Kode lain tetap bisa diketik manual.</small>
     </label>
-    <label>Rute usulan<select id="mvRoute"><option value="">Pilih rute</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
-    <label>Pekan usulan<select id="mvWeek"><option value="">Pilih pekan</option><option value="1-3">1-3</option><option value="2-4">2-4</option><option value="1-2-3-4">1-2-3-4 (semua pekan)</option></select></label>
+    <label>Rute usulan<input id="mvRoute" type="text" list="mvRouteOptions" placeholder="Pilih atau ketik rute" autocomplete="off" inputmode="numeric"><datalist id="mvRouteOptions"><option value="1"><option value="2"><option value="3"><option value="4"><option value="5"><option value="6"><option value="7"></datalist></label>
+    <label>Pekan usulan<input id="mvWeek" type="text" list="mvWeekOptions" placeholder="Pilih atau ketik pekan" autocomplete="off"><datalist id="mvWeekOptions"><option value="1-3"><option value="2-4"><option value="1-2-3-4"></datalist></label>
    </div>
    <div class="mv-manual-actions">
     <button type="button" id="mvAdd" class="primary">Tambah & Lanjut (Enter)</button>
@@ -2532,19 +2532,21 @@ function v95CustomerCoverCellHasDA(cell,code){
  const escaped=needle.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
  try{return new RegExp('(^|[^A-Z0-9])'+escaped+'($|[^A-Z0-9])','i').test(raw)}catch(_){return v95NormCustomerAreaValue(raw)===v95NormCustomerAreaValue(needle)}
 }
-function v95CustomerScopeState(){return {
- depo:$('fDepo')?.value||'',divisi:$('fDiv')?.value||'',team:$('fTeam')?.value||'',da:$('fDA')?.value||'',kecamatan:$('fKecamatan')?.value||''
+function v95CustomerScopeState(){const get=id=>window.v95MultiFilterValues?window.v95MultiFilterValues(id):($(id)?.value?[String($(id).value)]:[]);return {
+ depo:get('fDepo'),divisi:get('fDiv'),team:get('fTeam'),da:get('fDA'),kecamatan:get('fKecamatan')
 }}
-function v95CustomerScopedDAData(state,includeDistrict=''){
+function v95CustomerScopedDAData(state,includeDistrict=[]){
  const w=[],p=[];
- if(state.depo){w.push('upper(trim(COALESCE(NULLIF(trim(a.depo),\'\'),NULLIF(trim(s.depo),\'\'),\'\')))=upper(trim(?))');p.push(state.depo)}
- if(state.divisi){w.push('upper(trim(COALESCE(NULLIF(trim(a.divisi),\'\'),NULLIF(trim(s.divisi),\'\'),\'\')))=upper(trim(?))');p.push(state.divisi)}
- if(state.team){w.push('upper(trim(COALESCE(NULLIF(trim(a.team),\'\'),NULLIF(trim(s.team),\'\'),\'\')))=upper(trim(?))');p.push(state.team)}
- if(includeDistrict){
+ for(const [key,col] of [['depo','a.depo'],['divisi','a.divisi'],['team','a.team']]){
+  const values=Array.isArray(state[key])?state[key]:(state[key]?[state[key]]:[]);
+  if(values.length){w.push(`upper(trim(COALESCE(NULLIF(trim(${col}),''),NULLIF(trim(s.${key}),''),''))) IN (${values.map(()=> 'upper(trim(?))').join(',')})`);p.push(...values);}
+ }
+ const districts=Array.isArray(includeDistrict)?includeDistrict:(includeDistrict?[includeDistrict]:[]);
+ if(districts.length){
   const districtValue="COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')";
-  const districtParts=v95CustomerDistrictSqlParts(districtValue);
-  w.push('('+districtParts.canonical+'=? OR '+districtParts.name+'=?)');
-  p.push(v95CustomerDistrictDisplay(includeDistrict).toUpperCase(),v95NormCustomerDistrict(includeDistrict));
+  const districtParts=v95CustomerDistrictSqlParts(districtValue),groups=[];
+  for(const district of districts){groups.push(`(${districtParts.canonical}=? OR ${districtParts.name}=?)`);p.push(v95CustomerDistrictDisplay(district).toUpperCase(),v95NormCustomerDistrict(district));}
+  w.push('('+groups.join(' OR ')+')');
  }
  const where=w.length?'WHERE '+w.join(' AND '):'';
  return rows(`SELECT a.da_code v,COALESCE(MAX(NULLIF(trim(s.nama_da),'')),MAX(NULLIF(trim(a.nama_da),'')),'') nama_da,
@@ -2557,58 +2559,51 @@ function v95CustomerScopedDAData(state,includeDistrict=''){
 }
 function v95CustomerAreaCoverRows(state,daRows){
  const all=rows('SELECT depo,kecamatan1,kecamatan2,cover_ab2,cover_ab3,team_ot_ab2,team_ot_ab3,pilot_ab4 FROM area_cover');
- let scoped=all.filter(r=>!state.depo||v95NormCustomerAreaValue(r.depo)===v95NormCustomerAreaValue(state.depo));
+ const depots=Array.isArray(state.depo)?state.depo:(state.depo?[state.depo]:[]);
+ let scoped=all.filter(r=>!depots.length||depots.some(v=>v95NormCustomerAreaValue(r.depo)===v95NormCustomerAreaValue(v)));
  if(!scoped.length)return [];
- const candidates=state.da?[{v:state.da,divisi_key:String(state.divisi||daRows.find(x=>v95NormCustomerAreaValue(x.v)===v95NormCustomerAreaValue(state.da))?.divisi_key||''),team_key:String(state.team||daRows.find(x=>v95NormCustomerAreaValue(x.v)===v95NormCustomerAreaValue(state.da))?.team_key||'')}]:daRows;
+ const selectedDAs=Array.isArray(state.da)?state.da:(state.da?[state.da]:[]);
+ const candidates=selectedDAs.length?daRows.filter(d=>selectedDAs.some(v=>v95NormCustomerAreaValue(d.v)===v95NormCustomerAreaValue(v))):daRows;
  if(!candidates.length)return scoped;
  const matched=scoped.filter(r=>candidates.some(d=>{
-  const fields=v95CustomerCoverFields(state.divisi||d.divisi_key,state.team||d.team_key);
+  const fields=v95CustomerCoverFields(d.divisi_key,d.team_key);
   return fields.some(f=>v95CustomerCoverCellHasDA(r[f],d.v));
  }));
  if(matched.length)return matched;
- // If a DA-KEC mapping is unavailable/incomplete, retain a safe assignment-based fallback.
  return [];
 }
 function v95CustomerDistrictOptions(state){
  const daRows=v95CustomerScopedDAData(state);
- const coverRows=v95CustomerAreaCoverRows(state,daRows);
- const map=new Map();
- const addDistrict=(raw)=>{
-  const key=v95NormCustomerDistrict(raw);
-  if(!key)return;
-  const label=v95CustomerDistrictDisplay(raw);
-  const score=/^\d{2}-/.test(label)?0:/^\d{3}-/.test(label)?1:2;
-  const prior=map.get(key);
-  if(!prior||score<prior.score)map.set(key,{label,score});
- };
+ const coverRows=v95CustomerAreaCoverRows(state,daRows),map=new Map();
+ const addDistrict=raw=>{const key=v95NormCustomerDistrict(raw);if(!key)return;const label=v95CustomerDistrictDisplay(raw);const score=/^\d{2}-/.test(label)?0:/^\d{3}-/.test(label)?1:2;const prior=map.get(key);if(!prior||score<prior.score)map.set(key,{label,score});};
  for(const r of coverRows){for(const raw of [r.kecamatan1,r.kecamatan2])addDistrict(raw);}
- if(map.size)return [...map.entries()].map(([name,x])=>({v:x.label,label:x.label,name}))
-  .sort((a,b)=>a.label.localeCompare(b.label,'id'));
+ if(map.size)return [...map.entries()].map(([name,x])=>({v:x.label,label:x.label,name})).sort((a,b)=>a.label.localeCompare(b.label,'id'));
  const w=[],p=[];
- if(state.depo){w.push('upper(trim(COALESCE(NULLIF(trim(a.depo),\'\'),NULLIF(trim(s.depo),\'\'),\'\')))=upper(trim(?))');p.push(state.depo)}
- if(state.divisi){w.push('upper(trim(COALESCE(NULLIF(trim(a.divisi),\'\'),NULLIF(trim(s.divisi),\'\'),\'\')))=upper(trim(?))');p.push(state.divisi)}
- if(state.team){w.push('upper(trim(COALESCE(NULLIF(trim(a.team),\'\'),NULLIF(trim(s.team),\'\'),\'\')))=upper(trim(?))');p.push(state.team)}
- if(state.da){w.push('upper(trim(a.da_code))=upper(trim(?))');p.push(state.da)}
+ for(const [key,col] of [['depo','a.depo'],['divisi','a.divisi'],['team','a.team'],['da','a.da_code']]){
+  const values=Array.isArray(state[key])?state[key]:(state[key]?[state[key]]:[]);
+  if(values.length){w.push(`upper(trim(COALESCE(NULLIF(trim(${col}),''),''))) IN (${values.map(()=> 'upper(trim(?))').join(',')})`);p.push(...values);}
+ }
  const where=w.length?'WHERE '+w.join(' AND '):'';
  const actual=rows(`SELECT DISTINCT COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),'')) v
   FROM assignments a JOIN customers c USING(customer_code) LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))
   ${where}${where?' AND':'WHERE'} COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')<>''`,p);
  for(const r of actual)addDistrict(r.v);
- return [...map.entries()].map(([name,x])=>({v:x.label,label:x.label,name}))
-  .sort((a,b)=>a.label.localeCompare(b.label,'id'));
+ return [...map.entries()].map(([name,x])=>({v:x.label,label:x.label,name})).sort((a,b)=>a.label.localeCompare(b.label,'id'));
 }
 function v95RefreshCustomerDAByArea(){
- const state=v95CustomerScopeState();
- if(!state.kecamatan)return;
- const base=v95CustomerScopedDAData({...state,kecamatan:''});
+ const state=v95CustomerScopeState(),kecs=Array.isArray(state.kecamatan)?state.kecamatan:(state.kecamatan?[state.kecamatan]:[]);
+ if(!kecs.length)return;
+ const base=v95CustomerScopedDAData({...state,kecamatan:[]});
+ const depots=Array.isArray(state.depo)?state.depo:(state.depo?[state.depo]:[]);
  const cover=rows('SELECT depo,kecamatan1,kecamatan2,cover_ab2,cover_ab3,team_ot_ab2,team_ot_ab3,pilot_ab4 FROM area_cover')
-  .filter(r=>(!state.depo||v95NormCustomerAreaValue(r.depo)===v95NormCustomerAreaValue(state.depo))&&[r.kecamatan1,r.kecamatan2].some(k=>v95NormCustomerDistrict(k)===v95NormCustomerDistrict(state.kecamatan)));
+  .filter(r=>(!depots.length||depots.some(v=>v95NormCustomerAreaValue(r.depo)===v95NormCustomerAreaValue(v)))&&[r.kecamatan1,r.kecamatan2].some(k=>kecs.some(v=>v95NormCustomerDistrict(k)===v95NormCustomerDistrict(v))));
  const allowed=new Set();
- for(const d of base){const fields=v95CustomerCoverFields(state.divisi||d.divisi_key,state.team||d.team_key);if(cover.some(r=>fields.some(f=>v95CustomerCoverCellHasDA(r[f],d.v))))allowed.add(v95NormCustomerAreaValue(d.v))}
- let filtered=allowed.size?base.filter(d=>allowed.has(v95NormCustomerAreaValue(d.v))):v95CustomerScopedDAData(state,state.kecamatan);
- const el=$('fDA'),old=el.value;
- setFilterOptions('fDA','Semua DA',filtered.map(x=>({v:x.v,label:x.v+' — '+(x.nama_da||'')})),filtered.some(x=>v95NormCustomerAreaValue(x.v)===v95NormCustomerAreaValue(old))?old:'');
+ for(const d of base){const fields=v95CustomerCoverFields(d.divisi_key,d.team_key);if(cover.some(r=>fields.some(f=>v95CustomerCoverCellHasDA(r[f],d.v))))allowed.add(v95NormCustomerAreaValue(d.v));}
+ const filtered=allowed.size?base.filter(d=>allowed.has(v95NormCustomerAreaValue(d.v))):v95CustomerScopedDAData(state,kecs);
+ const previous=window.v95MultiFilterValues?window.v95MultiFilterValues('fDA'):[];
+ setFilterOptions('fDA','Semua DA',filtered.map(x=>({v:x.v,label:x.v+' — '+(x.nama_da||'')})),window.v95MultiFilterMarker?window.v95MultiFilterMarker(previous.filter(v=>filtered.some(x=>x.v===v))):'');
 }
+
 function v95RefreshCustomerLinkedFilters(narrowDA=false){
  if(!db)return;
  if(narrowDA)v95RefreshCustomerDAByArea();
@@ -3077,9 +3072,9 @@ function fillMyMapsFilters(){
 }
 function refreshMyMapsRouteWeek(){
  refreshRouteWeekFilters('mmDepo','mmDiv',null,'mmDA','mmHp','mmMinggu');
- const hp=$('mmHp'),selected=hp.value;
- [...hp.options].forEach(o=>{if(o.value && Number(o.value)!==1 && Number(o.value)!==2 && Number(o.value)!==3 && Number(o.value)!==4 && Number(o.value)!==5 && Number(o.value)!==6)o.remove()});
- if(selected && ![...hp.options].some(o=>o.value===selected))hp.value='';
+ const hp=$('mmHp'),selected=window.v95MultiFilterValues?window.v95MultiFilterValues('mmHp'):(hp.value?[hp.value]:[]);
+ [...hp.options].forEach(o=>{if(o.value && !['1','2','3','4','5','6'].includes(String(o.value)))o.remove()});
+ if(window.v95SetMultiFilterValues)window.v95SetMultiFilterValues('mmHp',selected.filter(v=>['1','2','3','4','5','6'].includes(String(v))));
 }
 function parseGpsParts(g){
  const m=String(g||'').match(/[+-]?\d+(?:\.\d+)?/g);if(!m||m.length<2)return['',''];
@@ -3210,7 +3205,7 @@ function processMyMaps(){
 }
 function exportMyMapsBatch(){
  if(myMapsMode!=='filter'){toast('Batch Export hanya tersedia pada Metode 1.');return}
- if(!$('mmDA').value){toast('Pilih satu DA terlebih dahulu agar batch tidak tercampur antar-DA.');return}
+ const batchDAs=window.v95MultiFilterValues?window.v95MultiFilterValues('mmDA'):[$('mmDA').value].filter(Boolean);if(batchDAs.length!==1){toast('Batch Export per DA memerlukan tepat satu DA. Untuk beberapa DA, gunakan Ekspor Excel gabungan.');return}
  if(!myMapsResults.length||!window.XLSX)return;
  const mode=$('mmBatchMode').value;
  const keyOf=r=>{
@@ -3225,7 +3220,7 @@ function exportMyMapsBatch(){
  }
  if(!groups.size){toast('Tidak ada kelompok Rute/Pekan untuk diekspor.');return}
  const safe=v=>String(v||'').trim().replace(/[\\/:*?"<>|]/g,'_').replace(/\s+/g,'');
- const da=safe($('mmDA').value)||'TanpaKodeDA';
+ const da=safe(batchDAs[0])||'TanpaKodeDA';
  let n=0;
  for(const [key,list] of groups){
   const [hp,week]=key.split('|');
@@ -3252,9 +3247,9 @@ function exportMyMapsExcel(){
  let filename='My_Maps_Customer.xlsx';
  if(myMapsMode==='filter'){
   const clean=v=>String(v||'').trim().replace(/[\\/:*?"<>|]/g,'_').replace(/\\s+/g,'');
-  const da=clean($('mmDA').value)||'SemuaDA';
-  const route=clean($('mmHp').value);
-  const week=clean($('mmMinggu').value);
+  const da=clean((window.v95MultiFilterValues?window.v95MultiFilterValues('mmDA'):[$('mmDA').value]).join('_'))||'SemuaDA';
+  const route=clean((window.v95MultiFilterValues?window.v95MultiFilterValues('mmHp'):[$('mmHp').value]).join('_'));
+  const week=clean((window.v95MultiFilterValues?window.v95MultiFilterValues('mmMinggu'):[$('mmMinggu').value]).join('_'));
   const routePart=route?`R${route}`:'SemuaRute';
   const weekPart=week?`.${week}`:'';
   filename=`Maps ${da} ${routePart}${weekPart}.xlsx`;
@@ -3525,8 +3520,8 @@ function mvShowHistory(){
  const date=$('mvHistoryDate').value;mvSelectedHistory=date;
  const recs=mvGetFilteredHistory();
  const counts=recs.reduce((a,x)=>(a[x.detail.proses]=(a[x.detail.proses]||0)+1,a),{});
- const site=$('mvHistorySite')?.value||'';
- $('mvHistorySummary').innerHTML=`<b>${esc(date)}</b> · ${site?('Site Tobe '+esc(site)+' · '):''}${recs.length.toLocaleString('id-ID')} customer · <span class="mv-pill mv-CR">CR ${counts.CR||0}</span> <span class="mv-pill mv-PR">PR ${counts.PR||0}</span> <span class="mv-pill mv-Tetap">Tetap ${counts.Tetap||0}</span>`;
+ const sites=window.v95MultiFilterValues?window.v95MultiFilterValues('mvHistorySite'):[];
+ $('mvHistorySummary').innerHTML=`<b>${esc(date)}</b> · ${sites.length?('Site Tobe '+esc(sites.join(', '))+' · '):''}${recs.length.toLocaleString('id-ID')} customer · <span class="mv-pill mv-CR">CR ${counts.CR||0}</span> <span class="mv-pill mv-PR">PR ${counts.PR||0}</span> <span class="mv-pill mv-Tetap">Tetap ${counts.Tetap||0}</span>`;
  $('mvHistoryBody').innerHTML=recs.map((x,i)=>{const d=x.detail;return `<tr><td>${i+1}</td><td>${esc(d.code)}</td><td>${esc(d.name)}</td><td>${esc(d.asis_da)}</td><td>${esc(d.asis_route)}</td><td>${esc(d.asis_week)}</td><td>${esc(d.target_da)}</td><td>${esc(d.target_route)}</td><td>${esc(d.target_week)}</td><td><b class="mv-${esc(d.proses)}">${esc(d.proses)}</b></td><td>${esc(d.area_check)}</td><td><button type="button" class="mv-action" onclick="mvOpenHistoryEdit(${x._historyId})">Edit</button> <button type="button" class="mv-action" onclick="mvDeleteHistoryRow(${x._historyId})">Hapus</button></td></tr>`}).join('')||'<tr><td colspan="12">Tidak ada data untuk filter ini.</td></tr>';
  $('mvExportHistory').disabled=!recs.some(x=>x.detail.proses==='CR'||x.detail.proses==='PR');$('mvDeleteHistory').disabled=!recs.length;
 }
@@ -4771,7 +4766,7 @@ function pwRenderArea(){
  const divs=rows("SELECT DISTINCT divisi FROM pw_area_map WHERE active=1 ORDER BY CASE divisi WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 ELSE 9 END");
  divSel.innerHTML='<option value="">Semua Divisi</option>'+divs.map(x=>`<option>${pwEscape(x.divisi)}</option>`).join('');
  if(divs.some(x=>x.divisi===old))divSel.value=old;
- const cols=pwAreaCols(),q=pwNorm(pw$('pwAreaSearch').value),filterDiv=divSel.value;
+ const cols=pwAreaCols(),q=pwNorm(pw$('pwAreaSearch').value),filterDivs=window.v95MultiFilterValues?window.v95MultiFilterValues('pwAreaDivFilter'):[];
  const areaRows=rows('SELECT * FROM pw_area_map WHERE active=1 ORDER BY source_order,wil, CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE,kec1');
  const groups=new Map();
  for(const m of areaRows){
@@ -4781,7 +4776,7 @@ function pwRenderArea(){
  }
  const out=[...groups.values()].filter(g=>{
   const txt=pwNorm([g.base.wil,g.base.depo,g.base.kec1,g.base.kec2,g.base.kemendagri,g.base.podes,...g.maps.flatMap(m=>[m.da_asis,m.da_tobe,m.team])].join(' '));
-  return (!q||txt.includes(q))&&(!filterDiv||g.maps.some(m=>m.divisi===filterDiv));
+  return (!q||txt.includes(q))&&(!filterDivs.length||g.maps.some(m=>filterDivs.includes(m.divisi)));
  });
  const baseHeads=['Wil','Depo','Nama Kecamatan1','Nama Kecamatan2','KEMENDAGRI','PODES'].map(v=>`<th rowspan="2">${pwEscape(v)}</th>`).join('');
  const coverHeads=cols.map(c=>`<th>${pwEscape(c.header)}</th>`).join('');
@@ -4821,9 +4816,9 @@ function pwRenderReview(){
  const total=pwCurrentRunId?Number(val('SELECT COUNT(*) n FROM pw_pw_review WHERE run_id=?',[pwCurrentRunId]).n||0):0;
  const active=Number(val('SELECT COUNT(*) n FROM pw_exclusions WHERE active=1').n||0);
  pw$('pwReviewBadge').textContent=pwCurrentRunId?`${total.toLocaleString('id-ID')} calon PW`:'Belum ada proses';pw$('pwReviewExport').disabled=!pwCurrentRunId||!Number(val("SELECT COUNT(*) n FROM pw_pw_review WHERE run_id=? AND decision='PW'",[pwCurrentRunId]).n||0);
- const filter=pw$('pwReviewFilter').value,q=pwNorm(pw$('pwReviewSearch').value);
+ const filterValues=window.v95MultiFilterValues?window.v95MultiFilterValues('pwReviewFilter'):[],q=pwNorm(pw$('pwReviewSearch').value);
  let rev=pwCurrentRunId?rows('SELECT * FROM pw_pw_review WHERE run_id=? ORDER BY id',[pwCurrentRunId]):[];
- rev=rev.filter(x=>(!filter||x.decision===filter)&&(!q||pwNorm([x.customer_code,x.customer_label,x.kecamatan,x.divisi,x.team].join(' ')).includes(q)));
+ rev=rev.filter(x=>(!filterValues.length||filterValues.includes(x.decision))&&(!q||pwNorm([x.customer_code,x.customer_label,x.kecamatan,x.divisi,x.team].join(' ')).includes(q)));
  pwReviewCache=rev;
  pw$('pwReviewRows').innerHTML=rev.length?rev.map(x=>`<tr data-pw-review="${x.id}"><td><b>${pwEscape(x.customer_code)}</b></td><td>${pwEscape(x.customer_label)}</td><td>${pwEscape(x.divisi)}<br><span class="pw-muted">${pwEscape(x.team)}</span></td><td>${pwEscape(x.kecamatan)}</td><td>${pwEscape(x.da_asis)}</td><td>${pwEscape(x.da_tobe)}</td><td>${pwEscape(x.route_asis)} / ${pwEscape(x.week_asis)}</td><td><select data-pw-field="decision"><option value="PW" ${x.decision==='PW'?'selected':''}>Masuk PW</option><option value="BATAL" ${x.decision==='BATAL'?'selected':''}>Batalkan PW</option></select></td><td><select data-pw-field="scope"><option value="SEMENTARA" ${x.exception_scope!=='TETAP'?'selected':''}>Sementara</option><option value="TETAP" ${x.exception_scope==='TETAP'?'selected':''}>Tetap</option></select></td><td><input data-pw-field="note" value="${pwEscape(x.note||'')}" placeholder="Alasan / catatan"></td><td><button type="button" class="pw-save-review">Simpan</button></td></tr>`).join(''):'<tr><td colspan="11" class="pw-empty">Tidak ada data untuk filter ini.</td></tr>';
  const ex=rows('SELECT customer_code,divisi,active,note,created_at FROM pw_exclusions ORDER BY updated_at DESC,id DESC LIMIT 300');
@@ -5949,8 +5944,10 @@ async function pwExportAreaExcel(){
  try{
   if(!db)throw new Error('Database belum aktif.');
   if(!window.ExcelJS)throw new Error('Library ExcelJS belum siap. Periksa koneksi internet.');
-  const depo=pw$('pwAreaExportDepo')?.value||'';
-  const groups=pwBuildAreaGroupedRows(depo);
+  const depots=window.v95MultiFilterValues?window.v95MultiFilterValues('pwAreaExportDepo'):[];
+  const allGroups=pwBuildAreaGroupedRows('');
+  const groups=depots.length?allGroups.filter(g=>depots.includes(String(g.base.depo||''))):allGroups;
+  const depo=depots.join(', ');
   if(!groups.length)throw new Error(depo?`Tidak ada data untuk Depo ${depo}.`:'Belum ada data DA-KEC untuk diekspor.');
   const cols=pwAreaCols();
   const wb=new ExcelJS.Workbook();
@@ -6145,12 +6142,12 @@ function pwRenderRekapPane(){
    pw$('pwRekapRuteRows').innerHTML=makeRows(data);
   }
  }else if(tab==='jtb'){
-  const dep=pw$('pwJtbDepo').value,arr=pwRekapCache.jtb.filter(x=>!dep||x.depo===dep);const heads=['Depo','Kode DA','DA','LL ASIS','Naik','Turun','Turun R7 BTG','Bangkrut','Double Customer','Tidak Potensi','Tutup Permanen','Alih Usaha','Fiktif','Blacklist','LTT','Tidak Update KTP','Total','Turun DR BTG','Naik KE BTG','LL TOBE'];pw$('pwJtbHead').innerHTML='<tr>'+heads.map(x=>`<th>${x}</th>`).join('')+'</tr>';
+  const deps=window.v95MultiFilterValues?window.v95MultiFilterValues('pwJtbDepo'):[],arr=pwRekapCache.jtb.filter(x=>!deps.length||deps.includes(x.depo));const heads=['Depo','Kode DA','DA','LL ASIS','Naik','Turun','Turun R7 BTG','Bangkrut','Double Customer','Tidak Potensi','Tutup Permanen','Alih Usaha','Fiktif','Blacklist','LTT','Tidak Update KTP','Total','Turun DR BTG','Naik KE BTG','LL TOBE'];pw$('pwJtbHead').innerHTML='<tr>'+heads.map(x=>`<th>${x}</th>`).join('')+'</tr>';
   pw$('pwJtbRows').innerHTML=arr.map(x=>`<tr>${[x.depo,x.da,x.nama,x.ll_asis,x.naik,x.turun,x.turun_r7,x.bangkrut,x.double_customer,x.tidak_potensi,x.tutup_permanen,x.alih_usaha,x.fiktif,x.blacklist,x.ltt,x.tdk_update_ktp,x.total,x.turun_dr_btg,x.naik_ke_btg,x.ll_tobe].map(v=>`<td>${pwEscape(v)}</td>`).join('')}</tr>`).join('')||'<tr><td colspan="20" class="pw-empty">Tidak ada data.</td></tr>';
  }else if(tab==='range'){
-  const dep=pw$('pwRangeDepo').value,div=pw$('pwRangeDiv').value;
-  const left=pwRekapCache.rangeAsis.filter(x=>(!dep||x.depo===dep)&&(!div||x.divisi===div));
-  const right=pwRekapCache.rangeTobe.filter(x=>(!dep||x.depo===dep)&&(!div||x.divisi===div));
+  const deps=window.v95MultiFilterValues?window.v95MultiFilterValues('pwRangeDepo'):[],divs=window.v95MultiFilterValues?window.v95MultiFilterValues('pwRangeDiv'):[];
+  const left=pwRekapCache.rangeAsis.filter(x=>(!deps.length||deps.includes(x.depo))&&(!divs.length||divs.includes(x.divisi)));
+  const right=pwRekapCache.rangeTobe.filter(x=>(!deps.length||deps.includes(x.depo))&&(!divs.length||divs.includes(x.divisi)));
   const key=x=>[x.depo,x.divisi,x.team,x.da].join('|'),map=new Map(right.map(x=>[key(x),x]));
   const bDef=left[0]?.def||'bintang';
   const labels=x=>x.def==='ot'?['LL <26','LL 26–27','LL 28–29','LL 30','LL 30 UP']:['LL <8','LL 8–11','LL 12–14','LL 15','LL 15 UP'];
@@ -6222,7 +6219,7 @@ function pwExportRouteExcel(wb){
 }
 function pwExportJtbExcel(wb){
  const ws=wb.addWorksheet('Rekap Form JTB',{views:[{state:'frozen',ySplit:1}]});
- const dep=pw$('pwJtbDepo').value,arr=(pwRekapCache.jtb||[]).filter(x=>!dep||x.depo===dep);
+ const deps=window.v95MultiFilterValues?window.v95MultiFilterValues('pwJtbDepo'):[],arr=(pwRekapCache.jtb||[]).filter(x=>!deps.length||deps.includes(x.depo));
  const headers=['Depo','Kode DA','DA','LL ASIS','Naik','Turun','Turun R7 BTG','Bangkrut','Double Customer','Tidak Potensi','Tutup Permanen','Alih Usaha','Fiktif','Blacklist','LTT','Tidak Update KTP','Total','Turun DR BTG','Naik KE BTG','LL TOBE'];
  ws.addRow(headers);
  for(const x of arr)ws.addRow([x.depo,x.da,x.nama,x.ll_asis,x.naik,x.turun,x.turun_r7,x.bangkrut,x.double_customer,x.tidak_potensi,x.tutup_permanen,x.alih_usaha,x.fiktif,x.blacklist,x.ltt,x.tdk_update_ktp,x.total,x.turun_dr_btg,x.naik_ke_btg,x.ll_tobe]);
@@ -6230,9 +6227,9 @@ function pwExportJtbExcel(wb){
 }
 function pwExportRangeExcel(wb){
  const ws=wb.addWorksheet('Rekap Range LL',{views:[{state:'frozen',ySplit:2,xSplit:12}]});
- const dep=pw$('pwRangeDepo').value,div=pw$('pwRangeDiv').value;
- const left=(pwRekapCache.rangeAsis||[]).filter(x=>(!dep||x.depo===dep)&&(!div||x.divisi===div));
- const right=(pwRekapCache.rangeTobe||[]).filter(x=>(!dep||x.depo===dep)&&(!div||x.divisi===div));
+ const deps=window.v95MultiFilterValues?window.v95MultiFilterValues('pwRangeDepo'):[],divs=window.v95MultiFilterValues?window.v95MultiFilterValues('pwRangeDiv'):[];
+ const left=(pwRekapCache.rangeAsis||[]).filter(x=>(!deps.length||deps.includes(x.depo))&&(!divs.length||divs.includes(x.divisi)));
+ const right=(pwRekapCache.rangeTobe||[]).filter(x=>(!deps.length||deps.includes(x.depo))&&(!divs.length||divs.includes(x.divisi)));
  const key=x=>[x.depo,x.divisi,x.team,x.da].join('|'),lm=new Map(left.map(x=>[key(x),x])),rm=new Map(right.map(x=>[key(x),x]));const keys=[...new Set([...left.map(key),...right.map(key)])];
  const headers=['Total LL','LL/Rute','LL < batas 1','%','Range 2','%','Range 3','%','Range 4','%','Range tertinggi','%'];
  ws.mergeCells('A1:L1');ws.mergeCells('M1:M2');ws.mergeCells('N1:Y1');ws.getCell('A1').value='ASIS · Mapping LL / Rute';ws.getCell('M1').value='DA';ws.getCell('N1').value='TOBE · Mapping LL / Rute';
@@ -6983,7 +6980,8 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261207-android-parallel-sync-4"></script>
+<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261208-multifilter-support-1"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-cr-assignment-rpc-1"></script>
+<script src="v95-integration-multifilter-input-20261208.js?v=20261208-multifilter-input-2"></script>
 </body></html>
