@@ -1,4 +1,4 @@
-/* CustomerStudio V95 — Trafik Kiriman
+/* CustomerStudio V95 — Trafik Kiriman V10 local DA-KEC schema bridge
    Live Detail Pecah Wilayah ASIS/TOBE schedules with one editable Area ASP TOBE
    reference. Saved area and plan rows sync through the existing V95 bridge. */
 (function installV95TrafficModule(){
@@ -25,8 +25,22 @@
   let isBusy=false;
   let activeTab='areaTobe';
 
+  function ensurePecahStoreForTraffic(){
+    if(!db)throw new Error('Database CustomerStudio belum siap.');
+    // Prefer the canonical V95 schema initializer. It creates/upgrades the
+    // DA-KEC store and adds asp_cover to older local SQLite databases.
+    if(typeof window.v95EnsurePecahStore==='function'){
+      window.v95EnsurePecahStore();
+      return;
+    }
+    // Compatibility fallback for installations that only replaced this JS.
+    const cols=localRows('PRAGMA table_info(pw_area_map)').map(x=>x.name);
+    if(!cols.length)throw new Error('Tabel DA-KEC V95 belum tersedia. Buka modul Pecah Wilayah sekali, lalu muat ulang Trafik Kiriman.');
+    if(!cols.includes('asp_cover'))db.run('ALTER TABLE pw_area_map ADD COLUMN asp_cover TEXT');
+  }
   function ensureTrafficLocalTables(){
     if(!db)throw new Error('Database CustomerStudio belum siap.');
+    ensurePecahStoreForTraffic();
     db.exec(`CREATE TABLE IF NOT EXISTS traffic_asp(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT);
       CREATE TABLE IF NOT EXISTS traffic_asp_area(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT);
       CREATE TABLE IF NOT EXISTS traffic_asp_tobe(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT);
@@ -72,6 +86,7 @@
   }
   function currentDepot(){return String($('v95TrafficDepot')?.value||'').trim();}
   function referenceSignature(){
+    ensurePecahStoreForTraffic();
     const depo=currentDepot();
     const read=(sql,params=[])=>{try{return localRows(sql,params);}catch(_){return [];}};
     const data={
@@ -122,6 +137,7 @@
     return {asis:grouped('ASIS'),tobe:grouped('TOBE'),changes,compareRows:records,bulk};
   }
   async function queryTrafficDetail(depo){
+    ensurePecahStoreForTraffic();
     const ensureDetailCache=window.v95EnsureDetailCache;
     if(typeof ensureDetailCache!=='function')throw new Error('Jembatan cache Detail Pecah Wilayah V95 tidak ditemukan. Pastikan index.html V95 terbaru digunakan.');
     await ensureDetailCache();
@@ -420,6 +436,7 @@
   }
   async function buildSimulation(){
     if(!db)throw new Error('Buka database customer terlebih dahulu.');
+    ensurePecahStoreForTraffic();
     const depo=currentDepot();if(!depo)throw new Error('Pilih depo terlebih dahulu.');
     loadRefs();
     if(!currentRefs.aspTobe.length)throw new Error('Area ASP TOBE belum diisi. Tambahkan minimal satu ASP beserta nama supirnya.');

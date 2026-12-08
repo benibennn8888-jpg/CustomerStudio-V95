@@ -3737,6 +3737,16 @@ function pwEnsureStore(){
  if(!mapCols.includes('asp_cover'))db.run('ALTER TABLE pw_area_map ADD COLUMN asp_cover TEXT');
  db.run('UPDATE pw_area_map SET applied_da_tobe=da_asis WHERE applied_da_tobe IS NULL');
 }
+// Public schema bridge for modules that consume Pecah Wilayah data directly.
+// Traffic Kiriman calls this after its database opens, even when the user has
+// never opened the Pecah Wilayah page in the current session.
+window.v95EnsurePecahStore = function(){
+ if(!db)throw new Error('Database SQLite V95 belum siap untuk inisialisasi Pecah Wilayah.');
+ pwEnsureStore();
+ const cols=rows('PRAGMA table_info(pw_area_map)').map(x=>x.name);
+ if(!cols.includes('asp_cover'))db.run('ALTER TABLE pw_area_map ADD COLUMN asp_cover TEXT');
+ return true;
+};
 function pwNow(){return new Date().toISOString()}
 function pwNorm(v){return String(v??'').trim().toLowerCase().replace(/\s+/g,' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'')}
 function pwNormHeader(v){return pwNorm(v).replace(/[^a-z0-9]/g,'')}
@@ -7223,5 +7233,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261208-traffic-temp-lookup-recovery-v9"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261208-traffic-local-pw-schema-v10"></script>
 </body></html>
