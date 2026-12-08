@@ -653,11 +653,16 @@
       if (remoteRows.length) throw new Error('Supabase sudah memiliki penugasan pada DA Tobe, tetapi Rute/Pekan berbeda. Muat ulang riwayat agar klasifikasi CR/PR diperbarui; baris tidak ditambahkan untuk mencegah duplikasi.');
       const source = mvApplySourceAssignment(detail);
       const payload = mvApplyPayloadForCR(detail, customer, source, sales);
-      // The server assigns the primary key. This avoids collisions when the
-      // browser's cached assignment_id sequence is behind another device.
+      // Never trust the local SQLite primary key. Strip it explicitly even
+      // though mvApplyPayloadForCR already excludes it. The RPC builds the
+      // INSERT column list server-side and omits assignment_id completely,
+      // forcing PostgreSQL's identity generator to allocate a fresh ID.
+      delete payload.assignment_id;
       payload.owner_id = v95Session?.user?.id;
-      const { data, error } = await v95Client.from('assignments').insert(payload).select('*').single();
-      if (error) throw new Error('Gagal menambahkan assignment CR ke Supabase: ' + error.message);
+      const { data, error } = await v95Client
+        .rpc('v95_insert_assignment_cr', { p_payload: payload })
+        .single();
+      if (error) throw new Error('Gagal menambahkan assignment CR ke Supabase melalui RPC aman: ' + error.message);
       if (!data?.assignment_id) throw new Error('Assignment CR berhasil dikirim tetapi ID baru tidak diterima. Periksa Data Customer sebelum mengulangi.');
       mvApplyLocalUpsertAssignment(data);
       return { kind: 'created', assignmentId: Number(data.assignment_id), message: 'Assignment CR baru ditambahkan dari customer sumber dan Master Sales.' };
