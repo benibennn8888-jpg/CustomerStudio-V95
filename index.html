@@ -5046,6 +5046,9 @@ let pwDetailType='pecah',pwDetailPage=0,pwDetailLastRows=[],pwDetailLastHeaders=
 let pwDetailFilterCacheStamp='';
 let pwDetailCacheStamp='';
 let pwDetailCacheReady=false;
+// TEMP tables belong to one sql.js Database connection. Track the owning
+// connection so a DB reopen/import cannot leave a stale 'ready' flag behind.
+let pwDetailCacheDb=null;
 let pwDetailCachePromise=null;
 let pwDetailRenderToken=0;
 let pwDetailSearchTimer=null;
@@ -5702,23 +5705,47 @@ async function pwBuildDetailCache(){
   CREATE INDEX IF NOT EXISTS temp.idx_pw_detail_filter_div ON pw_detail_cache(divisi);
   CREATE INDEX IF NOT EXISTS temp.idx_pw_detail_filter_proc ON pw_detail_cache(da_tobe,rute_tobe,pekan_tobe);
  `);
+ pwDetailCacheDb=db;
  pwDetailCacheReady=true;
  pwDetailCacheStamp=pwDetailChangeStamp();
  pwDetailFilterCacheStamp='';
 }
+function pwDetailCacheTableExists(){
+ try{return Number(val("SELECT COUNT(*) n FROM sqlite_temp_master WHERE type='table' AND name='pw_detail_cache'").n||0)>0;}
+ catch(_){return false;}
+}
 async function pwEnsureDetailCache(){
  if(!db)return;
+ const activeDb=db;
  const stamp=pwDetailChangeStamp();
- if(pwDetailCacheReady&&stamp===pwDetailCacheStamp)return;
- if(pwDetailCachePromise)return pwDetailCachePromise;
+ const tableExists=pwDetailCacheTableExists();
+ // Cache validity requires all three: current DB identity, the TEMP table,
+ // and an unchanged source stamp. TEMP tables vanish when sql.js DB is replaced.
+ if(pwDetailCacheReady&&pwDetailCacheDb===activeDb&&tableExists&&stamp===pwDetailCacheStamp)return;
+ if(pwDetailCachePromise){
+  await pwDetailCachePromise;
+  if(db!==activeDb)return pwEnsureDetailCache();
+  if(pwDetailCacheReady&&pwDetailCacheDb===activeDb&&pwDetailCacheTableExists()&&pwDetailChangeStamp()===pwDetailCacheStamp)return;
+ }
+ pwDetailCacheReady=false;
+ pwDetailCacheDb=null;
  pwDetailCachePromise=(async()=>{
   try{
-   pwDetailCacheReady=false;
+   if(db!==activeDb)throw new Error('Database berubah saat cache Detail Pecah Wilayah disiapkan. Muat ulang tab Detail.');
    await pwBuildDetailCache();
-  }finally{pwDetailCachePromise=null}
+   if(db!==activeDb)throw new Error('Database berubah saat cache Detail Pecah Wilayah disiapkan. Ulangi pemuatan data.');
+   if(!pwDetailCacheTableExists())throw new Error('Cache Detail Pecah Wilayah gagal dibuat pada koneksi database aktif.');
+  }catch(e){
+   pwDetailCacheReady=false;
+   pwDetailCacheDb=null;
+   throw e;
+  }finally{pwDetailCachePromise=null;}
  })();
  return pwDetailCachePromise;
 }
+// Public bridge for sibling V95 modules (e.g. Trafik Kiriman). The cache
+// implementation remains private to this Pecah Wilayah module.
+window.v95EnsureDetailCache=()=>pwEnsureDetailCache();
 
 function pwDetailCount(type,base,filter){
  if(type==='pecah'&&pwDetailCacheReady){
@@ -7054,5 +7081,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261208-traffic-live-only-v4"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261208-traffic-cache-lifecycle-v5"></script>
 </body></html>

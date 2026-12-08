@@ -122,8 +122,11 @@
     return {asis:grouped('ASIS'),tobe:grouped('TOBE'),changes,compareRows:records,bulk};
   }
   async function queryTrafficDetail(depo){
-    if(typeof pwEnsureDetailCache!=='function')throw new Error('Fungsi Detail Pecah Wilayah V95 tidak ditemukan. Pastikan index.html baseline V95 digunakan.');
-    await pwEnsureDetailCache();
+    const ensureDetailCache=window.v95EnsureDetailCache;
+    if(typeof ensureDetailCache!=='function')throw new Error('Jembatan cache Detail Pecah Wilayah V95 tidak ditemukan. Pastikan index.html V95 terbaru digunakan.');
+    await ensureDetailCache();
+    const cacheTable=localRows("SELECT name FROM sqlite_temp_master WHERE type='table' AND name='pw_detail_cache'");
+    if(!cacheTable.length)throw new Error('Cache Detail Pecah Wilayah belum tersedia pada database aktif. Buka ulang tab Pecah Wilayah lalu muat ulang Detail.');
     const records=localRows(`SELECT d.customer_code,d.customer_label,d.kecamatan district_label,d.divisi,d.team,d.da_asis,
         CASE WHEN instr(COALESCE(d.sumber_proses,''),'Naik Turun')>0 THEN d.da_tobe
              WHEN d.area_map_id IS NOT NULL AND COALESCE(d.area_da_rejected,0)=0 THEN COALESCE(NULLIF(d.area_da_candidate,''),d.da_tobe)
