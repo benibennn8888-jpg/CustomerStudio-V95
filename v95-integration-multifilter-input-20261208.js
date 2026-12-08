@@ -33,7 +33,7 @@
     style.textContent = `
       select.v95-multi-native{position:absolute!important;width:1px!important;height:1px!important;min-height:1px!important;opacity:0!important;pointer-events:none!important;clip:rect(0 0 0 0)!important;clip-path:inset(50%)!important;overflow:hidden!important;padding:0!important;margin:0!important;border:0!important}
       .v95-multi-filter{position:relative;display:flex;flex:1 1 150px;min-width:0;max-width:100%;font-size:12px}
-      .v95-multi-trigger{display:flex!important;align-items:center;gap:8px;width:100%;min-width:0;min-height:38px;padding:8px 10px!important;border:1px solid var(--line,#d7deea)!important;border-radius:8px!important;background:var(--panel,#fff)!important;color:var(--ink,#1f2937)!important;text-align:left!important;font-size:12px!important;font-weight:500!important;box-shadow:none!important;cursor:pointer}
+      .v95-multi-trigger{display:flex!important;align-items:center;gap:7px;width:100%;min-width:0;min-height:32px;height:32px;padding:5px 8px!important;border:1px solid var(--line,#d7deea)!important;border-radius:8px!important;background:var(--panel,#fff)!important;color:var(--ink,#1f2937)!important;text-align:left!important;font-size:12px!important;font-weight:500!important;box-shadow:none!important;cursor:pointer}
       .v95-multi-trigger-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
       .v95-multi-counter{flex:none;color:var(--muted,#667085);font-size:10px;white-space:nowrap}
       .v95-multi-chevron{flex:none;color:var(--muted,#667085);font-size:12px}
@@ -52,27 +52,12 @@
       .v95-multi-empty{padding:12px;text-align:center;color:var(--muted,#667085);font-size:11px}
       .v95-multi-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:7px;border-top:1px solid var(--line,#e5e7eb);color:var(--muted,#667085);font-size:10px}
       .v95-multi-footer button{background:var(--primary,#315efb);border-color:var(--primary,#315efb);color:#fff}
-      @media(max-width:650px){.v95-multi-menu{position:fixed;left:10px!important;right:10px!important;top:auto;bottom:12px;width:auto;min-width:0;max-height:min(62vh,460px)}.v95-multi-list{max-height:calc(62vh - 155px)}.v95-multi-trigger{min-height:34px}}
-      /* Compact controls; wrappers must not inherit a 150px vertical flex basis from form labels. */
-      .v95-multi-filter{flex:0 1 auto;min-height:32px;height:auto;align-self:stretch}
-      .v95-multi-trigger{min-height:32px;height:32px;padding:5px 8px!important;gap:6px;font-size:11px!important;line-height:1.15}
-      .v95-multi-trigger-text{font-size:11px;line-height:1.15}
-      .v95-multi-counter{font-size:9px}
-      .v95-multi-chevron{font-size:10px}
-      .v95-multi-menu{gap:6px;padding:8px}
-      .v95-multi-search input{min-height:32px;padding:5px 8px;font-size:11px}
-      .v95-multi-actions button,.v95-multi-footer button{min-height:27px;padding:4px 8px;font-size:10px}
-      .v95-multi-option{min-height:29px;padding:4px 6px;font-size:11px}
-      .v95-multi-option input{width:14px;height:14px}
-      /* Input Survey uses a column label; keep its multi-select trigger compact rather than stretching vertically. */
-      .v95-field-filter-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;align-items:start}
-      .v95-field-filter-grid>.v95-field-label{min-width:0;min-height:0;align-self:start;gap:4px;font-size:10px}
-      .v95-field-filter-grid .v95-multi-filter{display:block;flex:none;width:100%;height:32px;min-height:32px;min-width:0;max-width:100%;}
-      .v95-field-filter-grid .v95-multi-trigger{width:100%;height:32px;min-height:32px;padding:4px 6px!important;font-size:10px!important}
-      .v95-field-filter-grid .v95-multi-counter{font-size:8px}
-      .v95-field-filter-grid .v95-multi-trigger-text{font-size:10px}
-      @media(max-width:760px){.v95-field-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.v95-field-filter-grid .v95-multi-filter{flex:none}}
-      @media(max-width:380px){.v95-field-filter-grid{grid-template-columns:1fr!important}}
+      @media(max-width:650px){.v95-multi-menu{position:fixed;left:10px!important;right:10px!important;top:auto;bottom:12px;width:auto;min-width:0;max-height:min(62vh,460px)}.v95-multi-list{max-height:calc(62vh - 155px)}.v95-multi-trigger{min-height:32px;height:32px}}
+      .v95-field-survey-page .v95-multi-filter{min-height:32px;height:32px;max-height:32px;flex:1 1 auto;width:100%;align-self:start;}
+      .v95-field-filter-grid .v95-multi-filter{min-height:32px;height:32px;max-height:32px;}
+      .v95-field-survey-page .v95-multi-trigger{min-height:32px!important;height:32px!important;padding:5px 8px!important;font-size:11px!important;}
+      .v95-field-survey-page .v95-multi-counter{font-size:9px!important;}
+      .v95-field-survey-page .v95-multi-option{min-height:29px;font-size:11px;}
     `;
     document.head.appendChild(style);
   }
@@ -132,7 +117,7 @@
       : labels.length===1 ? labels[0] : `${labels.length.toLocaleString('id-ID')} pilihan dipilih`;
     ui.counter.textContent = labels.length ? `${labels.length}/${total}` : `${total} opsi`;
     ui.button.classList.toggle('has-selection',labels.length>0);
-    renderOptions(select);
+    if(!ui.menu.hidden) renderOptions(select);
   }
   function renderOptions(select){
     const ui=controls.get(select.id); if(!ui) return;
@@ -198,9 +183,12 @@
     button.addEventListener('click',()=>{
       const open=menu.hidden;closeAll(select.id);menu.hidden=!open;button.setAttribute('aria-expanded',open?'true':'false');
       if(open){
+        // The legacy V95 cascades lazily load select options on focus. The visible
+        // multi-filter button must trigger the same path before rendering choices.
+        select.dispatchEvent(new Event('focus'));
         const rect=button.getBoundingClientRect();
         menu.dataset.align=(rect.left+Math.min(340,window.innerWidth-28)>window.innerWidth-12)?'right':'left';
-        ui.search.value='';renderOptions(select);setTimeout(()=>ui.search.focus({preventScroll:true}),0);
+        ui.search.value='';setTimeout(()=>{refreshControl(select);renderOptions(select);ui.search.focus({preventScroll:true});},0);
       }
     });
     ui.search.addEventListener('input',()=>renderOptions(select));
@@ -221,25 +209,21 @@
     if(!e.target.closest('.v95-multi-filter'))closeAll();
   });
   document.addEventListener('keydown',e=>{if(e.key==='Escape')closeAll();});
-  function scan(){ for(const id of FILTER_IDS){const el=$(id);if(el)refreshSelect(el);} }
+  function scan(root=document){
+    if(root===document){for(const id of FILTER_IDS){const el=$(id);if(el)refreshSelect(el);}return;}
+    if(root instanceof HTMLSelectElement && FILTER_IDS.includes(root.id))refreshSelect(root);
+    if(root.querySelectorAll)root.querySelectorAll('select[id]').forEach(el=>{if(FILTER_IDS.includes(el.id))refreshSelect(el);});
+  }
   scan();
   const observer=new MutationObserver(records=>{
-    let shouldScan=false;
     for(const record of records){
       if(record.type!=='childList')continue;
-      // Rendering our checkbox list changes child nodes repeatedly; ignore it to prevent observer loops.
+      // Ignore the checkbox-list updates created by this add-on itself.
       if(record.target instanceof Element && record.target.closest('.v95-multi-filter'))continue;
-      if(record.target instanceof HTMLSelectElement && FILTER_IDS.includes(record.target.id)){
-        refreshSelect(record.target);
-        continue;
-      }
       for(const node of [...record.addedNodes]){
-        if(!(node instanceof Element))continue;
-        if(node.matches('select[id]')&&FILTER_IDS.includes(node.id)){refreshSelect(node);continue;}
-        if(node.querySelector&&FILTER_IDS.some(id=>node.querySelector('#'+id))){shouldScan=true;break;}
+        if(node instanceof Element)scan(node);
       }
     }
-    if(shouldScan)scan();
   });
   observer.observe(document.body,{subtree:true,childList:true});
 
@@ -544,385 +528,4 @@
   // Clear only the changed filter and update its rendered label; original app event handlers still run.
   scan();
   window.v95MultiFilterReady=true;
-})();
-
-
-/* V95 Performance + Multi-filter behavior patch — Data Customer, Master Sales, Rekap Rute DA.
-   Loaded after the Excel-style multi-filter controller. No schema or Supabase migration. */
-(function v95InstallFilterAndPagePerformanceFix(){
-  'use strict';
-  if(window.__v95FilterAndPagePerformanceFix)return;
-  window.__v95FilterAndPagePerformanceFix=true;
-  const $=id=>document.getElementById(id);
-  const values=id=>typeof window.v95MultiFilterValues==='function'?window.v95MultiFilterValues(id):($(id)?.value?[String($(id).value)]:[]);
-  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const norm=v=>String(v??'').trim().toUpperCase();
-  const rowsFn=(sql,p=[])=>window.rows(sql,p);
-  const valFn=(sql,p=[])=>window.val(sql,p);
-  const hasDB=()=>typeof db!=='undefined'&&!!db;
-  let lastDbRef=null;
-  const salesAggCache=new Map();
-  let salesRenderToken=0;
-  let rrRenderToken=0;
-  const rrAggCache=new Map();
-
-  function resetCachesIfDbChanged(){
-    if(lastDbRef!==(hasDB()?db:null)){salesAggCache.clear();rrAggCache.clear();lastDbRef=hasDB()?db:null;}
-  }
-
-  // Invalidate small in-memory aggregate caches whenever the app persists a local DB mutation.
-  if(typeof window.persist==='function'&&!window.__v95PerformancePersistWrapped){
-    window.__v95PerformancePersistWrapped=true;
-    const originalPersist=window.persist;
-    window.persist=function(...args){
-      salesAggCache.clear();rrAggCache.clear();
-      return originalPersist.apply(this,args);
-    };
-  }
-
-  function options(id,label,list){
-    if(typeof window.setFilterOptions==='function')window.setFilterOptions(id,label,list);
-    else if($(id)){
-      const el=$(id),prior=el.value;
-      el.innerHTML=`<option value="">${esc(label)}</option>`+(list||[]).map(x=>`<option value="${esc(x.v??x)}">${esc(x.label??x.v??x)}</option>`).join('');
-      if(prior)el.value=prior;
-    }
-  }
-  function ensureCustomerFilterOptions(){
-    if(!hasDB())return;
-    const depot=rowsFn("SELECT DISTINCT trim(depo) v FROM assignments WHERE trim(COALESCE(depo,''))<>'' ORDER BY CASE upper(trim(depo)) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 ELSE 4 END,trim(depo) COLLATE NOCASE");
-    const div=rowsFn("SELECT DISTINCT trim(divisi) v FROM assignments WHERE trim(COALESCE(divisi,''))<>'' ORDER BY CASE upper(trim(divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 WHEN 'HGT' THEN 5 ELSE 6 END,trim(divisi)");
-    const team=rowsFn("SELECT DISTINCT trim(team) v FROM assignments WHERE trim(COALESCE(team,''))<>'' ORDER BY trim(team)");
-    const da=rowsFn("SELECT a.da_code v,COALESCE(MAX(NULLIF(trim(s.nama_da),'')),MAX(NULLIF(trim(a.nama_da),'')),'') nama_da FROM assignments a LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code)) WHERE trim(COALESCE(a.da_code,''))<>'' GROUP BY a.da_code ORDER BY COALESCE(MIN(s.display_order),2147483647),a.da_code");
-    const hp=rowsFn("SELECT DISTINCT trim(hp) v FROM assignments WHERE trim(COALESCE(hp,''))<>'' ORDER BY CAST(trim(hp) AS INTEGER),trim(hp)");
-    const weeks=rowsFn("SELECT DISTINCT trim(minggu) v FROM assignments WHERE trim(COALESCE(minggu,''))<>'' ORDER BY trim(minggu)");
-    options('fDepo','Semua Depo',depot);
-    options('fDiv','Semua Divisi',div);
-    options('fTeam','Semua Tim',team);
-    options('fDA','Semua DA',da.map(x=>({v:x.v,label:`${x.v} — ${x.nama_da||''}`})));
-    options('fHp','Semua Rute/HP',hp);
-    options('fMinggu','Semua Pekan/Minggu',weeks);
-  }
-  function ensureSalesFilterOptions(){
-    if(!hasDB())return;
-    const depot=rowsFn("SELECT DISTINCT trim(depo) v FROM sales WHERE trim(COALESCE(depo,''))<>'' ORDER BY CASE upper(trim(depo)) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 ELSE 4 END,trim(depo) COLLATE NOCASE");
-    const div=rowsFn("SELECT DISTINCT trim(divisi) v FROM sales WHERE trim(COALESCE(divisi,''))<>'' ORDER BY CASE upper(trim(divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 WHEN 'HGT' THEN 5 ELSE 6 END,trim(divisi)");
-    const da=rowsFn("SELECT da_code v,COALESCE(nama_da,'') nama_da FROM sales WHERE trim(COALESCE(da_code,''))<>'' ORDER BY COALESCE(display_order,rowid),rowid");
-    options('salesDepo','Semua Depo',depot);
-    options('salesDiv','Semua Divisi',div);
-    options('salesDA','Semua DA',da.map(x=>({v:x.v,label:`${x.v} — ${x.nama_da}`})));
-  }
-  function ensureMapFilterOptions(){
-    if(!hasDB())return;
-    const ds=rowsFn("SELECT DISTINCT trim(depo) v FROM assignments WHERE trim(COALESCE(depo,''))<>'' ORDER BY trim(depo)");
-    const vs=rowsFn("SELECT DISTINCT trim(divisi) v FROM assignments WHERE trim(COALESCE(divisi,''))<>'' ORDER BY trim(divisi)");
-    const kec=rowsFn("SELECT DISTINCT trim(kecamatan) v FROM customers WHERE trim(COALESCE(kecamatan,''))<>'' ORDER BY trim(kecamatan)");
-    const das=rowsFn("SELECT da_code v,COALESCE(nama_da,'') nama_da FROM sales WHERE trim(COALESCE(da_code,''))<>'' ORDER BY COALESCE(display_order,rowid),rowid");
-    const hp=rowsFn("SELECT DISTINCT trim(hp) v FROM assignments WHERE trim(COALESCE(hp,''))<>'' ORDER BY CAST(trim(hp) AS INTEGER),trim(hp)");
-    const weeks=rowsFn("SELECT DISTINCT trim(minggu) v FROM assignments WHERE trim(COALESCE(minggu,''))<>'' ORDER BY trim(minggu)");
-    options('mapDepo','Semua Depo',ds);options('mapDiv','Semua Divisi',vs);options('mapKec','Semua Kecamatan',kec);
-    options('mapDA','Semua DA',das.map(x=>({v:x.v,label:`${x.v} — ${x.nama_da}`})));
-    options('mapHp','Semua Rute/HP',hp);options('mapMinggu','Semua Pekan/Minggu',weeks);
-  }
-
-  // The previous select.value marker could bypass the original global customerWhere binding
-  // in some browser/module combinations. Build every IN/OR predicate from the selected arrays.
-  function buildCustomerWhere(includeStatus=true){
-    const q=$('q')?.value?.trim()||'',w=[],p=[];
-    if(q){w.push('(c.customer_code LIKE ? OR c.customer_label LIKE ? OR c.alamat LIKE ? OR c.kecamatan LIKE ? OR a.da_code LIKE ? OR a.nama_da LIKE ?)');p.push(...Array(6).fill('%'+q+'%'));}
-    for(const [id,col] of [['fDepo','a.depo'],['fDiv','a.divisi'],['fTeam','a.team'],['fDA','a.da_code'],['fHp','a.hp'],['fMinggu','a.minggu']]){
-      const picked=values(id);if(picked.length){w.push(`${col} IN (${picked.map(()=>'?').join(',')})`);p.push(...picked);}
-    }
-    const districts=values('fKecamatan');
-    if(districts.length&&typeof window.v95CustomerDistrictSqlParts==='function'){
-      const expr="COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')";
-      const parts=window.v95CustomerDistrictSqlParts(expr),groups=[];
-      for(const d of districts){
-        const display=typeof window.v95CustomerDistrictDisplay==='function'?window.v95CustomerDistrictDisplay(d):d;
-        const name=typeof window.v95NormCustomerDistrict==='function'?window.v95NormCustomerDistrict(d):String(d).toUpperCase();
-        groups.push(`(${parts.canonical}=? OR ${parts.name}=?)`);p.push(display.toUpperCase(),name);
-      }
-      w.push('('+groups.join(' OR ')+')');
-    }
-    if(includeStatus){
-      const statuses=values('fStatus'),eligible="upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')",groups=[];
-      if(statuses.includes('aktif'))groups.push(`(${eligible} AND CAST(trim(a.hp) AS INTEGER) BETWEEN 1 AND 6)`);
-      if(statuses.includes('tidak_aktif'))groups.push(`(${eligible} AND CAST(trim(a.hp) AS INTEGER)=7)`);
-      if(statuses.includes('tampungan'))groups.push(`(NOT ${eligible})`);
-      if(groups.length)w.push('('+groups.join(' OR ')+')');
-    }
-    return {where:w.length?'WHERE '+w.join(' AND '):'',params:p};
-  }
-  window.customerWhere=buildCustomerWhere;
-
-  window.loadCustomers=function v95LoadCustomersMultiSafe(){
-    if(!hasDB())return;
-    const base=buildCustomerWhere(false),filtered=buildCustomerWhere(true);
-    const eligible="upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')";
-    const statuses=values('fStatus'),statusParts=[];
-    if(statuses.includes('aktif'))statusParts.push(`(${eligible} AND CAST(trim(a.hp) AS INTEGER) BETWEEN 1 AND 6)`);
-    if(statuses.includes('tidak_aktif'))statusParts.push(`(${eligible} AND CAST(trim(a.hp) AS INTEGER)=7)`);
-    if(statuses.includes('tampungan'))statusParts.push(`(NOT ${eligible})`);
-    const totalExpr=statusParts.length?`COUNT(CASE WHEN (${statusParts.join(' OR ')}) THEN 1 END)`:'COUNT(*)';
-    const summary=valFn(`SELECT ${totalExpr} total_n,
-      COUNT(DISTINCT CASE WHEN ${eligible} AND CAST(trim(a.hp) AS INTEGER) BETWEEN 1 AND 6 THEN c.customer_code END) active_n,
-      COUNT(DISTINCT CASE WHEN ${eligible} AND CAST(trim(a.hp) AS INTEGER)=7 THEN c.customer_code END) route7_n
-      FROM assignments a JOIN customers c USING(customer_code) ${base.where}`,base.params);
-    const total=Number(summary?.total_n||0),activeN=Number(summary?.active_n||0),route7N=Number(summary?.route7_n||0);
-    const currentPage=Math.max(0,Number(page)||0),size=Math.max(1,Number(pageSize)||50);
-    const data=rowsFn(`WITH filtered AS (
-      SELECT c.customer_code,c.customer_label,c.kecamatan,c.kelurahan,a.da_code,
-       COALESCE(NULLIF(trim(a.nama_da),''),s.nama_da,'') AS nama_da,
-       COALESCE(NULLIF(trim(a.depo),''),s.depo,'') AS depo,
-       COALESCE(NULLIF(trim(a.divisi),''),s.divisi,'') AS divisi,
-       a.hp,a.minggu,c.gps,
-       COUNT(*) OVER(PARTITION BY COALESCE(NULLIF(trim(a.depo),''),s.depo),COALESCE(NULLIF(trim(a.divisi),''),s.divisi),a.da_code,a.hp,a.minggu,c.kecamatan) kec_count,
-       COALESCE(s.display_order,2147483647) sales_order
-      FROM assignments a JOIN customers c USING(customer_code)
-      LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))
-      ${filtered.where}
-    )
-    SELECT * FROM filtered
-    ORDER BY CASE upper(trim(COALESCE(depo,''))) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 ELSE 4 END,
-      depo COLLATE NOCASE,
-      CASE upper(trim(divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 WHEN 'HGT' THEN 5 ELSE 6 END,
-      sales_order,CAST(trim(hp) AS INTEGER),hp,CASE WHEN minggu GLOB '[0-9]*' THEN CAST(minggu AS INTEGER) ELSE 999 END,
-      minggu,kec_count DESC,kecamatan COLLATE NOCASE,customer_code
-    LIMIT ? OFFSET ?`,[...filtered.params,size,currentPage*size]);
-    const host=$('customerRows');if(!host)return;
-    host.innerHTML=data.map(r=>`<tr><td><a class="link" onclick="showCustomer('${esc(r.customer_code)}')">${esc(r.customer_code)}</a></td><td>${esc(String(r.customer_label||'').replace(String(r.customer_code)+'-',''))}</td><td>${esc(typeof window.v95CustomerDistrictDisplay==='function'?window.v95CustomerDistrictDisplay(r.kecamatan):r.kecamatan)}</td><td>${esc(r.kelurahan)}</td><td>${esc(r.da_code)}</td><td>${esc(r.nama_da)}</td><td>${esc(r.depo)}</td><td>${esc(r.divisi)}</td><td>${esc(r.hp)}</td><td>${esc(r.minggu)}</td><td>${r.gps?`<a class="link" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.gps)}">Buka peta</a>`:'-'}</td></tr>`).join('')||'<tr><td colspan="11">Tidak ada data.</td></tr>';
-    const start=total?currentPage*size+1:0,end=Math.min((currentPage+1)*size,total);
-    if($('customerInfo'))$('customerInfo').textContent=`Menampilkan ${start}–${end} dari ${total.toLocaleString('id-ID')} penugasan`;
-    const summaryParts=[];
-    for(const id of ['fDepo','fDiv','fTeam','fDA','fKecamatan','fHp','fMinggu','fStatus']){
-      const picked=values(id);if(!picked.length)continue;
-      const trigger=$(id)?.nextElementSibling?.querySelector('.v95-multi-trigger-text');
-      summaryParts.push(trigger?.textContent||`${picked.length} dipilih`);
-    }
-    if($('q')?.value.trim())summaryParts.push(`kata: ${$('q').value.trim()}`);
-    if($('filterSummary'))$('filterSummary').textContent=`${total.toLocaleString('id-ID')} hasil · Aktif (${activeN.toLocaleString('id-ID')} customer) · Rute 7 (${route7N.toLocaleString('id-ID')} customer) · ${summaryParts.join(' · ')||'Tanpa filter'}`;
-    if($('prevPage'))$('prevPage').disabled=currentPage===0;
-    if($('nextPage'))$('nextPage').disabled=(currentPage+1)*size>=total;
-    lastCustomerQuery=JSON.stringify({where:filtered.where,params:filtered.params});
-    window.__v95CustomerFilterApplied=true;
-  };
-
-  // If an older Data Customer change handler aborts during a cascading refresh,
-  // schedule one guarded fallback render. When the normal handler already ran,
-  // the load counter prevents a duplicate query.
-  const oldLoadCounter=()=>Number(window.__v95CustomerLoadCounter||0);
-  const originalLoad=window.loadCustomers;
-  window.loadCustomers=function(...args){window.__v95CustomerLoadCounter=oldLoadCounter()+1;return originalLoad.apply(this,args);};
-  ['fDepo','fDiv','fTeam','fDA','fKecamatan','fHp','fMinggu','fStatus'].forEach(id=>{
-    $(id)?.addEventListener('change',()=>{
-      const before=oldLoadCounter();
-      setTimeout(()=>{if(oldLoadCounter()===before){page=0;window.loadCustomers();}},30);
-    },true);
-  });
-
-  // Master Sales: use arrays for every multi-filter and aggregate assignment counts in
-  // small indexed DA batches after the basic Sales rows are already visible.
-  function selectedWhereSales(){
-    const w=[],p=[];
-    for(const [id,col] of [['salesDepo','s.depo'],['salesDiv','s.divisi'],['salesDA','s.da_code']]){
-      const picked=values(id);if(picked.length){w.push(`${col} IN (${picked.map(()=>'?').join(',')})`);p.push(...picked);}
-    }
-    const statuses=values('salesStatus');
-    if(statuses.length){w.push(`COALESCE(NULLIF(upper(trim(s.status_da)),''),CASE WHEN upper(trim(s.divisi)) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END) IN (${statuses.map(()=>'?').join(',')})`);p.push(...statuses);}
-    const q=$('salesQ')?.value.trim()||'';
-    if(q){w.push('(s.da_code LIKE ? OR s.nama_da LIKE ?)');p.push('%'+q+'%','%'+q+'%');}
-    return {where:w.length?'WHERE '+w.join(' AND '):'',params:p,q};
-  }
-  window.loadSales=function v95LoadSalesFast(){
-    if(!hasDB())return;
-    resetCachesIfDbChanged();
-    if(typeof window.ensureSalesStatusColumn==='function')window.ensureSalesStatusColumn();
-    const {where,params,q}=selectedWhereSales();
-    const list=rowsFn(`SELECT s.* FROM sales s ${where} ORDER BY COALESCE(s.display_order,s.rowid),s.rowid LIMIT 1500`,params);
-    const canDrag=!q&&!values('salesDepo').length&&!values('salesDiv').length&&!values('salesDA').length&&!values('salesStatus').length;
-    const body=$('salesRows');if(!body)return;
-    body.innerHTML=list.map(r=>{
-      const code=String(r.da_code||'');const cached=salesAggCache.get(code);
-      const count=v=>cached?Number(cached[v]||0).toLocaleString('id-ID'):'…';
-      return `<tr draggable="${canDrag?'true':'false'}" data-da="${esc(code)}" class="${canDrag?'sales-draggable':''}">
-        <td>${esc(code)}</td><td>${esc(r.nama_da)}</td><td>${esc(r.depo)}</td><td>${esc(r.area)}</td><td>${esc(r.team)}</td><td>${esc(r.divisi)}</td>
-        <td>${String(r.status_da|| (typeof window.defaultSalesStatus==='function'?window.defaultSalesStatus(r.divisi):''))==='AKTIF'?'<span class="da-status da-active">AKTIF</span>':'<span class="da-status da-inactive">TIDAK AKTIF</span>'}</td>
-        <td>${esc(r.urut)}</td>
-        <td data-sales-count="active"><a class="link" data-v95-sales-detail="active" data-da="${esc(code)}" data-name="${esc(r.nama_da)}">${count('active_n')}</a></td>
-        <td data-sales-count="route7"><a class="link" data-v95-sales-detail="route7" data-da="${esc(code)}" data-name="${esc(r.nama_da)}">${count('route7_n')}</a></td>
-        <td data-sales-count="total"><a class="link" data-v95-sales-detail="total" data-da="${esc(code)}" data-name="${esc(r.nama_da)}">${count('total_n')}</a></td>
-        <td><button type="button" class="tiny" onclick="openSalesModal('edit','${esc(code).replace(/'/g,'&#39;')}')">Edit</button> <span class="drag-handle" title="Tarik untuk mengurutkan">⠿</span></td>
-      </tr>`;
-    }).join('');
-    $('salesCount').textContent=`${list.length.toLocaleString('id-ID')} data${list.length?' · menyiapkan hitungan penugasan…':''}${canDrag?' · Seret baris untuk mengurutkan':' · Hapus filter untuk drag & drop'}`;
-    if(!body.dataset.v95SalesDetailBound){
-      body.dataset.v95SalesDetailBound='1';
-      body.addEventListener('click',e=>{const a=e.target.closest('[data-v95-sales-detail]');if(a&&typeof window.showSalesCustomers==='function')window.showSalesCustomers(a.dataset.da,a.dataset.name,a.dataset.v95SalesDetail);});
-    }
-    const missing=list.map(r=>String(r.da_code||'')).filter(code=>code&&!salesAggCache.has(code));
-    const token=++salesRenderToken;
-    let offset=0;const batchSize=100;
-    function runBatch(){
-      if(token!==salesRenderToken)return;
-      const part=missing.slice(offset,offset+batchSize);if(!part.length){$('salesCount').textContent=`${list.length.toLocaleString('id-ID')} data${canDrag?' · Seret baris untuk mengurutkan':' · Hapus filter untuk drag & drop'}`;return;}
-      const ph=part.map(()=>'?').join(',');
-      const aggregate=rowsFn(`SELECT da_code,
-        COUNT(DISTINCT CASE WHEN CAST(trim(COALESCE(hp,'')) AS INTEGER) BETWEEN 1 AND 6 THEN customer_code END) active_n,
-        COUNT(DISTINCT CASE WHEN CAST(trim(COALESCE(hp,'')) AS INTEGER)=7 THEN customer_code END) route7_n,
-        COUNT(DISTINCT CASE WHEN CAST(trim(COALESCE(hp,'')) AS INTEGER) BETWEEN 1 AND 7 THEN customer_code END) total_n
-        FROM assignments WHERE da_code IN (${ph}) GROUP BY da_code`,part);
-      for(const x of aggregate)salesAggCache.set(String(x.da_code),{active_n:Number(x.active_n)||0,route7_n:Number(x.route7_n)||0,total_n:Number(x.total_n)||0});
-      // A DA with no assignment is still cached as zero so it is not queried repeatedly.
-      for(const code of part)if(!salesAggCache.has(code))salesAggCache.set(code,{active_n:0,route7_n:0,total_n:0});
-      const inPage=new Set(part);
-      body.querySelectorAll('tr[data-da]').forEach(tr=>{
-        if(!inPage.has(tr.dataset.da))return;const item=salesAggCache.get(tr.dataset.da);if(!item)return;
-        tr.querySelector('[data-sales-count="active"] a').textContent=item.active_n.toLocaleString('id-ID');
-        tr.querySelector('[data-sales-count="route7"] a').textContent=item.route7_n.toLocaleString('id-ID');
-        tr.querySelector('[data-sales-count="total"] a').textContent=item.total_n.toLocaleString('id-ID');
-      });
-      offset+=part.length;setTimeout(runBatch,0);
-    }
-    if(missing.length) setTimeout(runBatch,0);
-  };
-
-  // Rekap Rute DA: one grouped SQLite scan replaces separate count and district scans.
-  window.rrFillFilters=function v95FillRouteRecapFilters(){
-    if(!hasDB())return;
-    const specs=[
-      ['rrDepo','Semua Depo',"SELECT DISTINCT depo v FROM sales WHERE trim(COALESCE(depo,''))<>'' ORDER BY CASE upper(trim(depo)) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 ELSE 4 END,depo COLLATE NOCASE"],
-      ['rrDiv','Semua Divisi',"SELECT DISTINCT divisi v FROM sales WHERE divisi IN ('AB2','AB3','AB4','SPC BB') ORDER BY CASE divisi WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 ELSE 4 END"],
-      ['rrTeam','Semua Tim',"SELECT DISTINCT team v FROM sales WHERE divisi IN ('AB2','AB3','AB4','SPC BB') AND trim(COALESCE(team,''))<>'' ORDER BY team"],
-      ['rrDA','Semua DA',"SELECT da_code v FROM sales WHERE divisi IN ('AB2','AB3','AB4','SPC BB') ORDER BY COALESCE(display_order,rowid),rowid"]
-    ];
-    for(const [id,label,sql] of specs)options(id,label,rowsFn(sql));
-  };
-  window.rrBuild=function v95BuildRouteRecapFast(){
-    if(!hasDB())return;
-    resetCachesIfDbChanged();
-    const deps=values('rrDepo'),divs=values('rrDiv'),teams=values('rrTeam'),das=values('rrDA');
-    const q=String($('rrSearch')?.value||'').trim().toLowerCase();
-    const hidden=[...(typeof rrHiddenDA!=='undefined'?rrHiddenDA:[])].map(String);
-    const filters=[],p=[];
-    filters.push("upper(trim(s.divisi)) IN ('AB2','AB3','AB4','SPC BB')");
-    for(const [picked,col] of [[deps,'s.depo'],[divs,'s.divisi'],[teams,'s.team'],[das,'s.da_code']]){
-      if(picked.length){filters.push(`${col} IN (${picked.map(()=>'?').join(',')})`);p.push(...picked);}
-    }
-    if(q){filters.push('(lower(s.da_code) LIKE ? OR lower(s.nama_da) LIKE ? OR lower(s.team) LIKE ?)');p.push('%'+q+'%','%'+q+'%','%'+q+'%');}
-    if(hidden.length){filters.push(`s.da_code NOT IN (${hidden.map(()=>'?').join(',')})`);p.push(...hidden);}
-    const where=filters.join(' AND ');
-    const salesRows=rowsFn(`SELECT s.da_code,s.nama_da,s.team,s.divisi,s.depo,s.urut
-      FROM sales s WHERE ${where} ORDER BY COALESCE(s.display_order,s.rowid),s.rowid`,p);
-    const body=$('rrBody');if(!body)return;
-    if(!body.dataset.v95RrRemoveBound){
-      body.dataset.v95RrRemoveBound='1';
-      body.addEventListener('click',e=>{
-        const btn=e.target.closest('.rr-remove-da');if(!btn)return;
-        if(typeof rrHiddenDA!=='undefined')rrHiddenDA.add(btn.dataset.da);
-        if(typeof rrSaveHidden==='function')rrSaveHidden();
-        if(typeof rrRefreshAddDA==='function')rrRefreshAddDA();
-        if(typeof window.rrBuild==='function')window.rrBuild();
-      });
-    }
-    const token=++rrRenderToken;
-    const exportBtn=$('rrExport');if(exportBtn)exportBtn.disabled=true;
-    body.innerHTML='<tr><td colspan="31" class="empty">Menghitung ringkasan rute dan kecamatan…</td></tr>';
-    $('rrCountDA').textContent=salesRows.length.toLocaleString('id-ID');
-    $('rrCountAssignments').textContent='…';$('rrStatus').textContent=`Menyiapkan rekap ${salesRows.length.toLocaleString('id-ID')} DA…`;
-    setTimeout(()=>{
-      if(token!==rrRenderToken)return;
-      try{
-        const data=rowsFn(`WITH base AS (
-          SELECT a.da_code,a.customer_code,CAST(trim(a.hp) AS INTEGER) rute,trim(a.minggu) minggu,
-            COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)') kecamatan
-          FROM assignments a JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))
-          WHERE ${where}
-            AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
-            AND a.minggu IN ('1-3','2-4','1-2-3-4')
-        ), expanded AS (
-          SELECT da_code,customer_code,rute,'1-3' pekan,kecamatan FROM base WHERE minggu IN ('1-3','1-2-3-4')
-          UNION ALL
-          SELECT da_code,customer_code,rute,'2-4' pekan,kecamatan FROM base WHERE minggu IN ('2-4','1-2-3-4')
-        ), counts AS (
-          SELECT da_code,pekan,rute,COUNT(DISTINCT customer_code) jumlah
-          FROM expanded GROUP BY da_code,pekan,rute
-        ), districts AS (
-          SELECT da_code,pekan,rute,kecamatan,COUNT(DISTINCT customer_code) jumlah
-          FROM expanded GROUP BY da_code,pekan,rute,kecamatan
-        )
-        SELECT 'count' kind,da_code,pekan,rute,'' kecamatan,jumlah FROM counts
-        UNION ALL
-        SELECT 'district' kind,da_code,pekan,rute,kecamatan,jumlah FROM districts
-        ORDER BY kind,da_code,pekan,rute,jumlah DESC,kecamatan COLLATE NOCASE`,p);
-        const districtMap=new Map(),countMap=new Map();
-        for(const r of data){
-          const key=`${r.da_code}|${r.pekan}|${r.rute}`;
-          const count=Number(r.jumlah)||0;
-          if(r.kind==='count'){countMap.set(key,count);continue;}
-          const old=districtMap.get(key);if(!old||count>old.count)districtMap.set(key,{name:r.kecamatan,count});
-        }
-        const prepared=salesRows.map(d=>{
-          const vals=[],destinations=[];let sum=0;
-          for(const week of ['1-3','2-4'])for(let route=1;route<=6;route++){
-            const key=`${d.da_code}|${week}|${route}`,n=countMap.get(key)||0,dist=districtMap.get(key);
-            vals.push(n);sum+=n;destinations.push(dist?`${dist.name} (${dist.count})`:'-');
-          }
-          return {d,vals,destinations,sum};
-        });
-        const totalCols=Array(12).fill(0);let grand=0;
-        for(const x of prepared){x.vals.forEach((v,i)=>totalCols[i]+=v);grand+=x.sum;}
-        $('rrCountAssignments').textContent=grand.toLocaleString('id-ID');
-        $('rrStatus').textContent=`${salesRows.length} DA · ${countMap.size.toLocaleString('id-ID')} kombinasi DA-Rute-Pekan`;
-        body.innerHTML='';
-        const batch=45;let offset=0;
-        function paint(){
-          if(token!==rrRenderToken)return;
-          const chunk=prepared.slice(offset,offset+batch);
-          if(chunk.length){
-            body.insertAdjacentHTML('beforeend',chunk.map(x=>{
-              const d=x.d;
-              return `<tr><td><b>${esc(d.da_code)}</b></td><td>${esc(d.nama_da)}</td><td>${esc(d.team)}</td><td>${esc(d.divisi)}</td><td>${esc(d.depo)}</td>${x.vals.map(v=>`<td class="${typeof window.rrColorClass==='function'?window.rrColorClass(v,d.team):''}" style="text-align:center;font-variant-numeric:tabular-nums">${v?v.toLocaleString('id-ID'):'-'}</td>`).join('')}<td style="text-align:center;font-weight:800">${x.sum.toLocaleString('id-ID')}</td>${x.destinations.map(v=>`<td class="rr-destination" title="${esc(v)}">${esc(v)}</td>`).join('')}<td><button type="button" class="rr-remove-da" data-da="${esc(d.da_code)}" style="padding:5px 8px">Keluarkan</button></td></tr>`;
-            }).join(''));
-            offset+=chunk.length;
-            $('rrStatus').textContent=`Merender DA ${Math.min(offset,prepared.length).toLocaleString('id-ID')} dari ${prepared.length.toLocaleString('id-ID')}…`;
-            setTimeout(paint,0);return;
-          }
-          body.insertAdjacentHTML('beforeend',`<tr style="font-weight:800;background:#eaf0fb"><td colspan="5">TOTAL</td>${totalCols.map(v=>`<td style="text-align:center">${v.toLocaleString('id-ID')}</td>`).join('')}<td style="text-align:center">${grand.toLocaleString('id-ID')}</td><td colspan="12"></td><td></td></tr>`);
-          $('rrStatus').textContent=`${prepared.length.toLocaleString('id-ID')} DA · ${countMap.size.toLocaleString('id-ID')} kombinasi DA-Rute-Pekan berisi data`;
-          if(exportBtn)exportBtn.disabled=false;
-        }
-        paint();
-      }catch(e){
-        body.innerHTML=`<tr><td colspan="31" class="empty">Gagal menghitung rekap: ${esc(e.message||e)}</td></tr>`;
-        $('rrStatus').textContent='Rekap gagal dihitung.';if(exportBtn)exportBtn.disabled=false;
-      }
-    },0);
-  };
-
-  // Make the first page visit populate only the filters required by that module.
-  // The old global fillFilters() performed a dozen unrelated DISTINCT scans on first open.
-  if(typeof window.setPage==='function'&&!window.__v95PerformanceSetPageWrapped){
-    window.__v95PerformanceSetPageWrapped=true;
-    const previousSetPage=window.setPage;
-    window.setPage=function(pageName,...args){
-      if(hasDB()){
-        resetCachesIfDbChanged();
-        if(['customers','sales','cover','mapPage','myMapsPage','routeRecap'].includes(pageName))window.__v95BaseFiltersReady=true;
-        if(pageName==='customers')ensureCustomerFilterOptions();
-        else if(pageName==='sales')ensureSalesFilterOptions();
-        else if(pageName==='cover'){
-          const depots=rowsFn("SELECT DISTINCT depo v FROM area_cover WHERE trim(COALESCE(depo,''))<>'' ORDER BY depo");options('coverDepo','Semua Depo',depots);
-        }else if(pageName==='mapPage')ensureMapFilterOptions();
-      }
-      return previousSetPage.apply(this,[pageName,...args]);
-    };
-  }
-
-  // The multi-filter select controls are created before/after page navigation;
-  // ensure their labels refresh when their native option lists are rebuilt.
-  if(typeof window.v95MultiFilterValues==='function'){
-    ['fDepo','fDiv','fTeam','fDA','fKecamatan','fHp','fMinggu','fStatus','salesDepo','salesDiv','salesDA','salesStatus','rrDepo','rrDiv','rrTeam','rrDA'].forEach(id=>{
-      const el=$(id);if(el){el.dispatchEvent(new Event('v95-filter-refresh'));}
-    });
-  }
 })();

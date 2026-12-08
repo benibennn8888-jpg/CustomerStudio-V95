@@ -3552,26 +3552,21 @@ init();
   const clean = v => String(v ?? '').trim();
 
   function customerState(){
-    return {
-      depo: clean(byId('fDepo')?.value),
-      divisi: clean(byId('fDiv')?.value),
-      team: clean(byId('fTeam')?.value),
-      da: clean(byId('fDA')?.value),
-      kecamatan: clean(byId('fKecamatan')?.value)
-    };
+    const values=id=>window.v95MultiFilterValues?window.v95MultiFilterValues(id):((clean(byId(id)?.value))?[clean(byId(id).value)]:[]);
+    return {depo:values('fDepo'),divisi:values('fDiv'),team:values('fTeam'),da:values('fDA'),kecamatan:values('fKecamatan')};
   }
   function stateKey(state, fields){ return JSON.stringify(fields.map(k => state[k] || '')); }
-  function setOptions(id, label, list, selected=''){
-    const el = byId(id); if(!el) return;
-    const opts = [`<option value="">${esc(label)}</option>`];
-    for(const row of list || []){
-      const v = String(row.v ?? '');
-      if(!v) continue;
-      opts.push(`<option value="${esc(v)}">${esc(row.label || v)}</option>`);
-    }
-    el.innerHTML = opts.join('');
-    if(selected && [...el.options].some(o => o.value === selected)) el.value = selected;
-    else el.value = '';
+  function setOptions(id, label, list, selected=[]){
+    const el=byId(id);if(!el)return;
+    const previous=window.v95MultiFilterValues?window.v95MultiFilterValues(id):((clean(el.value))?[clean(el.value)]:[]);
+    const opts=[`<option value="">${esc(label)}</option>`];
+    for(const row of list||[]){const v=String(row.v??'');if(v)opts.push(`<option value="${esc(v)}">${esc(row.label||v)}</option>`);}
+    el.innerHTML=opts.join('');
+    const offered=new Set((list||[]).map(x=>String(x.v??'')));
+    const wanted=Array.isArray(selected)?selected:(selected?[String(selected)]:previous);
+    const keep=(wanted.length?wanted:previous).filter(v=>offered.has(String(v)));
+    if(window.v95SetMultiFilterValues)window.v95SetMultiFilterValues(id,keep,false);
+    else el.value=keep[0]||'';
   }
   function keepOnlyPlaceholder(id, label, keepValue=false){
     const el=byId(id); if(!el) return;
@@ -3604,10 +3599,10 @@ init();
   }
   function assignmentScopeWhere(state, alias='a', includeDA=true){
     const clauses=[],params=[];
-    for(const [key,col] of [['depo','depo'],['divisi','divisi'],['team','team']]){
-      if(state[key]){clauses.push(`upper(trim(COALESCE(${alias}.${col},'')))=upper(trim(?))`);params.push(state[key]);}
+    for(const [key,col] of [['depo','depo'],['divisi','divisi'],['team','team'],...(includeDA?[['da','da_code']]:[])]){
+      const selected=Array.isArray(state[key])?state[key]:(state[key]?[state[key]]:[]);
+      if(selected.length){clauses.push(`upper(trim(COALESCE(${alias}.${col},''))) IN (${selected.map(()=>"upper(trim(?))").join(',')})`);params.push(...selected);}
     }
-    if(includeDA && state.da){clauses.push(`upper(trim(COALESCE(${alias}.da_code,'')))=upper(trim(?))`);params.push(state.da);}
     return {sql:clauses.length?' AND '+clauses.join(' AND '):'',params};
   }
   function actualDistrictOptions(state){
@@ -3624,35 +3619,30 @@ init();
   }
   function districtOptionsFor(state){
     const map=new Map();
-    if(state.da){
-      // Read only the selected DA's Area Cover rows; do not aggregate all assignments.
-      let coverRows=[];
-      if(state.depo){
-        coverRows=rows(`SELECT depo,kecamatan1,kecamatan2,cover_ab2,cover_ab3,team_ot_ab2,team_ot_ab3,pilot_ab4
-          FROM area_cover WHERE upper(trim(COALESCE(depo,'')))=upper(trim(?))`,[state.depo]);
-      }else{
-        coverRows=rows('SELECT depo,kecamatan1,kecamatan2,cover_ab2,cover_ab3,team_ot_ab2,team_ot_ab3,pilot_ab4 FROM area_cover');
-      }
-      const scope=assignmentScopeWhere({...state,da:''},'a',false);
-      const daRows=rows(`SELECT DISTINCT a.divisi,a.team FROM assignments a
-        WHERE upper(trim(COALESCE(a.da_code,'')))=upper(trim(?))${scope.sql}`,[state.da,...scope.params]);
+    if((state.da||[]).length){
+      // Read only selected DA/Depo Area Cover rows; do not aggregate the whole table.
+      let coverRows=[];const depots=state.depo||[];
+      if(depots.length){coverRows=rows(`SELECT depo,kecamatan1,kecamatan2,cover_ab2,cover_ab3,team_ot_ab2,team_ot_ab3,pilot_ab4 FROM area_cover WHERE upper(trim(COALESCE(depo,''))) IN (${depots.map(()=> 'upper(trim(?))').join(',')})`,depots);}
+      else{coverRows=rows('SELECT depo,kecamatan1,kecamatan2,cover_ab2,cover_ab3,team_ot_ab2,team_ot_ab3,pilot_ab4 FROM area_cover');}
+      const scope=assignmentScopeWhere({...state,da:[]},'a',false);
+      const daRows=rows(`SELECT DISTINCT a.divisi,a.team FROM assignments a WHERE upper(trim(COALESCE(a.da_code,''))) IN (${state.da.map(()=> 'upper(trim(?))').join(',')})${scope.sql}`,[...state.da,...scope.params]);
       const fieldSet=new Set();
       if(daRows.length){
         for(const d of daRows){
           const cols=(typeof v95CustomerCoverFields==='function')
-            ? v95CustomerCoverFields(state.divisi||d.divisi,state.team||d.team)
+            ? v95CustomerCoverFields((state.divisi||[])[0]||d.divisi,(state.team||[])[0]||d.team)
             : ['cover_ab2','cover_ab3','team_ot_ab2','team_ot_ab3','pilot_ab4'];
           cols.forEach(x=>fieldSet.add(x));
         }
       }else{
         (typeof v95CustomerCoverFields==='function'
-          ? v95CustomerCoverFields(state.divisi,state.team)
+          ? v95CustomerCoverFields((state.divisi||[])[0],(state.team||[])[0])
           : ['cover_ab2','cover_ab3','team_ot_ab2','team_ot_ab3','pilot_ab4']).forEach(x=>fieldSet.add(x));
       }
       const matched=coverRows.filter(r=>[...fieldSet].some(f=>
         typeof v95CustomerCoverCellHasDA==='function'
-          ? v95CustomerCoverCellHasDA(r[f],state.da)
-          : String(r[f]||'').split(/[,;\s]+/).includes(state.da)
+          ? state.da.some(da=>v95CustomerCoverCellHasDA(r[f],da))
+          : state.da.some(da=>String(r[f]||'').split(/[,;\s]+/).includes(da))
       ));
       for(const r of matched){addDistrict(map,r.kecamatan1);addDistrict(map,r.kecamatan2);}
     }
@@ -3663,13 +3653,15 @@ init();
   function daOptionsFor(state){
     const clauses=[],params=[];
     for(const [key,col] of [['depo','depo'],['divisi','divisi'],['team','team']]){
-      if(state[key]){clauses.push(`upper(trim(COALESCE(a.${col},'')))=upper(trim(?))`);params.push(state[key]);}
+      const selected=Array.isArray(state[key])?state[key]:(state[key]?[state[key]]:[]);
+      if(selected.length){clauses.push(`upper(trim(COALESCE(a.${col},''))) IN (${selected.map(()=> 'upper(trim(?))').join(',')})`);params.push(...selected);}
     }
     const districtExpr="COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')";
-    if(state.kecamatan){
-      const parts=v95CustomerDistrictSqlParts(districtExpr);
-      clauses.push(`(${parts.canonical}=? OR ${parts.name}=?)`);
-      params.push(v95CustomerDistrictDisplay(state.kecamatan).toUpperCase(),v95NormCustomerDistrict(state.kecamatan));
+    const districts=Array.isArray(state.kecamatan)?state.kecamatan:(state.kecamatan?[state.kecamatan]:[]);
+    if(districts.length){
+      const parts=v95CustomerDistrictSqlParts(districtExpr),groups=[];
+      for(const district of districts){groups.push(`(${parts.canonical}=? OR ${parts.name}=?)`);params.push(v95CustomerDistrictDisplay(district).toUpperCase(),v95NormCustomerDistrict(district));}
+      clauses.push('('+groups.join(' OR ')+')');
     }
     const where=clauses.length?'WHERE '+clauses.join(' AND '):'';
     return rows(`SELECT a.da_code v,
@@ -3694,7 +3686,7 @@ init();
         finally{if(el)el.disabled=false;}
       }
       setOptions('fKecamatan','Semua Kecamatan',list,state.kecamatan);
-    }else if(id==='fDA' && state.kecamatan){
+    }else if(id==='fDA' && (state.kecamatan||[]).length){
       const key=stateKey(state,['depo','divisi','team','kecamatan']);
       let list=daCache.get(key);
       if(!list){list=daOptionsFor(state);daCache.set(key,list);if(daCache.size>24)daCache.clear();}
@@ -3714,7 +3706,7 @@ init();
     if(!db)return;
     const el=byId(id);if(!el)return;
     const state=customerState();
-    if(id==='fDA'&&state.kecamatan){loadLazyOptions('fDA');basicLoaded.add(id);return;}
+    if(id==='fDA'&&(state.kecamatan||[]).length){loadLazyOptions('fDA');basicLoaded.add(id);return;}
     if(basicLoaded.has(id)&&el.options.length>1)return;
     try{
       if(id==='fDepo'){
@@ -3730,7 +3722,8 @@ init();
       }else if(id==='fDA'){
         const clauses=[],params=[];
         for(const [key,col] of [['depo','depo'],['divisi','divisi'],['team','team']]){
-          if(state[key]){clauses.push(`upper(trim(COALESCE(a.${col},'')))=upper(trim(?))`);params.push(state[key]);}
+          const selected=Array.isArray(state[key])?state[key]:(state[key]?[state[key]]:[]);
+          if(selected.length){clauses.push(`upper(trim(COALESCE(a.${col},''))) IN (${selected.map(()=> 'upper(trim(?))').join(',')})`);params.push(...selected);}
         }
         const where=clauses.length?'WHERE '+clauses.join(' AND '):'';
         const list=rows(`SELECT a.da_code v,
@@ -3788,7 +3781,7 @@ init();
         invalidateRegions(true);
         refreshRouteFilters();
       }else if(id==='fKecamatan'){
-        if(stateBefore.kecamatan){
+        if((stateBefore.kecamatan||[]).length){
           const key=stateKey(stateBefore,['depo','divisi','team','kecamatan']);
           try{
             const list=daOptionsFor(stateBefore);daCache.set(key,list);
