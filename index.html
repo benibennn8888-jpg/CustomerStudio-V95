@@ -1100,11 +1100,16 @@ body.sidebar-hidden .main{margin-left:48px!important}
  .v95-field-gps-row button{width:100%;min-height:42px}
 }
 
-/* V95 Survey: map appears only after the user requests it */
+/* V95 Survey: larger working map, especially on phones */
 .v95-field-map-wrap{display:block}
 .v95-field-map-wrap[hidden]{display:none!important}
-#v95FieldSurveyMap{height:330px}
-@media(max-width:720px){#v95FieldSurveyMap{height:270px}}
+#v95FieldSurveyMap{height:clamp(480px,68vh,680px);min-height:480px;width:100%;border-radius:9px}
+.v95-survey-customer-label{background:rgba(255,255,255,.97);border:1px solid #cbd6e8;border-radius:5px;color:#17233b;font-size:10px;font-weight:750;line-height:1.25;padding:3px 6px;box-shadow:0 2px 7px rgba(15,23,42,.24);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis}
+.v95-survey-customer-label:before{border-right-color:#cbd6e8}
+@media(max-width:720px){
+ #v95FieldSurveyMap{height:66dvh;min-height:480px;max-height:700px}
+ .v95-survey-customer-label{font-size:10px;padding:3px 5px;max-width:190px}
+}
 </style>
 
 
@@ -1489,7 +1494,7 @@ body.v95-tools-modal-open{overflow:hidden}
 </section>
 <section id="sales" class="page"><div class="sectiontitle"><h2>Master Sales / DA</h2><span id="salesCount" class="muted"></span></div><div class="actions" style="margin:10px 0 14px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="primary" id="openAddSales">＋ Tambah DA</button><span class="hint">Edit data DA melalui tombol Edit. Atur urutan dengan menarik baris (drag & drop).</span></div><div class="filters sales-filters" style="grid-template-columns:minmax(220px,2fr) repeat(3,minmax(130px,1fr)) auto"><input id="salesQ" placeholder="Cari kode atau nama DA…"><select id="salesDepo"><option value="">Semua Depo</option></select><select id="salesDiv"><option value="">Semua Divisi</option></select><select id="salesDA"><option value="">Semua DA</option></select><select id="salesStatus"><option value="">Semua Status</option><option value="AKTIF">DA Aktif</option><option value="TIDAK AKTIF">DA Tidak Aktif</option></select><button type="button" id="resetSalesFilters">Reset filter</button></div><div class="tablewrap sales-table-wrap"><table class="sales-table"><thead><tr><th>Kode DA</th><th>Nama DA</th><th>Depo</th><th>Area</th><th>Team</th><th>Divisi</th><th>Status DA</th><th>Urut</th><th>Cust Aktif (HP 1–6)</th><th>Rute 7 (HP 7)</th><th>Total (HP 1–7)</th><th>Aksi</th></tr></thead><tbody id="salesRows"></tbody></table></div></section>
 <section id="cover" class="page"><div class="sectiontitle"><h2>Area Cover</h2><span id="coverCount" class="muted"></span></div><div class="card" style="margin-bottom:12px"><b>Perhitungan Customer Aktif</b><div class="muted small" style="margin-top:5px">Customer dihitung aktif jika memiliki penugasan pada Divisi AB2, AB3, AB4, atau SPC BB dan HP/Rute 1–6. HP 7 (Minggu) tidak dihitung. Jumlah dihitung unik per kecamatan dan depo, bukan jumlah penugasan DA.</div><div id="coverActiveSummary" class="hint" style="margin-top:8px">Buka database untuk menghitung customer aktif.</div></div><div class="filters" style="grid-template-columns:2fr 1fr"><input id="coverQ" placeholder="Cari kecamatan, kode wilayah, atau nama sales…"><select id="coverDepo"><option value="">Semua Depo</option></select><button type="button" id="resetCoverFilters">Reset filter</button></div><div class="tablewrap"><table><thead><tr><th>Wilayah</th><th>Depo</th><th>Kecamatan 1</th><th>Kecamatan 2</th><th>Kode Kec.</th><th>Customer Aktif Digarap</th><th>AB2</th><th>AB3</th><th>Tim OT AB2</th><th>Tim OT AB3</th><th>Pilot AB4</th></tr></thead><tbody id="coverRows"></tbody></table></div></section>
-<section id="mapPage" class="page"><div class="sectiontitle"><h2>Peta Persebaran Customer</h2><span id="mapInfo" class="muted">Pilih filter dan tampilkan titik.</span></div><div class="filters" style="grid-template-columns:repeat(4,minmax(140px,1fr))"><select id="mapDepo"><option value="">Semua Depo</option></select><select id="mapDiv"><option value="">Semua Divisi</option></select><select id="mapKec"><option value="">Semua Kecamatan</option></select><select id="mapStatus"><option value="">Semua Status Customer</option><option value="aktif">Customer Aktif (AB2/AB3/AB4/SPC BB · HP 1–6)</option><option value="tidak_aktif">Customer Tidak Aktif (Divisi aktif · HP 7)</option><option value="tampungan">Customer Tampungan (di luar divisi aktif)</option></select><select id="mapDA"><option value="">Semua DA</option></select><select id="mapHp"><option value="">Semua Rute/HP</option></select><select id="mapMinggu"><option value="">Semua Pekan/Minggu</option></select><button type="button" id="resetMapFilters">Reset filter</button></div><div class="actions" style="margin-bottom:10px"><button id="drawMap" class="primary">Tampilkan titik (maks. 3.000)</button></div><div id="map"></div></section>
+<section id="mapPage" class="page"><div class="sectiontitle"><h2>Peta Persebaran Customer</h2><span id="mapInfo" class="muted">Pilih filter dan tampilkan titik.</span></div><div class="filters" style="grid-template-columns:repeat(4,minmax(140px,1fr))"><select id="mapDepo"><option value="">Semua Depo</option></select><select id="mapDiv"><option value="">Semua Divisi</option></select><select id="mapKec"><option value="">Semua Kecamatan</option></select><select id="mapStatus"><option value="">Semua Status Customer</option><option value="aktif">Customer Aktif (AB2/AB3/AB4/AB23/SPC BB · HP 1–6)</option><option value="tidak_aktif">Customer Tidak Aktif (AB2/AB3/AB4/AB23/SPC BB · HP 7)</option><option value="tampungan">Customer Tampungan (di luar divisi aktif)</option></select><select id="mapDA"><option value="">Semua DA</option></select><select id="mapHp"><option value="">Semua Rute/HP</option></select><select id="mapMinggu"><option value="">Semua Pekan/Minggu</option></select><button type="button" id="resetMapFilters">Reset filter</button></div><div class="actions" style="margin-bottom:10px"><button id="drawMap" class="primary">Tampilkan titik (maks. 3.000)</button></div><div id="map"></div></section>
 
 <section id="moveRoutePage" class="page">
  <div class="sectiontitle"><h2>Generator Pindah Rute & Tarik Langganan Cross Divisi</h2><span class="hint">Input manual atau paste → klasifikasi CR / PR / Tetap → CSV</span></div>
@@ -3046,15 +3051,44 @@ function initMap(){
 }
 function drawMap(){
  if(!db)return alert('Buka database terlebih dahulu.');initMap();markers.clearLayers();
- let w=[],p=[];
- for(let [id,col] of [['mapDepo','a.depo'],['mapDiv','a.divisi'],['mapKec','c.kecamatan'],['mapDA','a.da_code'],['mapHp','a.hp'],['mapMinggu','a.minggu']])if($(id).value){w.push(col+'=?');p.push($(id).value)}
- const activeDivision="upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')";
- if($('mapStatus').value==='aktif')w.push(`${activeDivision} AND CAST(trim(a.hp) AS INTEGER) BETWEEN 1 AND 6`);
- else if($('mapStatus').value==='tidak_aktif')w.push(`${activeDivision} AND CAST(trim(a.hp) AS INTEGER)=7`);
- else if($('mapStatus').value==='tampungan')w.push(`NOT ${activeDivision}`);
- let a=rows(`SELECT c.customer_code,c.customer_label,c.gps_lat,c.gps_lon,c.kecamatan,a.da_code,a.depo,a.divisi,a.hp,a.minggu,coalesce(nullif(a.status_customer,''),c.status_customer,'') status_customer FROM assignments a JOIN customers c USING(customer_code) WHERE c.gps_lat IS NOT NULL AND c.gps_lon IS NOT NULL ${w.length?'AND '+w.join(' AND '):''} GROUP BY c.customer_code ORDER BY c.customer_code LIMIT 3000`,p);
- let bounds=[];a.forEach(r=>{let label=`${r.customer_code}-${r.customer_label||''}`;let m=L.marker([r.gps_lat,r.gps_lon]).bindTooltip(esc(label),{permanent:true,direction:'right',offset:[9,-12],className:'map-customer-label'}).bindPopup(`<b>${esc(label)}</b><br>${esc(r.kecamatan)}<br>${esc(r.da_code)} · ${esc(r.depo)}<br>${esc(r.divisi||'')} · HP ${esc(r.hp||'')} · Minggu ${esc(r.minggu||'')}<br>Status: ${esc(r.status_customer||'Tidak diketahui')}`);m.addTo(markers);bounds.push([r.gps_lat,r.gps_lon])});
- if(bounds.length)map.fitBounds(bounds,{padding:[24,24]});$('mapInfo').textContent=`Menampilkan ${a.length.toLocaleString('id-ID')} titik (maksimal 3.000)`
+ const selectedValues=id=>{
+  if(typeof window.v95MultiFilterValues==='function')return window.v95MultiFilterValues(id).map(String);
+  const el=$(id);if(!el)return[];
+  return el.multiple?[...el.selectedOptions].map(o=>String(o.value)).filter(Boolean):(el.value?[String(el.value)]:[]);
+ };
+ const w=[],p=[];
+ for(const [id,col] of [['mapDepo','a.depo'],['mapDiv',"COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(s.divisi),''),'')"],['mapKec','c.kecamatan'],['mapDA','a.da_code'],['mapHp','a.hp'],['mapMinggu','a.minggu']]){
+  const values=selectedValues(id);if(!values.length)continue;
+  if(values.length===1){w.push(`trim(COALESCE(${col},''))=?`);p.push(values[0]);}
+  else{w.push(`trim(COALESCE(${col},'')) IN (${values.map(()=>'?').join(',')})`);p.push(...values);}
+ }
+ // Status is evaluated per assignment row BEFORE grouping by customer_code.
+ // This prevents a customer's HP 7 assignment from being selected as an active
+ // map point merely because GROUP BY returned an arbitrary assignment row.
+ const activeDivision="upper(trim(COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(s.divisi),''),''))) IN ('AB2','AB3','AB4','AB23','SPC BB')";
+ const hpNumber="CAST(NULLIF(trim(COALESCE(a.hp,'')),'') AS INTEGER)";
+ const statusValues=selectedValues('mapStatus');
+ const statusPredicates=[];
+ if(statusValues.includes('aktif'))statusPredicates.push(`(${activeDivision} AND ${hpNumber} BETWEEN 1 AND 6)`);
+ if(statusValues.includes('tidak_aktif'))statusPredicates.push(`(${activeDivision} AND ${hpNumber}=7)`);
+ if(statusValues.includes('tampungan'))statusPredicates.push(`(upper(trim(COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(s.divisi),''),''))) NOT IN ('AB2','AB3','AB4','AB23','SPC BB'))`);
+ if(statusPredicates.length){w.push(`(${statusPredicates.join(' OR ')})`);}
+ const resultRows=rows(`SELECT c.customer_code,c.customer_label,c.gps_lat,c.gps_lon,c.kecamatan,a.da_code,a.depo,COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(s.divisi),''),'') divisi,a.hp,a.minggu,coalesce(nullif(a.status_customer,''),c.status_customer,'') status_customer
+  FROM assignments a JOIN customers c USING(customer_code) LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))
+  WHERE c.gps_lat IS NOT NULL AND c.gps_lon IS NOT NULL ${w.length?'AND '+w.join(' AND '):''}
+  GROUP BY c.customer_code ORDER BY c.customer_code LIMIT 3000`,p);
+ let bounds=[];
+ resultRows.forEach(r=>{
+  const codeText=String(r.customer_code||'').trim(),rawName=String(r.customer_label||'').trim();
+  const cleanName=rawName.toUpperCase().startsWith(codeText.toUpperCase())?rawName.slice(codeText.length).replace(/^[-\s]+/,''):rawName;
+  const label=`${codeText}-${cleanName||rawName}`;
+  const marker=L.marker([r.gps_lat,r.gps_lon])
+   .bindTooltip(esc(label),{permanent:true,direction:'right',offset:[9,-12],className:'map-customer-label'})
+   .bindPopup(`<b>${esc(label)}</b><br>${esc(r.kecamatan)}<br>${esc(r.da_code)} · ${esc(r.depo)}<br>${esc(r.divisi||'')} · HP ${esc(r.hp||'')} · Minggu ${esc(r.minggu||'')}<br>Status: ${esc(r.status_customer||'Tidak diketahui')}`);
+  marker.addTo(markers);bounds.push([r.gps_lat,r.gps_lon]);
+ });
+ if(bounds.length)map.fitBounds(bounds,{padding:[24,24]});
+ $('mapInfo').textContent=`Menampilkan ${resultRows.length.toLocaleString('id-ID')} titik (maksimal 3.000) · Divisi aktif: AB2, AB3, AB4, AB23, SPC BB`;
 }
 $('startImportBtn').onclick=()=>importSourceFiles().catch(e=>alert('Import gagal: '+e.message));
 ['rawTxtFile','salesXlsxFile','coverXlsxFile'].forEach(id=>$(id).addEventListener('change',updateMainImportSelection));
@@ -3263,7 +3297,7 @@ document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>{setPage(b.dat
 ['mmDepo','mmDiv','mmDA','mmHp'].forEach(id=>$(id).addEventListener('change',()=>{if(id==='mmDepo'||id==='mmDiv')refreshScopedFilters('mmDepo','mmDiv',null,'mmDA','assignments');refreshMyMapsRouteWeek()}));
 window.processMyMaps=processMyMaps;$('mmProcess').onclick=()=>myMapsMode==='filter'?processMyMapsByFilter():processMyMaps();$('mmModeFilter').onclick=()=>setMyMapsMode('filter');$('mmModePaste').onclick=()=>setMyMapsMode('paste');setMyMapsMode('filter');$('mmExport').onclick=exportMyMapsExcel;$('mmOpenGoogleMaps').onclick=()=>window.open('https://www.google.com/maps/d/u/0/','_blank','noopener');$('mmBatchExport').onclick=exportMyMapsBatch;$('mmExportMissing').onclick=exportMyMapsMissing;$('mmClear').onclick=()=>{$('mmCodes').value='';myMapsResults=[];myMapsMissing=[];$('mmRows').innerHTML='<tr><td colspan="10" class="empty">Belum ada hasil.</td></tr>';$('mmSummary').textContent='Belum diproses.';$('mmExport').disabled=$('mmExportMissing').disabled=true};
 $('mmTxt').addEventListener('change',async e=>{const f=e.target.files[0];if(f)$('mmCodes').value=await f.text()});
-let searchTimer;['q','fDepo','fDiv','fTeam','fDA','fKecamatan','fHp','fMinggu','fStatus'].forEach(id=>$(id).addEventListener(id==='q'?'input':'change',()=>{page=0;if(['fDepo','fDiv','fTeam'].includes(id)){refreshScopedFilters('fDepo','fDiv','fTeam','fDA','assignments');v95RefreshCustomerLinkedFilters(false)}else if(id==='fDA'){v95RefreshCustomerLinkedFilters(false)}else if(id==='fKecamatan'){v95RefreshCustomerLinkedFilters(true)}if(['fDepo','fDiv','fTeam','fDA','fHp'].includes(id))refreshRouteWeekFilters('fDepo','fDiv','fTeam','fDA','fHp','fMinggu');if(id==='q'){clearTimeout(searchTimer);searchTimer=setTimeout(loadCustomers,220)}else loadCustomers()}));$('prevPage').onclick=()=>{page=Math.max(0,page-1);loadCustomers()};$('nextPage').onclick=()=>{page++;loadCustomers()};$('exportCustomer').onclick=exportCsv;$('exportAllExcel').onclick=exportAllExcel;['salesQ','salesDepo','salesDiv','salesDA','salesStatus'].forEach(id=>$(id).addEventListener(id==='salesQ'?'input':'change',()=>{if(id==='salesDepo'||id==='salesDiv')refreshScopedFilters('salesDepo','salesDiv',null,'salesDA','sales');loadSales()}));$('openAddSales').onclick=()=>openSalesModal('add');$('saveSalesForm').onclick=saveSalesForm;enableSalesDragDrop();$('resetSalesFilters').onclick=()=>{['salesQ','salesDepo','salesDiv','salesDA','salesStatus'].forEach(id=>$(id).value='');if(db)loadSales();toast('Filter Master Sales direset')};['coverQ','coverDepo'].forEach(id=>$(id).addEventListener(id==='coverQ'?'input':'change',loadCover));$('resetCoverFilters').onclick=()=>{['coverQ','coverDepo'].forEach(id=>$(id).value='');if(db)loadCover();toast('Filter Area Cover direset')};$('resetMapFilters').onclick=()=>{['mapDepo','mapDiv','mapKec','mapStatus','mapDA','mapHp','mapMinggu'].forEach(id=>$(id).value='');if(db){refreshScopedFilters('mapDepo','mapDiv',null,'mapDA','assignments');refreshRouteWeekFilters('mapDepo','mapDiv',null,'mapDA','mapHp','mapMinggu')}if(map&&markers)markers.clearLayers();$('mapInfo').textContent='Filter peta direset. Klik Tampilkan titik.';toast('Filter peta direset')};$('drawMap').onclick=drawMap;['mapDepo','mapDiv','mapDA','mapHp'].forEach(id=>$(id).addEventListener('change',()=>{if(id==='mapDepo'||id==='mapDiv')refreshScopedFilters('mapDepo','mapDiv',null,'mapDA','assignments');refreshRouteWeekFilters('mapDepo','mapDiv',null,'mapDA','mapHp','mapMinggu');}));
+let searchTimer;['q','fDepo','fDiv','fTeam','fDA','fKecamatan','fHp','fMinggu','fStatus'].forEach(id=>$(id).addEventListener(id==='q'?'input':'change',()=>{page=0;if(['fDepo','fDiv','fTeam'].includes(id)){refreshScopedFilters('fDepo','fDiv','fTeam','fDA','assignments');v95RefreshCustomerLinkedFilters(false)}else if(id==='fDA'){v95RefreshCustomerLinkedFilters(false)}else if(id==='fKecamatan'){v95RefreshCustomerLinkedFilters(true)}if(['fDepo','fDiv','fTeam','fDA','fHp'].includes(id))refreshRouteWeekFilters('fDepo','fDiv','fTeam','fDA','fHp','fMinggu');if(id==='q'){clearTimeout(searchTimer);searchTimer=setTimeout(loadCustomers,220)}else loadCustomers()}));$('prevPage').onclick=()=>{page=Math.max(0,page-1);loadCustomers()};$('nextPage').onclick=()=>{page++;loadCustomers()};$('exportCustomer').onclick=exportCsv;$('exportAllExcel').onclick=exportAllExcel;['salesQ','salesDepo','salesDiv','salesDA','salesStatus'].forEach(id=>$(id).addEventListener(id==='salesQ'?'input':'change',()=>{if(id==='salesDepo'||id==='salesDiv')refreshScopedFilters('salesDepo','salesDiv',null,'salesDA','sales');loadSales()}));$('openAddSales').onclick=()=>openSalesModal('add');$('saveSalesForm').onclick=saveSalesForm;enableSalesDragDrop();$('resetSalesFilters').onclick=()=>{['salesQ','salesDepo','salesDiv','salesDA','salesStatus'].forEach(id=>$(id).value='');if(db)loadSales();toast('Filter Master Sales direset')};['coverQ','coverDepo'].forEach(id=>$(id).addEventListener(id==='coverQ'?'input':'change',loadCover));$('resetCoverFilters').onclick=()=>{['coverQ','coverDepo'].forEach(id=>$(id).value='');if(db)loadCover();toast('Filter Area Cover direset')};$('resetMapFilters').onclick=()=>{['mapDepo','mapDiv','mapKec','mapStatus','mapDA','mapHp','mapMinggu'].forEach(id=>{if(window.v95SetMultiFilterValues)window.v95SetMultiFilterValues(id,[]);else $(id).value='';});if(db){refreshScopedFilters('mapDepo','mapDiv',null,'mapDA','assignments');refreshRouteWeekFilters('mapDepo','mapDiv',null,'mapDA','mapHp','mapMinggu')}if(map&&markers)markers.clearLayers();$('mapInfo').textContent='Filter peta direset. Klik Tampilkan titik.';toast('Filter peta direset')};$('drawMap').onclick=drawMap;['mapDepo','mapDiv','mapDA','mapHp'].forEach(id=>$(id).addEventListener('change',()=>{if(id==='mapDepo'||id==='mapDiv')refreshScopedFilters('mapDepo','mapDiv',null,'mapDA','assignments');refreshRouteWeekFilters('mapDepo','mapDiv',null,'mapDA','mapHp','mapMinggu');}));
 
 // Interaksi tambahan: tema, reset filter, ukuran halaman, toast, dan shortcut
 function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('show');clearTimeout(window.__toastTimer);window.__toastTimer=setTimeout(()=>t.classList.remove('show'),2600)}
@@ -6980,9 +7014,9 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261208-da-master-sales-ref-2"></script>
+<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261208-map-survey-status-ab23-1"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
-<script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-cr-assignment-rpc-1"></script>
+<script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
 </body></html>

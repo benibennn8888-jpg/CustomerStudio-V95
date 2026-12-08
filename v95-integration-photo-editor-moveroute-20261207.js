@@ -14,17 +14,20 @@
   const style = document.createElement('style');
   style.id = 'v95-photo-edit-style';
   style.textContent = `
-    #${EDITOR_ID}{position:fixed;inset:0;z-index:12050;display:none;align-items:center;justify-content:center;padding:14px;background:rgba(7,12,22,.72)}
+    #${EDITOR_ID}{position:fixed;inset:0;z-index:12050;display:none;align-items:center;justify-content:center;padding:10px;background:rgba(7,12,22,.78);overscroll-behavior:contain}
     #${EDITOR_ID}.show{display:flex}
-    #${EDITOR_ID} .v95-pe-card{width:min(900px,98vw);max-height:94dvh;overflow:auto;background:var(--panel,#fff);color:var(--ink,#172033);border:1px solid var(--line,#ddd);border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.32);padding:16px}
+    #${EDITOR_ID} .v95-pe-card{display:flex;flex-direction:column;width:min(1120px,99vw);height:min(96dvh,980px);max-height:98dvh;overflow:auto;background:var(--panel,#fff);color:var(--ink,#172033);border:1px solid var(--line,#ddd);border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.32);padding:14px}
     #${EDITOR_ID} .v95-pe-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
     #${EDITOR_ID} .v95-pe-head h3{margin:0;font-size:17px}
     #${EDITOR_ID} .v95-pe-muted{font-size:12px;color:var(--muted,#667085);line-height:1.5}
-    #${EDITOR_ID} .v95-pe-stage{width:100%;background:#15191f;border-radius:12px;overflow:hidden;touch-action:none;line-height:0;position:relative}
-    #${EDITOR_ID} canvas{display:block;width:100%;height:auto;max-height:58dvh;object-fit:contain;touch-action:none;cursor:crosshair}
+    #${EDITOR_ID} .v95-pe-stage{display:flex;align-items:center;justify-content:center;width:100%;flex:1 1 auto;min-height:0;background:#15191f;border-radius:12px;overflow:hidden;touch-action:none;line-height:0;position:relative}
+    #${EDITOR_ID} canvas{display:block;width:100%;height:auto;max-height:68dvh;object-fit:contain;touch-action:none;cursor:crosshair;margin:auto}
     #${EDITOR_ID} .v95-pe-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
-    #${EDITOR_ID} .v95-pe-tools button,#${EDITOR_ID} .v95-pe-footer button{border:1px solid var(--line,#ddd);border-radius:9px;padding:9px 12px;background:var(--panel,#fff);color:var(--ink,#172033);font:inherit;font-size:12px;cursor:pointer}
-    #${EDITOR_ID} .v95-pe-tools button:hover,#${EDITOR_ID} .v95-pe-footer button:hover{filter:brightness(.97)}
+    #${EDITOR_ID} .v95-pe-tools button,#${EDITOR_ID} .v95-pe-aspect-tools button,#${EDITOR_ID} .v95-pe-footer button{border:1px solid var(--line,#ddd);border-radius:9px;padding:9px 12px;background:var(--panel,#fff);color:var(--ink,#172033);font:inherit;font-size:12px;cursor:pointer}
+    #${EDITOR_ID} .v95-pe-tools button:hover,#${EDITOR_ID} .v95-pe-aspect-tools button:hover,#${EDITOR_ID} .v95-pe-footer button:hover{filter:brightness(.97)}
+    #${EDITOR_ID} .v95-pe-aspect-tools{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:9px}
+    #${EDITOR_ID} .v95-pe-aspect-tools span{font-size:12px;font-weight:750;color:var(--muted,#667085);margin-right:3px}
+    #${EDITOR_ID} .v95-pe-aspect-tools button[aria-pressed=true]{background:var(--accent,#3154df);border-color:var(--accent,#3154df);color:#fff}
     #${EDITOR_ID} .v95-pe-tools label{display:flex;align-items:center;gap:9px;min-width:220px;flex:1;font-size:12px;color:var(--muted,#667085)}
     #${EDITOR_ID} .v95-pe-tools input[type=range]{width:100%;min-width:100px;accent-color:var(--accent,#3154df)}
     #${EDITOR_ID} .v95-pe-footer{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:14px}
@@ -33,7 +36,21 @@
     #${EDITOR_ID} .v95-pe-meta{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px}
     #${EDITOR_ID} .v95-pe-meta strong{color:var(--ink,#172033)}
     #${EDITOR_ID} .v95-pe-loading{padding:30px;text-align:center;font-size:13px;color:var(--muted,#667085)}
-    @media(max-width:600px){#${EDITOR_ID}{padding:6px;align-items:flex-end}#${EDITOR_ID} .v95-pe-card{width:100%;max-height:96dvh;border-radius:16px 16px 8px 8px;padding:12px}#${EDITOR_ID} canvas{max-height:48dvh}#${EDITOR_ID} .v95-pe-tools label{min-width:100%;order:5}}
+    @media(max-width:700px){
+      #${EDITOR_ID}{padding:2px;align-items:stretch;justify-content:center}
+      #${EDITOR_ID} .v95-pe-card{width:100%;height:99dvh;max-height:99dvh;min-height:0;border-radius:10px;padding:9px;gap:2px}
+      #${EDITOR_ID} .v95-pe-head{margin-bottom:6px}
+      #${EDITOR_ID} .v95-pe-head h3{font-size:16px}
+      #${EDITOR_ID} .v95-pe-stage{min-height:0;flex:1 1 auto;border-radius:9px}
+      #${EDITOR_ID} canvas{width:100%;max-height:68dvh}
+      #${EDITOR_ID} .v95-pe-meta{margin-top:5px}
+      #${EDITOR_ID} .v95-pe-tools{gap:6px;margin-top:7px}
+      #${EDITOR_ID} .v95-pe-tools button,#${EDITOR_ID} .v95-pe-aspect-tools button{min-height:38px;padding:7px 9px;font-size:11px}
+      #${EDITOR_ID} .v95-pe-tools label{min-width:100%;order:5}
+      #${EDITOR_ID} .v95-pe-footer{margin-top:8px;position:sticky;bottom:0;padding-top:6px;background:var(--panel,#fff)}
+      #${EDITOR_ID} .v95-pe-footer button{min-height:42px;flex:1}
+    }
+    @media(min-width:701px){#${EDITOR_ID} .v95-pe-stage{min-height:320px}}
     #moveRoutePage .mv-db-ok{display:inline-block;border-radius:999px;padding:4px 8px;background:#dcfce7;color:#166534;font-size:10px;font-weight:800;white-space:normal}
     #moveRoutePage .mv-db-warn{display:inline-block;border-radius:999px;padding:4px 8px;background:#fef3c7;color:#92400e;font-size:10px;font-weight:800;white-space:normal}
     #moveRoutePage .mv-db-miss{display:inline-block;border-radius:999px;padding:4px 8px;background:#fee2e2;color:#991b1b;font-size:10px;font-weight:800;white-space:normal}
@@ -50,6 +67,12 @@
       <div class="v95-pe-head"><div><h3 id="v95PeTitle">Edit foto sebelum upload</h3><div class="v95-pe-muted" id="v95PeFileLabel">Crop · Putar · Luruskan</div></div><button type="button" id="v95PeClose" aria-label="Tutup">✕</button></div>
       <div class="v95-pe-stage"><canvas id="v95PeCanvas" width="1200" height="800"></canvas></div>
       <div class="v95-pe-meta"><span class="v95-pe-muted" id="v95PeInstruction">Geser area crop untuk memindahkan. Tarik sudut untuk mengubah ukuran.</span><span class="v95-pe-muted" id="v95PeCounter"></span></div>
+      <div class="v95-pe-aspect-tools" role="group" aria-label="Rasio crop">
+        <span>Rasio crop:</span>
+        <button type="button" data-v95-pe-aspect="0" aria-pressed="true">Bebas</button>
+        <button type="button" data-v95-pe-aspect="0.75" aria-pressed="false">Portrait 3:4</button>
+        <button type="button" data-v95-pe-aspect="1.3333333333" aria-pressed="false">Landscape 4:3</button>
+      </div>
       <div class="v95-pe-tools">
         <button type="button" id="v95PeRotateLeft">↶ Putar -90°</button>
         <button type="button" id="v95PeRotateRight">↷ Putar +90°</button>
@@ -71,6 +94,14 @@
     r.w = clamp(r.w, minW, bounds.w); r.h = clamp(r.h, minH, bounds.h);
     r.x = clamp(r.x, bounds.x, bounds.x + bounds.w - r.w);
     r.y = clamp(r.y, bounds.y, bounds.y + bounds.h - r.h);
+    return r;
+  }
+  function normalizeAspectRect(r, bounds, ratio) {
+    const maxW=Math.min(bounds.w,bounds.h*ratio);
+    const minW=Math.min(80,maxW);
+    r.w=clamp(r.w,minW,maxW);r.h=r.w/ratio;
+    r.x=clamp(r.x,bounds.x,bounds.x+bounds.w-r.w);
+    r.y=clamp(r.y,bounds.y,bounds.y+bounds.h-r.h);
     return r;
   }
   async function fileToImage(file) {
@@ -109,6 +140,44 @@
     return { x: (canvas.width - w) / 2, y: (canvas.height - h) / 2, w, h, scale };
   }
 
+  function makeDefaultCrop(bounds, ratio) {
+    const maxW=bounds.w*.96,maxH=bounds.h*.96;
+    let w=maxW,h=maxH;
+    if(ratio>0){if(w/h>ratio)w=h*ratio;else h=w/ratio;}
+    return {x:bounds.x+(bounds.w-w)/2,y:bounds.y+(bounds.h-h)/2,w,h};
+  }
+  function cropFromAspectDrag(start, point, bounds, ratio) {
+    const sx=point.x>=start.x?1:-1,sy=point.y>=start.y?1:-1;
+    const maxW=sx>0?bounds.x+bounds.w-start.x:start.x-bounds.x;
+    const maxH=sy>0?bounds.y+bounds.h-start.y:start.y-bounds.y;
+    let w=Math.max(1,Math.abs(point.x-start.x)),h=Math.max(1,Math.abs(point.y-start.y));
+    if(w/h>ratio)h=w/ratio;else w=h*ratio;
+    const scale=Math.max(0,Math.min(1,maxW/Math.max(1,w),maxH/Math.max(1,h)));w*=scale;h*=scale;
+    return normalizeAspectRect({x:sx>0?start.x:start.x-w,y:sy>0?start.y:start.y-h,w:Math.max(1,w),h:Math.max(1,h)},bounds,ratio);
+  }
+  function resizeAspectCrop(point, drag, bounds, ratio) {
+    const west=drag.corner.includes('w'),north=drag.corner.includes('n'),old=drag.original;
+    const anchorX=west?old.x+old.w:old.x,anchorY=north?old.y+old.h:old.y;
+    const maxW=west?anchorX-bounds.x:bounds.x+bounds.w-anchorX;
+    const maxH=north?anchorY-bounds.y:bounds.y+bounds.h-anchorY;
+    let w=Math.max(1,Math.abs(point.x-anchorX)),h=Math.max(1,Math.abs(point.y-anchorY));
+    if(w/h>ratio)h=w/ratio;else w=h*ratio;
+    const scale=Math.max(0,Math.min(1,maxW/Math.max(1,w),maxH/Math.max(1,h)));w*=scale;h*=scale;
+    return normalizeAspectRect({x:west?anchorX-w:anchorX,y:north?anchorY-h:anchorY,w:Math.max(1,w),h:Math.max(1,h)},bounds,ratio);
+  }
+  function syncAspectButtons(){
+    modal.querySelectorAll('[data-v95-pe-aspect]').forEach(button=>{
+      const chosen=Number(button.dataset.v95PeAspect||0);
+      button.setAttribute('aria-pressed',String(Math.abs(chosen-(editor?.aspectRatio||0))<0.0001));
+    });
+  }
+  function setCropAspect(ratio){
+    if(!editor)return;
+    editor.aspectRatio=Number(ratio)||0;
+    editor.crop=makeDefaultCrop(editor.drawRect,editor.aspectRatio);
+    syncAspectButtons();renderEditorAfterPointer();
+  }
+
   function drawCropOverlay() {
     const r = editor.crop, b = editor.drawRect;
     peCtx.save();
@@ -133,11 +202,10 @@
     editor.drawRect = fitRect(item.transformed, peCanvas);
     peCtx.drawImage(item.transformed, editor.drawRect.x, editor.drawRect.y, editor.drawRect.w, editor.drawRect.h);
     if (!editor.crop || editor.resetCrop) {
-      const b = editor.drawRect;
-      editor.crop = { x: b.x + b.w * .02, y: b.y + b.h * .02, w: b.w * .96, h: b.h * .96 };
+      editor.crop = makeDefaultCrop(editor.drawRect, editor.aspectRatio);
       editor.resetCrop = false;
     }
-    editor.crop = normalizeRect(editor.crop, editor.drawRect);
+    editor.crop = editor.aspectRatio>0 ? normalizeAspectRect(editor.crop,editor.drawRect,editor.aspectRatio) : normalizeRect(editor.crop,editor.drawRect);
     drawCropOverlay();
     el('v95PeFileLabel').textContent = `${item.file.name} · ${Math.round(item.bitmap.width)} × ${Math.round(item.bitmap.height)}`;
     el('v95PeCounter').textContent = `${editor.index + 1} / ${editor.items.length}`;
@@ -159,14 +227,14 @@
     const corner = nearCorner(p, r);
     const inside = p.x >= r.x && p.x <= r.x+r.w && p.y >= r.y && p.y <= r.y+r.h;
     editor.drag = { mode: corner ? 'resize' : inside ? 'move' : 'new', corner, start:p, original:{...r} };
-    if (editor.drag.mode === 'new') editor.crop = { x:p.x, y:p.y, w:1, h:1 };
+    if (editor.drag.mode === 'new') editor.crop = editor.aspectRatio>0 ? cropFromAspectDrag(p,p,editor.drawRect,editor.aspectRatio) : { x:p.x, y:p.y, w:1, h:1 };
     peCanvas.setPointerCapture?.(e.pointerId); renderEditorAfterPointer();
   }
   function renderEditorAfterPointer() {
     const item = editor.items[editor.index];
     peCtx.fillStyle='#15191f';peCtx.fillRect(0,0,peCanvas.width,peCanvas.height);
     peCtx.drawImage(item.transformed,editor.drawRect.x,editor.drawRect.y,editor.drawRect.w,editor.drawRect.h);
-    editor.crop=normalizeRect(editor.crop,editor.drawRect);drawCropOverlay();
+    editor.crop=editor.aspectRatio>0?normalizeAspectRect(editor.crop,editor.drawRect,editor.aspectRatio):normalizeRect(editor.crop,editor.drawRect);drawCropOverlay();
   }
   function onPointerMove(e) {
     if (!editor?.drag) return;
@@ -176,7 +244,11 @@
       editor.crop.x=clamp(editor.crop.x,b.x,b.x+b.w-o.w);editor.crop.y=clamp(editor.crop.y,b.y,b.y+b.h-o.h);
     }else if(d.mode==='new'){
       const x1=clamp(d.start.x,b.x,b.x+b.w),y1=clamp(d.start.y,b.y,b.y+b.h),x2=clamp(p.x,b.x,b.x+b.w),y2=clamp(p.y,b.y,b.y+b.h);
-      editor.crop={x:Math.min(x1,x2),y:Math.min(y1,y2),w:Math.max(1,Math.abs(x2-x1)),h:Math.max(1,Math.abs(y2-y1))};
+      editor.crop=editor.aspectRatio>0
+        ? cropFromAspectDrag({x:x1,y:y1},{x:x2,y:y2},b,editor.aspectRatio)
+        : {x:Math.min(x1,x2),y:Math.min(y1,y2),w:Math.max(1,Math.abs(x2-x1)),h:Math.max(1,Math.abs(y2-y1))};
+    }else if(editor.aspectRatio>0){
+      editor.crop=resizeAspectCrop(p,d,b,editor.aspectRatio);
     }else{
       let x=o.x,y=o.y,w=o.w,h=o.h;
       if(d.corner.includes('w')){x=clamp(p.x,b.x,o.x+o.w-80);w=o.x+o.w-x;}
@@ -202,13 +274,18 @@
     const item=editor.items[editor.index];
     el('v95PeApply').disabled=true;
     el('v95PeFileLabel').textContent='Membuka foto…';
-    try { item.bitmap=await fileToImage(item.file); item.rotate=0; item.straighten=0; editor.crop=null; editor.resetCrop=true; renderEditor(); el('v95PeApply').disabled=false; }
+    try {
+      item.bitmap=await fileToImage(item.file); item.rotate=0; item.straighten=0;
+      const portrait=item.bitmap.height>item.bitmap.width*1.05;
+      peCanvas.width=portrait?1000:1200;peCanvas.height=portrait?1320:900;
+      editor.crop=null;editor.resetCrop=true;renderEditor();syncAspectButtons();el('v95PeApply').disabled=false;
+    }
     catch(e){ alert(`Foto tidak dapat dibuka untuk diedit: ${item.file.name}\n${e.message||e}`); cancelEditor(); }
   }
   async function openEditor(input, files) {
     const imageFiles=files.filter(isImageFile);
     if(!imageFiles.length)return;
-    editor={input,files,items:imageFiles.map(file=>({file,bitmap:null,rotate:0,straighten:0,transformed:null})),index:0,results:new Map(),crop:null,drawRect:null,drag:null};
+    editor={input,files,items:imageFiles.map(file=>({file,bitmap:null,rotate:0,straighten:0,transformed:null})),index:0,results:new Map(),crop:null,drawRect:null,drag:null,aspectRatio:0};
     modal.classList.add('show');
     await openCurrentEditorItem();
   }
@@ -243,10 +320,11 @@
       input.dispatchEvent(new Event('change',{bubbles:true}));
     }catch(e){alert('Gagal menerapkan edit foto: '+(e.message||e));apply.disabled=false;apply.textContent='Terapkan & lanjut';}
   }
-  el('v95PeRotateLeft').addEventListener('click',()=>{if(!editor)return;const x=editor.items[editor.index];x.rotate-=90;editor.resetCrop=true;renderEditor();});
-  el('v95PeRotateRight').addEventListener('click',()=>{if(!editor)return;const x=editor.items[editor.index];x.rotate+=90;editor.resetCrop=true;renderEditor();});
-  el('v95PeResetCrop').addEventListener('click',()=>{if(editor){editor.resetCrop=true;renderEditor();}});
-  el('v95PeStraighten').addEventListener('input',e=>{if(!editor)return;editor.items[editor.index].straighten=Number(e.target.value)||0;editor.resetCrop=true;renderEditor();});
+  modal.querySelectorAll('[data-v95-pe-aspect]').forEach(button=>button.addEventListener('click',()=>setCropAspect(button.dataset.v95PeAspect)));
+  el('v95PeRotateLeft').addEventListener('click',()=>{if(!editor)return;const x=editor.items[editor.index];x.rotate-=90;editor.resetCrop=true;renderEditor();syncAspectButtons();});
+  el('v95PeRotateRight').addEventListener('click',()=>{if(!editor)return;const x=editor.items[editor.index];x.rotate+=90;editor.resetCrop=true;renderEditor();syncAspectButtons();});
+  el('v95PeResetCrop').addEventListener('click',()=>{if(editor){editor.resetCrop=true;renderEditor();syncAspectButtons();}});
+  el('v95PeStraighten').addEventListener('input',e=>{if(!editor)return;editor.items[editor.index].straighten=Number(e.target.value)||0;editor.resetCrop=true;renderEditor();syncAspectButtons();});
   el('v95PeApply').addEventListener('click',applyEditor);
   el('v95PeCancel').addEventListener('click',cancelEditor);
   el('v95PeClose').addEventListener('click',cancelEditor);

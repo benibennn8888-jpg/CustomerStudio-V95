@@ -2916,7 +2916,9 @@ function v95FieldRenderMap(filteredList=null){
   for(;index<stop;index++){
    const x=points[index],matched=x._matchedCoverage?.length?x._matchedCoverage:v95FieldAreaRows(x),areaText=[...new Set(matched.map(a=>[a.depo,a.kecamatan,a.kelurahan].filter(Boolean).join(' · ')))].slice(0,3).join('<br>'),popup=`<b>${v95Esc(x.customer_code)} · ${v95Esc(x.customer_label)}</b><br>${areaText||v95Esc(x.depo||'-')}<br><button type="button" onclick="v95FieldChooseCustomer('${v95Esc(x.customer_code)}')">Pilih customer</button>`;
    // Standard Leaflet location pin, matching the main Peta Persebaran module.
-   const marker=L.marker([x.lat,x.lon],{title:`${x.customer_code} · ${x.customer_label}`,alt:`Lokasi ${x.customer_code}`}).bindPopup(popup);
+   const marker=L.marker([x.lat,x.lon],{title:`${x.customer_code}-${x.customer_label}`,alt:`Lokasi ${x.customer_code} · ${x.customer_label}`})
+    .bindTooltip(`${v95Esc(x.customer_code)}-${v95Esc(x.customer_label||'')}`,{permanent:true,direction:'right',offset:[9,-10],className:'v95-survey-customer-label',opacity:.98})
+    .bindPopup(popup);
    chunk.addLayer(marker);bounds.push([x.lat,x.lon]);
   }
   if(chunk.getLayers().length)v95FieldMapMarkers.addLayer(chunk);
@@ -2925,7 +2927,7 @@ function v95FieldRenderMap(filteredList=null){
    const phoneMarker=L.circleMarker([v95FieldPhoneGps.lat,v95FieldPhoneGps.lon],{radius:9,color:'#1463ff',fillColor:'#3d8bff',fillOpacity:.9,weight:3}).bindPopup('Lokasi GPS HP');
    v95FieldMapMarkers.addLayer(phoneMarker);bounds.push([v95FieldPhoneGps.lat,v95FieldPhoneGps.lon]);
   }
-  if(bounds.length){if(bounds.length===1)v95FieldMap.setView(bounds[0],15);else v95FieldMap.fitBounds(bounds,{padding:[20,20],maxZoom:14});}
+  if(bounds.length){if(bounds.length===1)v95FieldMap.setView(bounds[0],15);else v95FieldMap.fitBounds(bounds,{padding:[42,42],maxZoom:13});}
   else v95FieldMap.setView([-7.45,109.25],10);
   if(info)info.textContent=`${points.length.toLocaleString('id-ID')} titik toko ditampilkan dari ${source.length.toLocaleString('id-ID')} customer hasil filter.${missingGps?`${missingGps.toLocaleString('id-ID')} toko belum memiliki koordinat GPS.`:''}${cappedGps?` Peta dibatasi maksimal 3.000 titik agar tetap ringan (${cappedGps.toLocaleString('id-ID')} titik tidak ditampilkan).`:''}`;
   setTimeout(()=>v95FieldMap?.invalidateSize(true),80);
