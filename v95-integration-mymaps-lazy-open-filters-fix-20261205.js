@@ -3650,29 +3650,28 @@ init();
     if(!map.size) return actualDistrictOptions(state);
     return [...map.values()].sort((a,b)=>a.label.localeCompare(b.label,'id'));
   }
+  // DA filter references Master Sales directly. Do not aggregate hundreds of
+  // thousands of customer assignments just to open the DA picker.
   function daOptionsFor(state){
     const clauses=[],params=[];
     for(const [key,col] of [['depo','depo'],['divisi','divisi'],['team','team']]){
       const selected=Array.isArray(state[key])?state[key]:(state[key]?[state[key]]:[]);
-      if(selected.length){clauses.push(`upper(trim(COALESCE(a.${col},''))) IN (${selected.map(()=> 'upper(trim(?))').join(',')})`);params.push(...selected);}
-    }
-    const districtExpr="COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')";
-    const districts=Array.isArray(state.kecamatan)?state.kecamatan:(state.kecamatan?[state.kecamatan]:[]);
-    if(districts.length){
-      const parts=v95CustomerDistrictSqlParts(districtExpr),groups=[];
-      for(const district of districts){groups.push(`(${parts.canonical}=? OR ${parts.name}=?)`);params.push(v95CustomerDistrictDisplay(district).toUpperCase(),v95NormCustomerDistrict(district));}
-      clauses.push('('+groups.join(' OR ')+')');
+      if(selected.length){
+        clauses.push(`upper(trim(COALESCE(s.${col},''))) IN (${selected.map(()=> 'upper(trim(?))').join(',')})`);
+        params.push(...selected);
+      }
     }
     const where=clauses.length?'WHERE '+clauses.join(' AND '):'';
-    return rows(`SELECT a.da_code v,
-        COALESCE(MAX(NULLIF(trim(a.nama_da),'')),MAX(NULLIF(trim(s.nama_da),'')),'') nama_da,
+    const list=rows(`SELECT s.da_code v,
+        COALESCE(MAX(NULLIF(trim(s.nama_da),'')),'') nama_da,
         COALESCE(MIN(s.display_order),2147483647) ord
-      FROM assignments a JOIN customers c ON c.customer_code=a.customer_code
-      LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))
-      ${where}${where?' AND':'WHERE'} a.da_code IS NOT NULL AND trim(a.da_code)<>''
-      GROUP BY a.da_code ORDER BY ord,a.da_code`,params)
-      .map(r=>({v:r.v,label:r.v+' — '+(r.nama_da||'')}));
+      FROM sales s
+      ${where}${where?' AND':'WHERE'} s.da_code IS NOT NULL AND trim(s.da_code)<>''
+      GROUP BY s.da_code
+      ORDER BY ord,s.da_code`,params);
+    return list.map(r=>({v:r.v,label:r.v+' — '+(r.nama_da||'')}));
   }
+
   function loadLazyOptions(id){
     if(!db)return;
     const state=customerState();
@@ -3687,7 +3686,7 @@ init();
       }
       setOptions('fKecamatan','Semua Kecamatan',list,state.kecamatan);
     }else if(id==='fDA' && (state.kecamatan||[]).length){
-      const key=stateKey(state,['depo','divisi','team','kecamatan']);
+      const key=stateKey(state,['depo','divisi','team']);
       let list=daCache.get(key);
       if(!list){list=daOptionsFor(state);daCache.set(key,list);if(daCache.size>24)daCache.clear();}
       setOptions('fDA','Semua DA',list,state.da);
@@ -3720,19 +3719,8 @@ init();
       }else if(id==='fMinggu'){
         fill('fMinggu',"SELECT DISTINCT minggu v FROM assignments WHERE minggu IS NOT NULL AND trim(minggu)<>'' ORDER BY minggu",'Semua Pekan/Minggu');
       }else if(id==='fDA'){
-        const clauses=[],params=[];
-        for(const [key,col] of [['depo','depo'],['divisi','divisi'],['team','team']]){
-          const selected=Array.isArray(state[key])?state[key]:(state[key]?[state[key]]:[]);
-          if(selected.length){clauses.push(`upper(trim(COALESCE(a.${col},''))) IN (${selected.map(()=> 'upper(trim(?))').join(',')})`);params.push(...selected);}
-        }
-        const where=clauses.length?'WHERE '+clauses.join(' AND '):'';
-        const list=rows(`SELECT a.da_code v,
-          COALESCE(MAX(NULLIF(trim(a.nama_da),'')),MAX(NULLIF(trim(s.nama_da),'')),'') nama_da,
-          COALESCE(MIN(s.display_order),2147483647) ord
-          FROM assignments a LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))
-          ${where}${where?' AND':'WHERE'} a.da_code IS NOT NULL AND trim(a.da_code)<>''
-          GROUP BY a.da_code ORDER BY ord,a.da_code`,params);
-        setOptions('fDA','Semua DA',list.map(r=>({v:r.v,label:r.v+' — '+(r.nama_da||'')})),state.da);
+        const list=daOptionsFor(state);
+        setOptions('fDA','Semua DA',list,state.da);
       }
       basicLoaded.add(id);
     }catch(err){console.warn('Muat filter '+id+':',err);}

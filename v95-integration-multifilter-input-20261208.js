@@ -32,9 +32,10 @@
     style.id = 'v95-multi-filter-style';
     style.textContent = `
       select.v95-multi-native{position:absolute!important;width:1px!important;height:1px!important;min-height:1px!important;opacity:0!important;pointer-events:none!important;clip:rect(0 0 0 0)!important;clip-path:inset(50%)!important;overflow:hidden!important;padding:0!important;margin:0!important;border:0!important}
-      .v95-multi-filter{position:relative;display:flex;flex:1 1 150px;min-width:0;max-width:100%;font-size:12px}
-      .v95-multi-trigger{display:flex!important;align-items:center;gap:7px;width:100%;min-width:0;min-height:32px;height:32px;padding:5px 8px!important;border:1px solid var(--line,#d7deea)!important;border-radius:8px!important;background:var(--panel,#fff)!important;color:var(--ink,#1f2937)!important;text-align:left!important;font-size:12px!important;font-weight:500!important;box-shadow:none!important;cursor:pointer}
-      .v95-multi-trigger-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+      .v95-multi-filter{position:relative;display:flex;flex:1 1 150px;min-width:145px;max-width:100%;font-size:12px}
+      .v95-multi-trigger{display:flex!important;align-items:center;gap:4px;width:100%;min-width:0;min-height:32px;height:32px;padding:5px 7px!important;border:1px solid var(--line,#d7deea)!important;border-radius:8px!important;background:var(--panel,#fff)!important;color:var(--ink,#1f2937)!important;text-align:left!important;font-size:12px!important;font-weight:500!important;box-shadow:none!important;cursor:pointer}
+      .v95-multi-trigger-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;font-size:11px;letter-spacing:-.08px}
+      .v95-multi-counter[hidden]{display:none!important}
       .v95-multi-counter{flex:none;color:var(--muted,#667085);font-size:10px;white-space:nowrap}
       .v95-multi-chevron{flex:none;color:var(--muted,#667085);font-size:12px}
       .v95-multi-trigger.has-selection{border-color:var(--primary,#315efb)!important;background:var(--soft,#f4f7ff)!important}
@@ -116,9 +117,13 @@
   function refreshControl(select){
     const ui=controls.get(select.id); if(!ui) return;
     const labels=selectedLabels(select), total=optionsFor(select).length;
-    ui.buttonText.textContent = !labels.length ? placeholderFor(select)
+    const displayText = !labels.length ? placeholderFor(select)
       : labels.length===1 ? labels[0] : `${labels.length.toLocaleString('id-ID')} pilihan dipilih`;
-    ui.counter.textContent = labels.length ? `${labels.length}/${total}` : `${total} opsi`;
+    ui.buttonText.textContent = displayText;
+    ui.counter.textContent = labels.length ? `${labels.length}/${total}` : '';
+    ui.counter.hidden = labels.length===0;
+    ui.button.title = displayText;
+    ui.button.setAttribute('aria-label',`${select.labels?.[0]?.textContent?.trim()||select.id}: ${displayText}`);
     ui.button.classList.toggle('has-selection',labels.length>0);
     if(!ui.menu.hidden) renderOptions(select);
   }
@@ -563,8 +568,18 @@
     const divWhere=clause('divisi',validDivs),c2=[c1,divWhere].filter(Boolean).join(' AND '),p2=[...deps,...validDivs];
     const teamRows=rows(`SELECT DISTINCT team v FROM ${source} ${c2?'WHERE '+c2+' AND':'WHERE'} team IS NOT NULL AND trim(team)<>'' ORDER BY team`,p2);
     const validTeams=teams.filter(v=>teamRows.some(x=>x.v===v));
-    const c3=[c2,clause('team',validTeams)].filter(Boolean).join(' AND '),p3=[...p2,...validTeams];
-    const daRows=rows(`SELECT da_code v,MAX(nama_da) nama_da FROM ${source} ${c3?'WHERE '+c3+' AND':'WHERE'} da_code IS NOT NULL AND trim(da_code)<>'' GROUP BY da_code ORDER BY ${source==='sales'?'COALESCE(MIN(display_order),2147483647),MIN(rowid),da_code':'COALESCE((SELECT MIN(s.display_order) FROM sales s WHERE s.da_code='+source+'.da_code COLLATE NOCASE),2147483647),COALESCE((SELECT MIN(s.rowid) FROM sales s WHERE s.da_code='+source+'.da_code COLLATE NOCASE),2147483647),da_code'}`,p3);
+    const c3=[c2,clause('team',validTeams)].filter(Boolean).join(' AND ');
+    // DA choices are sourced from the much smaller Master Sales table. Only
+    // selected Depo/Divisi/Tim scopes are applied; assignments are not grouped.
+    const salesDaWhere=[],salesDaParams=[];
+    for(const [column,values] of [['depo',deps],['divisi',validDivs],['team',validTeams]]){
+      if(values.length){salesDaWhere.push(`upper(trim(COALESCE(s.${column},''))) IN (${values.map(()=> 'upper(trim(?))').join(',')})`);salesDaParams.push(...values);}
+    }
+    const salesDaSql=salesDaWhere.length?'WHERE '+salesDaWhere.join(' AND '):'';
+    const daRows=rows(`SELECT s.da_code v,MAX(NULLIF(trim(s.nama_da),'')) nama_da,
+        COALESCE(MIN(s.display_order),2147483647) ord
+      FROM sales s ${salesDaSql}${salesDaSql?' AND':'WHERE'} s.da_code IS NOT NULL AND trim(s.da_code)<>''
+      GROUP BY s.da_code ORDER BY ord,s.da_code`,salesDaParams);
     if(divId)window.setFilterOptions(divId,'Semua Divisi',divRows.map(x=>({v:x.v,label:x.v})),encodeMarker(validDivs));
     if(teamId){const opts=teamRows.map(x=>({v:x.v,label:x.v}));window.setFilterOptions(teamId,'Semua Tim',opts,encodeMarker(validTeams));}
     if(daId){const selectedDa=getValues(daId).filter(v=>daRows.some(x=>x.v===v));window.setFilterOptions(daId,'Semua DA',daRows.map(x=>({v:x.v,label:x.v+' — '+(x.nama_da||'')})),encodeMarker(selectedDa));}
