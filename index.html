@@ -5049,7 +5049,7 @@ let pwDetailRenderToken=0;
 let pwDetailSearchTimer=null;
 
 let pwAreaDaLookupEnabled=false; // Always reset to OFF on a fresh page load.
-let pwAreaApprovalPage=0,pwAreaApprovalPageRows=[],pwAreaApprovalHasNext=false,pwAreaApprovalSearchTimer=null,pwAreaApprovalIndexDb=null;
+let pwAreaApprovalPage=0,pwAreaApprovalPageRows=[],pwAreaApprovalHasNext=false,pwAreaApprovalSearchTimer=null,pwAreaApprovalCacheDb=null,pwAreaApprovalCacheStamp='';
 const pwAreaApprovalPageSize=50;
 async function pwDownloadUsulanTemplate(){
  if(!window.ExcelJS)throw new Error('Library ExcelJS belum siap. Periksa koneksi internet.');
@@ -5327,71 +5327,87 @@ function pwDetailSearchWhere(type){
  return {sql:clauses.length?' WHERE '+clauses.join(' AND '):'',params};
 }
 
-function pwEnsureAreaApprovalIndexes(){
- pwRequireDB();
- if(pwAreaApprovalIndexDb===db)return;
- db.exec(`
-  CREATE INDEX IF NOT EXISTS idx_assign_area_approval_fast ON assignments(
-   upper(trim(divisi)),upper(trim(team)),upper(trim(depo)),
-   upper(trim(substr(kecamatan,instr(kecamatan,'-')+1))),CAST(trim(hp) AS INTEGER),customer_code,assignment_id
-  );
-  CREATE INDEX IF NOT EXISTS idx_pw_area_map_approval_fast ON pw_area_map(
-   active,upper(trim(divisi)),upper(trim(team)),upper(trim(depo)),
-   upper(trim(substr(kec2,instr(kec2,'-')+1))),id,da_tobe
-  );
-  CREATE INDEX IF NOT EXISTS idx_pw_records_naikturun_approval_fast ON pw_records(
-   module,customer_code,upper(trim(divisi)),id
-  );
-  CREATE INDEX IF NOT EXISTS idx_pw_area_approval_join_fast ON pw_area_adjustment_approval(
-   assignment_id,map_id,customer_code,divisi,da_tobe
-  );
- `);
- pwAreaApprovalIndexDb=db;
+function pwAreaApprovalCurrentStamp(){
+ try{return String(rows('SELECT total_changes() n')[0]?.n||0)}catch(_){return '0'}
 }
-function pwAreaApprovalCandidates(){
+function pwEnsureAreaApprovalCache(force=false){
  pwRequireDB();
- pwEnsureAreaApprovalIndexes();
+ const stamp=pwAreaApprovalCurrentStamp();
+ let exists=false;try{exists=!!rows("SELECT 1 ok FROM sqlite_temp_master WHERE type='table' AND name='pw_area_approval_candidates'")[0]}catch(_){}
+ if(!force&&pwAreaApprovalCacheDb===db&&pwAreaApprovalCacheStamp===stamp&&exists)return;
+ pw$('pwAreaApprovalPageInfo').textContent='Menyiapkan daftar kandidat ACC (cache lokal)…';
+ db.exec(`DROP TABLE IF EXISTS temp.pw_area_approval_candidates;
+  CREATE TEMP TABLE pw_area_approval_candidates AS
+  WITH latest_area_map AS (
+   SELECT MAX(id) map_id,upper(trim(divisi)) divkey,upper(trim(team)) teamkey,upper(trim(depo)) depokey,
+    upper(trim(substr(kec2,instr(kec2,'-')+1))) kecKey
+   FROM pw_area_map WHERE active=1
+   GROUP BY upper(trim(divisi)),upper(trim(team)),upper(trim(depo)),
+    upper(trim(substr(kec2,instr(kec2,'-')+1)))
+  ), rkp_customers AS (
+   SELECT DISTINCT customer_code,upper(trim(divisi)) divkey FROM pw_records WHERE module='naikturun'
+  )
+  SELECT a.assignment_id,a.customer_code,a.customer_label,a.divisi,a.team,a.depo,a.kecamatan,
+   a.da_code da_asis,m.da_tobe da_tobe,m.id map_id,
+   COALESCE(ap.approval_status,'PENDING') approval_status,COALESCE(ap.approval_ref,'') approval_ref
+  FROM assignments a
+  JOIN latest_area_map lm ON lm.divkey=upper(trim(a.divisi)) AND lm.teamkey=upper(trim(a.team))
+   AND lm.depokey=upper(trim(a.depo))
+   AND lm.kecKey=upper(trim(substr(a.kecamatan,instr(a.kecamatan,'-')+1)))
+  JOIN pw_area_map m ON m.id=lm.map_id
+   AND upper(trim(m.divisi))=upper(trim(a.divisi))
+   AND upper(trim(m.team))=upper(trim(a.team))
+   AND upper(trim(m.depo))=upper(trim(a.depo))
+   AND upper(trim(substr(m.kec2,instr(m.kec2,'-')+1)))=upper(trim(substr(a.kecamatan,instr(a.kecamatan,'-')+1)))
+  LEFT JOIN rkp_customers r ON r.customer_code=a.customer_code AND r.divkey=upper(trim(a.divisi))
+  LEFT JOIN pw_area_adjustment_approval ap ON ap.assignment_id=a.assignment_id AND ap.map_id=m.id
+   AND ap.customer_code=a.customer_code AND upper(trim(ap.divisi))=upper(trim(a.divisi))
+   AND trim(COALESCE(ap.da_tobe,''))=trim(COALESCE(m.da_tobe,''))
+  WHERE m.da_tobe IS NOT NULL AND trim(m.da_tobe)<>''
+   AND trim(m.da_tobe)<>trim(a.da_code)
+   AND CAST(trim(a.hp) AS INTEGER) BETWEEN 1 AND 6
+   AND upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')
+   AND ((upper(trim(a.divisi)) IN ('AB2','AB3') AND
+        (instr(' '||replace(upper(trim(a.team)),'-',' ')||' ',' BINTANG ')>0
+         OR instr(' '||replace(upper(trim(a.team)),'-',' ')||' ',' OT ')>0))
+        OR upper(trim(a.divisi)) IN ('AB4','SPC BB'))
+   AND r.customer_code IS NULL;
+  CREATE INDEX idx_pw_area_approval_candidates_order ON pw_area_approval_candidates(
+   depo,divisi,team,kecamatan,customer_code,assignment_id,map_id);
+  CREATE INDEX idx_pw_area_approval_candidates_key ON pw_area_approval_candidates(assignment_id,map_id);`);
+ pwAreaApprovalCacheDb=db;
+ pwAreaApprovalCacheStamp=pwAreaApprovalCurrentStamp();
+}
+function pwUpdateAreaApprovalCacheRows(changes){
+ if(pwAreaApprovalCacheDb!==db)return;
+ for(const x of changes||[]){
+  db.run(`UPDATE temp.pw_area_approval_candidates SET approval_status=?,approval_ref=?
+   WHERE assignment_id=? AND map_id=?`,[x.status,x.reference,x.c.assignment_id,x.c.map_id]);
+ }
+ pwAreaApprovalCacheStamp=pwAreaApprovalCurrentStamp();
+}
+function pwAreaApprovalCandidates(forceRefresh=false){
+ pwRequireDB();
+ pwEnsureAreaApprovalCache(forceRefresh);
  const q=String(pw$('pwAreaApprovalSearch')?.value||'').trim();
  const whereSearch=q?` AND (
-  a.customer_code LIKE ? OR a.customer_label LIKE ? OR a.depo LIKE ? OR a.divisi LIKE ? OR
-  a.team LIKE ? OR a.kecamatan LIKE ? OR a.da_code LIKE ? OR m.da_tobe LIKE ?
+  customer_code LIKE ? OR customer_label LIKE ? OR depo LIKE ? OR divisi LIKE ? OR
+  team LIKE ? OR kecamatan LIKE ? OR da_asis LIKE ? OR da_tobe LIKE ?
  )`:'';
  const params=[];
  if(q)params.push(...Array(8).fill('%'+q+'%'));
  params.push(pwAreaApprovalPageSize+1,pwAreaApprovalPage*pwAreaApprovalPageSize);
- const found=rows(`SELECT a.assignment_id,a.customer_code,a.customer_label,a.divisi,a.team,a.depo,a.kecamatan,
-  a.da_code da_asis,m.da_tobe da_tobe,m.id map_id,
-  COALESCE(ap.approval_status,'PENDING') approval_status,COALESCE(ap.approval_ref,'') approval_ref
- FROM assignments a
- JOIN pw_area_map m ON m.id=(
-  SELECT MAX(m2.id) FROM pw_area_map m2
-  WHERE m2.active=1
-   AND upper(trim(m2.divisi))=upper(trim(a.divisi))
-   AND upper(trim(m2.team))=upper(trim(a.team))
-   AND upper(trim(m2.depo))=upper(trim(a.depo))
-   AND upper(trim(substr(m2.kec2,instr(m2.kec2,'-')+1)))=upper(trim(substr(a.kecamatan,instr(a.kecamatan,'-')+1)))
- )
- LEFT JOIN pw_area_adjustment_approval ap ON ap.assignment_id=a.assignment_id AND ap.map_id=m.id
-  AND ap.customer_code=a.customer_code AND upper(trim(ap.divisi))=upper(trim(a.divisi))
-  AND trim(COALESCE(ap.da_tobe,''))=trim(COALESCE(m.da_tobe,''))
- WHERE m.da_tobe IS NOT NULL AND trim(m.da_tobe)<>''
-  AND trim(m.da_tobe)<>trim(a.da_code)
-  AND CAST(trim(a.hp) AS INTEGER) BETWEEN 1 AND 6
-  AND upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')
-  AND ((upper(trim(a.divisi)) IN ('AB2','AB3') AND
-       (instr(' '||replace(upper(trim(a.team)),'-',' ')||' ',' BINTANG ')>0
-        OR instr(' '||replace(upper(trim(a.team)),'-',' ')||' ',' OT ')>0))
-       OR upper(trim(a.divisi)) IN ('AB4','SPC BB'))
-  AND NOT EXISTS(SELECT 1 FROM pw_records r WHERE r.module='naikturun'
-   AND r.customer_code=a.customer_code AND upper(trim(r.divisi))=upper(trim(a.divisi)))
-  ${whereSearch}
- ORDER BY CASE upper(trim(COALESCE(a.depo,''))) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 ELSE 4 END,
-  a.depo COLLATE NOCASE,CASE upper(trim(a.divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 ELSE 4 END,
-  a.team,a.kecamatan,a.customer_code,a.assignment_id LIMIT ? OFFSET ?`,params);
+ const found=rows(`SELECT assignment_id,customer_code,customer_label,divisi,team,depo,kecamatan,
+  da_asis,da_tobe,map_id,approval_status,approval_ref
+ FROM temp.pw_area_approval_candidates WHERE 1=1 ${whereSearch}
+ ORDER BY CASE upper(trim(COALESCE(depo,''))) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 ELSE 4 END,
+  depo COLLATE NOCASE,CASE upper(trim(divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 ELSE 4 END,
+  team,kecamatan,customer_code,assignment_id LIMIT ? OFFSET ?`,params);
  return {rows:found.slice(0,pwAreaApprovalPageSize),hasNext:found.length>pwAreaApprovalPageSize,query:q};
 }
-function pwRenderAreaApprovalRows(){
- const result=pwAreaApprovalCandidates(),pageRows=result.rows;
+
+function pwRenderAreaApprovalRows(forceRefresh=false){
+ const result=pwAreaApprovalCandidates(forceRefresh),pageRows=result.rows;
  pwAreaApprovalPageRows=pageRows;
  pwAreaApprovalHasNext=result.hasNext;
  const acc=pageRows.filter(x=>x.approval_status==='ACC').length;
@@ -5421,8 +5437,8 @@ function pwOpenAreaApprovalModal(){
   // looking at an unresponsive page with no indication that the click worked.
   modal.classList.add('show');
   pw$('pwAreaApprovalSummary').textContent='Menyiapkan daftar kandidat…';
-  pw$('pwAreaApprovalPageInfo').textContent='Memuat maksimal 50 kandidat per halaman.';
-  pw$('pwAreaApprovalRows').innerHTML='<tr><td colspan="9" class="pw-empty">Menyiapkan indeks dan memuat 50 kandidat pertama…</td></tr>';
+  pw$('pwAreaApprovalPageInfo').textContent='Menyiapkan cache daftar, kemudian memuat 50 kandidat pertama.';
+  pw$('pwAreaApprovalRows').innerHTML='<tr><td colspan="9" class="pw-empty">Memuat cache kandidat ACC agar halaman berikutnya lebih ringan…</td></tr>'; 
   setTimeout(()=>{
    if(!modal.classList.contains('show'))return;
    try{pwRenderAreaApprovalRows()}
@@ -5466,6 +5482,7 @@ async function pwSaveAreaApprovalRows(){
    db.run('COMMIT');
   }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e}
   await persist();
+  pwUpdateAreaApprovalCacheRows(changes.map(x=>({c:x.c,status:x.status,reference:x.reference})));
   pwRenderAreaApprovalRows();
   if(pwDetailType==='pecah')pwRenderDetail();
   toast(`${changes.length} persetujuan berhasil disimpan.`);
@@ -7215,7 +7232,7 @@ function pwBind(){
  pw$('pwAreaApprovalManage').onclick=pwOpenAreaApprovalModal;
  pw$('pwAreaApprovalClose').onclick=pwCloseAreaApprovalModal;
  pw$('pwAreaApprovalCloseBottom').onclick=pwCloseAreaApprovalModal;
- pw$('pwAreaApprovalRefresh').onclick=pwRenderAreaApprovalRows;
+ pw$('pwAreaApprovalRefresh').onclick=()=>{pwAreaApprovalPage=0;pwRenderAreaApprovalRows(true)};
  pw$('pwAreaApprovalSaveAll').onclick=pwSaveAreaApprovalRows;
  pw$('pwAreaApprovalSearch').addEventListener('input',()=>{
   pwAreaApprovalPage=0;
@@ -7285,5 +7302,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-traffic-dbll-50-approval-50-v15"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-traffic-auto-shift-history-v16"></script>
 </body></html>
