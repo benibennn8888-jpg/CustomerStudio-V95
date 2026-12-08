@@ -1357,6 +1357,7 @@ body.v95-tools-modal-open{overflow:hidden}
 <button data-page="myMapsPage"><span class="ico">▣</span>My Maps Generator</button>
 <button data-page="moveRoutePage"><span class="ico">⇄</span>Pindah Rute & Cross Divisi</button>
 <button data-page="pecahWilayah"><span class="ico">⌘</span>Pecah Wilayah</button>
+<button data-page="trafficPage"><span class="ico">🚚</span>Trafik Kiriman</button>
 <button data-page="lpdPage"><span class="ico">▧</span>LPD</button>
 <button data-page="inputSurveyPage"><span class="ico">▣</span>Input Survey</button>
 <button data-page="surveyLangganan"><span class="ico">▣</span>Survey Langganan</button>
@@ -2241,6 +2242,7 @@ body.v95-tools-modal-open{overflow:hidden}
   <p class="hint">ZIP berisi Excel Data LB dan folder Foto LB. Foto disusun sesuai kategori LRR, KTP, NPWP, dan SPC menggunakan nama file yang sama dengan Google Drive.</p>
  </div>
 </section>
+<section id="trafficPage" class="page"><div id="v95TrafficModule"></div></section>
 <section id="about" class="page"><div class="card"><h2>Status Database</h2><div id="dbDetails" class="muted">Belum ada database aktif.</div><hr style="border:0;border-top:1px solid var(--line);margin:18px 0"><h3>Cara menggunakan</h3><ol><li>Buka file HTML ini menggunakan Chrome atau Edge.</li><li>Klik <b>Buka database SQLite</b>, lalu pilih <b>CustomerStudio_PWK_251126.sqlite</b>.</li><li>Database akan disimpan di penyimpanan browser pada komputer ini. Saat dibuka ulang, aplikasi mencoba memulihkan database otomatis.</li><li>Untuk memindahkan data ke komputer/browser lain, gunakan tombol <b>Backup SQLite</b>.</li></ol><p><b>Catatan teknis:</b> SQLite WASM memproses query di database, sehingga tabel tidak memuat seluruh 113 ribu penugasan ke halaman. Mesin SQLite tetap memuat file database ke memori WASM; hasil pencarian dan tampilan tabel dibatasi per halaman.</p><p class="small muted">Koneksi internet diperlukan saat pertama kali memuat library SQLite WASM, SheetJS/Leaflet (fitur terkait). Data database tersimpan lokal di browser setelah dibuka.</p></div></section>
 </main></div><div id="toast" class="toast" role="status"></div>
 <div id="v95ProblemProposalEditModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="v95ProblemProposalEditTitle">
@@ -3027,7 +3029,7 @@ function initSidebarToggle(){
  paint(hidden);
  btn.onclick=()=>{hidden=!document.body.classList.contains('sidebar-hidden');paint(hidden);try{localStorage.setItem(key,hidden?'1':'0')}catch(e){}};
 }
-function setPage(p){const titles={dashboard:'Dashboard',customers:'Data Customer',importPage:'Import Data',sales:'Master Sales',routeRecap:'Rekap Rute DA',cover:'Area Cover',mapPage:'Peta Persebaran',myMapsPage:'My Maps Generator',moveRoutePage:'Pindah Rute & Cross Divisi',about:'Status & Bantuan'};if($('pageTitle'))$('pageTitle').textContent=titles[p]||'Customer Data Studio';document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===p));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===p));if(p==='mapPage')setTimeout(()=>{if(map)map.invalidateSize(true)},250);if(p==='moveRoutePage'&&db){try{mvLoadHistory()}catch(e){console.warn(e)}}if(db&&['customers','sales','cover','mapPage','myMapsPage','routeRecap'].includes(p)&&!window.__v95BaseFiltersReady){fillFilters();window.__v95BaseFiltersReady=true;}if(p==='dashboard'&&db){try{dashboard()}catch(e){console.warn(e)}}if(p==='customers'&&db){refreshScopedFilters('fDepo','fDiv','fTeam','fDA','assignments');v95RefreshCustomerLinkedFilters(false);refreshRouteWeekFilters('fDepo','fDiv','fTeam','fDA','fHp','fMinggu');loadCustomers()}if(p==='sales'&&db){refreshScopedFilters('salesDepo','salesDiv',null,'salesDA','sales');loadSales()}if(p==='cover'&&db)loadCover();if(p==='routeRecap'&&db){rrFillFilters();rrLoadSettings();rrUpdateLegend();rrRefreshAddDA();rrBuild()}}
+function setPage(p){const titles={dashboard:'Dashboard',customers:'Data Customer',importPage:'Import Data',sales:'Master Sales',routeRecap:'Rekap Rute DA',cover:'Area Cover',mapPage:'Peta Persebaran',myMapsPage:'My Maps Generator',moveRoutePage:'Pindah Rute & Cross Divisi',trafficPage:'Trafik Kiriman',about:'Status & Bantuan'};if($('pageTitle'))$('pageTitle').textContent=titles[p]||'Customer Data Studio';document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===p));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===p));if(p==='mapPage')setTimeout(()=>{if(map)map.invalidateSize(true)},250);if(p==='moveRoutePage'&&db){try{mvLoadHistory()}catch(e){console.warn(e)}}if(p==='trafficPage'&&db){try{window.v95TrafficOpen?.()}catch(e){console.warn('Trafik Kiriman:',e)}}if(db&&['customers','sales','cover','mapPage','myMapsPage','routeRecap'].includes(p)&&!window.__v95BaseFiltersReady){fillFilters();window.__v95BaseFiltersReady=true;}if(p==='dashboard'&&db){try{dashboard()}catch(e){console.warn(e)}}if(p==='customers'&&db){refreshScopedFilters('fDepo','fDiv','fTeam','fDA','assignments');v95RefreshCustomerLinkedFilters(false);refreshRouteWeekFilters('fDepo','fDiv','fTeam','fDA','fHp','fMinggu');loadCustomers()}if(p==='sales'&&db){refreshScopedFilters('salesDepo','salesDiv',null,'salesDA','sales');loadSales()}if(p==='cover'&&db)loadCover();if(p==='routeRecap'&&db){rrFillFilters();rrLoadSettings();rrUpdateLegend();rrRefreshAddDA();rrBuild()}}
 function initMap(){
  if(map||!window.L)return;
  map=L.map('map',{preferCanvas:true}).setView([-7.45,109.25],10);
@@ -7014,9 +7016,10 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261208-map-survey-status-ab23-1"></script>
+<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261208-traffic-sync-tables-1"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261208-traffic-area-balance-v3"></script>
 </body></html>
