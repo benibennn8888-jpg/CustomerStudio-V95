@@ -5466,22 +5466,28 @@ function pwPopulateDetailFilters(force=false){
 }
 
 
-function pwDetailChangeStamp(){
- try{return String(val('SELECT total_changes() AS n').n||0)+'|'+(pwAreaDaLookupEnabled?'1':'0')}
- catch(_){return '0|'+(pwAreaDaLookupEnabled?'1':'0')}
-}
 function pwDetailYield(){
  return new Promise(resolve=>setTimeout(resolve,0));
 }
-async function pwBuildDetailCache(){
+async function pwBuildDetailCache(targetDb=db,lookupEnabled=!!pwAreaDaLookupEnabled){
+ if(!targetDb)throw new Error('Database belum siap untuk membangun cache Detail Pecah Wilayah.');
+ const activeDb=targetDb;
+ const assertActive=()=>{if(db!==activeDb)throw new Error('Database berubah saat cache Detail Pecah Wilayah disiapkan. Proses akan diulang pada database terbaru.');};
+ const detailRows=(sql,params=[])=>{
+  const st=activeDb.prepare(sql);const out=[];
+  try{st.bind(params);while(st.step())out.push(st.getAsObject());}
+  finally{st.free();}
+  return out;
+ };
+ const detailVal=(sql,params=[])=>detailRows(sql,params)[0]||{};
  const batchSize=6000;
- const total=Number(val(`SELECT COUNT(*) n FROM assignments a
+ const total=Number(detailVal(`SELECT COUNT(*) n FROM assignments a
   WHERE CAST(trim(a.hp) AS INTEGER) BETWEEN 1 AND 6
    AND ((upper(trim(a.divisi)) IN ('AB2','AB3') AND
      (instr(' '||replace(upper(trim(a.team)),'-',' ')||' ',' BINTANG ')>0
       OR instr(' '||replace(upper(trim(a.team)),'-',' ')||' ',' OT ')>0))
      OR upper(trim(a.divisi)) IN ('AB4','SPC BB'))`).n||0);
- const maxRow=Number(val('SELECT COALESCE(MAX(rowid),0) n FROM assignments').n||0);
+ const maxRow=Number(detailVal('SELECT COALESCE(MAX(rowid),0) n FROM assignments').n||0);
  pw$('pwDetailBadge').textContent='Menyiapkan…';
  pw$('pwDetailSummary').textContent=`Menyiapkan cache Detail Pecah Wilayah · ${total.toLocaleString('id-ID')} data`;
  pw$('pwDetailPageInfo').textContent='Membangun ringkasan dan indeks…';
@@ -5489,7 +5495,7 @@ async function pwBuildDetailCache(){
 
  // Build one-time lookup tables. These replace repeated per-customer correlated subqueries.
  pw$('pwDetailPageInfo').textContent='Meringkas RKP Naik Turun…';
- db.exec(`DROP TABLE IF EXISTS temp.pw_d_rkp;
+ activeDb.exec(`DROP TABLE IF EXISTS temp.pw_d_rkp;
   CREATE TEMP TABLE pw_d_rkp AS
    SELECT r.*,upper(trim(r.divisi)) AS divkey
    FROM pw_records r
@@ -5498,8 +5504,9 @@ async function pwBuildDetailCache(){
          GROUP BY customer_code,upper(trim(divisi))) x ON x.max_id=r.id;
   CREATE INDEX idx_pw_d_rkp_key ON pw_d_rkp(customer_code,divkey);`);
  await pwDetailYield();
+ assertActive();
  pw$('pwDetailPageInfo').textContent='Meringkas Data Usulan…';
- db.exec(`DROP TABLE IF EXISTS temp.pw_d_usulan;
+ activeDb.exec(`DROP TABLE IF EXISTS temp.pw_d_usulan;
   CREATE TEMP TABLE pw_d_usulan AS
    SELECT r.*,upper(trim(r.divisi)) AS divkey
    FROM pw_records r
@@ -5508,23 +5515,26 @@ async function pwBuildDetailCache(){
          GROUP BY customer_code,upper(trim(divisi))) x ON x.max_id=r.id;
   CREATE INDEX idx_pw_d_usulan_key ON pw_d_usulan(customer_code,divkey);`);
  await pwDetailYield();
+ assertActive();
  pw$('pwDetailPageInfo').textContent='Meringkas Data Gabung…';
- db.exec(`DROP TABLE IF EXISTS temp.pw_d_gabung;
+ activeDb.exec(`DROP TABLE IF EXISTS temp.pw_d_gabung;
   CREATE TEMP TABLE pw_d_gabung AS
    SELECT r.* FROM pw_records r
    JOIN (SELECT customer_code,MAX(id) max_id FROM pw_records
          WHERE module='gabung' GROUP BY customer_code) x ON x.max_id=r.id;
   CREATE INDEX idx_pw_d_gabung_key ON pw_d_gabung(customer_code);`);
  await pwDetailYield();
+ assertActive();
  pw$('pwDetailPageInfo').textContent='Menghitung customer per cover…';
- db.exec(`DROP TABLE IF EXISTS temp.pw_d_cover;
+ activeDb.exec(`DROP TABLE IF EXISTS temp.pw_d_cover;
   CREATE TEMP TABLE pw_d_cover AS
    SELECT customer_code,upper(trim(divisi)) divkey,COUNT(*) duplicate_count
    FROM assignments GROUP BY customer_code,upper(trim(divisi));
   CREATE INDEX idx_pw_d_cover_key ON pw_d_cover(customer_code,divkey);`);
  await pwDetailYield();
+ assertActive();
  pw$('pwDetailPageInfo').textContent='Menghitung kepadatan rute dan kecamatan…';
- db.exec(`DROP TABLE IF EXISTS temp.pw_d_route;
+ activeDb.exec(`DROP TABLE IF EXISTS temp.pw_d_route;
   CREATE TEMP TABLE pw_d_route AS
    SELECT depo,divisi,team,da_code,CAST(trim(hp) AS INTEGER) route_num,minggu,kecamatan,
           COUNT(DISTINCT customer_code) jumlah
@@ -5538,8 +5548,9 @@ async function pwBuildDetailCache(){
    GROUP BY depo,divisi,team,da_code,CAST(trim(hp) AS INTEGER),minggu,kecamatan;
   CREATE INDEX idx_pw_d_route_key ON pw_d_route(depo,divisi,team,da_code,route_num,minggu,kecamatan);`);
  await pwDetailYield();
+ assertActive();
  pw$('pwDetailPageInfo').textContent='Menghitung LL per DA dan rute…';
- db.exec(`DROP TABLE IF EXISTS temp.pw_d_ll;
+ activeDb.exec(`DROP TABLE IF EXISTS temp.pw_d_ll;
   CREATE TEMP TABLE pw_d_ll AS
    SELECT da_code,CAST(trim(hp) AS INTEGER) route_num,minggu,kecamatan,
           COUNT(*) jumlah
@@ -5548,8 +5559,9 @@ async function pwBuildDetailCache(){
    GROUP BY da_code,CAST(trim(hp) AS INTEGER),minggu,kecamatan;
   CREATE INDEX idx_pw_d_ll_key ON pw_d_ll(da_code,route_num,minggu,kecamatan);`);
  await pwDetailYield();
+ assertActive();
  pw$('pwDetailPageInfo').textContent='Menyiapkan pemetaan DA-KEC…';
- db.exec(`DROP TABLE IF EXISTS temp.pw_d_area;
+ activeDb.exec(`DROP TABLE IF EXISTS temp.pw_d_area;
   CREATE TEMP TABLE pw_d_area AS
    SELECT m.*,
      upper(trim(m.divisi)) divkey,upper(trim(m.team)) teamkey,
@@ -5561,16 +5573,18 @@ async function pwBuildDetailCache(){
        upper(trim(substr(kec2,instr(kec2,'-')+1)))) x ON x.max_id=m.id;
   CREATE INDEX idx_pw_d_area_key ON pw_d_area(divkey,teamkey,depokey,keckey);`);
  await pwDetailYield();
+ assertActive();
  pw$('pwDetailPageInfo').textContent='Menyiapkan urutan Master Sales…';
- db.exec(`DROP TABLE IF EXISTS temp.pw_d_sales;
+ activeDb.exec(`DROP TABLE IF EXISTS temp.pw_d_sales;
   CREATE TEMP TABLE pw_d_sales AS
    SELECT da_code,MIN(COALESCE(display_order,2147483647)) da_order
    FROM sales GROUP BY da_code;
   CREATE INDEX idx_pw_d_sales_key ON pw_d_sales(da_code);`);
  await pwDetailYield();
+ assertActive();
 
  // The visible result cache stores only the source and calculated fields used by the 113-column layout.
- db.exec(`
+ activeDb.exec(`
   DROP TABLE IF EXISTS temp.pw_detail_cache;
   CREATE TEMP TABLE pw_detail_cache(
    assignment_id INTEGER PRIMARY KEY,
@@ -5588,19 +5602,19 @@ async function pwBuildDetailCache(){
 
  const targetExpr=`CASE
   WHEN NULLIF(q.rkp_da_tobe,'') IS NOT NULL THEN q.rkp_da_tobe
-  WHEN q.area_map_id IS NOT NULL AND (${pwAreaDaLookupEnabled?'1=1':"q.area_approval_status='ACC'"})
+  WHEN q.area_map_id IS NOT NULL AND (${lookupEnabled?'1=1':"q.area_approval_status='ACC'"})
    THEN COALESCE(NULLIF(q.area_da_candidate,''),q.da_asis)
   ELSE q.da_asis END`;
  const areaPendingExpr=`CASE WHEN q.area_map_id IS NOT NULL
   AND trim(COALESCE(q.area_da_candidate,''))<>trim(COALESCE(q.da_asis,''))
   AND COALESCE(q.area_approval_status,'') NOT IN ('ACC','DITOLAK')
-  AND q.rkp_id IS NULL AND ${pwAreaDaLookupEnabled?'0':'1'}=1 THEN 1 ELSE 0 END`;
+  AND q.rkp_id IS NULL AND ${lookupEnabled?'0':'1'}=1 THEN 1 ELSE 0 END`;
  const areaRejectedExpr=`CASE WHEN q.area_map_id IS NOT NULL
   AND trim(COALESCE(q.area_da_candidate,''))<>trim(COALESCE(q.da_asis,''))
   AND q.area_approval_status='DITOLAK' AND q.rkp_id IS NULL
-  AND ${pwAreaDaLookupEnabled?'0':'1'}=1 THEN 1 ELSE 0 END`;
+  AND ${lookupEnabled?'0':'1'}=1 THEN 1 ELSE 0 END`;
  const areaApprovedExpr=`CASE WHEN q.area_approval_status='ACC' AND q.rkp_id IS NULL THEN 1 ELSE 0 END`;
- const areaBulkExpr=`CASE WHEN ${pwAreaDaLookupEnabled?'1':'0'}=1 AND q.area_map_id IS NOT NULL
+ const areaBulkExpr=`CASE WHEN ${lookupEnabled?'1':'0'}=1 AND q.area_map_id IS NOT NULL
   AND trim(COALESCE(q.area_da_candidate,''))<>trim(COALESCE(q.da_asis,'')) AND q.rkp_id IS NULL
   THEN 1 ELSE 0 END`;
  const insertSql=`
@@ -5680,24 +5694,25 @@ async function pwBuildDetailCache(){
  LEFT JOIN temp.pw_d_ll lt ON lt.da_code=q.da_tobe AND lt.route_num=CAST(trim(q.rute_asis) AS INTEGER)
   AND lt.minggu=q.pekan_asis AND lt.kecamatan=q.kecamatan;
  `;
- db.run('BEGIN');
+ activeDb.run('BEGIN');
  try{
-  db.run('DELETE FROM pw_detail_cache');
+  activeDb.run('DELETE FROM pw_detail_cache');
   let lastRow=0,done=0,inserted=0;
   while(lastRow<maxRow){
-   const edge=Number(val(`SELECT MAX(rowid) edge FROM (SELECT rowid FROM assignments WHERE rowid>? ORDER BY rowid LIMIT ?)`,[lastRow,batchSize]).edge||0);
+   const edge=Number(detailVal(`SELECT MAX(rowid) edge FROM (SELECT rowid FROM assignments WHERE rowid>? ORDER BY rowid LIMIT ?)`,[lastRow,batchSize]).edge||0);
    if(!edge||edge<=lastRow)break;
-   db.run(insertSql,[lastRow,edge]);
-   done=Number(val('SELECT changes() n').n||0);
+   activeDb.run(insertSql,[lastRow,edge]);
+   done=Number(detailVal('SELECT changes() n').n||0);
    lastRow=edge;
-   const cached=Number(val('SELECT COUNT(*) n FROM pw_detail_cache').n||0);
+   const cached=Number(detailVal('SELECT COUNT(*) n FROM pw_detail_cache').n||0);
    pw$('pwDetailSummary').textContent=`Menyiapkan Detail Pecah Wilayah · ${cached.toLocaleString('id-ID')} / ${total.toLocaleString('id-ID')} baris`;
    pw$('pwDetailPageInfo').textContent=`Memproses assignment ${Math.min(lastRow,maxRow).toLocaleString('id-ID')} / ${maxRow.toLocaleString('id-ID')}`;
    await pwDetailYield();
+ assertActive();
   }
-  db.run('COMMIT');
- }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e}
- db.exec(`
+  activeDb.run('COMMIT');
+ }catch(e){try{activeDb.run('ROLLBACK')}catch(_){}throw e}
+ activeDb.exec(`
   CREATE INDEX IF NOT EXISTS temp.idx_pw_detail_order ON pw_detail_cache(
    depo_sort,div_sort,da_order,route_num,week_sort,nuk_rank,nuk_num,nuk_sort,kec_count DESC,kecamatan,customer_code,assignment_id);
   CREATE INDEX IF NOT EXISTS temp.idx_pw_detail_filter_depo ON pw_detail_cache(depo);
@@ -5705,43 +5720,78 @@ async function pwBuildDetailCache(){
   CREATE INDEX IF NOT EXISTS temp.idx_pw_detail_filter_div ON pw_detail_cache(divisi);
   CREATE INDEX IF NOT EXISTS temp.idx_pw_detail_filter_proc ON pw_detail_cache(da_tobe,rute_tobe,pekan_tobe);
  `);
- pwDetailCacheDb=db;
- pwDetailCacheReady=true;
- pwDetailCacheStamp=pwDetailChangeStamp();
- pwDetailFilterCacheStamp='';
+ assertActive();
 }
-function pwDetailCacheTableExists(){
- try{return Number(val("SELECT COUNT(*) n FROM sqlite_temp_master WHERE type='table' AND name='pw_detail_cache'").n||0)>0;}
- catch(_){return false;}
+function pwDetailCacheTableExists(targetDb=db){
+ if(!targetDb)return false;
+ try{
+  const st=targetDb.prepare("SELECT COUNT(*) n FROM sqlite_temp_master WHERE type='table' AND name='pw_detail_cache'");
+  try{return Number(st.step()?(st.getAsObject().n||0):0)>0;}finally{st.free();}
+ }catch(_){return false;}
+}
+function pwDetailChangeStamp(targetDb=db){
+ try{
+  if(!targetDb)return '0|'+(pwAreaDaLookupEnabled?'1':'0');
+  const st=targetDb.prepare('SELECT total_changes() AS n');
+  try{return String(st.step()?(st.getAsObject().n||0):0)+'|'+(pwAreaDaLookupEnabled?'1':'0');}finally{st.free();}
+ }catch(_){return '0|'+(pwAreaDaLookupEnabled?'1':'0');}
 }
 async function pwEnsureDetailCache(){
- if(!db)return;
- const activeDb=db;
- const stamp=pwDetailChangeStamp();
- const tableExists=pwDetailCacheTableExists();
- // Cache validity requires all three: current DB identity, the TEMP table,
- // and an unchanged source stamp. TEMP tables vanish when sql.js DB is replaced.
- if(pwDetailCacheReady&&pwDetailCacheDb===activeDb&&tableExists&&stamp===pwDetailCacheStamp)return;
- if(pwDetailCachePromise){
-  await pwDetailCachePromise;
-  if(db!==activeDb)return pwEnsureDetailCache();
-  if(pwDetailCacheReady&&pwDetailCacheDb===activeDb&&pwDetailCacheTableExists()&&pwDetailChangeStamp()===pwDetailCacheStamp)return;
- }
- pwDetailCacheReady=false;
- pwDetailCacheDb=null;
- pwDetailCachePromise=(async()=>{
-  try{
-   if(db!==activeDb)throw new Error('Database berubah saat cache Detail Pecah Wilayah disiapkan. Muat ulang tab Detail.');
-   await pwBuildDetailCache();
-   if(db!==activeDb)throw new Error('Database berubah saat cache Detail Pecah Wilayah disiapkan. Ulangi pemuatan data.');
-   if(!pwDetailCacheTableExists())throw new Error('Cache Detail Pecah Wilayah gagal dibuat pada koneksi database aktif.');
-  }catch(e){
-   pwDetailCacheReady=false;
-   pwDetailCacheDb=null;
+ // Re-check after every wait. A waiter must never start a second build merely
+ // because the previous promise finished between its first check and wake-up.
+ let dbSwitches=0;
+ while(true){
+  const activeDb=db;
+  if(!activeDb)throw new Error('Database CustomerStudio belum siap.');
+  const stamp=pwDetailChangeStamp(activeDb);
+  if(pwDetailCacheReady&&pwDetailCacheDb===activeDb&&pwDetailCacheTableExists(activeDb)&&stamp===pwDetailCacheStamp)return;
+
+  const pending=pwDetailCachePromise;
+  if(pending){
+   try{await pending;}
+   catch(e){
+    // A replaced/closed connection is not a fatal cache error. Continue with
+    // the newly active connection; preserve real SQL/data errors otherwise.
+    if(db===activeDb)throw e;
+   }
+   if(db!==activeDb){if(++dbSwitches>5)throw new Error('Database terus berubah saat memuat Detail Pecah Wilayah. Ulangi setelah proses sinkronisasi selesai.');}
+   continue;
+  }
+
+  // No await occurs between the empty-lock check and assigning the promise,
+  // so all concurrent callers observe and await the same builder.
+  pwDetailCacheReady=false;
+  pwDetailCacheDb=null;
+  const buildLookupEnabled=!!pwAreaDaLookupEnabled;
+  const buildPromise=(async()=>{
+   try{
+    await pwBuildDetailCache(activeDb,buildLookupEnabled);
+    if(db!==activeDb)throw new Error('Database berubah saat cache Detail Pecah Wilayah disiapkan.');
+    if(buildLookupEnabled!==!!pwAreaDaLookupEnabled)return; // config changed mid-build; caller loops and rebuilds
+    if(!pwDetailCacheTableExists(activeDb))throw new Error('Cache Detail Pecah Wilayah gagal dibuat pada koneksi database aktif.');
+    pwDetailCacheDb=activeDb;
+    pwDetailCacheStamp=pwDetailChangeStamp(activeDb);
+    pwDetailCacheReady=true;
+    pwDetailFilterCacheStamp='';
+   }catch(e){
+    pwDetailCacheReady=false;
+    if(pwDetailCacheDb===activeDb)pwDetailCacheDb=null;
+    throw e;
+   }
+  })();
+  pwDetailCachePromise=buildPromise;
+  // Release the lock before waiters resume, on both success and failure.
+  buildPromise.then(
+   ()=>{if(pwDetailCachePromise===buildPromise)pwDetailCachePromise=null;},
+   ()=>{if(pwDetailCachePromise===buildPromise)pwDetailCachePromise=null;}
+  );
+  try{await buildPromise;}
+  catch(e){
+   if(db!==activeDb){if(++dbSwitches>5)throw new Error('Database terus berubah saat memuat Detail Pecah Wilayah. Ulangi setelah proses sinkronisasi selesai.');continue;}
    throw e;
-  }finally{pwDetailCachePromise=null;}
- })();
- return pwDetailCachePromise;
+  }
+  // Loop back to validate DB identity, TEMP table existence and cache stamp.
+ }
 }
 // Public bridge for sibling V95 modules (e.g. Trafik Kiriman). The cache
 // implementation remains private to this Pecah Wilayah module.
