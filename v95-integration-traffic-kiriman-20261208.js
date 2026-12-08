@@ -212,11 +212,17 @@
     return expected.size;
   }
   function dbllChangeKey(da,route,week,district){return [String(da||''),String(route||''),normalizeWeek(week),keyDistrict(district)].join('|');}
+  // PERUBAHAN is an audit of explicit drag/drop route switches only.
+  // Legacy V12 CHANGE rows generated from automatic ASIS/TOBE comparisons
+  // and ASP-only assignment differences are intentionally excluded.
+  function isManualRouteSwitchChange(item){
+    return !!(item&&item.scenario==='CHANGE'&&/Rute berubah \(switch manual\)/i.test(String(item.notes||'')));
+  }
   function splitDistricts(value){return String(value||'').split(/,\s*/).map(x=>x.trim()).filter(Boolean);}
   function applyCurrentChangesToDbll(sourceRows,items=currentItems){
     const rows=(sourceRows||[]).map(x=>({...x}));
     const index=new Map();
-    for(const c of (items||[]).filter(x=>x.scenario==='CHANGE')){
+    for(const c of (items||[]).filter(isManualRouteSwitchChange)){
       const districts=splitDistricts(c.district_list);
       for(const district of districts){
         const key=dbllChangeKey(c.asis_da,c.asis_route,c.asis_week,district);
@@ -271,7 +277,7 @@
       const changed=list.filter(x=>x.keterangan!=='Tetap');
       const routeChanged=list.filter(x=>String(x.rute_asis)!==String(x.rute_tobe)||normalizeWeek(x.pekan_asis)!==normalizeWeek(x.pekan_tobe));
       const shown=[...changed,...list.filter(x=>x.keterangan==='Tetap')].slice(0,160);
-      host.innerHTML=`<div class="v95-traffic-workload"><span class="pill">${fmt(list.length)} customer DB LL</span><span class="pill">${fmt(changed.length)} berubah</span><span class="pill">${fmt(routeChanged.length)} perubahan rute/pekan (PR)</span></div>${applied.conflicts?`<div class="notice">Ada ${fmt(applied.conflicts)} baris dengan mapping perubahan ganda yang belum dapat dipastikan. Baris tersebut mempertahankan nilai TOBE sumber.</div>`:''}<div class="v95-traffic-note">Kolom DA TOBE, R TOBE, dan P TOBE adalah sumber susunan TRAFIK TOBE. Baris berstatus PR berarti R/P berpindah; perubahan ASP saja tidak mengubah R TOBE. Switch manual pada jadwal TOBE juga tercermin di sini dan pada sheet DB LL saat export. Ditampilkan ${fmt(shown.length)} baris pertama; Excel memuat seluruh baris.</div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama</th><th>Kecamatan</th><th>DA ASIS</th><th>R ASIS</th><th>P ASIS</th><th>DA TOBE</th><th>R TOBE</th><th>P TOBE</th><th>Keterangan</th></tr></thead><tbody>${shown.map(x=>`<tr><td>${esc(x.customer_code)}</td><td>${esc(x.customer_label)}</td><td>${esc(x.district_label)}</td><td>${esc(x.da_asis)}</td><td>${esc(x.rute_asis)}</td><td>${esc(x.pekan_asis)}</td><td>${esc(x.da_tobe)}</td><td><b>${esc(x.rute_tobe)}</b></td><td>${esc(x.pekan_tobe)}</td><td>${esc(x.keterangan)}</td></tr>`).join('')}</tbody></table></div>`;
+      host.innerHTML=`<div class="v95-traffic-workload"><span class="pill">${fmt(list.length)} customer DB LL</span><span class="pill">${fmt(changed.length)} berubah</span><span class="pill">${fmt(routeChanged.length)} perubahan rute/pekan (PR)</span></div>${applied.conflicts?`<div class="notice">Ada ${fmt(applied.conflicts)} baris dengan mapping perubahan ganda yang belum dapat dipastikan. Baris tersebut mempertahankan nilai TOBE sumber.</div>`:''}<div class="v95-traffic-note">Kolom DA TOBE, R TOBE, dan P TOBE adalah sumber susunan TRAFIK TOBE. Status PR menunjukkan perbedaan R/P dari sumber Detail Pecah Wilayah; status ini bukan otomatis catatan switch manual. Tab PERUBAHAN hanya mencatat switch manual yang kamu lakukan pada jadwal TOBE. Switch manual juga tercermin di DB LL dan Excel export. Ditampilkan ${fmt(shown.length)} baris pertama; Excel memuat seluruh baris.</div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama</th><th>Kecamatan</th><th>DA ASIS</th><th>R ASIS</th><th>P ASIS</th><th>DA TOBE</th><th>R TOBE</th><th>P TOBE</th><th>Keterangan</th></tr></thead><tbody>${shown.map(x=>`<tr><td>${esc(x.customer_code)}</td><td>${esc(x.customer_label)}</td><td>${esc(x.district_label)}</td><td>${esc(x.da_asis)}</td><td>${esc(x.rute_asis)}</td><td>${esc(x.pekan_asis)}</td><td>${esc(x.da_tobe)}</td><td><b>${esc(x.rute_tobe)}</b></td><td>${esc(x.pekan_tobe)}</td><td>${esc(x.keterangan)}</td></tr>`).join('')}</tbody></table></div>`;
     }catch(e){host.innerHTML=`<div class="empty">DB LL gagal dimuat: ${esc(e.message||e)}</div>`;}
   }
   function scheduleDistrictsForDisplay(group){
@@ -392,45 +398,6 @@
     // Keep deterministic display order after priority-based assignment.
     groups.sort((a,b)=>a.route_no-b.route_no||a.week_code.localeCompare(b.week_code)||a.asp_code.localeCompare(b.asp_code)||a.da_code.localeCompare(b.da_code));
   }
-  function buildChangeGroups(records,aspAsis,aspTobe){
-    const grouped=new Map();
-    for(const r of records){
-      const fromWeeks=weekSlots(r.week_asis),toWeeks=weekSlots(r.week_tobe),pairs=[];
-      if(fromWeeks.length&&toWeeks.length){
-        const n=Math.max(fromWeeks.length,toWeeks.length);
-        for(let i=0;i<n;i++)pairs.push([fromWeeks[Math.min(i,fromWeeks.length-1)],toWeeks[Math.min(i,toWeeks.length-1)]]);
-      }else pairs.push([normalizeWeek(r.week_asis),normalizeWeek(r.week_tobe)]);
-      for(const [fromWeek,toWeek] of pairs){
-        const dk=keyDistrict(r.district_label)||norm(r.district_label);
-        const key=[r.da_asis,r.route_asis,fromWeek,r.da_tobe,r.route_tobe,toWeek,dk].join('|');
-        if(!grouped.has(key))grouped.set(key,{da_asis:r.da_asis,route_asis:String(r.route_asis),week_asis:fromWeek,da_tobe:r.da_tobe,route_tobe:String(r.route_tobe),week_tobe:toWeek,districtMap:new Map(),customer_count:0});
-        const g=grouped.get(key);
-        if(dk){const prev=g.districtMap.get(dk);if(prev)prev.count++;else g.districtMap.set(dk,{label:r.district_label,key:dk,count:1});}
-        g.customer_count++;
-      }
-    }
-    const out=[];
-    for(const g of grouped.values()){
-      g.districts=[...g.districtMap.values()];g.district_list=g.districts.map(x=>x.label).join(', ');
-      const findAsp=(groups,da,route,week)=>groups.find(x=>x.da_code===String(da)&&String(x.route_no)===String(route)&&x.week_code===week)?.asp_code||'';
-      g.asp_code=findAsp(aspAsis,g.da_asis,g.route_asis,g.week_asis);
-      g.tobe_asp_code=findAsp(aspTobe,g.da_tobe,g.route_tobe,g.week_tobe);
-      const reasons=[];
-      if(String(g.da_asis)!==String(g.da_tobe))reasons.push(`DA berubah (${g.da_asis} → ${g.da_tobe})`);
-      if(String(g.route_asis)!==String(g.route_tobe))reasons.push('Rute berubah');
-      const sameWeek=normalizeWeek(g.week_asis)===normalizeWeek(g.week_tobe);
-      if(!sameWeek)reasons.push('Pekan berubah');
-      if(g.asp_code!==g.tobe_asp_code)reasons.push(`ASP berubah (${g.asp_code||'belum ditetapkan'} → ${g.tobe_asp_code||'belum ditetapkan'})`);
-      if(reasons.length){
-        const hasDa=String(g.da_asis)!==String(g.da_tobe);
-        const hasRoute=Number(g.route_asis)!==Number(g.route_tobe)||!sameWeek;
-        const hasAsp=String(g.asp_code||'')!==String(g.tobe_asp_code||'');
-        g.change_type=[hasDa?'DA':null,hasRoute?'RUTE/PEKAN':null,hasAsp?'ASP':null].filter(Boolean).join(' + ');
-        g.reason=[(hasDa||hasRoute)?(sameWeek?'Pekan Sama':'Pekan Berubah'):'',...reasons.filter(x=>x!=='Pekan berubah')].filter(Boolean).join(' · ');out.push(g);
-      }
-    }
-    return out;
-  }
 
   function aspRefsFor(_scenario){return currentRefs.aspTobe;}
   function aspRef(code,scenario='TOBE'){return aspRefsFor(scenario).find(x=>x.asp_code===code)||localRows('SELECT * FROM traffic_asp_tobe WHERE depo=? AND asp_code=?',[currentDepot(),code])[0]||{};}
@@ -481,12 +448,11 @@
   }
   function renderChanges(){
     const host=$('v95TrafficChangesTable');if(!host)return;
-    const list=currentItems.filter(x=>x.scenario==='CHANGE');
+    const list=currentItems.filter(isManualRouteSwitchChange);
     const routeRowsChanged=list.filter(x=>Number(x.asis_route)!==Number(x.tobe_route)||normalizeWeek(x.asis_week)!==normalizeWeek(x.tobe_week));
-    const daRowsChanged=list.filter(x=>String(x.asis_da)!==String(x.tobe_da));
-    const aspOnly=list.filter(x=>String(x.asis_da)===String(x.tobe_da)&&Number(x.asis_route)===Number(x.tobe_route)&&normalizeWeek(x.asis_week)===normalizeWeek(x.tobe_week)&&String(x.asp_code||'')!==String(x.tobe_asp_code||''));
-    host.innerHTML=list.length?`<div class="v95-traffic-workload"><span class="pill">${fmt(list.length)} kelompok perubahan</span><span class="pill">${fmt(routeRowsChanged.length)} RUTE/PEKAN berubah</span><span class="pill">${fmt(daRowsChanged.length)} DA berubah</span><span class="pill">${fmt(aspOnly.length)} ASP saja</span></div>${routeRowsChanged.length?'<div class="v95-traffic-note"><b>Perubahan rute ada di baris berlabel RUTE/PEKAN.</b> Nilai rute ASIS dan TOBE dapat ditelusuri per customer pada tab DB LL, kolom R dan R TOBE.</div>':`<div class="notice">Belum ada perpindahan rute/pekan pada sumber TOBE. ${aspOnly.length?`${fmt(aspOnly.length)} kelompok di bawah ini hanya berubah ASP, bukan rute.`:'Periksa tab DB LL: bandingkan kolom R dengan R TOBE dan P dengan P TOBE.'}</div>`}<div class="tablewrap"><table><thead><tr><th>Jenis</th><th>DA Asis</th><th>Rute Asis</th><th>ASP Asis</th><th>DA Tobe</th><th>Rute Tobe</th><th>ASP Tobe</th><th>Kecamatan</th><th>Customer</th><th>Keterangan</th></tr></thead><tbody>${list.map(x=>`<tr><td><b>${esc(x.change_type||'Perubahan')}</b></td><td>${esc(x.asis_da)}</td><td>${esc(x.asis_route)}.${esc(x.asis_week)}</td><td>${esc(x.asp_code||'—')}</td><td>${esc(x.tobe_da)}</td><td><b>${esc(x.tobe_route)}.${esc(x.tobe_week)}</b></td><td>${esc(x.tobe_asp_code||'—')}</td><td>${esc(x.district_list)}</td><td>${fmt(x.customer_count)}</td><td>${esc(x.notes||'')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Tidak ada perubahan DA, rute, pekan, atau ASP dari ASIS ke TOBE.</div>';
+    host.innerHTML=list.length?`<div class="v95-traffic-workload"><span class="pill">${fmt(list.length)} slot switch manual</span><span class="pill">${fmt(routeRowsChanged.length)} slot berpindah rute/pekan</span></div><div class="v95-traffic-note">Daftar ini hanya mencatat switch yang dilakukan dengan drag-and-drop pada TRAFIK TOBE. Perubahan bawaan RKP/DA-KEC, perubahan ASP saja, dan perbedaan sumber DB LL tidak dihitung sebagai switch manual.</div><div class="tablewrap"><table><thead><tr><th>DA</th><th>Kecamatan</th><th>Rute sebelum</th><th>ASP sebelum</th><th>Rute sesudah</th><th>ASP sesudah</th><th>Customer</th><th>Keterangan</th></tr></thead><tbody>${list.map(x=>`<tr><td><b>${esc(x.da_code||x.asis_da)}</b></td><td>${esc(x.district_list)}</td><td>${esc(x.asis_route)}.${esc(x.asis_week)}</td><td>${esc(x.asp_code||'—')}</td><td><b>${esc(x.tobe_route)}.${esc(x.tobe_week)}</b></td><td>${esc(x.tobe_asp_code||'—')}</td><td>${fmt(x.customer_count)}</td><td>${esc(x.notes||'Switch manual')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Belum ada switch rute manual. Seret kartu DA pada TRAFIK TOBE ke jadwal lain milik DA yang sama untuk mencatat perpindahan di sini.</div>';
   }
+
 
   function loadPlans(){
     const el=$('v95TrafficPlanSelect');if(!el)return [];
@@ -513,7 +479,7 @@
   }
   function updateSummary(){
     const host=$('v95TrafficSummary');if(!host)return;
-    const asis=currentItems.filter(x=>x.scenario==='ASIS'),tobe=currentItems.filter(x=>x.scenario==='TOBE'),changes=currentItems.filter(x=>x.scenario==='CHANGE');
+    const asis=currentItems.filter(x=>x.scenario==='ASIS'),tobe=currentItems.filter(x=>x.scenario==='TOBE'),changes=currentItems.filter(isManualRouteSwitchChange);
     host.innerHTML=`<div class="v95-traffic-kpi"><div><b>${fmt(currentRefs.aspTobe.length)}</b><small>ASP TOBE</small></div><div><b>${fmt(new Set(asis.map(x=>x.da_code)).size)}</b><small>DA ASIS</small></div><div><b>${fmt(asis.reduce((a,x)=>a+x.customer_count,0))}</b><small>Customer Aktif</small></div><div><b>${fmt(tobe.length)}</b><small>Kelompok Rute TOBE</small></div><div><b>${fmt(changes.length)}</b><small>Perubahan</small></div></div>`;
   }
   function storePlanRows(planId,groups,changes,aspRefs,options){
@@ -583,7 +549,9 @@
       setStatus(`Menyusun rute TOBE… ${fmt(raw.tobe.length)} kombinasi DA/rute/kecamatan.`);await new Promise(r=>setTimeout(r,40));
       const tobe=groupRouteRows(raw.tobe,'TOBE',areasTobe,options,currentRefs.aspTobe);
       assertScheduleMatchesDbll(raw.dbllRows,tobe,'TOBE');
-      const changes=buildChangeGroups(raw.compareRows||raw.changes,asis,tobe);
+      // Initial simulation is a baseline, not a change event.
+      // PERUBAHAN rows are created only by an explicit same-DA drag/drop switch on TRAFIK TOBE.
+      const changes=[];
       const planId=mkId();
       const stored=storePlanRows(planId,{asis,tobe},changes,currentRefs.aspTobe,options);
       await persist();clearRefsDirty();currentPlanId=planId;currentPlan=localRows('SELECT * FROM traffic_plans WHERE id=?',[planId])[0];currentItems=stored;
@@ -591,9 +559,9 @@
       const routeChangedRows=(raw.dbllRows||[]).filter(r=>String(r.rute_asis)!==String(r.rute_tobe)||normalizeWeek(r.pekan_asis)!==normalizeWeek(r.pekan_tobe)).length;
       const daChangedRows=(raw.dbllRows||[]).filter(r=>String(r.da_asis)!==String(r.da_tobe)).length;
       const routeHint=routeChangedRows
-        ?`${fmt(routeChangedRows)} customer memiliki R TOBE/P TOBE berbeda. Jadwal TRAFIK TOBE sudah dibentuk dari kombinasi DA TOBE + R TOBE + P TOBE pada DB LL.`
-        :(changes.length?`Belum ada perubahan R TOBE/P TOBE pada sumber Detail Pecah Wilayah. Perubahan yang tercatat saat ini adalah DA (${fmt(daChangedRows)} customer) dan/atau penempatan ASP; karena itu posisi rute dapat tetap sama. Untuk memindahkan rute, gunakan switch DA yang sama pada tab Trafik TOBE.`:'Belum ada DA/R/P TOBE yang berbeda dari ASIS. TRAFIK dan TRAFIK TOBE memang sama sampai ada usulan RKP atau switch rute.');
-      setStatus(`Simulasi selesai: ${fmt(asis.length)} kelompok TRAFIK, ${fmt(tobe.length)} kelompok TRAFIK TOBE. DB LL: ${fmt(routeChangedRows)} customer berubah R/P (PR), ${fmt(daChangedRows)} berubah DA (PW). ${fmt(changes.length)} kelompok perubahan termasuk perubahan ASP. ${routeHint}`);
+        ?`${fmt(routeChangedRows)} customer memiliki R TOBE/P TOBE berbeda pada sumber Detail Pecah Wilayah. Ini ditampilkan di DB LL dan membentuk TRAFIK TOBE, tetapi belum menjadi catatan switch manual.`
+        :'Belum ada perbedaan R/P pada sumber Detail Pecah Wilayah. Tab PERUBAHAN akan terisi hanya setelah kamu melakukan switch rute manual di TRAFIK TOBE.';
+      setStatus(`Simulasi selesai: ${fmt(asis.length)} kelompok TRAFIK, ${fmt(tobe.length)} kelompok TRAFIK TOBE. DB LL: ${fmt(routeChangedRows)} customer memiliki R/P berbeda (PR), ${fmt(daChangedRows)} berubah DA (PW). PERUBAHAN manual: 0. ${routeHint}`);
       if(activeTab==='dbll')renderDbll();
       try{if(typeof v95ScheduleBackgroundSync==='function')v95ScheduleBackgroundSync(100,'traffic-plan-build');}catch(_){}
     }finally{setBusy(false);}
@@ -604,10 +572,10 @@
     db.run('UPDATE traffic_plan_items SET asp_code=?,locked=1,updated_at=? WHERE id=?',[aspCode,stamp,itemId]);
     row.asp_code=aspCode;row.locked=1;
     if(scenario==='ASIS'){
-      const linked=currentItems.filter(x=>x.scenario==='CHANGE'&&x.asis_da===row.da_code&&Number(x.asis_route)===Number(row.route_no)&&weekSlots(x.asis_week).includes(row.week_code));
+      const linked=currentItems.filter(x=>isManualRouteSwitchChange(x)&&x.asis_da===row.da_code&&Number(x.asis_route)===Number(row.route_no)&&weekSlots(x.asis_week).includes(row.week_code));
       for(const x of linked){db.run('UPDATE traffic_plan_items SET asp_code=?,updated_at=? WHERE id=?',[aspCode,stamp,x.id]);x.asp_code=aspCode;}
     }else if(scenario==='TOBE'){
-      const linked=currentItems.filter(x=>x.scenario==='CHANGE'&&x.tobe_da===row.da_code&&Number(x.tobe_route)===Number(row.route_no)&&weekSlots(x.tobe_week).includes(row.week_code));
+      const linked=currentItems.filter(x=>isManualRouteSwitchChange(x)&&x.tobe_da===row.da_code&&Number(x.tobe_route)===Number(row.route_no)&&weekSlots(x.tobe_week).includes(row.week_code));
       for(const x of linked){db.run('UPDATE traffic_plan_items SET tobe_asp_code=?,updated_at=? WHERE id=?',[aspCode,stamp,x.id]);x.tobe_asp_code=aspCode;}
     }
     await persist();renderSchedule(scenario);renderDetail();renderChanges();setStatus(`ASP untuk ${row.da_code} diperbarui menjadi ${aspCode||'Belum ditetapkan'}.`);
@@ -628,28 +596,29 @@
     ]);
   }
   function getChangeRowsForTobeSlot(daCode,routeNo,weekCode){
-    return currentItems.filter(x=>x.scenario==='CHANGE'&&String(x.tobe_da)===String(daCode)&&
+    return currentItems.filter(x=>isManualRouteSwitchChange(x)&&String(x.tobe_da)===String(daCode)&&
       Number(x.tobe_route)===Number(routeNo)&&
       (normalizeWeek(x.tobe_week)===normalizeWeek(weekCode)||weekSlots(x.tobe_week).includes(weekCode)));
   }
   function createManualChangeForMovedSlot(row,fromRoute,toRoute,newAsp,stamp){
-    // A manual row is needed when the original ASIS→TOBE comparison did not
-    // already contain a change for this DA/route slot.
+    // Record the actual TOBE slot immediately before and after this drag/drop.
+    // This remains accurate even when the initial TOBE slot already came from RKP.
     const asis=currentItems.find(x=>x.scenario==='ASIS'&&String(x.da_code)===String(row.da_code)&&
       x.week_code===row.week_code&&Number(x.route_no)===Number(fromRoute))||
-      currentItems.find(x=>x.scenario==='ASIS'&&String(x.da_code)===String(row.da_code)&&x.week_code===row.week_code);
-    if(!asis)return;
+      currentItems.find(x=>x.scenario==='ASIS'&&String(x.da_code)===String(row.da_code)&&x.week_code===row.week_code)||null;
+    const fullDistricts=(()=>{try{const meta=JSON.parse(row.asp_candidates||'[]').find(x=>x&&x._trafficMeta);return meta?.fullDistricts?.length?meta.fullDistricts.join(', '):(row.district_list||asis?.district_list||'');}catch(_){return row.district_list||asis?.district_list||'';}})();
     const change={
-      id:mkId(),plan_id:currentPlanId,scenario:'CHANGE',week_code:asis.week_code,route_no:Number(asis.route_no),
-      asp_code:String(asis.asp_code||''),da_code:asis.da_code,da_name:asis.da_name,
-      district_list:(()=>{try{const meta=JSON.parse(row.asp_candidates||'[]').find(x=>x&&x._trafficMeta);return meta?.fullDistricts?.length?meta.fullDistricts.join(', '):(row.district_list||asis.district_list);}catch(_){return row.district_list||asis.district_list;}})(),customer_count:Number(row.customer_count||asis.customer_count||0),
-      division_list:row.division_list||asis.division_list||'',team_list:row.team_list||asis.team_list||'',asp_candidates:'[]',
-      asis_da:asis.da_code,asis_route:String(asis.route_no),asis_week:asis.week_code,
+      id:mkId(),plan_id:currentPlanId,scenario:'CHANGE',week_code:row.week_code,route_no:Number(fromRoute),
+      asp_code:String(row.asp_code||asis?.asp_code||''),da_code:row.da_code,da_name:row.da_name||asis?.da_name||row.da_code,
+      district_list:fullDistricts,customer_count:Number(row.customer_count||asis?.customer_count||0),
+      division_list:row.division_list||asis?.division_list||'',team_list:row.team_list||asis?.team_list||'',asp_candidates:'[]',
+      asis_da:row.da_code,asis_route:String(fromRoute),asis_week:row.week_code,
       tobe_da:row.da_code,tobe_route:String(toRoute),tobe_week:row.week_code,tobe_asp_code:String(newAsp||''),
-      locked:0,sort_no:Math.max(0,...currentItems.map(x=>Number(x.sort_no)||0))+1,notes:'',updated_at:stamp
+      change_type:'RUTE/PEKAN · SWITCH MANUAL',locked:0,sort_no:Math.max(0,...currentItems.map(x=>Number(x.sort_no)||0))+1,notes:'',updated_at:stamp
     };
     change.notes=describeChangeItem(change,true);
-    if(!change.notes)return;
+    if(!change.notes||!isManualRouteSwitchChange(change))return;
+    change.change_type='RUTE/PEKAN · SWITCH MANUAL';
     db.run(`INSERT INTO traffic_plan_items(id,plan_id,scenario,week_code,route_no,asp_code,da_code,da_name,district_list,customer_count,division_list,team_list,asp_candidates,asis_da,asis_route,asis_week,tobe_da,tobe_route,tobe_week,tobe_asp_code,locked,sort_no,notes,updated_at)
       VALUES(${Array(24).fill('?').join(',')})`,[
       change.id,change.plan_id,change.scenario,change.week_code,change.route_no,change.asp_code,change.da_code,change.da_name,
@@ -665,7 +634,10 @@
       x.tobe_route=String(toRoute);
       x.tobe_asp_code=String(newAsp||'');
       const note=describeChangeItem(x,true);
-      if(!note){
+      const routeStillSwitched=Number(x.asis_route)!==Number(x.tobe_route)||normalizeWeek(x.asis_week)!==normalizeWeek(x.tobe_week);
+      // The audit records route switches only. If the slot returns to its
+      // pre-switch route, remove it even if ASP recalculation differs.
+      if(!routeStillSwitched||!note){
         db.run('DELETE FROM traffic_plan_items WHERE id=?',[x.id]);
         currentItems=currentItems.filter(y=>y.id!==x.id);
       }else persistChangeItem(x,stamp);
@@ -766,7 +738,6 @@
     const stats=[];for(const asp of aspList){for(let day=1;day<=6;day++){const n=list.filter(x=>x.asp_code===asp.asp_code&&x.route_no===day).length;if(!n)continue;const min=Number($('v95TrafficTargetMin').value||3),max=Number($('v95TrafficTargetMax').value||4);const km=estimateKm(list.filter(x=>x.asp_code===asp.asp_code&&x.route_no===day),$('v95TrafficKmSame').value,$('v95TrafficKmDifferent').value);stats.push(`<span class="pill">${esc(asp.asp_code)} R${day}: ${n} DA · ±${fmt(km)} km · ${n<min?'Kurang':n>max?'Padat':'Sesuai'}</span>`);}}
     host.innerHTML=`${scenario==='TOBE'?'<div class="v95-traffic-note">Switch rute: seret ikon ⠿ pada satu jadwal ke jadwal lain dengan kode DA yang sama pada rute berbeda dan pekan yang sama. Kedua jadwal milik DA tersebut saling bertukar rute; ASP masing-masing dihitung ulang otomatis berdasarkan Area ASP TOBE dan kecamatan pada jadwalnya. DA berbeda tidak dapat ditukar. Pada tim BINTANG, tabel menampilkan maksimal dua kecamatan teratas. Pada tim OT dan divisi AB4, tabel menampilkan satu kecamatan teratas. Urutan berdasarkan jumlah customer/toko terbanyak; perhitungan cover ASP tetap memakai semua kecamatan.</div>':''}<div class="v95-traffic-workload">${stats.join(' ')||'Belum ada susunan untuk pekan ini.'}</div>${out}`;
   }
-  function buildChangesWithAsp(changes,asis,tobe){return buildChangeGroups(changes,asis,tobe);}
   function renderExportSummary(){const p=currentPlan;if(!p)return;}
   function renderAllTabs(){renderAreaTobe();renderDetail();renderEditableSchedule('ASIS');renderEditableSchedule('TOBE');renderChanges();updateSummary();}
   function renderAllTabsAndSummary(){renderAllTabs();}
@@ -815,7 +786,7 @@
     const wsRekap=XLSX.utils.aoa_to_sheet(rekap);wsRekap['!cols']=[{wch:13},{wch:30},{wch:8},{wch:12},{wch:40},{wch:16},{wch:10},{wch:20},{wch:18}];XLSX.utils.book_append_sheet(wb,wsRekap,'REKAP');
     exportScheduleSheet(wb,'TRAFIK','ASIS');exportScheduleSheet(wb,'TRAFIK TOBE','TOBE');
     const changeRows=[['KODE DA','KECAMATAN','RUTE ASIS','RUTE TOBE','Keterangan']];
-    for(const x of currentItems.filter(i=>i.scenario==='CHANGE')){
+    for(const x of currentItems.filter(isManualRouteSwitchChange)){
       const reason=String(x.notes||'').replace(/ · /g,'; ');
       changeRows.push([x.asis_da,x.district_list,`${x.asis_route}.${x.asis_week}`,`${x.tobe_route}.${x.tobe_week}`,reason]);
     }
