@@ -1794,7 +1794,7 @@ body.v95-tools-modal-open{overflow:hidden}
  <div id="pwAreaView" class="pw-view">
   <div class="panel">
    <div class="pw-cardhead"><div><h3>DA-KEC & Perubahan Area</h3><span class="pw-muted">Tampilan mengikuti struktur DA-KEC: Wil, Depo, Kecamatan, PODES, lima cover DA ASIS–DA TOBE, lalu ASP Cover untuk Area TOBE ASP.</span></div><span id="pwAreaBadge" class="pw-pill">Belum diimport</span></div>
-   <div class="pw-uploadbox"><div class="pw-uploadgrid"><label>File Excel/CSV<input id="pwAreaFile" type="file" accept=".xlsx,.xls,.csv"></label><label>Sheet sumber<select id="pwAreaSheet"><option value="DA-KEC">DA-KEC</option></select></label><button type="button" class="primary" id="pwAreaImport">Import DA-KEC</button><button type="button" class="pw-template-btn" id="pwAreaTemplate">Unduh Template</button></div><div id="pwAreaFileMeta" class="pw-filemeta">Format Area Kecamatan: header utama baris 1, nama tim COVER baris 2, data mulai baris 3. Import bersifat GABUNG: menambah pemetaan baru dan memperbarui referensi yang cocok. Pemetaan lama, DA TOBE, ASP Cover, ACC, dan riwayat tidak dihapus.</div></div>
+   <div class="pw-uploadbox"><div class="pw-uploadgrid"><label>File Excel/CSV<input id="pwAreaFile" type="file" accept=".xlsx,.xls,.csv"></label><label>Sheet sumber<select id="pwAreaSheet"><option value="DA-KEC">DA-KEC</option></select></label><button type="button" class="primary" id="pwAreaImport">Import DA-KEC</button><button type="button" class="pw-template-btn" id="pwAreaTemplate">Unduh Template</button></div><div id="pwAreaFileMeta" class="pw-filemeta">Format Area Kecamatan: header utama baris 1, nama tim COVER baris 2, data mulai baris 3. Import mencocokkan Depo + kecamatan + Divisi/Tim: jika sudah ada hanya kolom DA yang diperbarui; jika belum ada ditambahkan. Nama wilayah, ASP Cover, ACC, dan riwayat dipertahankan.</div></div>
    <div class="pw-notice">Kolom COVER DA TOBE menjadi sumber Area TOBE DA untuk simulasi Trafik Kiriman. ASP Cover setelah B6-PILOT AB4 PRINCIPLE menetapkan ASP TOBE untuk kecamatan tersebut; daftar dan area ASP tujuan diatur terpisah pada Trafik Kiriman (termasuk penambahan ASP6 dan seterusnya). Perubahan ini menjadi rancangan TOBE dan tidak mengubah assignment customer sampai proses penerapan Pecah Wilayah dijalankan.</div>
    <div class="pw-runbar pw-area-filterbar">
     <input id="pwAreaSearch" placeholder="Cari kecamatan / DA..." aria-label="Cari kecamatan atau DA">
@@ -4944,16 +4944,52 @@ function pwImportGeneric(module){
  }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e}
  persist().then(()=>{pwRefreshAll();const miss=module==='gabung'&&lookupMiss?` · ${lookupMiss.toLocaleString('id-ID')} nama Cust Tobe tidak ditemukan di database` : '';toast(`Import ${module}: ${inserted.toLocaleString('id-ID')} data baru, ${updated.toLocaleString('id-ID')} diperbarui${miss}. Tidak membuat duplikat identik.`)});
 }
+function pwAreaImportBaseKey(o){
+ const depo=pwNorm(o.depo).replace(/[^a-z0-9]/g,'').toUpperCase();
+ const divisi=pwNorm(o.divisi).replace(/[^a-z0-9]/g,'').toUpperCase();
+ // Prefer the stable team code; also recognize the same five slots when an
+ // older workbook stores the label without its numeric/alphanumeric prefix.
+ const teamRaw=pwNorm(o.team).replace(/[^a-z0-9]/g,'').toUpperCase();
+ const teamCode=(teamRaw.match(/^(72|73|A5|A6|B6)/)||[])[1];
+ const team=teamCode||(
+  teamRaw.includes('BINTANGAB2')?'72':
+  teamRaw.includes('BINTANGAB3')?'73':
+  teamRaw.includes('TIMOTAB2')?'A5':
+  teamRaw.includes('TIMOTAB3')?'A6':
+  teamRaw.includes('PILOTAB4')?'B6':teamRaw
+ );
+ return [depo,divisi,team].join('|');
+}
+function pwAreaImportKemKey(o){
+ return pwNorm(o?.kemendagri).replace(/[^a-z0-9]/g,'').toUpperCase();
+}
+function pwAreaImportPodesKey(o){
+ const value=pwNorm(o?.podes).replace(/[^a-z0-9]/g,'').toUpperCase();
+ return value==='0'?'':value;
+}
+function pwAreaImportDistrictNames(o){
+ const values=[pwDistrictKey(o?.kec2),pwDistrictKey(o?.kec1)]
+  .map(x=>pwNorm(x).replace(/[^a-z0-9]/g,'').toUpperCase()).filter(Boolean);
+ return [...new Set(values)];
+}
+function pwAreaImportSameDistrictSlot(a,b){
+ if(pwAreaImportBaseKey(a)!==pwAreaImportBaseKey(b))return false;
+ const ak=pwAreaImportKemKey(a),bk=pwAreaImportKemKey(b);
+ // Kemendagri is the authoritative identity when both rows carry it.
+ if(ak&&bk)return ak===bk;
+ const an=pwAreaImportDistrictNames(a),bn=pwAreaImportDistrictNames(b);
+ if(!an.length||!bn.length||!an.some(x=>bn.includes(x)))return false;
+ // When Kemendagri is missing on one side, use a non-zero PODES code to
+ // disambiguate same-named kecamatan in different kabupaten/kota.
+ const ap=pwAreaImportPodesKey(a),bp=pwAreaImportPodesKey(b);
+ if(ap&&bp&&ap!==bp)return false;
+ return true;
+}
 function pwAreaImportNaturalKey(o){
- const depo=pwNorm(o.depo).toUpperCase();
- const divisi=pwNorm(o.divisi).toUpperCase();
- const team=pwNorm(o.team).toUpperCase();
- const kec1=pwDistrictKey(o.kec1);
- const kec2=pwDistrictKey(o.kec2);
- const kem=pwNorm(o.kemendagri).replace(/\s+/g,'').toUpperCase();
- const podes=pwNorm(o.podes).replace(/\s+/g,'').toUpperCase();
- const geo=podes?`P:${podes}|${kec2}`:kem?`K:${kem}|${kec1}|${kec2}`:`D:${kec1}|${kec2}`;
- return [depo,divisi,team,geo].join('|');
+ const base=pwAreaImportBaseKey(o),kem=pwAreaImportKemKey(o);
+ if(kem)return `${base}|K:${kem}`;
+ const podes=pwAreaImportPodesKey(o),names=pwAreaImportDistrictNames(o);
+ return `${base}|${podes?`P:${podes}|`:''}N:${names[0]||''}`;
 }
 function pwImportArea(){
  pwRequireDB();
@@ -5006,34 +5042,41 @@ function pwImportArea(){
  if(!prepared.length)throw new Error('Tidak ada baris COVER yang dapat dibaca.');
  const file=pwBooks.area.file,now=pwNow();
  const existing=rows('SELECT * FROM pw_area_map');
- const existingByKey=new Map();
+ const existingBySlot=new Map();
  for(const x of existing){
-  const key=pwAreaImportNaturalKey(x);
-  if(!existingByKey.has(key))existingByKey.set(key,x);
+  const base=pwAreaImportBaseKey(x);
+  if(!existingBySlot.has(base))existingBySlot.set(base,[]);
+  existingBySlot.get(base).push(x);
  }
- const seen=new Set();let added=0,updated=0,duplicateInput=0;
+ // De-duplicate by Depo + Divisi/Tim + Kecamatan. Prefer Kemendagri,
+ // then a normalized district name (and PODES when available as a tie-breaker).
+ const seenBySlot=new Map();let added=0,updated=0,duplicateInput=0;
  db.run('BEGIN');
  let st=null;
  try{
   db.run('INSERT INTO pw_uploads(module,source_name,sheet_name,imported_at,row_count) VALUES(?,?,?,?,?)',['area',file.name,name,now,prepared.length]);
   st=db.prepare('INSERT INTO pw_area_map(wil,depo,kec1,kec2,kemendagri,podes,divisi,team,da_asis,da_tobe,applied_da_tobe,bp,ll_value,asp_cover,active,source_order,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)');
   for(const o of prepared){
-   const key=pwAreaImportNaturalKey(o);
-   if(seen.has(key)){duplicateInput++;continue;}
-   seen.add(key);
-   const old=existingByKey.get(key);
+   const base=pwAreaImportBaseKey(o);
+   const seenRows=seenBySlot.get(base)||[];
+   if(seenRows.some(x=>pwAreaImportSameDistrictSlot(x,o))){duplicateInput++;continue;}
+   seenRows.push(o);seenBySlot.set(base,seenRows);
+   const candidates=existingBySlot.get(base)||[];
+   // Include inactive rows as matches too: importing the same district must
+   // never create a second row merely because the earlier row was archived.
+   const old=candidates.find(x=>pwAreaImportSameDistrictSlot(x,o));
    if(old){
     const oldAsis=pwDaCode(old.da_asis);
     const oldTobe=pwDaCode(old.da_tobe);
-    const oldApplied=pwDaCode(old.applied_da_tobe||old.da_asis);
-    // If the row still follows its old baseline, advance it with the new source DA.
-    // Otherwise preserve the pending or already-applied DA TOBE decision.
+    const oldAppliedRaw=pwDaCode(old.applied_da_tobe);
+    const oldApplied=oldAppliedRaw||oldAsis;
+    // Update only DA fields. If TOBE is still following the previous ASIS baseline,
+    // advance it to the new imported DA. A pending/applied TOBE decision is preserved.
     const followsBaseline=oldTobe===oldAsis&&oldApplied===oldAsis;
     const nextTobe=followsBaseline?o.da_asis:(old.da_tobe||old.da_asis);
-    const nextApplied=followsBaseline?o.da_asis:(old.applied_da_tobe||old.da_asis);
-    const nextAspCover=String(old.asp_cover||'').trim()?old.asp_cover:o.asp_cover;
-    db.run(`UPDATE pw_area_map SET wil=?,depo=?,kec1=?,kec2=?,kemendagri=?,podes=?,divisi=?,team=?,da_asis=?,da_tobe=?,applied_da_tobe=?,asp_cover=?,source_order=?,updated_at=? WHERE id=?`,[
-     o.wil,o.depo,o.kec1,o.kec2,o.kemendagri,o.podes,o.divisi,o.team,o.da_asis,nextTobe,nextApplied,nextAspCover,o.source_order,now,old.id
+    const nextApplied=followsBaseline&&oldAppliedRaw?o.da_asis:(old.applied_da_tobe||'');
+    db.run('UPDATE pw_area_map SET da_asis=?,da_tobe=?,applied_da_tobe=?,updated_at=? WHERE id=?',[
+     o.da_asis,nextTobe,nextApplied,now,old.id
     ]);
     updated++;
    }else{
