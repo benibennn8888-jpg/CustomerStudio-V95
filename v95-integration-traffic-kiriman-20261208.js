@@ -1,4 +1,4 @@
-/* CustomerStudio V95 — Trafik Kiriman V16
+/* CustomerStudio V95 — Trafik Kiriman V20.2
    DB LL includes all active AB2/AB3/AB4 assignments, starts ASIS from resolved
    Pecah Wilayah TOBE coordinates, and derives DB LL TOBE from Traffic TOBE switches.
    DB LL view pages 50 rows at a time; export and schedule aggregation retain all rows. */
@@ -6,6 +6,7 @@
   'use strict';
   if(window.__v95TrafficModuleInstalled)return;
   window.__v95TrafficModuleInstalled=true;
+  window.__v95TrafficModuleVersion='20.2';
   const $=id=>document.getElementById(id);
   const esc=s=>typeof window.v95Esc==='function'?window.v95Esc(s):String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const norm=s=>String(s??'').trim().toUpperCase().replace(/\s+/g,' ');
@@ -94,7 +95,7 @@
     const planCols=localRows('PRAGMA table_info(traffic_plans)').map(x=>x.name);
     if(!planCols.includes('reference_signature'))db.run('ALTER TABLE traffic_plans ADD COLUMN reference_signature TEXT');
   }
-  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=msg||'';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
+  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.2 · ${msg||''}`;n.dataset.moduleVersion='20.2';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
   function setBusy(flag,label){isBusy=!!flag;['v95TrafficBuild','v95TrafficExport','v95TrafficSave','v95TrafficDeletePlan','v95TrafficAutoShift','v95TrafficUndoShift','v95TrafficClearShifts'].forEach(id=>{const b=$(id);if(b)b.disabled=isBusy;});if(!isBusy){const hasShifts=currentItems.some(isManualRouteSwitchChange),hasHistory=currentItems.some(x=>x.scenario==='SHIFT_HISTORY');const undo=$('v95TrafficUndoShift'),clear=$('v95TrafficClearShifts'),auto=$('v95TrafficAutoShift');if(undo)undo.disabled=!(hasShifts||hasHistory);if(clear)clear.disabled=!(hasShifts||hasHistory);if(auto)auto.disabled=!(currentPlanId&&currentItems.some(x=>x.scenario==='TOBE'));const del=$('v95TrafficDeletePlan');if(del)del.disabled=!currentPlanId;}if(label)setStatus(label);}
   function setTab(name){
     activeTab=name;
@@ -168,54 +169,34 @@
     const changes=records.filter(r=>String(r.da_asis)!==String(r.da_tobe)||Number(r.route_asis)!==Number(r.route_tobe)||normalizeWeek(r.week_asis)!==normalizeWeek(r.week_tobe)).map(r=>({da_asis:r.da_asis,route_asis:r.route_asis,week_asis:r.week_asis,da_tobe:r.da_tobe,route_tobe:r.route_tobe,week_tobe:r.week_tobe,district_label:r.district_label,divisi:r.divisi,team:r.team,customer_count:1}));
     return {asis:grouped('ASIS'),tobe:grouped('TOBE'),changes,compareRows:records,bulk};
   }
+  let trafficQueryIndexDb=null;
+  function ensureTrafficQueryIndexes(){
+    const target=db;if(!target)throw new Error('Database CustomerStudio belum siap.');
+    if(trafficQueryIndexDb===target)return;
+    // These are local SQLite indexes only. They support the live DB LL CTEs;
+    // none of them is a TEMP data cache; simulation never reads detail-view cache tables.
+    target.exec(`
+      CREATE INDEX IF NOT EXISTS idx_assignments_traffic_source_expr
+        ON assignments(trim(COALESCE(depo,'')),upper(trim(COALESCE(divisi,''))),CAST(trim(COALESCE(hp,'')) AS INTEGER),customer_code,assignment_id);
+      CREATE INDEX IF NOT EXISTS idx_pw_records_latest_expr
+        ON pw_records(module,customer_code,upper(trim(divisi)),id DESC);
+      CREATE INDEX IF NOT EXISTS idx_pw_area_latest_expr
+        ON pw_area_map(active,upper(trim(divisi)),upper(trim(team)),upper(trim(depo)),upper(trim(substr(kec2,instr(kec2,'-')+1))),id DESC);
+      CREATE INDEX IF NOT EXISTS idx_sales_pw_da_expr ON sales(upper(trim(da_code)),display_order);
+      CREATE INDEX IF NOT EXISTS idx_customers_customer_code_traffic ON customers(customer_code);
+    `);
+    if(db!==target)throw new Error('Database berubah saat indeks simulasi Trafik disiapkan. Ulangi simulasi.');
+    trafficQueryIndexDb=target;
+  }
   function ensureTrafficTempLookupsReady(){
     ensurePecahStoreForTraffic();
-    // Trafik hanya membutuhkan dua lookup dari sumber Pecah Wilayah.
-    // Jangan bergantung pada TEMP table cache tampilan Detail,
-    // karena cache tersebut dapat sedang dibangun ulang / belum pernah dibuka.
+    // V20.2 deliberately avoids TEMP lookup/cache tables. The live query reads
+    // source tables directly and is independent of the Pecah Wilayah detail UI.
     const requiredBase=['assignments','customers','sales','pw_records','pw_area_map','pw_area_adjustment_approval'];
     const existing=new Set(localRows("SELECT name FROM sqlite_master WHERE type='table'").map(x=>String(x.name)));
     const missing=requiredBase.filter(name=>!existing.has(name));
     if(missing.length)throw new Error(`Tabel sumber untuk simulasi Trafik belum tersedia (${missing.join(', ')}). Muat ulang database V95 sebelum mencoba lagi.`);
-    db.run('BEGIN');
-    try{
-      db.exec(`
-      DROP TABLE IF EXISTS temp.v95_traffic_pw_rkp;
-      CREATE TEMP TABLE v95_traffic_pw_rkp AS
-        SELECT r.*,upper(trim(r.divisi)) AS divkey
-        FROM pw_records r
-        JOIN (
-          SELECT customer_code,upper(trim(divisi)) divkey,MAX(id) max_id
-          FROM pw_records WHERE module='naikturun'
-          GROUP BY customer_code,upper(trim(divisi))
-        ) x ON x.max_id=r.id;
-      CREATE INDEX idx_v95_traffic_pw_rkp_key
-        ON v95_traffic_pw_rkp(customer_code,divkey);
-
-      DROP TABLE IF EXISTS temp.v95_traffic_pw_area;
-      CREATE TEMP TABLE v95_traffic_pw_area AS
-        SELECT m.*,
-          upper(trim(m.divisi)) divkey,
-          upper(trim(m.team)) teamkey,
-          upper(trim(m.depo)) depokey,
-          upper(trim(substr(m.kec2,instr(m.kec2,'-')+1))) keckey
-        FROM pw_area_map m
-        JOIN (
-          SELECT MAX(id) max_id FROM pw_area_map WHERE active=1
-          GROUP BY upper(trim(divisi)),upper(trim(team)),upper(trim(depo)),
-            upper(trim(substr(kec2,instr(kec2,'-')+1)))
-        ) x ON x.max_id=m.id;
-      CREATE INDEX idx_v95_traffic_pw_area_key
-        ON v95_traffic_pw_area(divkey,teamkey,depokey,keckey);
-      `);
-      db.run('COMMIT');
-    }catch(error){
-      try{db.run('ROLLBACK')}catch(_){}
-      throw error;
-    }
-    const requiredTemps=['v95_traffic_pw_rkp','v95_traffic_pw_area'];
-    const missingTemps=requiredTemps.filter(name=>!localRows("SELECT name FROM sqlite_temp_master WHERE type='table' AND name=?",[name]).length);
-    if(missingTemps.length)throw new Error(`Lookup khusus Trafik gagal dibuat (${missingTemps.join(', ')}). Simulasi dibatalkan tanpa mengubah data kerja.`);
+    ensureTrafficQueryIndexes();
   }
   async function queryTrafficDbllRows(depo){
     ensureTrafficTempLookupsReady();
@@ -227,7 +208,27 @@
       ELSE a.da_code END`;
     // DB LL ASIS is anchored to Pecah Wilayah's resolved DA TOBE / RUTE TOBE / PEKAN TOBE.
     // Traffic TOBE starts from that baseline and is changed only by the Traffic schedule switches.
-    return localRows(`WITH resolved AS (
+    return localRows(`WITH rkp_latest AS (
+      SELECT r.*,upper(trim(r.divisi)) AS divkey
+      FROM pw_records r
+      JOIN (
+        SELECT customer_code,upper(trim(divisi)) divkey,MAX(id) max_id
+        FROM pw_records WHERE module='naikturun'
+        GROUP BY customer_code,upper(trim(divisi))
+      ) x ON x.max_id=r.id
+    ), area_latest AS (
+      SELECT m.*,
+        upper(trim(m.divisi)) divkey,
+        upper(trim(m.team)) teamkey,
+        upper(trim(m.depo)) depokey,
+        upper(trim(substr(m.kec2,instr(m.kec2,'-')+1))) keckey
+      FROM pw_area_map m
+      JOIN (
+        SELECT MAX(id) max_id FROM pw_area_map WHERE active=1
+        GROUP BY upper(trim(divisi)),upper(trim(team)),upper(trim(depo)),
+          upper(trim(substr(kec2,instr(kec2,'-')+1)))
+      ) x ON x.max_id=m.id
+    ), resolved AS (
       SELECT a.assignment_id,a.customer_code,COALESCE(NULLIF(trim(c.customer_label),''),a.customer_label) customer_label,
         COALESCE(NULLIF(trim(a.alamat),''),c.alamat,'') alamat,
         COALESCE(NULLIF(trim(a.kecamatan),''),c.kecamatan,'') district_label,
@@ -249,8 +250,8 @@
              ELSE '' END sumber_proses
       FROM assignments a
       LEFT JOIN customers c ON c.customer_code=a.customer_code
-      LEFT JOIN temp.v95_traffic_pw_rkp rkp ON rkp.customer_code=a.customer_code AND rkp.divkey=upper(trim(a.divisi))
-      LEFT JOIN temp.v95_traffic_pw_area m ON m.divkey=upper(trim(a.divisi)) AND m.teamkey=upper(trim(a.team))
+      LEFT JOIN rkp_latest rkp ON rkp.customer_code=a.customer_code AND rkp.divkey=upper(trim(a.divisi))
+      LEFT JOIN area_latest m ON m.divkey=upper(trim(a.divisi)) AND m.teamkey=upper(trim(a.team))
         AND m.depokey=upper(trim(a.depo))
         AND m.keckey=upper(trim(substr(a.kecamatan,instr(a.kecamatan,'-')+1)))
       LEFT JOIN pw_area_adjustment_approval ap ON ap.assignment_id=a.assignment_id AND ap.map_id=m.id
@@ -660,7 +661,7 @@
   }
   async function buildSimulation(){
     if(!db)throw new Error('Buka database customer terlebih dahulu.');
-    ensurePecahStoreForTraffic();
+    ensureTrafficLocalTables();
     const depo=currentDepot();if(!depo)throw new Error('Pilih depo terlebih dahulu.');
     loadRefs();
     if(!currentRefs.aspTobe.length)throw new Error('Area ASP TOBE belum diisi. Tambahkan minimal satu ASP beserta nama supirnya.');
@@ -1223,7 +1224,15 @@
     $('v95TrafficPlanSelect')?.addEventListener('change',e=>{if(e.target.value)try{loadPlan(e.target.value)}catch(err){setStatus(err.message,true)}});
     $('v95TrafficDeletePlan')?.addEventListener('click',async()=>{if(isBusy)return;setBusy(true,'Menghapus simulasi Trafik terpilih…');try{await deleteCurrentPlan();}catch(err){setStatus('Gagal menghapus simulasi: '+(err.message||String(err)),true);}finally{setBusy(false);}});
     $('v95TrafficWeekView')?.addEventListener('change',()=>{renderSchedule('ASIS');renderSchedule('TOBE')});
-    $('v95TrafficBuild')?.addEventListener('click',()=>buildSimulation().catch(err=>{console.error('Trafik Kiriman:',err);setStatus('Simulasi gagal: '+(err.message||err),true)}));
+    $('v95TrafficBuild')?.addEventListener('click',()=>buildSimulation().catch(err=>{
+      console.error('Trafik Kiriman V20.2:',err);
+      const message=String(err?.message||err);
+      const legacyDetailCacheName='pw_'+'detail_cache';
+      const legacyDetailCacheError=new RegExp('no such table:\s*(?:temp\.)?'+legacyDetailCacheName,'i');
+      if(legacyDetailCacheError.test(message)){
+        setStatus('Simulasi gagal karena ada jalur/skrip lama yang masih meminta '+legacyDetailCacheName+'. Modul Trafik V20.2 aktif dan tidak memakai tabel itu. Pastikan index.html dan file Trafik V20.2 sudah sama-sama ter-deploy, lalu tutup tab lama dan tekan Ctrl+F5.',true);
+      }else setStatus('Simulasi gagal: '+message,true);
+    }));
     $('v95TrafficExport')?.addEventListener('click',async()=>{try{setBusy(true,'Menyiapkan DB LL dan workbook ekspor…');await exportWorkbook();setStatus('Workbook trafik berhasil diekspor. Sheet DB LL berisi DA TOBE, R TOBE, P TOBE per customer.')}catch(e){setStatus(e.message,true)}finally{setBusy(false)}});
     $('v95TrafficSave')?.addEventListener('click',async()=>{if(!currentPlanId)return setStatus('Bangun simulasi terlebih dahulu.',true);if(!planReferencesCurrent(currentPlan))return setStatus('Referensi DA-KEC atau Area ASP telah berubah. Bangun ulang simulasi sebelum menyimpan.',true);const name=$('v95TrafficPlanName').value,period=$('v95TrafficPeriod').value;db.run('UPDATE traffic_plans SET plan_name=?,period_label=?,target_min_da=?,target_max_da=?,km_same_district=?,km_different_district=?,updated_at=? WHERE id=?',[name,period,Number($('v95TrafficTargetMin').value||3),Number($('v95TrafficTargetMax').value||4),Number($('v95TrafficKmSame').value||5),Number($('v95TrafficKmDifferent').value||10),nowIso(),currentPlanId]);await persist();currentPlan=localRows('SELECT * FROM traffic_plans WHERE id=?',[currentPlanId])[0];loadPlans();setStatus('Pengaturan simulasi tersimpan ke SQLite dan antrean sinkronisasi.');});
     $('v95TrafficReloadRefs')?.addEventListener('click',()=>{loadRefs();renderAllTabsAndSummary();const restored=restorePlanForCurrentDepot();if(restored)setStatus('Referensi dan simulasi terakhir dimuat dari cache lokal.');else if(!refsAreDirty())setStatus('Referensi trafik dimuat. Bangun simulasi untuk memakai referensi terbaru.');});

@@ -1795,6 +1795,7 @@ body.v95-tools-modal-open{overflow:hidden}
     <div class="pw-actions"><button type="button" id="pwAreaAddSave" class="primary">Simpan Pemetaan</button><button type="button" id="pwAreaAddCancel">Batal</button></div>
    </div>
    <div class="pw-tablewrap" id="pwAreaTableWrap"><table class="pw-table pw-area-matrix" id="pwAreaTable"><thead id="pwAreaHead"><tr><th>Wil</th><th>Depo</th><th>Nama Kecamatan 1</th><th>Nama Kecamatan 2</th><th>PODES</th><th>Cover</th></tr></thead><tbody id="pwAreaRows"><tr><td colspan="6" class="pw-empty">Import sheet DA-KEC untuk memulai.</td></tr></tbody></table></div>
+   <div class="pw-runbar" id="pwAreaPager" style="justify-content:flex-end;align-items:center;gap:8px"><span class="pw-muted" id="pwAreaPageInfo">Halaman 1</span><button type="button" id="pwAreaPrev" disabled>Sebelumnya</button><button type="button" id="pwAreaNext" disabled>Berikutnya</button></div>
    <div class="pw-filemeta" id="pwAreaFoot">Belum ada pemetaan.</div>
   </div>
   <div id="pwAreaKecModal" class="pw-raw-modal pw-editor-modal" role="dialog" aria-modal="true">
@@ -3047,6 +3048,13 @@ async function reorderMasterSalesByReference(){
  }finally{btn.disabled=false;btn.textContent='↕ Urutkan Ulang Master Sales';}
 }
 
+let salesFastIndexDb=null;
+function ensureSalesFastIndexes(){
+ if(!db||salesFastIndexDb===db)return;
+ db.exec(`CREATE INDEX IF NOT EXISTS idx_assignments_sales_da_stats ON assignments(da_code,customer_code,hp);
+  CREATE INDEX IF NOT EXISTS idx_assignments_da_nocase ON assignments(da_code COLLATE NOCASE);`);
+ salesFastIndexDb=db;
+}
 function openSalesModal(mode='add',code=''){
  if(!db)return toast('Buka database terlebih dahulu');
  ensureSalesStatusColumn();
@@ -3065,33 +3073,81 @@ function openSalesModal(mode='add',code=''){
  $('salesModal').classList.add('show');
 }
 function closeSalesModal(){$('salesModal').classList.remove('show')}
-function saveSalesForm(){
+async function saveSalesForm(){
  if(!db)return;
  ensureSalesStatusColumn();
+ ensureSalesFastIndexes();
  const code=$('salesFormCode').value.trim(),name=$('salesFormName').value.trim(),depo=$('salesFormDepo').value.trim(),area=$('salesFormArea').value.trim(),team=$('salesFormTeam').value.trim(),divisi=$('salesFormDiv').value.trim(),statusDa=$('salesFormStatus').value;
  if(!code)return toast('Kode DA wajib diisi');
  const collision=rows('SELECT da_code FROM sales WHERE da_code=? COLLATE NOCASE AND da_code<>? COLLATE NOCASE',[code,salesOriginalCode]);
  if(collision.length)return toast('Kode DA tersebut sudah digunakan');
+ const mode=salesFormMode,original=salesOriginalCode;
+ const old=mode==='edit'?rows('SELECT da_code,depo,area,team,divisi,nama_da,status_da FROM sales WHERE da_code=? COLLATE NOCASE',[original])[0]:null;
+ const saveBtn=$('saveSalesForm');
+ if(saveBtn){saveBtn.disabled=true;saveBtn.textContent='Menyimpan…';}
+ let committed=false;
  try{
-  if(salesFormMode==='add'){
+  db.run('BEGIN');
+  if(mode==='add'){
    const next=Number(val('SELECT COALESCE(MAX(display_order),0) n FROM sales').n)||0;
    db.run('INSERT INTO sales(da_code,depo,area,team,urut,divisi,nama_da,status_da,display_order) VALUES(?,?,?,?,?,?,?,?,?)',[code,depo,area,team,String(next+1),divisi,name,statusDa,next+1]);
   }else{
-   db.run('UPDATE sales SET da_code=?,depo=?,area=?,team=?,divisi=?,nama_da=?,status_da=? WHERE da_code=? COLLATE NOCASE',[code,depo,area,team,divisi,name,statusDa,salesOriginalCode]);
-   // Keep Data Customer consistent with the edited Master Sales record.
-   db.run('UPDATE assignments SET da_code=?,depo=?,area=?,team=?,divisi=?,nama_da=? WHERE da_code=? COLLATE NOCASE',[code,depo,area,team,divisi,name,salesOriginalCode]);
+   db.run('UPDATE sales SET da_code=?,depo=?,area=?,team=?,divisi=?,nama_da=?,status_da=? WHERE da_code=? COLLATE NOCASE',[code,depo,area,team,divisi,name,statusDa,original]);
+   // Only touch assignment rows whose stored Master Sales snapshot actually differs.
+   db.run(`UPDATE assignments SET da_code=?,depo=?,area=?,team=?,divisi=?,nama_da=?
+     WHERE da_code=? COLLATE NOCASE AND (
+       COALESCE(trim(da_code),'')<>trim(?) OR
+       COALESCE(depo,'')<>? OR COALESCE(area,'')<>? OR COALESCE(team,'')<>? OR
+       COALESCE(divisi,'')<>? OR COALESCE(nama_da,'')<>?
+     )`,[code,depo,area,team,divisi,name,original,code,depo,area,team,divisi,name]);
   }
-  persist();closeSalesModal();fillFilters();refreshScopedFilters('salesDepo','salesDiv',null,'salesDA','sales');refreshScopedFilters('fDepo','fDiv','fTeam','fDA','assignments');v95RefreshCustomerLinkedFilters(false);loadSales();loadCustomers();dashboard();toast(salesFormMode==='add'?'DA berhasil ditambahkan':'Data DA berhasil diperbarui');
- }catch(e){toast('Gagal menyimpan data DA: '+e.message)}
+  db.run('COMMIT');committed=true;
+  // Assignment statistics depend on DA code/customer/HP, not the sales labels.
+  // Keep counts for unaffected DA and invalidate only the old/new code when renamed.
+  const salesCountInvalidations=mode==='add'?[code]:(old&&String(old.da_code||'')!==code?[old.da_code,code]:[]);
+  // The local SQLite snapshot is still persisted before the form is closed.
+  await persist({v95SalesCountInvalidations:salesCountInvalidations});
+  closeSalesModal();
+  // Refresh only Master Sales. The old path also rebuilt every Customer row and
+  // Dashboard aggregates on each DA edit, even though they were not visible.
+  refreshScopedFilters('salesDepo','salesDiv',null,'salesDA','sales');
+  loadSales();
+  const referenceChanged=mode==='edit'&&old&&(
+    String(old.da_code||'').toUpperCase()!==code.toUpperCase()||
+    String(old.depo||'')!==depo||String(old.team||'')!==team||String(old.divisi||'')!==divisi
+  );
+  if(referenceChanged)window.v95TrafficRefresh?.(old.depo||depo||'*');
+  toast(mode==='add'?'DA berhasil ditambahkan':'Data DA berhasil diperbarui · Master Sales diperbarui tanpa memuat ulang seluruh Customer');
+ }catch(e){
+  if(!committed){try{db.run('ROLLBACK')}catch(_){}}
+  toast(committed?'Data DA sudah tersimpan lokal, tetapi sinkronisasi perlu diperiksa: '+e.message:'Gagal menyimpan data DA: '+e.message);
+ }finally{
+  if(saveBtn){saveBtn.disabled=false;saveBtn.textContent='Simpan';}
+ }
 }
 function loadSales(){
  ensureSalesStatusColumn();
+ ensureSalesFastIndexes();
  let q=$('salesQ').value.trim(),d=$('salesDepo').value,v=$('salesDiv').value,da=$('salesDA').value,status=$('salesStatus').value,w=[],p=[];
  if(q){w.push('(s.da_code LIKE ? OR s.nama_da LIKE ?)');p.push('%'+q+'%','%'+q+'%')}
  if(d){w.push('s.depo=?');p.push(d)}if(v){w.push('s.divisi=?');p.push(v)}if(da){w.push('s.da_code=?');p.push(da)}
  if(status){w.push("COALESCE(NULLIF(upper(trim(s.status_da)),''),CASE WHEN upper(trim(s.divisi)) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)=?");p.push(status)}
- let where=w.length?'WHERE '+w.join(' AND '):'';
- let a=rows(`SELECT s.*,COALESCE(x.active_n,0) active_n,COALESCE(x.route7_n,0) route7_n,COALESCE(x.total_n,0) total_n FROM sales s LEFT JOIN (SELECT da_code,COUNT(DISTINCT CASE WHEN CAST(trim(hp) AS INTEGER) BETWEEN 1 AND 6 THEN customer_code END) active_n,COUNT(DISTINCT CASE WHEN CAST(trim(hp) AS INTEGER)=7 THEN customer_code END) route7_n,COUNT(DISTINCT CASE WHEN CAST(trim(hp) AS INTEGER) BETWEEN 1 AND 7 THEN customer_code END) total_n FROM assignments GROUP BY da_code) x ON x.da_code=s.da_code COLLATE NOCASE ${where} ORDER BY COALESCE(s.display_order,s.rowid),s.rowid LIMIT 1500`,p);
+ const where=w.length?'WHERE '+w.join(' AND '):'';
+ const salesRows=rows(`SELECT s.* FROM sales s ${where} ORDER BY COALESCE(s.display_order,s.rowid),s.rowid LIMIT 1500`,p);
+ const stats=new Map();
+ const daCodes=salesRows.map(r=>String(r.da_code||'').trim()).filter(Boolean);
+ // Aggregate only the assignments belonging to the currently displayed DA rows.
+ // The composite index starts with da_code, unlike the former full-table GROUP BY.
+ for(let i=0;i<daCodes.length;i+=500){
+  const batch=daCodes.slice(i,i+500),marks=batch.map(()=>'?').join(',');
+  const grouped=rows(`SELECT da_code,
+    COUNT(DISTINCT CASE WHEN CAST(trim(hp) AS INTEGER) BETWEEN 1 AND 6 THEN customer_code END) active_n,
+    COUNT(DISTINCT CASE WHEN CAST(trim(hp) AS INTEGER)=7 THEN customer_code END) route7_n,
+    COUNT(DISTINCT CASE WHEN CAST(trim(hp) AS INTEGER) BETWEEN 1 AND 7 THEN customer_code END) total_n
+   FROM assignments WHERE da_code IN (${marks}) GROUP BY da_code`,batch);
+  grouped.forEach(x=>stats.set(String(x.da_code||'').toUpperCase(),x));
+ }
+ const a=salesRows.map(r=>({...r,...(stats.get(String(r.da_code||'').toUpperCase())||{}),active_n:Number(stats.get(String(r.da_code||'').toUpperCase())?.active_n||0),route7_n:Number(stats.get(String(r.da_code||'').toUpperCase())?.route7_n||0),total_n:Number(stats.get(String(r.da_code||'').toUpperCase())?.total_n||0)}));
  const canDrag=!q&&!d&&!v&&!da&&!status;
  $('salesRows').innerHTML=a.map(r=>`<tr draggable="${canDrag?'true':'false'}" data-da="${esc(r.da_code)}" class="${canDrag?'sales-draggable':''}"><td>${esc(r.da_code)}</td><td>${esc(r.nama_da)}</td><td>${esc(r.depo)}</td><td>${esc(r.area)}</td><td>${esc(r.team)}</td><td>${esc(r.divisi)}</td><td>${String(r.status_da||defaultSalesStatus(r.divisi))==='AKTIF'?'<span class="da-status da-active">AKTIF</span>':'<span class="da-status da-inactive">TIDAK AKTIF</span>'}</td><td>${esc(r.urut)}</td><td><a class="link" onclick="showSalesCustomers('${String(r.da_code).replace(/'/g,'&#39;')}','${String(r.nama_da).replace(/'/g,'&#39;')}','active')"><b>${Number(r.active_n).toLocaleString('id-ID')}</b></a></td><td><a class="link" onclick="showSalesCustomers('${String(r.da_code).replace(/'/g,'&#39;')}','${String(r.nama_da).replace(/'/g,'&#39;')}','route7')">${Number(r.route7_n).toLocaleString('id-ID')}</a></td><td><a class="link" onclick="showSalesCustomers('${String(r.da_code).replace(/'/g,'&#39;')}','${String(r.nama_da).replace(/'/g,'&#39;')}','total')">${Number(r.total_n).toLocaleString('id-ID')}</a></td><td><button type="button" class="tiny" onclick="openSalesModal('edit','${esc(r.da_code)}')">Edit</button> <span class="drag-handle" title="Tarik untuk mengurutkan">⠿</span></td></tr>`).join('');
  $('salesCount').textContent=`${a.length.toLocaleString('id-ID')} data (maks. 1.500 baris)${canDrag?' · Seret baris untuk mengurutkan':' · Hapus filter untuk drag & drop'}`;
@@ -4968,14 +5024,35 @@ function pwAreaDaLabel(code){
   return pwRkpDaLabel(sales,da)||da;
  }catch(_){return da}
 }
-function pwAreaRefreshExportDepo(){
+let pwAreaRenderDataCache={db:null,revision:-1,data:null};
+function pwAreaRenderRevision(){return Number(window.__v95PerfRevision||0);}
+function pwAreaInvalidateRenderData(){pwAreaRenderDataCache={db:null,revision:-1,data:null};}
+function pwAreaGetRenderData(force=false){
+ if(!db)return {areaRows:[],salesMap:new Map(),aspByDepo:new Map(),divs:[],depots:[],total:0};
+ const revision=pwAreaRenderRevision();
+ if(!force&&pwAreaRenderDataCache.db===db&&pwAreaRenderDataCache.revision===revision&&pwAreaRenderDataCache.data)return pwAreaRenderDataCache.data;
+ const areaRows=rows(`SELECT id,wil,depo,kec1,kec2,kemendagri,podes,divisi,team,da_asis,da_tobe,asp_cover,active,source_order,updated_at
+  FROM pw_area_map WHERE active=1
+  ORDER BY source_order,wil,CASE upper(trim(COALESCE(depo,''))) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 WHEN '2751-PWK' THEN 4 ELSE 5 END,depo COLLATE NOCASE,kec1`);
+ const salesRows=rows('SELECT da_code,area,nama_da,team,divisi,depo,status_da,display_order,rowid FROM sales ORDER BY COALESCE(display_order,rowid),rowid');
+ const salesMap=new Map(salesRows.map(x=>[String(x.da_code||'').trim().toUpperCase(),x]));
+ const aspByDepo=new Map();let aspRows=[];
+ try{aspRows=rows('SELECT asp_code,asp_name,depo,display_order FROM traffic_asp_tobe WHERE active=1 ORDER BY display_order,asp_code');}
+ catch(_){try{aspRows=rows('SELECT asp_code,asp_name,depo,display_order FROM traffic_asp WHERE active=1 ORDER BY display_order,asp_code');}catch(__){aspRows=[];}}
+ for(const a of aspRows){const k=String(a.depo||'').trim().toUpperCase();if(!aspByDepo.has(k))aspByDepo.set(k,[]);aspByDepo.get(k).push(a);}
+ const uniqueSorted=(values,rank)=>[...new Set(values.map(x=>String(x||'').trim()).filter(Boolean))].sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b,'id'));
+ const depoRank=d=>{const x=String(d||'').toUpperCase();return x==='2612-CLC'?1:x==='2613-PWK'?2:x==='2443-PWK'?3:x==='2751-PWK'?4:5;};
+ const divRank=d=>{const x=String(d||'').toUpperCase();return x==='AB2'?1:x==='AB3'?2:x==='AB4'?3:x==='SPC BB'?4:9;};
+ const data={areaRows,salesMap,aspByDepo,divs:uniqueSorted(areaRows.map(x=>x.divisi),divRank),depots:uniqueSorted(areaRows.map(x=>x.depo),depoRank),total:areaRows.length};
+ pwAreaRenderDataCache={db,revision,data};
+ return data;
+}
+function pwAreaRefreshExportDepo(depotsOverride=null){
  const el=pw$('pwAreaExportDepo');if(!el||!db)return;
- const prior=el.value;
- const depots=rows("SELECT DISTINCT depo FROM pw_area_map WHERE active=1 AND trim(COALESCE(depo,\'\'))<>'' ORDER BY CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE").map(x=>x.depo);
+ const prior=el.value,depots=depotsOverride||pwAreaGetRenderData().depots;
  el.innerHTML='<option value="">Semua Depo</option>'+depots.map(d=>`<option value="${pwEscape(d)}">${pwEscape(d)}</option>`).join('');
  if(depots.includes(prior))el.value=prior;
 }
-
 
 function pwAreaTeamMatches(sales,slot){
  const team=String(sales?.team||'').toUpperCase().replace(/[-_]+/g,' ').replace(/\s+/g,' ').trim();
@@ -4984,30 +5061,40 @@ function pwAreaTeamMatches(sales,slot){
  if(slot.kind==='ab4')return /\bPILOT\b/.test(team)||/\bPRINCIPLE\b/.test(team)||/\bPRINCIPAL\b/.test(team);
  return false;
 }
-function pwAreaActiveSalesForSlot(depo,slot){
+function pwAreaActiveSalesRows(depo){
  if(typeof ensureSalesStatusColumn==='function')ensureSalesStatusColumn();
- const all=rows(`SELECT da_code,nama_da,area,team,divisi,depo,status_da,display_order,rowid
+ return rows(`SELECT da_code,nama_da,area,team,divisi,depo,status_da,display_order,rowid
   FROM sales
-  WHERE upper(trim(COALESCE(depo,\'\')))=upper(trim(?))
-   AND upper(trim(COALESCE(divisi,'')))=upper(trim(?))
+  WHERE upper(trim(COALESCE(depo,'')))=upper(trim(?))
    AND COALESCE(NULLIF(upper(trim(COALESCE(status_da,''))),''),CASE
     WHEN upper(trim(COALESCE(divisi,''))) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT')
     THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
-  ORDER BY COALESCE(display_order,rowid),rowid`,[depo,slot.divisi]);
- return all.filter(s=>pwAreaTeamMatches(s,slot));
+  ORDER BY COALESCE(display_order,rowid),rowid`,[depo]);
 }
+function pwAreaActiveSalesForSlot(depo,slot,activeRows=null){
+ const all=activeRows||pwAreaActiveSalesRows(depo);
+ return all.filter(s=>String(s.divisi||'').toUpperCase().trim()===slot.divisi&&pwAreaTeamMatches(s,slot));
+}
+function pwAreaSalesLabelFromMap(code,salesMap){
+ const da=pwDaCode(code);if(!da)return '';
+ const sales=salesMap?.get(String(da).toUpperCase());
+ if(!sales||!sales.da_code)return da;
+ return pwRkpDaLabel(sales,da)||da;
+}
+function pwAreaBuildSalesLabelMap(){return pwAreaGetRenderData().salesMap;}
+let pwAreaPage=0,pwAreaPageSize=100,pwAreaRenderToken=0,pwAreaSearchTimer=null;
 function pwAreaFillCoverEditor(groupMaps,depo){
- const bySlot=new Map();
+ const bySlot=new Map(),activeSales=pwAreaActiveSalesRows(depo),salesMap=new Map(activeSales.map(x=>[String(x.da_code||'').trim().toUpperCase(),x]));
  for(const slot of pwAreaCoverSlots){
   const map=groupMaps.find(m=>pwAreaSlotMatches(m,slot));
   bySlot.set(slot.key,map||null);
   const el=pw$('pwAreaEditDA_'+slot.key);
-  const candidates=pwAreaActiveSalesForSlot(depo,slot);
+  const candidates=pwAreaActiveSalesForSlot(depo,slot,activeSales);
   const current=pwDaCode(map?.da_tobe||map?.da_asis||'');
   const opts=['<option value="">— Tidak ditetapkan —</option>'];
   if(current&&!candidates.some(s=>pwDaCode(s.da_code)===current)){
-   const old=pwRkpSalesLookup(current);
-   opts.push(`<option value="${pwEscape(current)}">${pwEscape(pwAreaDaLabel(current))} · saat ini tidak aktif/tidak sesuai tim</option>`);
+   const old=salesMap.get(String(current).toUpperCase())||{};
+   opts.push(`<option value="${pwEscape(current)}">${pwEscape(pwRkpDaLabel(old,current)||current)} · saat ini tidak aktif/tidak sesuai tim</option>`);
   }
   candidates.forEach(s=>{
    const code=pwDaCode(s.da_code);
@@ -5042,6 +5129,8 @@ function pwCloseAreaKecamatanEditor(){
  pw$('pwAreaKecModal').classList.remove('show');
 }
 async function pwSaveAreaKecamatan(){
+ const saveButton=pw$('pwAreaKecForm')?.querySelector('button[type="submit"]');
+ if(saveButton){saveButton.disabled=true;saveButton.dataset.originalText=saveButton.textContent;saveButton.textContent='Menyimpan…';}
  try{
   pwRequireDB();
   const ids=pw$('pwAreaKecIds').value.split(',').map(x=>Number(x)).filter(x=>Number.isInteger(x)&&x>0);
@@ -5057,48 +5146,71 @@ async function pwSaveAreaKecamatan(){
   const oldKeys=[pwDistrictKey(maps[0].kec1),pwDistrictKey(maps[0].kec2)].filter(Boolean);
   const conflict=other.some(r=>[pwDistrictKey(r.kec1),pwDistrictKey(r.kec2)].some(k=>k&&newKeys.some(n=>n===k)&&!oldKeys.includes(k)));
   if(conflict)throw new Error('Nama kecamatan tersebut sudah digunakan pada pemetaan lain di depo yang sama.');
-  const depoForSave=maps[0].depo,now=pwNow();
+
+  // Read active DA only once for all five cover slots, instead of running five repeated SQL queries.
+  const depoForSave=maps[0].depo,activeSales=pwAreaActiveSalesRows(depo),now=pwNow();
   const selected=[];
   for(const slot of pwAreaCoverSlots){
    const el=pw$('pwAreaEditDA_'+slot.key),code=pwDaCode(el.value);
    if(!code){selected.push({slot,code:'',team:''});continue;}
-   const candidates=pwAreaActiveSalesForSlot(depo,slot);
-   const found=candidates.find(s=>pwDaCode(s.da_code)===code);
+   const found=activeSales.find(s=>String(s.divisi||'').toUpperCase().trim()===slot.divisi&&pwAreaTeamMatches(s,slot)&&pwDaCode(s.da_code)===code);
    if(!found)throw new Error(`${code} bukan DA AKTIF pada Depo ${depoForSave}, Divisi ${slot.divisi}, dan Tim ${slot.header}.`);
    selected.push({slot,code,team:found.team});
   }
+
+  const kecChanged=maps.some(m=>String(m.kec1||'').trim()!==kec1||String(m.kec2||'').trim()!==kec2);
+  const changes=[];
+  for(const item of selected){
+   const map=maps.find(m=>pwAreaSlotMatches(m,item.slot));
+   if(map){
+    const team=item.team||map.team||'';
+    if(String(map.da_tobe||'').trim()!==item.code||String(map.team||'').trim()!==team)changes.push({kind:'update',map,item,team});
+   }else if(item.code)changes.push({kind:'insert',map:null,item,team:item.team||''});
+  }
+  if(!kecChanged&&!changes.length){
+   pwCloseAreaKecamatanEditor();
+   pw$('pwAreaKecError').textContent='';
+   toast('Tidak ada perubahan. Data DA-KEC tetap seperti sebelumnya.');
+   return;
+  }
+
   db.run('BEGIN');
   try{
-   db.run(`UPDATE pw_area_map SET kec1=?,kec2=?,updated_at=? WHERE id IN (${marks})`,[kec1,kec2,now,...ids]);
-   for(const item of selected){
-    const slot=item.slot;
-    let map=maps.find(m=>pwAreaSlotMatches(m,slot));
-    if(map){
-     db.run('UPDATE pw_area_map SET da_tobe=?,team=?,updated_at=? WHERE id=?',[item.code,item.team||map.team,now,map.id]);
-    }else if(item.code){
+   if(kecChanged)db.run(`UPDATE pw_area_map SET kec1=?,kec2=?,updated_at=? WHERE id IN (${marks})`,[kec1,kec2,now,...ids]);
+   for(const change of changes){
+    const item=change.item,slot=item.slot;
+    if(change.kind==='update'){
+     db.run('UPDATE pw_area_map SET da_tobe=?,team=?,updated_at=? WHERE id=?',[item.code,change.team,now,change.map.id]);
+    }else{
      const base=maps[0];
      db.run(`INSERT INTO pw_area_map(wil,depo,kec1,kec2,kemendagri,podes,divisi,team,da_asis,da_tobe,applied_da_tobe,bp,ll_value,active,source_order,updated_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`,
-      [base.wil,base.depo,kec1,kec2,base.kemendagri||'',base.podes||'',slot.divisi,item.team,item.code,item.code,'', '', '',base.source_order,now]);
+      [base.wil,base.depo,kec1,kec2,base.kemendagri||'',base.podes||'',slot.divisi,change.team,item.code,item.code,'', '', '',base.source_order,now]);
     }
    }
    db.run('COMMIT');
   }catch(err){try{db.run('ROLLBACK')}catch(_){}throw err}
-  await persist();
-  pwCloseAreaKecamatanEditor();
-  pwRefreshAll();
-  window.v95TrafficRefresh?.(depoForSave);
-  toast(`Kecamatan dan pemetaan DA COVER berhasil disimpan untuk ${maps.length} pemetaan awal. Bangun ulang simulasi Trafik Kiriman.`);
 
+  await persist();
+  pwAreaInvalidateRenderData();
+  pwCloseAreaKecamatanEditor();
+  // Refresh only the views that depend on DA-KEC. Do not redraw all modules/reviews/saved runs.
+  pwRenderArea();pwRenderHistory();
+  if(pw$('pwDetailView')?.classList.contains('active'))pwRenderDetail();
+  window.v95TrafficRefresh?.(depoForSave);
+  toast(`Perubahan DA-KEC tersimpan · ${changes.length} slot DA berubah${kecChanged?' · nama kecamatan diperbarui':''}. Bangun ulang simulasi Trafik Kiriman.`);
  }catch(e){
   pw$('pwAreaKecError').textContent=e.message||String(e);
+ }finally{
+  if(saveButton){saveButton.disabled=false;saveButton.textContent=saveButton.dataset.originalText||'Simpan Perubahan';delete saveButton.dataset.originalText;}
  }
 }
 function pwAreaSyncNames(){
  if(!db)return;
  const all=rows("SELECT da_asis,da_tobe FROM pw_area_map WHERE active=1");
  const codes=[...new Set(all.flatMap(x=>[pwDaCode(x.da_asis),pwDaCode(x.da_tobe)]).filter(Boolean))];
- const missing=codes.filter(code=>!pwRkpSalesLookup(code)?.da_code);
+ const salesCodes=new Set(rows('SELECT da_code FROM sales').map(x=>String(x.da_code||'').trim().toUpperCase()));
+ const missing=codes.filter(code=>!salesCodes.has(String(code).toUpperCase()));
  pwRenderArea();
  const status=`Sinkron nama DA selesai: ${codes.length-missing.length} dari ${codes.length} kode DA ditemukan di Master Sales.${missing.length?` Kode belum ditemukan: ${missing.join(', ')}.`:' Semua nama ditampilkan mengikuti data Master Sales terbaru.'}`;
  pw$('pwAreaSyncStatus').textContent=status;
@@ -5159,12 +5271,11 @@ function pwAreaBuildStickyHeader(){
  originalHead.style.display='none';
 }
 
-function pwAreaAspCoverOptions(selected,depo){
- const current=String(selected||'').trim();let list=[];
- try{
-  list=rows("SELECT asp_code,asp_name FROM traffic_asp_tobe WHERE active=1 AND upper(trim(depo))=upper(trim(?)) ORDER BY display_order,asp_code",[depo]);
- }catch(_){
-  try{list=rows("SELECT asp_code,asp_name FROM traffic_asp WHERE active=1 AND upper(trim(depo))=upper(trim(?)) ORDER BY display_order,asp_code",[depo])}catch(__){}
+function pwAreaAspCoverOptions(selected,depo,prefetched=null){
+ const current=String(selected||'').trim();let list=prefetched||[];
+ if(!prefetched){
+  try{list=rows("SELECT asp_code,asp_name FROM traffic_asp_tobe WHERE active=1 AND upper(trim(depo))=upper(trim(?)) ORDER BY display_order,asp_code",[depo]);}
+  catch(_){try{list=rows("SELECT asp_code,asp_name FROM traffic_asp WHERE active=1 AND upper(trim(depo))=upper(trim(?)) ORDER BY display_order,asp_code",[depo])}catch(__){}}
  }
  const opts=['<option value="">— Otomatis / belum ditetapkan —</option>'];
  if(current&&!list.some(x=>String(x.asp_code)===current))opts.push(`<option value="${pwEscape(current)}" selected>${pwEscape(current)} · belum ada di referensi ASP TOBE</option>`);
@@ -5177,23 +5288,22 @@ async function pwSetAreaAspCover(ids,value){
  const marks=list.map(()=>'?').join(',');
  const target=val(`SELECT depo FROM pw_area_map WHERE id IN (${marks}) LIMIT 1`,list);
  db.run(`UPDATE pw_area_map SET asp_cover=?,updated_at=? WHERE id IN (${marks})`,[String(value||'').trim(),pwNow(),...list]);
- await persist();pwRenderArea();
+ await persist();pwAreaInvalidateRenderData();pwRenderArea();
  const traffic=window.v95TrafficRefresh;if(typeof traffic==='function')traffic(target.depo||'*');
  toast('ASP Cover TOBE pada DA-KEC berhasil diperbarui. Bangun ulang simulasi Trafik Kiriman agar perubahan ini digunakan.');
 }
 function pwRenderArea(){
  if(!db)return;
- const total=Number(val('SELECT COUNT(*) n FROM pw_area_map WHERE active=1').n||0);
- const changed=Number(val('SELECT COUNT(*) n FROM pw_area_map WHERE active=1 AND trim(COALESCE(applied_da_tobe,da_asis))<>trim(da_tobe)').n||0);
+ const renderToken=++pwAreaRenderToken;
+ const renderData=pwAreaGetRenderData(),total=renderData.total;
  pw$('pwAreaBadge').textContent=total?`${total.toLocaleString('id-ID')} cover`:'Belum diimport';
  pw$('pwAreaBadge').className='pw-pill '+(total?'ok':'');
  pw$('pwAreaDirtyInfo').textContent='Perubahan Area dilakukan melalui Edit Kecamatan pada masing-masing baris. Kolom DA COVER mengikuti Master Sales.';
- const divSel=pw$('pwAreaDivFilter'),old=divSel.value;
- const divs=rows("SELECT DISTINCT divisi FROM pw_area_map WHERE active=1 ORDER BY CASE divisi WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 ELSE 9 END");
- divSel.innerHTML='<option value="">Semua Divisi</option>'+divs.map(x=>`<option>${pwEscape(x.divisi)}</option>`).join('');
- if(divs.some(x=>x.divisi===old))divSel.value=old;
+ const divSel=pw$('pwAreaDivFilter'),old=divSel.value,divs=renderData.divs;
+ divSel.innerHTML='<option value="">Semua Divisi</option>'+divs.map(v=>`<option value="${pwEscape(v)}">${pwEscape(v)}</option>`).join('');
+ if(divs.includes(old))divSel.value=old;
  const cols=pwAreaCols(),q=pwNorm(pw$('pwAreaSearch').value),filterDivs=window.v95MultiFilterValues?window.v95MultiFilterValues('pwAreaDivFilter'):[];
- const areaRows=rows('SELECT * FROM pw_area_map WHERE active=1 ORDER BY source_order,wil, CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE,kec1');
+ const areaRows=renderData.areaRows;
  const groups=new Map();
  for(const m of areaRows){
   const key=[m.wil,m.depo,m.kec1,m.kec2,m.kemendagri,m.podes].join('|');
@@ -5204,32 +5314,41 @@ function pwRenderArea(){
   const txt=pwNorm([g.base.wil,g.base.depo,g.base.kec1,g.base.kec2,g.base.kemendagri,g.base.podes,...g.maps.flatMap(m=>[m.da_asis,m.da_tobe,m.team])].join(' '));
   return (!q||txt.includes(q))&&(!filterDivs.length||g.maps.some(m=>filterDivs.includes(m.divisi)));
  });
+ const pageCount=Math.max(1,Math.ceil(out.length/pwAreaPageSize));
+ if(pwAreaPage>=pageCount)pwAreaPage=pageCount-1;
+ if(pwAreaPage<0)pwAreaPage=0;
+ const start=pwAreaPage*pwAreaPageSize,visible=out.slice(start,start+pwAreaPageSize);
+ const salesMap=renderData.salesMap,aspByDepo=renderData.aspByDepo;
  const baseHeads=['Wil','Depo','Nama Kecamatan1','Nama Kecamatan2','KEMENDAGRI','PODES'].map(v=>`<th rowspan="2">${pwEscape(v)}</th>`).join('');
  const coverHeads=cols.map(c=>`<th>${pwEscape(c.header)}</th>`).join('');
  pw$('pwAreaHead').innerHTML=`<tr class="pw-area-group-head">${baseHeads}<th colspan="5">COVER DA TOBE</th><th rowspan="2">ASP Cover</th><th rowspan="2">Edit Kecamatan / Hapus</th></tr><tr class="pw-area-cover-head">${coverHeads}</tr>`;
- if(!out.length){
+ if(!visible.length){
   pw$('pwAreaRows').innerHTML='<tr><td colspan="13" class="pw-empty">Belum ada baris yang cocok. Import DA-KEC atau ubah filter.</td></tr>';
  }else{
-  pw$('pwAreaRows').innerHTML=out.map(g=>{
+  pw$('pwAreaRows').innerHTML=visible.map(g=>{
    const b=g.base;
+   const mapBySlot=new Map();for(const m of g.maps){const slot=pwAreaCoverSlots.find(x=>pwAreaSlotMatches(m,x));if(slot&&!mapBySlot.has(slot.key))mapBySlot.set(slot.key,m);}
    const cells=cols.map(slot=>{
-    const m=g.maps.find(x=>pwAreaSlotMatches(x,slot));
-    if(!m)return '<td></td>';
-    const label=pwAreaDaLabel(m.da_tobe);
-    const missing=label===pwDaCode(m.da_tobe);
-    const asisLabel=pwAreaDaLabel(m.da_asis);
+    const m=mapBySlot.get(slot.key);if(!m)return '<td></td>';
+    const label=pwAreaSalesLabelFromMap(m.da_tobe,salesMap)||pwDaCode(m.da_tobe);
+    const asisLabel=pwAreaSalesLabelFromMap(m.da_asis,salesMap)||pwDaCode(m.da_asis);
+    const missing=!salesMap.has(String(pwDaCode(m.da_tobe)).toUpperCase());
     const status=m.da_asis!==m.da_tobe?'warn':'ok';
     const content=`<span class="pw-pill ${status}" title="ASIS: ${pwEscape(asisLabel)}${missing?' · Kode belum ditemukan di Master Sales':''}">${pwEscape(label)}</span>`;
     return `<td>${content}</td>`;
    }).join('');
    const ids=g.maps.map(x=>x.id).join(',');
    const aspCover=String(g.maps.find(x=>String(x.asp_cover||'').trim())?.asp_cover||'').trim();
-   return `<tr><td>${pwEscape(b.wil)}</td><td>${pwEscape(b.depo)}</td><td>${pwEscape(b.kec1)}</td><td>${pwEscape(b.kec2)}</td><td>${pwEscape(b.kemendagri||'')}</td><td>${pwEscape(b.podes||'')}</td>${cells}<td><select data-pw-asp-cover="${pwEscape(ids)}" title="ASP Cover TOBE untuk kecamatan ini">${pwAreaAspCoverOptions(aspCover,b.depo)}</select></td><td class="pw-area-actions"><button type="button" class="pw-edit-area-kec" data-ids="${pwEscape(ids)}" data-kec1="${pwEscape(b.kec1)}" data-kec2="${pwEscape(b.kec2)}">Edit Kecamatan</button><button type="button" class="pw-delete-area" data-ids="${pwEscape(ids)}">Hapus area</button></td></tr>`;
+   const aspOpts=aspByDepo.get(String(b.depo||'').trim().toUpperCase())||[];
+   return `<tr><td>${pwEscape(b.wil)}</td><td>${pwEscape(b.depo)}</td><td>${pwEscape(b.kec1)}</td><td>${pwEscape(b.kec2)}</td><td>${pwEscape(b.kemendagri||'')}</td><td>${pwEscape(b.podes||'')}</td>${cells}<td><select data-pw-asp-cover="${pwEscape(ids)}" title="ASP Cover TOBE untuk kecamatan ini">${pwAreaAspCoverOptions(aspCover,b.depo,aspOpts)}</select></td><td class="pw-area-actions"><button type="button" class="pw-edit-area-kec" data-ids="${pwEscape(ids)}" data-kec1="${pwEscape(b.kec1)}" data-kec2="${pwEscape(b.kec2)}">Edit Kecamatan</button><button type="button" class="pw-delete-area" data-ids="${pwEscape(ids)}">Hapus area</button></td></tr>`;
   }).join('');
  }
- pwAreaRefreshExportDepo();
- pw$('pwAreaFoot').textContent=`${out.length.toLocaleString('id-ID')} kecamatan ditampilkan · 5 kolom DA COVER TOBE · ASP Cover berada setelah B6-PILOT AB4 PRINCIPLE · ${total.toLocaleString('id-ID')} pemetaan.`;
+ pwAreaRefreshExportDepo(renderData.depots);
+ pw$('pwAreaFoot').textContent=`${out.length.toLocaleString('id-ID')} kecamatan cocok · menampilkan ${out.length?start+1:0}–${Math.min(out.length,start+pwAreaPageSize)} · ${total.toLocaleString('id-ID')} pemetaan aktif.`;
+ const pageInfo=pw$('pwAreaPageInfo');if(pageInfo)pageInfo.textContent=`Halaman ${pwAreaPage+1} dari ${pageCount} · ${pwAreaPageSize} baris/halaman`;
+ const prev=pw$('pwAreaPrev'),next=pw$('pwAreaNext');if(prev)prev.disabled=pwAreaPage<=0;if(next)next.disabled=pwAreaPage>=pageCount-1;
  pwAreaBuildStickyHeader();
+ if(renderToken!==pwAreaRenderToken)return;
 }
 function pwRenderHistory(){
  if(!db)return;const h=rows('SELECT applied_at,wil,depo,kec2,kec1,divisi,team,da_asis,da_tobe_before,da_tobe FROM pw_area_history ORDER BY id DESC LIMIT 100');
@@ -5390,6 +5509,7 @@ function pwRenderReview(){
 }
 function pwRefreshAll(){
  if(!db){pw$('pwDbBadge').textContent='Buka database utama';pw$('pwDbBadge').className='pw-pill warn';return}
+ pwAreaInvalidateRenderData();
  pwEnsureStore();pw$('pwDbBadge').textContent='Database SQLite aktif';pw$('pwDbBadge').className='pw-pill ok';
  pw$('pwCountUsulan').textContent=pwCount('usulan').toLocaleString('id-ID');pw$('pwCountNaik').textContent=pwCount('naikturun').toLocaleString('id-ID');pw$('pwCountGabung').textContent=pwCount('gabung').toLocaleString('id-ID');pw$('pwCountArea').textContent=Number(val('SELECT COUNT(*) n FROM pw_area_map WHERE active=1').n||0).toLocaleString('id-ID');
  ['usulan','naikturun','gabung'].forEach(pwRenderGeneric);pwRenderUploads();pwRenderArea();pwRenderHistory();pwRenderReview();pwRenderSavedSimulations();if(pw$('pwDetailView')?.classList.contains('active'))pwRenderDetail();
@@ -5398,7 +5518,7 @@ function pwRefreshAll(){
 function pwSetTab(tab){
  const ids={home:'pwHomeView',usulan:'pwUsulanView',naikturun:'pwNaikView',gabung:'pwGabungView',area:'pwAreaView',detail:'pwDetailView',review:'pwReviewView',export:'pwExportView',rekapll:'pwRekapLLView'};
  Object.entries(ids).forEach(([k,id])=>pw$(id).classList.toggle('active',k===tab));pw$('pwSubnav').querySelectorAll('button').forEach(b=>b.classList.toggle('active',b.dataset.pwtab===tab));
- if(db){try{pwEnsureStore();if(tab==='area'){pwRenderArea();pwRenderHistory()}if(tab==='rekapll'){pwLoadRangeSettings();pwRenderRekapLL()}if(tab==='detail')pwRenderDetail();if(tab==='review')pwRenderReview();if(tab==='export')pwRefreshAll()}catch(e){console.error('Gagal membuka tab '+tab,e);alert('Tab '+tab+' gagal dibuka: '+(e.message||e))}}
+ if(db){try{pwEnsureStore();if(tab==='area'){pwAreaInvalidateRenderData();pwRenderArea();pwRenderHistory()}if(tab==='rekapll'){pwLoadRangeSettings();pwRenderRekapLL()}if(tab==='detail')pwRenderDetail();if(tab==='review')pwRenderReview();if(tab==='export')pwRefreshAll()}catch(e){console.error('Gagal membuka tab '+tab,e);alert('Tab '+tab+' gagal dibuka: '+(e.message||e))}}
 }
 function pwDownloadCsv(headers,records,filename,appendBlankRow=false){
  const quote=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
@@ -5527,18 +5647,24 @@ function pwAddArea(){
   const newKecs=[pwDistrictKey(o.kec1),pwDistrictKey(o.kec2)].filter(Boolean);
   if(existing.some(x=>[pwDistrictKey(x.kec1),pwDistrictKey(x.kec2)].some(k=>k&&newKecs.includes(k))))throw new Error('Pemetaan kecamatan untuk depo/divisi/tim ini sudah ada. Gunakan Perubahan Area untuk mengubah DA TOBE.');
   db.run('INSERT INTO pw_area_map(wil,depo,kec1,kec2,kemendagri,podes,divisi,team,da_asis,da_tobe,applied_da_tobe,bp,asp_cover,active,source_order,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,999999,?)',[o.wil,o.depo,o.kec1,o.kec2,o.kemendagri,o.podes,o.div,o.team,o.da,o.tobe,o.da,o.bp,'',pwNow()]);
-  persist().then(()=>{pw$('pwAreaAddPanel').classList.remove('show');pwRefreshAll();window.v95TrafficRefresh?.(o.depo);toast('Pemetaan baru ditambahkan. Bangun ulang simulasi Trafik Kiriman.');});
+  persist().then(()=>{pw$('pwAreaAddPanel').classList.remove('show');pwAreaInvalidateRenderData();pwRenderArea();pwRenderHistory();if(pw$('pwDetailView')?.classList.contains('active'))pwRenderDetail();window.v95TrafficRefresh?.(o.depo);toast('Pemetaan baru ditambahkan. Bangun ulang simulasi Trafik Kiriman.');}).catch(e=>alert('Gagal menyimpan pemetaan: '+(e.message||e)));
  }catch(e){alert('Tidak dapat menambah pemetaan: '+e.message)}
 }
-function pwSetAreaDA(mapId,value){
- const m=val('SELECT da_asis,divisi,team,depo FROM pw_area_map WHERE id=?',[mapId]);if(!m.divisi)return;
- const options=rows('SELECT da_code FROM sales WHERE upper(divisi)=upper(?) AND upper(team)=upper(?) AND upper(depo)=upper(?)',[m.divisi,m.team,m.depo]).map(x=>String(x.da_code));
+async function pwSetAreaDA(mapId,value){
+ const m=val('SELECT da_asis,da_tobe,divisi,team,depo FROM pw_area_map WHERE id=?',[mapId]);if(!m.divisi)return;
+ const options=rows('SELECT da_code FROM sales WHERE upper(trim(divisi))=upper(trim(?)) AND upper(trim(team))=upper(trim(?)) AND upper(trim(depo))=upper(trim(?))',[m.divisi,m.team,m.depo]).map(x=>String(x.da_code));
  const da=pwDaCode(value);if(!da)return;
  if(options.length&&!options.includes(da)){alert('Pilih DA dari Master Sales pada divisi dan tim yang sama.');pwRenderArea();return;}
- db.run('UPDATE pw_area_map SET da_tobe=?,updated_at=? WHERE id=?',[da,pwNow(),mapId]);pwRenderArea();
- persist().then(()=>{window.v95TrafficRefresh?.(m.depo);toast('DA TOBE pada DA-KEC diperbarui. Bangun ulang simulasi Trafik Kiriman.');}).catch(err=>alert('Gagal menyimpan DA TOBE: '+(err.message||err)));
+ if(String(m.da_tobe||'').trim()===da)return;
+ try{
+  db.run('UPDATE pw_area_map SET da_tobe=?,updated_at=? WHERE id=?',[da,pwNow(),mapId]);
+  await persist();
+  pwAreaInvalidateRenderData();
+  pwRenderArea();if(pw$('pwDetailView')?.classList.contains('active'))pwRenderDetail();
+  window.v95TrafficRefresh?.(m.depo);toast('DA TOBE pada DA-KEC diperbarui. Bangun ulang simulasi Trafik Kiriman.');
+ }catch(err){alert('Gagal menyimpan DA TOBE: '+(err.message||err));pwRenderArea();}
 }
-function pwDeleteArea(ids){if(!ids)return;if(!confirm('Hapus seluruh pemetaan cover pada kecamatan ini? Tindakan ini hanya menghapus data modul DA-KEC.'))return;const list=ids.split(',').map(Number).filter(Number.isFinite),scope=list.length?val(`SELECT depo FROM pw_area_map WHERE id IN (${list.map(()=>'?').join(',')}) LIMIT 1`,list).depo:'*';list.forEach(id=>db.run('UPDATE pw_area_map SET active=0,updated_at=? WHERE id=?',[pwNow(),id]));persist().then(()=>{pwRefreshAll();window.v95TrafficRefresh?.(scope||'*');toast('Pemetaan area dinonaktifkan. Bangun ulang simulasi Trafik Kiriman.')});}
+function pwDeleteArea(ids){if(!ids)return;if(!confirm('Hapus seluruh pemetaan cover pada kecamatan ini? Tindakan ini hanya menghapus data modul DA-KEC.'))return;const list=ids.split(',').map(Number).filter(Number.isFinite),scope=list.length?val(`SELECT depo FROM pw_area_map WHERE id IN (${list.map(()=>'?').join(',')}) LIMIT 1`,list).depo:'*';list.forEach(id=>db.run('UPDATE pw_area_map SET active=0,updated_at=? WHERE id=?',[pwNow(),id]));persist().then(()=>{pwAreaInvalidateRenderData();pwRenderArea();pwRenderHistory();if(pw$('pwDetailView')?.classList.contains('active'))pwRenderDetail();window.v95TrafficRefresh?.(scope||'*');toast('Pemetaan area dinonaktifkan. Bangun ulang simulasi Trafik Kiriman.')});}
 let pwDetailType='pecah',pwDetailPage=0,pwDetailLastRows=[],pwDetailLastHeaders=[];
 let pwDetailFilterCacheStamp='';
 let pwDetailCacheStamp='';
@@ -5546,7 +5672,30 @@ let pwDetailCacheReady=false;
 // TEMP tables belong to one sql.js Database connection. Track the owning
 // connection so a DB reopen/import cannot leave a stale 'ready' flag behind.
 let pwDetailCacheDb=null;
+let pwDetailCacheMetaDb=null;
 let pwDetailCachePromise=null;
+const pwDetailCacheSourceTables=['assignments','customers','pw_records','pw_area_map','pw_area_adjustment_approval','sales'];
+function pwEnsureDetailCacheVersion(targetDb=db){
+ if(!targetDb)throw new Error('Database belum siap untuk cache Detail Pecah Wilayah.');
+ if(pwDetailCacheMetaDb===targetDb){
+  try{const r=targetDb.exec("SELECT version FROM temp.pw_detail_cache_meta WHERE id=1");if(r?.length)return;}
+  catch(_){}
+  pwDetailCacheMetaDb=null;
+ }
+ targetDb.exec(`CREATE TEMP TABLE IF NOT EXISTS pw_detail_cache_meta(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL DEFAULT 0);
+  INSERT OR IGNORE INTO pw_detail_cache_meta(id,version) VALUES(1,0);`);
+ const present=new Set(rowsFromDb(targetDb,"SELECT name FROM main.sqlite_master WHERE type='table'").map(x=>String(x.name)));
+ for(const table of pwDetailCacheSourceTables){
+  if(!present.has(table))continue;
+  for(const op of ['INSERT','UPDATE','DELETE']){
+   const suffix=op.toLowerCase(),name=`pw_dcache_${table}_${suffix}`;
+   targetDb.exec(`CREATE TEMP TRIGGER IF NOT EXISTS ${name} AFTER ${op} ON main.${table}
+    BEGIN UPDATE pw_detail_cache_meta SET version=version+1 WHERE id=1; END;`);
+  }
+ }
+ pwDetailCacheMetaDb=targetDb;
+}
+
 let pwDetailRenderToken=0;
 let pwDetailSearchTimer=null;
 
@@ -6007,8 +6156,9 @@ function pwSetAreaLookupEnabled(enabled){
 
 
 function pwPopulateDetailFilters(force=false){
- if(pwDetailType!=='pecah'||!db||!pwDetailCacheReady)return;
- const stamp=pwDetailCacheStamp;
+ if(pwDetailType!=='pecah'||!db||!pwDetailCacheReady||pwDetailCacheDb!==db||!pwDetailCacheTableExists(db))return false;
+ const stamp=pwDetailCacheChangeStamp(db);
+ if(!stamp||stamp!==pwDetailCacheStamp)return false;
  if(!force&&stamp&&stamp===pwDetailFilterCacheStamp)return;
  const proc="(CASE WHEN area_da_pending=1 THEN 'MENUNGGU ACC PUSAT' WHEN area_da_rejected=1 THEN 'PENYESUAIAN AREA DITOLAK' WHEN gabung_ke IS NOT NULL AND trim(gabung_ke)<>'' THEN 'GB' WHEN usulan IS NOT NULL AND trim(usulan)<>'' THEN CASE WHEN lower(usulan) LIKE '%bangkrut%' OR lower(usulan) LIKE '%tutup permanen%' THEN 'Hapus R7' ELSE 'Usulan' END WHEN da_tobe<>da_asis THEN 'PW' WHEN CAST(rute_tobe AS TEXT)<>CAST(rute_asis AS TEXT) OR CAST(pekan_tobe AS TEXT)<>CAST(pekan_asis AS TEXT) THEN 'PR' ELSE 'Tetap' END)";
  const defs=[
@@ -6038,6 +6188,7 @@ function pwPopulateDetailFilters(force=false){
   if([...el.options].some(o=>o.value===prior))el.value=prior;
  });
  pwDetailFilterCacheStamp=stamp;
+ return true;
 }
 
 
@@ -6047,8 +6198,12 @@ function pwDetailYield(){
 async function pwBuildDetailCache(targetDb=db,lookupEnabled=!!pwAreaDaLookupEnabled){
  if(!targetDb)throw new Error('Database belum siap untuk membangun cache Detail Pecah Wilayah.');
  const activeDb=targetDb;
+ // TEMP triggers track only source-table mutations, not unrelated UI/cache writes.
+ // Capture this before any await so we can reject a mixed/stale cache build safely.
+ const sourceStampAtStart=pwDetailCacheChangeStamp(activeDb);
  const assertActive=()=>{if(db!==activeDb)throw new Error('Database berubah saat cache Detail Pecah Wilayah disiapkan. Proses akan diulang pada database terbaru.');};
  const detailRows=(sql,params=[])=>{
+  assertActive();
   const st=activeDb.prepare(sql);const out=[];
   try{st.bind(params);while(st.step())out.push(st.getAsObject());}
   finally{st.free();}
@@ -6352,33 +6507,35 @@ async function pwBuildDetailCache(targetDb=db,lookupEnabled=!!pwAreaDaLookupEnab
  LEFT JOIN temp.pw_d_ll lt ON lt.da_code=q.da_tobe AND lt.route_num=CAST(trim(q.rute_asis) AS INTEGER)
   AND lt.minggu=q.pekan_asis AND lt.kecamatan=q.kecamatan;
  `;
- activeDb.run('BEGIN');
  try{
-  activeDb.run('DELETE FROM pw_detail_cache');
+  activeDb.run('BEGIN');activeDb.run('DELETE FROM pw_detail_cache');activeDb.run('COMMIT');
   let lastRow=0,done=0,inserted=0;
   while(lastRow<maxRow){
+   assertActive();
    const edge=Number(detailVal(`SELECT MAX(rowid) edge FROM (SELECT rowid FROM assignments WHERE rowid>? ORDER BY rowid LIMIT ?)`,[lastRow,batchSize]).edge||0);
    if(!edge||edge<=lastRow)break;
    ensureDetailLookupTables();
+   activeDb.run('BEGIN');
    try{
-    activeDb.run(insertSql,[lastRow,edge]);
-   }catch(batchError){
-    const missingLookup=String(batchError?.message||batchError).match(/no such table:\s*(?:temp\.)?(pw_d_[a-z0-9_]+)/i);
-    if(!missingLookup)throw batchError;
-    // Recreate the full lookup set, then retry this same batch exactly once.
-    ensureDetailLookupTables(detailLookupNames);
-    activeDb.run(insertSql,[lastRow,edge]);
-   }
-   done=Number(detailVal('SELECT changes() n').n||0);
+    try{activeDb.run(insertSql,[lastRow,edge]);}
+    catch(batchError){
+     const missingLookup=String(batchError?.message||batchError).match(/no such table:\s*(?:temp\.)?(pw_d_[a-z0-9_]+)/i);
+     if(!missingLookup)throw batchError;
+     ensureDetailLookupTables(detailLookupNames);
+     activeDb.run(insertSql,[lastRow,edge]);
+    }
+    done=Number(detailVal('SELECT changes() n').n||0);
+    activeDb.run('COMMIT');
+   }catch(batchError){try{activeDb.run('ROLLBACK')}catch(_){}throw batchError}
    lastRow=edge;
    const cached=Number(detailVal('SELECT COUNT(*) n FROM pw_detail_cache').n||0);
    pw$('pwDetailSummary').textContent=`Menyiapkan Detail Pecah Wilayah · ${cached.toLocaleString('id-ID')} / ${total.toLocaleString('id-ID')} baris`;
    pw$('pwDetailPageInfo').textContent=`Memproses assignment ${Math.min(lastRow,maxRow).toLocaleString('id-ID')} / ${maxRow.toLocaleString('id-ID')}`;
    await pwDetailYield();
- assertActive();
+   assertActive();
   }
-  activeDb.run('COMMIT');
- }catch(e){try{activeDb.run('ROLLBACK')}catch(_){}throw e}
+ }catch(e){throw e}
+ if(pwDetailCacheChangeStamp(activeDb)!==sourceStampAtStart)throw new Error('Data sumber berubah saat cache Detail Pecah Wilayah sedang dibuat. Ulangi proses agar hasil memakai data terbaru.');
  activeDb.exec(`
   CREATE INDEX IF NOT EXISTS temp.idx_pw_detail_order ON pw_detail_cache(
    depo_sort,div_sort,da_order,route_num,week_sort,nuk_rank,nuk_num,nuk_sort,kec_count DESC,kecamatan,customer_code,assignment_id);
@@ -6386,6 +6543,8 @@ async function pwBuildDetailCache(targetDb=db,lookupEnabled=!!pwAreaDaLookupEnab
   CREATE INDEX IF NOT EXISTS temp.idx_pw_detail_filter_da ON pw_detail_cache(nama_da);
   CREATE INDEX IF NOT EXISTS temp.idx_pw_detail_filter_div ON pw_detail_cache(divisi);
   CREATE INDEX IF NOT EXISTS temp.idx_pw_detail_filter_proc ON pw_detail_cache(da_tobe,rute_tobe,pekan_tobe);
+  CREATE INDEX IF NOT EXISTS temp.idx_pw_detail_rekap_asis ON pw_detail_cache(depo,divisi,team,da_asis,route_num,pekan_asis);
+  CREATE INDEX IF NOT EXISTS temp.idx_pw_detail_rekap_tobe ON pw_detail_cache(depo,divisi,team,da_tobe,rute_tobe,pekan_tobe);
  `);
  assertActive();
 }
@@ -6396,17 +6555,17 @@ function pwDetailCacheTableExists(targetDb=db){
   try{return Number(st.step()?(st.getAsObject().n||0):0)>0;}finally{st.free();}
  }catch(_){return false;}
 }
-function pwDetailChangeStamp(targetDb=db){
- try{
-  if(!targetDb)return '0|'+(pwAreaDaLookupEnabled?'1':'0');
-  const st=targetDb.prepare('SELECT total_changes() AS n');
-  try{return String(st.step()?(st.getAsObject().n||0):0)+'|'+(pwAreaDaLookupEnabled?'1':'0');}finally{st.free();}
- }catch(_){return '0|'+(pwAreaDaLookupEnabled?'1':'0');}
+function pwDetailCacheChangeStamp(targetDb=db){
+ if(!targetDb)return '';
+ pwEnsureDetailCacheVersion(targetDb);
+ const st=targetDb.prepare('SELECT version FROM temp.pw_detail_cache_meta WHERE id=1');
+ try{return String(st.step()?(st.getAsObject().version||0):0)+'|'+(pwAreaDaLookupEnabled?'1':'0');}finally{st.free();}
 }
+function pwDetailChangeStamp(targetDb=db){return pwDetailCacheChangeStamp(targetDb);}
 async function pwEnsureDetailCache(){
  // Re-check after every wait. A waiter must never start a second build merely
  // because the previous promise finished between its first check and wake-up.
- let dbSwitches=0;
+ let dbSwitches=0,cacheBuildRetries=0,pendingCacheRetries=0;
  while(true){
   const activeDb=db;
   if(!activeDb)throw new Error('Database CustomerStudio belum siap.');
@@ -6417,6 +6576,16 @@ async function pwEnsureDetailCache(){
   if(pending){
    try{await pending;}
    catch(e){
+    const message=String(e?.message||e);
+    const missingCache=/no such table:\s*(?:temp\.)?(?:pw_detail_cache|pw_d_[a-z0-9_]+)/i.test(message);
+    // Concurrent waiters also retry when the shared builder lost a TEMP table.
+    // Without this branch the builder could recover while a waiter still shows
+    // the transient "no such table" error.
+    if(db===activeDb&&missingCache&&pendingCacheRetries<2){
+     pendingCacheRetries++;
+     pwDetailCacheReady=false;pwDetailCacheDb=null;pwDetailCacheStamp='';
+     continue;
+    }
     // A replaced/closed connection is not a fatal cache error. Continue with
     // the newly active connection; preserve real SQL/data errors otherwise.
     if(db===activeDb)throw e;
@@ -6454,7 +6623,14 @@ async function pwEnsureDetailCache(){
   );
   try{await buildPromise;}
   catch(e){
+   if(pwDetailCachePromise===buildPromise)pwDetailCachePromise=null;
    if(db!==activeDb){if(++dbSwitches>5)throw new Error('Database terus berubah saat memuat Detail Pecah Wilayah. Ulangi setelah proses sinkronisasi selesai.');continue;}
+   const message=String(e?.message||e);
+   if(cacheBuildRetries<2&&(/Data sumber berubah saat cache/i.test(message)||/no such table:\s*(?:pw_detail_cache|pw_d_)/i.test(message)||/Cache Detail Pecah Wilayah gagal dibuat/i.test(message))){
+    cacheBuildRetries++;
+    console.warn(`Cache Detail Pecah Wilayah diulang (${cacheBuildRetries}/2):`,message);
+    continue;
+   }
    throw e;
   }
   // Loop back to validate DB identity, TEMP table existence and cache stamp.
@@ -6465,7 +6641,8 @@ async function pwEnsureDetailCache(){
 window.v95EnsureDetailCache=()=>pwEnsureDetailCache();
 
 function pwDetailCount(type,base,filter){
- if(type==='pecah'&&pwDetailCacheReady){
+ if(type==='pecah'){
+  if(!pwDetailCacheReady||pwDetailCacheDb!==db||!pwDetailCacheTableExists(db)||pwDetailCacheChangeStamp(db)!==pwDetailCacheStamp)return 0;
   return Number(val(`SELECT COUNT(*) n FROM pw_detail_cache d ${filter.sql}`,filter.params).n||0);
  }
  if(type==='usulan')return Number(val(`SELECT COUNT(*) n FROM pw_records WHERE module='usulan' AND (customer_code LIKE ? OR customer_label LIKE ? OR divisi LIKE ? OR reason LIKE ? OR raw_json LIKE ?)`,filter.params.length?filter.params:['%','','','','']).n||0);
@@ -6577,6 +6754,13 @@ async function pwRenderDetail(){
   }
  }catch(e){
   console.error('Detail Data gagal dimuat:',e);
+  if(type==='pecah'&&/no such table:\s*(?:temp\.)?pw_detail_cache/i.test(String(e?.message||e))&&db){
+   // A sibling module may replace the SQLite connection during a yielded render.
+   // Invalidate only this derived cache and rebuild once; source/ACC tables are untouched.
+   pwDetailCacheReady=false;pwDetailCacheDb=null;pwDetailCacheStamp='';pwDetailFilterCacheStamp='';
+   try{await pwEnsureDetailCache();if(renderToken===pwDetailRenderToken)await pwRenderDetail();return;}
+   catch(rebuildError){console.error('Pemulihan cache Detail gagal:',rebuildError);e=rebuildError;}
+  }
   pw$('pwDetailRows').innerHTML=`<tr><td colspan="40" class="pw-empty">Gagal memuat Detail Data: ${pwEscape(e.message||e)}</td></tr>`;
   return;
  }
@@ -6849,77 +7033,211 @@ function pwSaveRangeSettings(){
 }
 function pwRangeDef(team,div){const t=String(team||'').toUpperCase(),d=String(div||'').toUpperCase();return (d==='AB4'||/OT/.test(t))?'ot':'bintang'}
 function pwRangeLabel(n,def){const [a,b,c]=def;if(n<a)return `<${a}`;if(n<b)return `${a}–${b-1}`;if(n<c)return `${b}–${c-1}`;if(n===c)return String(c);return `>${c}`}
-function pwRekapAssignments(){
+const pwRekapAggregateMemo=new Map();
+let pwRekapMemoDb=null;
+function pwRekapAggregateRows(mode='asis'){
  const filters={depo:pw$('pwRekapDepo')?.value||'',div:pw$('pwRekapDiv')?.value||'',team:pw$('pwRekapTeam')?.value||''};
- let q=`SELECT assignment_id,customer_code,customer_label,da_code,nama_da,depo,divisi,team,kecamatan,hp,minggu FROM assignments WHERE upper(trim(divisi)) IN ('AB2','AB3','AB4','SPC BB') AND CAST(trim(hp) AS INTEGER) BETWEEN 1 AND 6 AND minggu IN ('1-3','2-4','1-2-3-4') AND ((upper(trim(divisi)) IN ('AB2','AB3') AND
-       (instr(' '||replace(upper(trim(team)),'-',' ')||' ',' BINTANG ')>0 OR instr(' '||replace(upper(trim(team)),'-',' ')||' ',' OT ')>0))
-       OR upper(trim(divisi)) IN ('AB4','SPC BB'))`,p=[];
- if(filters.depo){q+=' AND depo=?';p.push(filters.depo)}if(filters.div){q+=' AND upper(trim(divisi))=upper(?)';p.push(filters.div)}if(filters.team){q+=' AND team=?';p.push(filters.team)}
- return rows(q+" ORDER BY CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE,CASE upper(trim(divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 ELSE 9 END,COALESCE((SELECT display_order FROM sales s WHERE s.da_code=assignments.da_code),999999),CAST(hp AS INTEGER),CASE minggu WHEN '1-3' THEN 1 WHEN '2-4' THEN 2 ELSE 3 END,kecamatan",p);
+ if(pwRekapMemoDb!==db){pwRekapAggregateMemo.clear();pwRekapMemoDb=db;}
+ const revision=String(val('SELECT total_changes() n').n||0);
+ const memoKey=[mode,revision,filters.depo,filters.div,filters.team,pwAreaDaLookupEnabled?'1':'0'].join('|');
+ if(pwRekapAggregateMemo.has(memoKey))return pwRekapAggregateMemo.get(memoKey);
+ const whereParts=[
+  "upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')",
+  "CAST(trim(a.hp) AS INTEGER) BETWEEN 1 AND 6",
+  "replace(replace(replace(upper(trim(a.minggu)),'P',''),'–','-'),'—','-') IN ('1-3','2-4','1-2-3-4')",
+  "((upper(trim(a.divisi)) IN ('AB2','AB3') AND (instr(' '||replace(upper(trim(a.team)),'-',' ')||' ',' BINTANG ')>0 OR instr(' '||replace(upper(trim(a.team)),'-',' ')||' ',' OT ')>0)) OR upper(trim(a.divisi)) IN ('AB4','SPC BB'))"
+ ];
+ const params=[];
+ if(filters.depo){whereParts.push('a.depo=?');params.push(filters.depo)}
+ if(filters.div){whereParts.push('upper(trim(a.divisi))=upper(?)');params.push(filters.div)}
+ if(filters.team){whereParts.push('a.team=?');params.push(filters.team)}
+ const where=whereParts.join(' AND ');
+ const weekExpr=alias=>`replace(replace(replace(upper(trim(COALESCE(${alias},''))),'P',''),'–','-'),'—','-')`;
+ let resolvedCte='';
+ if(mode==='asis'){
+  resolvedCte=`resolved AS (
+   SELECT a.depo,a.divisi,a.team,a.da_code da,
+    COALESCE(NULLIF(trim(a.nama_da),''),a.da_code) da_name,
+    CAST(trim(a.hp) AS INTEGER) route_no,${weekExpr('a.minggu')} week_norm,
+    COALESCE(s.display_order,2147483647) da_order
+   FROM assignments a LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))
+   WHERE ${where}
+  )`;
+ }else{
+  const applyLookup=!!pwAreaDaLookupEnabled;
+  resolvedCte=`rkp_latest AS (
+    SELECT r.* FROM pw_records r
+    JOIN (SELECT customer_code,upper(trim(divisi)) divkey,MAX(id) max_id
+      FROM pw_records WHERE module='naikturun' GROUP BY customer_code,upper(trim(divisi))) x ON x.max_id=r.id
+    WHERE r.module='naikturun'
+   ), area_latest AS (
+    SELECT m.*,upper(trim(m.divisi)) divkey,upper(trim(m.team)) teamkey,upper(trim(m.depo)) depokey,
+      upper(trim(substr(m.kec2,instr(m.kec2,'-')+1))) keckey
+    FROM pw_area_map m
+    JOIN (SELECT MAX(id) max_id FROM pw_area_map WHERE active=1
+      GROUP BY upper(trim(divisi)),upper(trim(team)),upper(trim(depo)),upper(trim(substr(kec2,instr(kec2,'-')+1)))) x ON x.max_id=m.id
+   ), mapped AS (
+    SELECT a.depo,a.divisi,a.team,a.da_code da_asis,a.nama_da nama_asis,a.hp hp_asis,a.minggu week_asis,
+      r.id rkp_id,r.da_tobe rkp_da_tobe,r.rute_tobe rkp_route_tobe,r.pekan_tobe rkp_week_tobe,
+      m.id area_map_id,m.da_tobe area_da_tobe,ap.approval_status,
+      CASE WHEN NULLIF(trim(COALESCE(r.da_tobe,'')),'') IS NOT NULL THEN trim(r.da_tobe)
+       WHEN m.id IS NOT NULL AND (${applyLookup?'1=1':"COALESCE(ap.approval_status,'')='ACC'"})
+        THEN COALESCE(NULLIF(trim(m.da_tobe),''),a.da_code)
+       ELSE a.da_code END da,
+      CAST(trim(COALESCE(NULLIF(trim(r.rute_tobe),''),a.hp)) AS INTEGER) route_no,
+      ${weekExpr("COALESCE(NULLIF(trim(r.pekan_tobe),''),a.minggu)")} week_norm
+    FROM assignments a
+    LEFT JOIN rkp_latest r ON r.customer_code=a.customer_code AND upper(trim(r.divisi))=upper(trim(a.divisi))
+    LEFT JOIN area_latest m ON m.divkey=upper(trim(a.divisi)) AND m.teamkey=upper(trim(a.team)) AND m.depokey=upper(trim(a.depo))
+      AND m.keckey=upper(trim(substr(a.kecamatan,instr(a.kecamatan,'-')+1)))
+    LEFT JOIN pw_area_adjustment_approval ap ON ap.assignment_id=a.assignment_id AND ap.map_id=m.id
+      AND ap.customer_code=a.customer_code AND upper(trim(ap.divisi))=upper(trim(a.divisi))
+      AND trim(COALESCE(ap.da_tobe,''))=trim(COALESCE(m.da_tobe,''))
+    WHERE ${where}
+   ), resolved AS (
+    SELECT m.depo,m.divisi,m.team,m.da,COALESCE(NULLIF(trim(s.nama_da),''),m.da) da_name,m.route_no,m.week_norm,
+      COALESCE(s.display_order,2147483647) da_order
+    FROM mapped m LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(m.da))
+   )`;
+ }
+ const sums=[];
+ for(let route=1;route<=6;route++){
+  sums.push(`SUM(CASE WHEN route_no=${route} AND week_norm IN ('1-3','1-2-3-4') THEN 1 ELSE 0 END) p13r${route}`);
+  sums.push(`SUM(CASE WHEN route_no=${route} AND week_norm IN ('2-4','1-2-3-4') THEN 1 ELSE 0 END) p24r${route}`);
+ }
+ const sql=`WITH ${resolvedCte}, grouped AS (
+  SELECT depo,divisi,team,da,MAX(da_name) nama,MIN(da_order) display_order,${sums.join(',')}
+  FROM resolved WHERE route_no BETWEEN 1 AND 6 AND week_norm IN ('1-3','2-4','1-2-3-4')
+  GROUP BY depo,divisi,team,da
+ ) SELECT *,(${Array.from({length:6},(_,i)=>`p13r${i+1}+p24r${i+1}`).join('+')}) total,
+  (${Array.from({length:6},(_,i)=>`p13r${i+1}+p24r${i+1}`).join('+')})/12.0 llPerRute
+ FROM grouped
+ ORDER BY CASE upper(trim(COALESCE(depo,''))) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 ELSE 4 END,
+  depo COLLATE NOCASE,CASE upper(trim(divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 ELSE 9 END,
+  display_order,da,team`;
+ const result=rows(sql,params).map(x=>({...x,llPerRute:Number(x.llPerRute||0),total:Number(x.total||0)}));
+ pwRekapAggregateMemo.set(memoKey,result);
+ if(pwRekapAggregateMemo.size>24){const first=pwRekapAggregateMemo.keys().next().value;pwRekapAggregateMemo.delete(first);}
+ return result;
 }
+let pwRekapIndexesDb=null,pwRekapIndexesPromise=null,pwRekapRenderSeq=0;
+async function pwEnsureRekapIndexes(){
+ if(!db)throw new Error('Database Pecah Wilayah belum siap untuk menyiapkan indeks Rekap LL.');
+ pwEnsureStore();
+ const targetDb=db;
+ if(pwRekapIndexesDb===targetDb)return;
+ if(pwRekapIndexesPromise){
+  await pwRekapIndexesPromise;
+  if(db!==targetDb)throw new Error('Database berubah ketika indeks Rekap LL sedang disiapkan. Ulangi proses.');
+  if(pwRekapIndexesDb===targetDb)return;
+ }
+ const build=(async()=>{
+  // Yield once so the loading state is visible before SQLite builds one-time indexes.
+  await new Promise(resolve=>setTimeout(resolve,0));
+  if(db!==targetDb)throw new Error('Database berubah sebelum indeks Rekap LL dibuat.');
+  targetDb.exec(`
+   CREATE INDEX IF NOT EXISTS idx_assignments_pw_rekap_expr
+    ON assignments(upper(trim(divisi)),CAST(trim(hp) AS INTEGER),
+     replace(replace(replace(upper(trim(minggu)),'P',''),'–','-'),'—','-'),
+     depo,team,da_code,customer_code);
+   CREATE INDEX IF NOT EXISTS idx_assignments_pw_rekap_filter
+    ON assignments(depo,divisi,team);
+   CREATE INDEX IF NOT EXISTS idx_pw_records_latest_expr
+    ON pw_records(module,customer_code,upper(trim(divisi)),id DESC);
+   CREATE INDEX IF NOT EXISTS idx_pw_area_latest_expr
+    ON pw_area_map(active,upper(trim(divisi)),upper(trim(team)),upper(trim(depo)),
+     upper(trim(substr(kec2,instr(kec2,'-')+1))),id DESC);
+   CREATE INDEX IF NOT EXISTS idx_sales_pw_da_expr
+    ON sales(upper(trim(da_code)),display_order);
+  `);
+  if(db!==targetDb)throw new Error('Database berubah ketika indeks Rekap LL dibuat.');
+  pwRekapIndexesDb=targetDb;
+ })();
+ pwRekapIndexesPromise=build;
+ try{await build;}
+ finally{if(pwRekapIndexesPromise===build)pwRekapIndexesPromise=null;}
+}
+let pwRekapFilterCacheDb=null,pwRekapFilterCacheStamp='',pwRekapFilterOptions=null;
 function pwPopulateRekapFilters(){
- const fill=(id,sql)=>{const el=pw$(id),old=el.value,vals=rows(sql).map(x=>x.v).filter(Boolean);el.innerHTML='<option value="">Semua</option>'+vals.map(v=>`<option>${pwEscape(v)}</option>`).join('');if(vals.includes(old))el.value=old};
- fill('pwRekapDepo','SELECT DISTINCT depo v FROM assignments ORDER BY CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE');fill('pwRekapDiv',"SELECT DISTINCT divisi v FROM assignments WHERE upper(trim(divisi)) IN ('AB2','AB3','AB4','SPC BB') ORDER BY CASE upper(trim(divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 ELSE 4 END");fill('pwRekapTeam',"SELECT DISTINCT team v FROM assignments WHERE upper(trim(divisi)) IN ('AB2','AB3','AB4','SPC BB') ORDER BY team");
- ['pwJtbDepo','pwRangeDepo'].forEach(id=>{const el=pw$(id),old=el.value;const vals=rows('SELECT DISTINCT depo v FROM assignments ORDER BY CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE').map(x=>x.v).filter(Boolean);el.innerHTML='<option value="">Semua Depo</option>'+vals.map(v=>`<option>${pwEscape(v)}</option>`).join('');if(vals.includes(old))el.value=old});
-}
-function pwBuildRekap(){
- const all=pwRekapAssignments();
- const groupRows=(items,mode)=>{
-  const group=new Map();
-  for(const a of items){
-   const da=mode==='asis'?a.da_code:(a.da_tobe||a.da_code);
-   const route=String(mode==='asis'?a.hp:(a.rute_tobe??a.hp)||'').trim();
-   const week=String(mode==='asis'?a.minggu:(a.pekan_tobe??a.minggu)||'').trim();
-   const wk=week.replace(/^P/i,'').replace(/[–—]/g,'-').replace(/\s/g,'');
-   if(!/^[1-6]$/.test(route)||!['1-3','2-4','1-2-3-4'].includes(wk))continue;
-   const key=[a.depo,a.divisi,a.team,da].join('|');
-   if(!group.has(key))group.set(key,{depo:a.depo,divisi:a.divisi,team:a.team,da,nama:mode==='asis'?(a.nama_da||da):(val('SELECT nama_da FROM sales WHERE da_code=?',[da])?.nama_da||a.nama_da_tobe||a.nama_da||da),counts:{},total:0});
-   const g=group.get(key);
-   if(wk==='1-3'||wk==='1-2-3-4'){const k=route+'|1-3';g.counts[k]=(g.counts[k]||0)+1;g.total++}
-   if(wk==='2-4'||wk==='1-2-3-4'){const k=route+'|2-4';g.counts[k]=(g.counts[k]||0)+1;if(wk==='2-4'||wk==='1-2-3-4')g.total++}
-  }
-  return [...group.values()].sort((a,b)=>{
-   const sa=Number(val('SELECT display_order FROM sales WHERE da_code=?',[a.da])?.display_order??999999);
-   const sb=Number(val('SELECT display_order FROM sales WHERE da_code=?',[b.da])?.display_order??999999);
-   return sa-sb||String(a.da).localeCompare(String(b.da));
-  }).map(g=>{const o={...g};for(let r=1;r<=6;r++){o['p13r'+r]=g.counts[r+'|1-3']||0;o['p24r'+r]=g.counts[r+'|2-4']||0}o.llPerRute=g.total/12;return o});
+ const stamp=String(val('SELECT total_changes() n').n||0);
+ if(pwRekapFilterCacheDb===db&&pwRekapFilterCacheStamp===stamp&&pwRekapFilterOptions){
+  return pwApplyRekapFilterOptions(pwRekapFilterOptions);
+ }
+ // One grouped pass replaces separate DISTINCT scans for Depo, Divisi and Team,
+ // plus the two repeated Depo lists used by JTB and Range.
+ const source=rows(`SELECT depo,divisi,team FROM assignments
+  GROUP BY depo,divisi,team
+  ORDER BY CASE upper(trim(COALESCE(depo,''))) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 ELSE 4 END,
+   depo COLLATE NOCASE,CASE upper(trim(divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 ELSE 9 END,team COLLATE NOCASE`);
+ const unique=(key,filter=()=>true)=>[...new Set(source.filter(filter).map(x=>String(x[key]||'').trim()).filter(Boolean))];
+ pwRekapFilterOptions={
+  depo:unique('depo'),
+  div:unique('divisi',x=>['AB2','AB3','AB4','SPC BB'].includes(String(x.divisi||'').trim().toUpperCase())),
+  team:unique('team',x=>['AB2','AB3','AB4','SPC BB'].includes(String(x.divisi||'').trim().toUpperCase()))
  };
- const asis=groupRows(all,'asis');
- // TOBE follows the currently available source precedence: RKP Naik Turun, then applied area mapping.
- // Gabung is excluded from LL aktif TOBE (route 7); Usulan remains visible as source and is not silently interpreted as a deletion category.
- const detail=rows(pwDetailSql('pecah')+" ORDER BY assignment_id");
- const tobeInput=detail.map(d=>({
-  assignment_id:d.assignment_id,customer_code:d.customer_code,customer_label:d.customer_label,
-  depo:d.depo,divisi:d.divisi,team:d.team,kecamatan:d.kecamatan,
-  da_code:d.da_asis,nama_da:d.da_asis,da_tobe:d.da_tobe||d.da_asis,nama_da_tobe:d.da_tobe||d.da_asis,
-  hp:d.rute_asis,minggu:d.pekan_asis,rute_tobe:d.rute_tobe||d.rute_asis,pekan_tobe:d.pekan_tobe||d.pekan_asis,
-  gabung_ke:d.gabung_ke,usulan:d.usulan,sumber_proses:d.sumber_proses
- })).filter(d=>all.some(a=>Number(a.assignment_id)===Number(d.assignment_id)));
- const tobe=groupRows(tobeInput,'tobe');
- pwRekapCache.ruteAsis=asis;pwRekapCache.ruteTobe=tobe;pwRekapCache.rute=asis;
+ pwRekapFilterCacheDb=db;pwRekapFilterCacheStamp=stamp;
+ pwApplyRekapFilterOptions(pwRekapFilterOptions);
+}
+function pwApplyRekapFilterOptions(options){
+ const fill=(id,vals,placeholder)=>{
+  const el=pw$(id);if(!el)return;const old=el.value;
+  el.innerHTML=`<option value="">${placeholder}</option>`+vals.map(v=>`<option value="${pwEscape(v)}">${pwEscape(v)}</option>`).join('');
+  if(vals.includes(old))el.value=old;
+ };
+ fill('pwRekapDepo',options.depo,'Semua');
+ fill('pwRekapDiv',options.div,'Semua');
+ fill('pwRekapTeam',options.team,'Semua');
+ fill('pwJtbDepo',options.depo,'Semua Depo');
+ fill('pwRangeDepo',options.depo,'Semua Depo');
+}
+function pwBuildRekap(options={}){
+ // Do not run both full aggregate queries when the user only opens the ASIS or
+ // TOBE route view. JTB/Range and combined exports request both explicitly.
+ const needAsis=options.asis!==false,needTobe=options.tobe!==false;
+ const asis=needAsis?pwRekapAggregateRows('asis'):(pwRekapCache.ruteAsis||[]);
+ const tobe=needTobe?pwRekapAggregateRows('tobe'):(pwRekapCache.ruteTobe||[]);
+ if(needAsis){pwRekapCache.ruteAsis=asis;pwRekapCache.rute=asis;}
+ if(needTobe)pwRekapCache.ruteTobe=tobe;
+ if(!needAsis&&!needTobe)return;
+ const settingMap=new Map(rows('SELECT setting_key,b1,b2,b3 FROM pw_range_settings').map(x=>[x.setting_key,x]));
  const buildRange=gs=>gs.map(g=>{
-  const def=pwRangeDef(g.team,g.divisi),s=val('SELECT b1,b2,b3 FROM pw_range_settings WHERE setting_key=?',[def]);
-  const bounds=def==='ot'?[s.b1??26,s.b2??28,s.b3??30]:[s.b1??8,s.b2??12,s.b3??15];
-  const slotCounts=[];for(let r=1;r<=6;r++){slotCounts.push(g.counts[r+'|1-3']||0);slotCounts.push(g.counts[r+'|2-4']||0)}
+  const def=pwRangeDef(g.team,g.divisi),setting=settingMap.get(def)||{};
+  const bounds=def==='ot'?[setting.b1??26,setting.b2??28,setting.b3??30]:[setting.b1??8,setting.b2??12,setting.b3??15];
+  const slotCounts=[];for(let r=1;r<=6;r++){slotCounts.push(g['p13r'+r]||0);slotCounts.push(g['p24r'+r]||0)}
   const buckets=[0,0,0,0,0];for(const n of slotCounts){if(n<bounds[0])buckets[0]++;else if(n<bounds[1])buckets[1]++;else if(n<bounds[2])buckets[2]++;else if(n===bounds[2])buckets[3]++;else buckets[4]++}
   return {...g,def,bounds,buckets,slots:12,avg:g.total/12,slotCounts};
  });
- pwRekapCache.rangeAsis=buildRange(asis);pwRekapCache.rangeTobe=buildRange(tobe);pwRekapCache.range=pwRekapCache.rangeAsis;
- const jtb=asis.map(g=>({depo:g.depo,divisi:g.divisi,da:g.da,nama:g.nama,ll_asis:g.total,naik:0,turun:0,turun_r7:0,bangkrut:0,double_customer:0,tidak_potensi:0,tutup_permanen:0,alih_usaha:0,fiktif:0,blacklist:0,ltt:0,tdk_update_ktp:0,total:0,turun_dr_btg:0,naik_ke_btg:0,ll_tobe:(tobe.find(x=>x.da===g.da&&x.divisi===g.divisi&&x.depo===g.depo)?.total||0)}));
- pwRekapCache.jtb=jtb;
+ if(needAsis){pwRekapCache.rangeAsis=buildRange(asis);pwRekapCache.range=pwRekapCache.rangeAsis;}
+ if(needTobe)pwRekapCache.rangeTobe=buildRange(tobe);
+ if(needAsis&&needTobe){
+  const tobeByKey=new Map(tobe.map(x=>[[x.depo,x.divisi,x.da].join('|'),x]));
+  pwRekapCache.jtb=asis.map(g=>({depo:g.depo,divisi:g.divisi,da:g.da,nama:g.nama,ll_asis:g.total,naik:0,turun:0,turun_r7:0,bangkrut:0,double_customer:0,tidak_potensi:0,tutup_permanen:0,alih_usaha:0,fiktif:0,blacklist:0,ltt:0,tdk_update_ktp:0,total:0,turun_dr_btg:0,naik_ke_btg:0,ll_tobe:(tobeByKey.get([g.depo,g.divisi,g.da].join('|'))?.total||0)}));
+ }
 }
-function pwRenderRekapLL(){
+async function pwRenderRekapLL(){
  if(!db)return;
+ const renderSeq=++pwRekapRenderSeq;
+ const renderDb=db;
  const refresh=pw$('pwRekapRefresh'),body=pw$('pwRekapRuteRows');
  try{
-  if(refresh){refresh.disabled=true;refresh.textContent='Memproses Rekap…'}
-  pwPopulateRekapFilters();pwBuildRekap();pwRenderRekapPane();
+  if(refresh){refresh.disabled=true;refresh.textContent='Menyiapkan indeks…'}
+  if(body)body.innerHTML='<tr><td class="pw-empty">Menyiapkan indeks dan ringkasan Rekap LL…</td></tr>';
+  pwEnsureStore();
+  await pwEnsureRekapIndexes();
+  if(renderSeq!==pwRekapRenderSeq)return;
+  if(db!==renderDb)throw new Error('Database berubah ketika Rekap LL sedang dihitung. Ulangi setelah sinkronisasi selesai.');
+  pwPopulateRekapFilters();
+  const routeMode=document.querySelector('#pwRekapRouteMode button.active')?.dataset.routeMode||'asis';
+  const needAsis=pwRekapTab!=='settings'&&(pwRekapTab!=='rute'||routeMode!=='tobe');
+  const needTobe=pwRekapTab!=='settings'&&(pwRekapTab!=='rute'||routeMode!=='asis');
+  if(refresh)refresh.textContent=needAsis&&needTobe?'Menghitung ASIS + TOBE…':needTobe?'Menghitung TOBE…':needAsis?'Menghitung ASIS…':'Memuat pengaturan…';
+  pwBuildRekap({asis:needAsis,tobe:needTobe});pwRenderRekapPane();
  }catch(e){
   console.error('Rekap LL gagal:',e);
   if(body)body.innerHTML=`<tr><td class="pw-empty">Rekap LL gagal: ${pwEscape(e.message||e)}</td></tr>`;
   alert('Rekap LL gagal dihitung: '+(e.message||e));
  }finally{
-  if(refresh){refresh.disabled=false;refresh.textContent='Hitung Ulang Rekap'}
+  if(renderSeq===pwRekapRenderSeq&&refresh){refresh.disabled=false;refresh.textContent='Hitung Ulang Rekap'}
  }
 }
 function pwRenderRekapPane(){
@@ -7264,9 +7582,10 @@ function pwRenderAreaCoverMapCanvas(slot,maps,geojson){
 let pwSelectedExportPreviewState=null;
 async function pwBuildSelectedWorkbook(selected,statusFn=pwExportStatus){
  await pwEnsureDetailCache();
+ await pwEnsureRekapIndexes();
  const oldFilters=['pwRekapDepo','pwRekapDiv','pwRekapTeam'].map(id=>pw$(id)?.value||'');
  ['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach(id=>{if(pw$(id))pw$(id).value='';});
- try{pwBuildRekap();}finally{['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach((id,i)=>{if(pw$(id))pw$(id).value=oldFilters[i];});}
+ try{await pwBuildRekap();}finally{['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach((id,i)=>{if(pw$(id))pw$(id).value=oldFilters[i];});}
  const teamDefs=pwExportTeamDefs.filter(x=>selected.includes(x.key));
  const includeMap=!!pw$('pwExportIncludeMaps')?.checked;
  let geojson=null;
@@ -7407,6 +7726,12 @@ async function pwDownloadReviewedExport(){
 async function pwExportRekap(which){
  try{
   if(!window.ExcelJS)throw new Error('Library ExcelJS belum termuat. Periksa koneksi internet lalu refresh halaman.');
+  await pwEnsureRekapIndexes();
+  pwPopulateRekapFilters();
+  const routeMode=document.querySelector('#pwRekapRouteMode button.active')?.dataset.routeMode||'asis';
+  const needAsis=which!=='rute'||routeMode!=='tobe';
+  const needTobe=which!=='rute'||routeMode!=='asis';
+  pwBuildRekap({asis:needAsis,tobe:needTobe});
   const wb=new ExcelJS.Workbook();wb.creator='Customer Data Studio';wb.created=new Date();
   if(which==='rute')pwExportRouteExcel(wb);else if(which==='jtb')pwExportJtbExcel(wb);else if(which==='range')pwExportRangeExcel(wb);
   await pwExcelDownload(wb,`Rekap_LL_${which.toUpperCase()}.xlsx`);toast('Rekap LL berhasil diekspor ke Excel.');
@@ -8404,7 +8729,10 @@ function pwBind(){
  pw$('pwAreaKecCancel').onclick=pwCloseAreaKecamatanEditor;
  pw$('pwAreaKecModal').addEventListener('click',e=>{if(e.target.id==='pwAreaKecModal')pwCloseAreaKecamatanEditor()});
  pw$('pwAreaKecForm').addEventListener('submit',e=>{e.preventDefault();pwSaveAreaKecamatan()});
- pw$('pwAreaSearch').addEventListener('input',pwRenderArea);pw$('pwAreaDivFilter').addEventListener('change',pwRenderArea);
+ pw$('pwAreaSearch').addEventListener('input',()=>{pwAreaPage=0;if(pwAreaSearchTimer)clearTimeout(pwAreaSearchTimer);pwAreaSearchTimer=setTimeout(()=>{pwAreaSearchTimer=null;pwRenderArea();},160);});
+ pw$('pwAreaDivFilter').addEventListener('change',()=>{pwAreaPage=0;pwRenderArea();});
+ pw$('pwAreaPrev').onclick=()=>{if(pwAreaPage>0){pwAreaPage--;pwRenderArea();}};
+ pw$('pwAreaNext').onclick=()=>{pwAreaPage++;pwRenderArea();};
  pw$('pwAreaTable').addEventListener('change',e=>{const asp=e.target.closest('[data-pw-asp-cover]');if(asp){pwSetAreaAspCover(asp.dataset.pwAspCover,asp.value).catch(err=>alert('ASP Cover gagal disimpan: '+(err.message||err)));return;}const el=e.target.closest('[data-pw-map]');if(el)pwSetAreaDA(Number(el.dataset.pwMap),el.value)});
  pw$('pwAreaTable').addEventListener('click',e=>{
   const edit=e.target.closest('.pw-edit-area-kec'),del=e.target.closest('.pw-delete-area');
@@ -8448,7 +8776,7 @@ function pwBind(){
  pw$('pwReviewRun').onchange=()=>{pwCurrentRunId=Number(pw$('pwReviewRun').value)||null;pwRenderReview()};pw$('pwReviewFilter').onchange=pwRenderReview;pw$('pwReviewSearch').addEventListener('input',pwRenderReview);pw$('pwReviewRefresh').onclick=pwRenderReview;pw$('pwReviewExport').onclick=pwExportReview;
  pw$('pwReviewRows').addEventListener('click',e=>{const b=e.target.closest('.pw-save-review');if(b)pwSaveReviewRow(b.closest('tr'))});
  pw$('pwExclusionRows').addEventListener('click',e=>{const b=e.target.closest('.pw-toggle-exclusion');if(b)pwToggleExclusion(b.dataset.code,b.dataset.div,Number(b.dataset.active)!==1)});
- pw$('pwRekapRefresh').onclick=pwRenderRekapLL;pw$('pwRekapTabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{pwRekapTab=b.dataset.rekaptab;pwRenderRekapPane()});pw$('pwRekapRouteMode').querySelectorAll('button').forEach(b=>b.onclick=()=>{pw$('pwRekapRouteMode').querySelectorAll('button').forEach(x=>x.classList.toggle('active',x===b));pwRenderRekapPane()});['pwRekapDepo','pwRekapDiv','pwRekapTeam','pwJtbDepo','pwRangeDepo','pwRangeDiv'].forEach(id=>pw$(id).addEventListener('change',pwRenderRekapLL));pw$('pwSaveRangeSettings').onclick=()=>{try{pwSaveRangeSettings()}catch(e){alert(e.message)}};pw$('pwExportRekapRute').onclick=()=>pwExportRekap('rute');pw$('pwExportJTB').onclick=()=>pwExportRekap('jtb');pw$('pwExportRange').onclick=()=>pwExportRekap('range');pw$('pwSaveFullWorkbook').onclick=pwSaveFullWorkbookTemplate;pw$('pwExportFullWorkbook').onclick=pwExportFullWorkbook;pwUpdateTemplateStatus().catch(e=>console.warn('Status workbook acuan:',e.message));
+ pw$('pwRekapRefresh').onclick=pwRenderRekapLL;pw$('pwRekapTabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{pwRekapTab=b.dataset.rekaptab;pwRenderRekapLL()});pw$('pwRekapRouteMode').querySelectorAll('button').forEach(b=>b.onclick=()=>{pw$('pwRekapRouteMode').querySelectorAll('button').forEach(x=>x.classList.toggle('active',x===b));pwRenderRekapLL()});['pwRekapDepo','pwRekapDiv','pwRekapTeam','pwJtbDepo','pwRangeDepo','pwRangeDiv'].forEach(id=>pw$(id).addEventListener('change',pwRenderRekapLL));pw$('pwSaveRangeSettings').onclick=()=>{try{pwSaveRangeSettings()}catch(e){alert(e.message)}};pw$('pwExportRekapRute').onclick=()=>pwExportRekap('rute');pw$('pwExportJTB').onclick=()=>pwExportRekap('jtb');pw$('pwExportRange').onclick=()=>pwExportRekap('range');pw$('pwSaveFullWorkbook').onclick=pwSaveFullWorkbookTemplate;pw$('pwExportFullWorkbook').onclick=pwExportFullWorkbook;pwUpdateTemplateStatus().catch(e=>console.warn('Status workbook acuan:',e.message));
  pw$('pwExportPW').onclick=pwExportReview;pw$('pwExportGB').onclick=pwExportGabung;pw$('pwExportReport').onclick=pwExportReport;
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&pw$('pwExportPreviewModal')?.classList.contains('show'))pwCloseSelectedExportPreview();});
  pw$('pwExportSelectAll').onclick=()=>pwExportSetChecks(true);pw$('pwExportClearAll').onclick=()=>pwExportSetChecks(false);pw$('pwExportSelectedExcel').onclick=pwOpenSelectedExportPreview;pw$('pwExportPreviewClose').onclick=pwCloseSelectedExportPreview;pw$('pwExportPreviewCloseBottom').onclick=pwCloseSelectedExportPreview;pw$('pwExportPreviewDownload').onclick=pwDownloadReviewedExport;pw$('pwExportPreviewModal').addEventListener('click',e=>{if(e.target===pw$('pwExportPreviewModal'))pwCloseSelectedExportPreview();});
@@ -8495,6 +8823,6 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
-<script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v19-0-preview-before-excel-export"></script>
+<script src="v95-integration-open-performance-20261208.js?v=20261209-v20-2-sales-stats-preserve"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-2-no-temp-cache-rekap-lazy"></script>
 </body></html>

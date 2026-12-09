@@ -1,4 +1,4 @@
-/* CustomerStudio V95 — Open Performance Layer (2026-12-08)
+/* CustomerStudio V95 — Open Performance Layer V20.2 (2026-12-09)
    Caches derived summaries per in-memory SQLite instance/revision and yields between batches.
    No data rows, schema, Supabase RPC, sync cursor, or IndexedDB contents are modified. */
 (function v95InstallOpenPerformanceLayer(){
@@ -15,7 +15,14 @@
   if(typeof window.persist==='function'&&!window.__v95PerfPersistWrapped){
     window.__v95PerfPersistWrapped=true;
     const oldPersist=window.persist;
-    window.persist=async function(...args){const result=await oldPersist.apply(this,args);dbRevision++;window.__v95PerfRevision=dbRevision;salesCountCache.clear();routeCache.clear();surveyCache={db:null,rev:-1};return result;};
+    window.persist=async function(...args){
+      const hint=args.find(x=>x&&Array.isArray(x.v95SalesCountInvalidations));
+      const result=await oldPersist.apply(this,args);
+      dbRevision++;window.__v95PerfRevision=dbRevision;
+      if(hint){for(const code of hint.v95SalesCountInvalidations)salesCountCache.delete(String(code));}
+      else salesCountCache.clear();
+      routeCache.clear();surveyCache={db:null,rev:-1};return result;
+    };
   }
   function selectedWhere(id,column,alias=''){
     const vals=values(id);if(!vals.length)return {sql:'',params:[]};
@@ -41,7 +48,9 @@
   function prepareSalesFilters(){
     if(!db)return;
     if(salesFilterDb===db&&salesFilterRev===dbRevision&&salesFilterReady)return;
-    salesCountCache.clear();
+    // Filter options may be stale after a save, but cached customer counts stay
+    // valid unless persist() explicitly invalidated that DA code (or DB changed).
+    if(salesFilterDb!==db)salesCountCache.clear();
     setOptions('salesDepo','Semua Depo',rows("SELECT DISTINCT depo v FROM sales WHERE trim(COALESCE(depo,''))<>'' ORDER BY CASE upper(trim(depo)) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 ELSE 4 END,depo COLLATE NOCASE"));
     setOptions('salesDiv','Semua Divisi',rows("SELECT DISTINCT divisi v FROM sales WHERE trim(COALESCE(divisi,''))<>'' ORDER BY CASE upper(trim(divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 WHEN 'HGT' THEN 5 ELSE 6 END,divisi"));
     setOptions('salesDA','Semua DA',rows("SELECT da_code v,da_code||' — '||COALESCE(nama_da,'') label FROM sales WHERE trim(COALESCE(da_code,''))<>'' ORDER BY COALESCE(display_order,rowid),rowid"));
@@ -76,6 +85,7 @@
     }
     // A saved summary is reused only while the same database instance/revision is active.
     const missing=data.map(x=>String(x.da_code)).filter(code=>!salesCountCache.has(code));
+    const rowByDa=new Map([...tbody.querySelectorAll('tr[data-da]')].map(tr=>[tr.dataset.da,tr]));
     for(let i=0;i<missing.length;i+=60){
       if(run!==salesRun)return;
       const batch=missing.slice(i,i+60),sql=`SELECT da_code,
@@ -85,7 +95,7 @@
         FROM assignments WHERE da_code IN (${batch.map(()=>'?').join(',')}) GROUP BY da_code`;
       const counts=rows(sql,batch),found=new Map(counts.map(x=>[String(x.da_code),x]));
       for(const code of batch)salesCountCache.set(code,found.get(code)||{active_n:0,route7_n:0,total_n:0});
-      for(const code of batch){const tr=[...tbody.querySelectorAll('tr[data-da]')].find(x=>x.dataset.da===code);if(!tr)continue;const c=salesCountCache.get(code);tr.querySelector('[data-sales-count="active"]').textContent=fmt(c.active_n);tr.querySelector('[data-sales-count="route7"]').textContent=fmt(c.route7_n);tr.querySelector('[data-sales-count="total"]').textContent=fmt(c.total_n);}
+      for(const code of batch){const tr=rowByDa.get(code);if(!tr)continue;const c=salesCountCache.get(code);tr.querySelector('[data-sales-count="active"]').textContent=fmt(c.active_n);tr.querySelector('[data-sales-count="route7"]').textContent=fmt(c.route7_n);tr.querySelector('[data-sales-count="total"]').textContent=fmt(c.total_n);}
       $('salesCount').textContent=`${fmt(data.length)} DA · hitungan ${fmt(Math.min(i+batch.length,missing.length))}/${fmt(missing.length)} selesai`;
       await yieldUI();
     }
