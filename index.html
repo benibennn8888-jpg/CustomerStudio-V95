@@ -1760,7 +1760,7 @@ body.v95-tools-modal-open{overflow:hidden}
  <div id="pwAreaView" class="pw-view">
   <div class="panel">
    <div class="pw-cardhead"><div><h3>DA-KEC & Perubahan Area</h3><span class="pw-muted">Tampilan mengikuti struktur DA-KEC: Wil, Depo, Kecamatan, PODES, lima cover DA ASIS–DA TOBE, lalu ASP Cover untuk Area TOBE ASP.</span></div><span id="pwAreaBadge" class="pw-pill">Belum diimport</span></div>
-   <div class="pw-uploadbox"><div class="pw-uploadgrid"><label>File Excel/CSV<input id="pwAreaFile" type="file" accept=".xlsx,.xls,.csv"></label><label>Sheet sumber<select id="pwAreaSheet"><option value="DA-KEC">DA-KEC</option></select></label><button type="button" class="primary" id="pwAreaImport">Import DA-KEC</button><button type="button" class="pw-template-btn" id="pwAreaTemplate">Unduh Template</button></div><div id="pwAreaFileMeta" class="pw-filemeta">Format Area Kecamatan: header utama baris 1, nama tim COVER baris 2, data dimulai baris 3. Format lama DA-KEC juga masih dapat diimpor.</div></div>
+   <div class="pw-uploadbox"><div class="pw-uploadgrid"><label>File Excel/CSV<input id="pwAreaFile" type="file" accept=".xlsx,.xls,.csv"></label><label>Sheet sumber<select id="pwAreaSheet"><option value="DA-KEC">DA-KEC</option></select></label><button type="button" class="primary" id="pwAreaImport">Import DA-KEC</button><button type="button" class="pw-template-btn" id="pwAreaTemplate">Unduh Template</button></div><div id="pwAreaFileMeta" class="pw-filemeta">Format Area Kecamatan: header utama baris 1, nama tim COVER baris 2, data mulai baris 3. Import bersifat GABUNG: menambah pemetaan baru dan memperbarui referensi yang cocok. Pemetaan lama, DA TOBE, ASP Cover, ACC, dan riwayat tidak dihapus.</div></div>
    <div class="pw-notice">Kolom COVER DA TOBE menjadi sumber Area TOBE DA untuk simulasi Trafik Kiriman. ASP Cover setelah B6-PILOT AB4 PRINCIPLE menetapkan ASP TOBE untuk kecamatan tersebut; daftar dan area ASP tujuan diatur terpisah pada Trafik Kiriman (termasuk penambahan ASP6 dan seterusnya). Perubahan ini menjadi rancangan TOBE dan tidak mengubah assignment customer sampai proses penerapan Pecah Wilayah dijalankan.</div>
    <div class="pw-runbar"><input id="pwAreaSearch" placeholder="Cari kecamatan / DA..." style="min-width:180px;flex:1"><select id="pwAreaDivFilter"><option value="">Semua Divisi</option></select><button type="button" id="pwAreaAddToggle">＋ Tambah Pemetaan</button><button type="button" id="pwAreaSyncNames">Sinkron Nama DA</button><button type="button" id="pwAreaHistoryBtn">Riwayat Area</button></div>
    <div class="pw-notice" id="pwAreaSyncStatus">Nama DA pada lima kolom COVER ditampilkan dari Master Sales. Lima COVER DA TOBE menjadi acuan perubahan area DA. Pilih ASP Cover setelah kolom B6-PILOT AB4 PRINCIPLE untuk menetapkan ASP tujuan kecamatan; daftar dan cakupan ASP TOBE dapat ditambah atau diubah pada modul Trafik Kiriman. Perubahan hanya digunakan sebagai simulasi sebelum diterapkan ke assignment customer.</div>
@@ -2406,7 +2406,7 @@ async function importSourceFiles(){
  if(!db)throw Error('Database utama Supabase belum siap. Login dan tunggu sampai pemuatan database selesai sebelum import. Import dibatalkan agar Master Sales lama tidak tertimpa database kosong.');
  if(typeof v95CloudReady!=='undefined'&&!v95CloudReady)throw Error('Sinkronisasi database utama belum siap. Tunggu sampai status Supabase Online sebelum import.');
  if(!SQL||!window.XLSX)throw Error('Library SQLite atau Excel belum siap. Periksa koneksi internet.');
- if(db&&!confirm(`Import sumber terpilih: ${selected.join(', ')}.\n\n${sf?'Master DA Excel hanya menambahkan kode DA yang belum ada. Data DA lama tidak ditimpa atau dihapus.\n\n':''}${hasTxt?`Semua ${txtFiles.length} file TXT akan diproses bersama dalam satu transaksi database. Data Customer akan diganti sesuai file yang dipilih.\n\n`:''}Sumber lain dan modul LPD/Pecah Wilayah tetap dipertahankan. Lanjutkan?`))return;
+ if(db&&!confirm(`Import sumber terpilih: ${selected.join(', ')}.\n\n${sf?'Master DA Excel hanya menambahkan kode DA yang belum ada. Data DA lama tidak ditimpa atau dihapus.\n\n':''}${hasTxt?`Semua ${txtFiles.length} file TXT akan diproses bersama dalam satu transaksi database. Data Customer akan diganti sesuai file yang dipilih. Keputusan ACC per-penugasan Pecah Wilayah akan dipertahankan dan dipasangkan ulang bila ditemukan penugasan yang cocok; keputusan tanpa pasangan tetap disimpan sebagai riwayat.\n\n`:''}Sumber lain dan modul LPD/Pecah Wilayah tetap dipertahankan. Lanjutkan?`))return;
  const btn=$('startImportBtn');btn.disabled=true;
  let next=null,previous=db;
  try{
@@ -2459,12 +2459,17 @@ async function importSourceFiles(){
   const salesMap=mainSalesMapFromDb(next);
   if(hasTxt&&!salesMap.size)throw Error('Master Sales belum tersedia. Import Master DA terlebih dahulu atau pilih Master DA bersamaan dengan Data Customer.');
 
-  let customerImported=0,customerSkipped=0,coverCount=0,approvalCleared=0;const unmatchedDA=new Set(),txtImportDetails=[];
+  let customerImported=0,customerSkipped=0,coverCount=0,approvalRemapped=0,approvalUnmatched=0;const unmatchedDA=new Set(),txtImportDetails=[];
   if(hasTxt){
+   // Preserve per-assignment ACC decisions before replacing source assignments.
+   // Assignment IDs are regenerated on import, so they are rebound to the new row
+   // using the previous assignment identity; approvals without a unique match stay stored.
+   const hasApproval=rowsFromDb(next,"SELECT name FROM sqlite_master WHERE type='table' AND name='pw_area_adjustment_approval'").length>0;
+   const approvalSnapshots=hasApproval?rowsFromDb(next,`SELECT ap.id,ap.assignment_id,ap.map_id,ap.customer_code,ap.divisi,ap.depo,ap.team,ap.kecamatan,ap.da_asis,ap.da_tobe,ap.approval_status,ap.approval_ref,ap.updated_at,
+    a.da_code old_da_code,a.hp old_hp,a.minggu old_minggu
+    FROM pw_area_adjustment_approval ap LEFT JOIN assignments a ON a.assignment_id=ap.assignment_id ORDER BY ap.id`):[];
    next.run('BEGIN');
    try{
-    const hasApproval=rowsFromDb(next,"SELECT name FROM sqlite_master WHERE type='table' AND name='pw_area_adjustment_approval'").length>0;
-    if(hasApproval){approvalCleared=Number(rowsFromDb(next,'SELECT COUNT(*) n FROM pw_area_adjustment_approval')[0]?.n||0);next.run('DELETE FROM pw_area_adjustment_approval')}
     next.run('DELETE FROM assignments');next.run('DELETE FROM customers');
     const insC=next.prepare('INSERT OR REPLACE INTO customers VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
     const insA=next.prepare(`INSERT INTO assignments(customer_code,customer_label,da_code,hp,hb,minggu,depo,area,team,divisi,nama_da,urut,status_customer,alamat,kecamatan,kelurahan,lk,tipe_rute,nuk,gps,gps_lat,gps_lon) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
@@ -2501,6 +2506,44 @@ async function importSourceFiles(){
       txtImportDetails.push(`${file.name}: ${fileImported.toLocaleString('id-ID')} masuk, ${fileSkipped.toLocaleString('id-ID')} dilewati`);
      }
     }finally{insC.free();insA.free()}
+    if(approvalSnapshots.length){
+     const exact=next.prepare(`SELECT assignment_id FROM assignments
+      WHERE upper(trim(customer_code))=upper(trim(?))
+       AND upper(trim(COALESCE(divisi,'')))=upper(trim(COALESCE(?,'')))
+       AND upper(trim(COALESCE(depo,'')))=upper(trim(COALESCE(?,'')))
+       AND upper(trim(COALESCE(team,'')))=upper(trim(COALESCE(?,'')))
+       AND upper(trim(COALESCE(kecamatan,'')))=upper(trim(COALESCE(?,'')))
+       AND upper(trim(COALESCE(da_code,'')))=upper(trim(COALESCE(?,'')))
+       AND trim(COALESCE(hp,''))=trim(COALESCE(?,''))
+       AND trim(COALESCE(minggu,''))=trim(COALESCE(?,''))
+      ORDER BY assignment_id LIMIT 2`);
+     const uniqueFallback=next.prepare(`SELECT assignment_id FROM assignments
+      WHERE upper(trim(customer_code))=upper(trim(?))
+       AND upper(trim(COALESCE(divisi,'')))=upper(trim(COALESCE(?,'')))
+       AND upper(trim(COALESCE(depo,'')))=upper(trim(COALESCE(?,'')))
+       AND upper(trim(COALESCE(team,'')))=upper(trim(COALESCE(?,'')))
+       AND upper(trim(COALESCE(kecamatan,'')))=upper(trim(COALESCE(?,'')))
+       AND upper(trim(COALESCE(da_code,'')))=upper(trim(COALESCE(?,'')))
+      ORDER BY assignment_id LIMIT 2`);
+     const collision=next.prepare('SELECT 1 FROM pw_area_adjustment_approval WHERE assignment_id=? AND map_id=? AND id<>? LIMIT 1');
+     const updateApproval=next.prepare('UPDATE pw_area_adjustment_approval SET assignment_id=? WHERE id=?');
+     try{
+      for(const ap of approvalSnapshots){
+       const da=ap.old_da_code||ap.da_asis||'';
+       const hasOldRoute=ap.old_hp!==null&&ap.old_hp!==undefined||ap.old_minggu!==null&&ap.old_minggu!==undefined;
+       const stmt=hasOldRoute?exact:uniqueFallback;
+       const params=hasOldRoute
+        ?[ap.customer_code,ap.divisi,ap.depo,ap.team,ap.kecamatan,da,ap.old_hp,ap.old_minggu]
+        :[ap.customer_code,ap.divisi,ap.depo,ap.team,ap.kecamatan,da];
+       stmt.bind(params);const matches=[];while(stmt.step())matches.push(stmt.getAsObject());stmt.reset();
+       if(matches.length!==1){approvalUnmatched++;continue;}
+       const newAssignmentId=Number(matches[0].assignment_id);
+       collision.bind([newAssignmentId,ap.map_id,ap.id]);const hasCollision=collision.step();collision.reset();
+       if(hasCollision){approvalUnmatched++;continue;}
+       updateApproval.run([newAssignmentId,ap.id]);updateApproval.reset();approvalRemapped++;
+      }
+     }finally{exact.free();uniqueFallback.free();collision.free();updateApproval.free()}
+    }
     next.run('COMMIT');
    }catch(e){try{next.run('ROLLBACK')}catch(_){}throw e}
    next.exec('CREATE INDEX IF NOT EXISTS idx_assign_customer ON assignments(customer_code); CREATE INDEX IF NOT EXISTS idx_assign_da ON assignments(da_code); CREATE INDEX IF NOT EXISTS idx_assign_depo_div ON assignments(depo,divisi); CREATE INDEX IF NOT EXISTS idx_customer_kec ON customers(kecamatan);');
@@ -2538,7 +2581,8 @@ async function importSourceFiles(){
   if(cf)summary.push(`${coverCount.toLocaleString('id-ID')} Area Cover`);
   if(hasTxt)summary.push(`${customerSkipped.toLocaleString('id-ID')} baris dilewati`);
   if(hasTxt&&unmatchedDA.size)summary.push(`${unmatchedDA.size.toLocaleString('id-ID')} kode DA tidak ditemukan di Master Sales`);
-  if(hasTxt&&approvalCleared)summary.push(`${approvalCleared.toLocaleString('id-ID')} ACC per-penugasan direset untuk mencegah ACC lama diterapkan ke assignment baru`);
+  if(hasTxt&&approvalRemapped)summary.push(`${approvalRemapped.toLocaleString('id-ID')} keputusan ACC dipertahankan dan dipasangkan ulang ke penugasan baru`);
+  if(hasTxt&&approvalUnmatched)summary.push(`${approvalUnmatched.toLocaleString('id-ID')} keputusan ACC tetap disimpan sebagai riwayat; tidak ada penugasan baru yang cocok secara unik`);
   progressImport(100,'Selesai · '+summary.join(' · ')+'.'+(txtImportDetails.length?'\n'+txtImportDetails.join(' | '):''));
   toast(hasTxt&&txtFiles.length>1?`${txtFiles.length} file TXT Data Customer berhasil diimpor bersama.`:selected.length===1?`${selected[0]} berhasil diperbarui.`:'Sumber terpilih berhasil diperbarui.');
   updateMainImportSelection();
@@ -4690,6 +4734,17 @@ function pwImportGeneric(module){
  }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e}
  persist().then(()=>{pwRefreshAll();const miss=module==='gabung'&&lookupMiss?` · ${lookupMiss.toLocaleString('id-ID')} nama Cust Tobe tidak ditemukan di database` : '';toast(`Import ${module}: ${inserted.toLocaleString('id-ID')} data baru, ${updated.toLocaleString('id-ID')} diperbarui${miss}. Tidak membuat duplikat identik.`)});
 }
+function pwAreaImportNaturalKey(o){
+ const depo=pwNorm(o.depo).toUpperCase();
+ const divisi=pwNorm(o.divisi).toUpperCase();
+ const team=pwNorm(o.team).toUpperCase();
+ const kec1=pwDistrictKey(o.kec1);
+ const kec2=pwDistrictKey(o.kec2);
+ const kem=pwNorm(o.kemendagri).replace(/\s+/g,'').toUpperCase();
+ const podes=pwNorm(o.podes).replace(/\s+/g,'').toUpperCase();
+ const geo=podes?`P:${podes}|${kec2}`:kem?`K:${kem}|${kec1}|${kec2}`:`D:${kec1}|${kec2}`;
+ return [depo,divisi,team,geo].join('|');
+}
 function pwImportArea(){
  pwRequireDB();
  const {name,rows:values}=pwSheetRows('area');
@@ -4740,15 +4795,54 @@ function pwImportArea(){
  }
  if(!prepared.length)throw new Error('Tidak ada baris COVER yang dapat dibaca.');
  const file=pwBooks.area.file,now=pwNow();
+ const existing=rows('SELECT * FROM pw_area_map');
+ const existingByKey=new Map();
+ for(const x of existing){
+  const key=pwAreaImportNaturalKey(x);
+  if(!existingByKey.has(key))existingByKey.set(key,x);
+ }
+ const seen=new Set();let added=0,updated=0,duplicateInput=0;
  db.run('BEGIN');
+ let st=null;
  try{
   db.run('INSERT INTO pw_uploads(module,source_name,sheet_name,imported_at,row_count) VALUES(?,?,?,?,?)',['area',file.name,name,now,prepared.length]);
-  db.run('DELETE FROM pw_area_map');
-  const st=db.prepare('INSERT INTO pw_area_map(wil,depo,kec1,kec2,kemendagri,podes,divisi,team,da_asis,da_tobe,applied_da_tobe,bp,ll_value,asp_cover,active,source_order,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)');
-  prepared.forEach(o=>st.run([o.wil,o.depo,o.kec1,o.kec2,o.kemendagri,o.podes,o.divisi,o.team,o.da_asis,o.da_tobe,o.da_asis,o.bp,o.ll_value,o.asp_cover,o.source_order,now]));
-  st.free();db.run('COMMIT');
- }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e}
- persist().then(()=>{pwAreaEditMode=false;pwRefreshAll();window.v95TrafficRefresh?.('*');toast(`DA-KEC berhasil diimport: ${prepared.length.toLocaleString('id-ID')} pemetaan. Bangun ulang simulasi Trafik Kiriman.`)});
+  st=db.prepare('INSERT INTO pw_area_map(wil,depo,kec1,kec2,kemendagri,podes,divisi,team,da_asis,da_tobe,applied_da_tobe,bp,ll_value,asp_cover,active,source_order,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)');
+  for(const o of prepared){
+   const key=pwAreaImportNaturalKey(o);
+   if(seen.has(key)){duplicateInput++;continue;}
+   seen.add(key);
+   const old=existingByKey.get(key);
+   if(old){
+    const oldAsis=pwDaCode(old.da_asis);
+    const oldTobe=pwDaCode(old.da_tobe);
+    const oldApplied=pwDaCode(old.applied_da_tobe||old.da_asis);
+    // If the row still follows its old baseline, advance it with the new source DA.
+    // Otherwise preserve the pending or already-applied DA TOBE decision.
+    const followsBaseline=oldTobe===oldAsis&&oldApplied===oldAsis;
+    const nextTobe=followsBaseline?o.da_asis:(old.da_tobe||old.da_asis);
+    const nextApplied=followsBaseline?o.da_asis:(old.applied_da_tobe||old.da_asis);
+    const nextAspCover=String(old.asp_cover||'').trim()?old.asp_cover:o.asp_cover;
+    db.run(`UPDATE pw_area_map SET wil=?,depo=?,kec1=?,kec2=?,kemendagri=?,podes=?,divisi=?,team=?,da_asis=?,da_tobe=?,applied_da_tobe=?,asp_cover=?,source_order=?,updated_at=? WHERE id=?`,[
+     o.wil,o.depo,o.kec1,o.kec2,o.kemendagri,o.podes,o.divisi,o.team,o.da_asis,nextTobe,nextApplied,nextAspCover,o.source_order,now,old.id
+    ]);
+    updated++;
+   }else{
+    st.run([o.wil,o.depo,o.kec1,o.kec2,o.kemendagri,o.podes,o.divisi,o.team,o.da_asis,o.da_asis,o.da_asis,o.bp,o.ll_value,o.asp_cover,o.source_order,now]);
+    added++;
+   }
+  }
+  st.free();st=null;
+  db.run('COMMIT');
+ }catch(e){
+  try{st?.free()}catch(_){}
+  try{db.run('ROLLBACK')}catch(_){}
+  throw e;
+ }
+ const retained=existing.length-updated;
+ persist().then(()=>{
+  pwAreaEditMode=false;pwRefreshAll();window.v95TrafficRefresh?.('*');
+  toast(`DA-KEC digabung: ${added.toLocaleString('id-ID')} baru · ${updated.toLocaleString('id-ID')} pemetaan lama diperbarui · ${retained.toLocaleString('id-ID')} baris lama tetap dipertahankan · ${duplicateInput.toLocaleString('id-ID')} duplikat file dilewati. Bangun ulang simulasi Trafik bila referensi berubah.`);
+ }).catch(e=>alert('DA-KEC sudah diproses lokal, tetapi sinkronisasi cloud belum berhasil: '+(e.message||e)));
 }
 function pwCount(module){return Number(val('SELECT COUNT(*) n FROM pw_records WHERE module=?',[module]).n||0)}
 function pwRenderUploads(){
@@ -7839,5 +7933,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v18-customer-clear-add-da-autoload"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v18-5-dakec-safe-merge"></script>
 </body></html>
