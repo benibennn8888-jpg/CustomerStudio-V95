@@ -210,7 +210,13 @@
   const code=$mk('pwAddKemendagri'),podes=$mk('pwAddPodes');
   if(code)code.value=found.kemendagri||code.value;
   if(podes)podes.value=found.podes||podes.value;
-  const depo=$mk('pwAddDepo');if(depo&&found.depo_cover&&[...depo.options].some(o=>o.value===found.depo_cover)&&!depo.value)depo.value=found.depo_cover;
+  const depo=$mk('pwAddDepo');
+  if(depo&&found.depo_cover&&[...depo.options].some(o=>o.value===found.depo_cover)&&!depo.value){
+   depo.value=found.depo_cover;
+   // Auto-fill the Depo selector and fire its change event so the five
+   // team-specific active-DA lists populate immediately after a district is chosen.
+   depo.dispatchEvent(new Event('change',{bubbles:true}));
+  }
  }
  function mkBindAutocompleteObserver(){
   if(window.__v95MasterKecamatanObserver)return;
