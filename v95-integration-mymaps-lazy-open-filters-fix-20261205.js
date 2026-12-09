@@ -1020,10 +1020,27 @@ function v95BindSupabaseAuthLifecycle(){
   }
 }
 
+function v95VerifySqliteTempExport(SQLModule){
+  // sql.js <=1.14 closed/reopened the handle inside Database.export(), which
+  // silently discarded every TEMP table on the live connection. V95 Detail
+  // uses TEMP materialization tables, so verify this behavior before opening
+  // the production database. The probe uses an isolated tiny database only.
+  const probe=new SQLModule.Database();
+  try{
+    probe.exec('CREATE TEMP TABLE __v95_export_temp_probe(id INTEGER PRIMARY KEY); INSERT INTO __v95_export_temp_probe(id) VALUES(1);');
+    const snapshot=probe.export();
+    if(!snapshot||!snapshot.length)throw new Error('SQL.js export menghasilkan snapshot kosong.');
+    const check=probe.exec("SELECT COUNT(*) FROM sqlite_temp_master WHERE type='table' AND name='__v95_export_temp_probe'");
+    const retained=Number(check?.[0]?.values?.[0]?.[0]||0)===1;
+    if(!retained)throw new Error('SQLite WASM masih menghapus TEMP table saat export. Wajib gunakan sql.js 1.15.2 atau lebih baru.');
+  }finally{try{probe.close()}catch(_){}}
+}
+
 async function v95Init(){
   try{
     if(!window.initSqlJs)throw new Error('SQLite WASM belum termuat.');
-    SQL=await initSqlJs({locateFile:f=>'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/'+f});
+    SQL=await initSqlJs({locateFile:f=>'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.16.0/'+f});
+    v95VerifySqliteTempExport(SQL);
     const missing=v95ConfigCheck();
     if(missing.length){v95ShowAuthWall(true);v95SetAuthStatus('Konfigurasi belum lengkap: '+missing.join(', ')+'. Isi file v95-config.js terlebih dahulu.',true);return;}
     if(!window.supabase?.createClient)throw new Error('Supabase JS library belum termuat.');

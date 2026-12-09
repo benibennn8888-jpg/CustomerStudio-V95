@@ -1828,7 +1828,7 @@ body.v95-tools-modal-open{overflow:hidden}
 
  <div id="pwDetailView" class="pw-view">
   <div class="panel">
-   <div class="pw-cardhead"><div><h3>Detail Data Pecah Wilayah · Cache V20.5</h3><span class="pw-muted">Struktur mengikuti sheet detail Excel asli (113 kolom). LPD dan OMS disediakan pada posisi aslinya; nilai LPD menunggu sumber LPD dimuat dan kolom OMS sengaja dikosongkan sementara.</span></div><span class="pw-pill" id="pwDetailBadge">Belum ada data</span></div>
+   <div class="pw-cardhead"><div><h3>Detail Data Pecah Wilayah · Cache V20.6 · SQLite 1.16.0</h3><span class="pw-muted">Struktur mengikuti sheet detail Excel asli (113 kolom). LPD dan OMS disediakan pada posisi aslinya; nilai LPD menunggu sumber LPD dimuat dan kolom OMS sengaja dikosongkan sementara.</span></div><span class="pw-pill" id="pwDetailBadge">Belum ada data</span></div>
    <div class="pw-detail-tabs" id="pwDetailTabs">
     <button type="button" class="active" data-pwdetail="pecah">Detail Pecah Wilayah</button>
     <button type="button" data-pwdetail="dbnaik">Detail DB Naik Turun</button>
@@ -2409,7 +2409,7 @@ body.v95-tools-modal-open{overflow:hidden}
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.16.0/sql-wasm.js"></script><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 let SQL=null,db=null,map=null,markers=null,page=0,pageSize=50,lastCustomerQuery='',mapReady=false;const $=id=>document.getElementById(id);
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -6221,8 +6221,8 @@ async function pwBuildDetailCache(targetDb=db,lookupEnabled=!!pwAreaDaLookupEnab
       OR instr(' '||replace(upper(trim(a.team)),'-',' ')||' ',' OT ')>0))
      OR upper(trim(a.divisi)) IN ('AB4','SPC BB'))`).n||0);
  const maxRow=Number(detailVal('SELECT COALESCE(MAX(rowid),0) n FROM assignments').n||0);
- pw$('pwDetailBadge').textContent='V20.5 · Menyiapkan…';
- pw$('pwDetailSummary').textContent=`V20.5 · Menyiapkan cache Detail Pecah Wilayah · ${total.toLocaleString('id-ID')} data`;
+ pw$('pwDetailBadge').textContent='V20.6 · Menyiapkan…';
+ pw$('pwDetailSummary').textContent=`V20.6 · Menyiapkan cache Detail Pecah Wilayah · ${total.toLocaleString('id-ID')} data`;
  pw$('pwDetailPageInfo').textContent='Membangun ringkasan dan indeks…';
  pw$('pwDetailRows').innerHTML='<tr><td colspan="40" class="pw-empty">Menyiapkan data Detail Pecah Wilayah. Proses ini dilakukan bertahap agar browser tetap responsif…</td></tr>';
 
@@ -6892,7 +6892,7 @@ async function pwRenderDetail(){
   [[63,x.customer_code],[64,x.da_asis],[65,1],[66,x.rute_asis],[67,0],[72,x.nama_da],[73,x.da_asis],[74,1],[75,x.rute_asis],[76,0],[82,x.urut],[83,x.da_asis],[84,x.rute_asis],[85,x.pekan_asis],[87,x.ll_asis_count],[89,1],[90,x.customer_code],[91,x.customer_label],[92,x.alamat],[93,x.kecamatan],[94,x.kelurahan],[95,x.lk],[96,x.tipe_rute],[97,x.rute_asis],[98,x.pekan_asis],[99,x.nama_da],[100,x.da_asis],[101,x.depo],[102,x.area],[103,x.team],[105,x.da_tobe],[106,x.da_tobe],[107,x.rute_tobe],[108,x.pekan_tobe],[109,x.depo],[110,x.area],[111,x.team],[112,x.usulan||''],[113,proc]].forEach(([n,v])=>put(n,v));
   return '<tr data-pw-compact-row="1">'+visibleCols.map(n=>{const v=c[n-1]??'';const s=String(v);return `<td title="${s.length>80?pwEscape(s):''}">${pwEscape(s)}</td>`}).join('')+'</tr>';
  }).join('');
- pw$('pwDetailBadge').textContent=total.toLocaleString('id-ID')+' baris · V20.5';pw$('pwDetailSummary').textContent=`${total.toLocaleString('id-ID')} data · halaman ${pwDetailPage+1} dari ${pages}`;pw$('pwDetailPageInfo').textContent=`Menampilkan ${total?pwDetailPage*size+1:0}–${Math.min(total,(pwDetailPage+1)*size)} dari ${total.toLocaleString('id-ID')}`;pw$('pwDetailPrev').disabled=pwDetailPage<=0;pw$('pwDetailNext').disabled=pwDetailPage>=pages-1;
+ pw$('pwDetailBadge').textContent=total.toLocaleString('id-ID')+' baris · V20.6 · SQLite 1.16.0';pw$('pwDetailSummary').textContent=`${total.toLocaleString('id-ID')} data · halaman ${pwDetailPage+1} dari ${pages}`;pw$('pwDetailPageInfo').textContent=`Menampilkan ${total?pwDetailPage*size+1:0}–${Math.min(total,(pwDetailPage+1)*size)} dari ${total.toLocaleString('id-ID')}`;pw$('pwDetailPrev').disabled=pwDetailPage<=0;pw$('pwDetailNext').disabled=pwDetailPage>=pages-1;
  const foot={pecah:'Detail Pecah Wilayah merupakan tampilan gabungan assignment aktif dengan sumber Usulan, RKP Naik Turun, Gabung, dan pemetaan area yang telah diterapkan. Kolom Sumber Data dapat berisi lebih dari satu jenis data; ini belum merupakan klasifikasi final CR/PR/GB/PW.',dbnaik:'DB Naik Turun dihitung dari customer unik pada AB2 dan AB3. Setiap divisi memiliki lookup RKP sendiri; jika customer tidak ditemukan pada RKP divisi tersebut, TOBE mengikuti ASIS.',rkp:'Menampilkan 16 kolom RKP Naik Turun. A-K berasal dari input manual; L-P dihitung/lookup dari Master Sales dan konversi RUTE/PEKAN.',usulan:'Menampilkan baris Usulan yang diimport. Klik Detail untuk melihat seluruh kolom sumber asli.',gabung:'Menampilkan pasangan customer ASIS dan customer TOBE. Klik Detail untuk memeriksa seluruh kolom sumber.'};pw$('pwDetailFoot').textContent=foot[type];pwApplyDetailColumnVisibility();
 }
 function pwShowDetailRaw(type,id){
@@ -8960,10 +8960,10 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261209-multiselect-cascade-v4"></script>
+<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261209-sqljs-1-16-0-export-temp-safe-v20-6"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261209-v20-5-detail-cache-batch-recovery"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-5-detail-cache-batch-recovery"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-6-sqljs-export-temp-safe"></script>
 </body></html>
