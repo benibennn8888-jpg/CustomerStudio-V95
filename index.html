@@ -1536,10 +1536,10 @@ body.v95-tools-modal-open{overflow:hidden}
 
 <div class="card" style="margin-bottom:12px"><div class="sectiontitle"><h3>Cadangan Database</h3><span class="hint">Database utama dimuat otomatis dari Supabase</span></div><div class="actions" style="gap:9px;flex-wrap:wrap"><button id="openDbBtn" class="primary" style="display:none" tabindex="-1" aria-hidden="true">Buka database</button><button id="backupBtn" disabled>Backup SQLite</button><button id="restoreBtn" style="display:none" tabindex="-1" aria-hidden="true">Pulihkan backup</button><input id="dbFile" type="file" accept=".sqlite,.db,.sqlite3" hidden><input id="restoreFile" type="file" accept=".sqlite,.db,.sqlite3" hidden></div><p class="small muted" style="margin:10px 0 0">Data utama sudah dimuat dari Supabase setelah login. Tidak perlu membuka file database secara manual. Backup SQLite hanya untuk menyimpan salinan lokal dari database aktif.</p></div><div class="card" id="mainSourceImportCard" style="margin-bottom:12px">
  <div class="sectiontitle"><h3>Import / Update Data Utama</h3><span class="status">Bisa satu per satu atau sekaligus</span></div>
- <p class="muted">Pilih satu, dua, atau ketiga sumber. Sistem hanya memperbarui sumber yang dipilih. Sumber yang tidak dipilih tetap dipertahankan. Data Customer memakai TXT delimiter <b>|</b>; Master DA dan Area Cover memakai Excel (.xlsx/.xls).</p>
+ <p class="muted">Pilih satu, dua, atau ketiga sumber. Sumber yang tidak dipilih tetap dipertahankan. <b>Master DA Excel menambahkan kode DA baru saja</b> (kode lama tidak ditimpa); Data Customer memakai TXT delimiter <b>|</b> dan mengganti dataset customer/penugasan sesuai file terpilih; Area Cover Excel memperbarui master wilayah. Master DA dan Area Cover memakai Excel (.xlsx/.xls).</p>
  <div class="main-import-grid">
   <label class="main-import-source"><b>1. Data Customer (TXT)</b><span>Pilih beberapa TXT sekaligus (misalnya 3 depo). Semua file diproses dalam satu impor; delimiter <b>|</b> dan header tiap file harus sesuai.</span><input id="rawTxtFile" type="file" accept=".txt,.csv,.dat,text/plain" multiple></label>
-  <label class="main-import-source"><b>2. Master DA (Excel)</b><span>Memperbarui kode, nama, Depo, Area, Tim, Divisi, dan urutan DA.</span><input id="salesXlsxFile" type="file" accept=".xlsx,.xls"></label>
+  <label class="main-import-source"><b>2. Master DA (Excel)</b><span>Menambahkan DA baru saja. Kode DA yang sudah ada tetap dipertahankan tanpa perubahan.</span><input id="salesXlsxFile" type="file" accept=".xlsx,.xls"></label>
   <label class="main-import-source"><b>3. Area Cover (Excel)</b><span>Memperbarui master wilayah dan kecamatan.</span><input id="coverXlsxFile" type="file" accept=".xlsx,.xls"></label>
  </div>
  <div class="main-import-summary" id="mainImportSelection">Belum ada file dipilih. Pilih satu atau beberapa file untuk diproses.</div>
@@ -1554,7 +1554,7 @@ body.v95-tools-modal-open{overflow:hidden}
  <li>Pilih file sumber yang ingin diperbarui. Contoh: hanya Data Customer untuk memperbarui tarikan terbaru.</li>
  <li>Untuk memperbarui seluruh data utama, pilih ketiga file sekaligus sebelum menekan tombol import.</li>
  <li>Klik <b>Import Sumber Terpilih</b>. File yang tidak dipilih tidak akan dihapus atau ditimpa.</li>
- <li>Jika mengimpor Data Customer, Master DA yang sudah tersimpan akan digunakan untuk melengkapi nama, Depo, Area, Tim, dan Divisi. Kamu juga bisa memilih Master DA dan Area Cover bersamaan.</li>
+ <li>Import Master DA Excel bersifat tambah/gabung: kode DA baru ditambahkan ke akhir Master Sales, sedangkan kode DA yang sudah ada dilewati dan seluruh datanya tetap dipertahankan. Jika mengimpor Data Customer bersamaan, Master DA yang sudah tersimpan dan DA baru akan digunakan untuk melengkapi nama, Depo, Area, Tim, dan Divisi.</li>
  </ol><p class="small muted">Import sumber terpilih tidak mengganti modul LPD, Usulan, RKP Naik Turun, Gabung, maupun pengaturan Pecah Wilayah. Backup database tetap disarankan sebelum pembaruan besar.</p></div>
 </section>
 <section id="sales" class="page"><div class="sectiontitle"><h2>Master Sales / DA</h2><span id="salesCount" class="muted"></span></div><div class="actions" style="margin:10px 0 14px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="primary" id="openAddSales">＋ Tambah DA</button><span class="hint">Edit data DA melalui tombol Edit. Atur urutan dengan menarik baris (drag & drop).</span></div><div class="filters sales-filters" style="grid-template-columns:minmax(220px,2fr) repeat(3,minmax(130px,1fr)) auto"><input id="salesQ" placeholder="Cari kode atau nama DA…"><select id="salesDepo"><option value="">Semua Depo</option></select><select id="salesDiv"><option value="">Semua Divisi</option></select><select id="salesDA"><option value="">Semua DA</option></select><select id="salesStatus"><option value="">Semua Status</option><option value="AKTIF">DA Aktif</option><option value="TIDAK AKTIF">DA Tidak Aktif</option></select><button type="button" id="resetSalesFilters">Reset filter</button></div><div class="tablewrap sales-table-wrap"><table class="sales-table"><thead><tr><th>Kode DA</th><th>Nama DA</th><th>Depo</th><th>Area</th><th>Team</th><th>Divisi</th><th>Status DA</th><th>Urut</th><th>Cust Aktif (HP 1–6)</th><th>Rute 7 (HP 7)</th><th>Total (HP 1–7)</th><th>Aksi</th></tr></thead><tbody id="salesRows"></tbody></table></div></section>
@@ -2355,7 +2355,7 @@ function updateMainImportSelection(){
  const selected=mainImportSelection(),files=Array.from($('rawTxtFile').files||[]);
  const names=files.length?`\nFile TXT: ${files.map(f=>f.name).join(' · ')}`:'';
  $('mainImportSelection').textContent=selected.length
-  ?`Sumber dipilih (${selected.length}): ${selected.join(' · ')}. Hanya sumber ini yang akan diperbarui.${names}`
+  ?`Sumber dipilih (${selected.length}): ${selected.join(' · ')}. Hanya sumber ini yang akan diproses.${names}`
   :'Belum ada file dipilih. Pilih satu atau beberapa file untuk diproses.';
 }
 function mainCustomerTxtHeader(headerLine,fileName){
@@ -2403,7 +2403,7 @@ async function importSourceFiles(){
  const selected=mainImportSelection();
  if(!selected.length){alert('Pilih minimal satu sumber: Data Customer, Master DA, atau Area Cover.');return}
  if(!SQL||!window.XLSX)throw Error('Library SQLite atau Excel belum siap. Periksa koneksi internet.');
- if(db&&!confirm(`Import akan memperbarui: ${selected.join(', ')}.\n\n${hasTxt?`Semua ${txtFiles.length} file TXT akan diproses bersama dalam satu transaksi database.\n\n`:''}Sumber lain dan modul LPD/Pecah Wilayah tetap dipertahankan. Lanjutkan?`))return;
+ if(db&&!confirm(`Import sumber terpilih: ${selected.join(', ')}.\n\n${sf?'Master DA Excel hanya menambahkan kode DA yang belum ada. Data DA lama tidak ditimpa atau dihapus.\n\n':''}${hasTxt?`Semua ${txtFiles.length} file TXT akan diproses bersama dalam satu transaksi database. Data Customer akan diganti sesuai file yang dipilih.\n\n`:''}Sumber lain dan modul LPD/Pecah Wilayah tetap dipertahankan. Lanjutkan?`))return;
  const btn=$('startImportBtn');btn.disabled=true;
  let next=null,previous=db;
  try{
@@ -2425,22 +2425,30 @@ async function importSourceFiles(){
   mainCoreSchema(next);
 
   let salesCount=Number(rowsFromDb(next,'SELECT COUNT(*) n FROM sales')[0]?.n||0);
+  let salesAdded=0,salesAlreadyPresent=0;
   if(sf){
-   const oldStatus=new Map();
-   try{rowsFromDb(next,'SELECT da_code,status_da FROM sales').forEach(x=>oldStatus.set(String(x.da_code).toUpperCase(),String(x.status_da||'')))}catch(_){}
-   next.run('DELETE FROM sales');
+   // Master DA import is append-only: never DELETE or UPDATE existing sales rows.
+   const existingSales=rowsFromDb(next,'SELECT da_code,display_order FROM sales');
+   const knownKeys=new Set(existingSales.map(x=>String(x.da_code??'').trim().toUpperCase()).filter(Boolean));
+   const maxOrder=existingSales.reduce((m,x)=>Math.max(m,Number(x.display_order)||0),0);
    const ins=next.prepare('INSERT INTO sales(da_code,depo,area,team,urut,divisi,nama_da,display_order,status_da) VALUES(?,?,?,?,?,?,?,?,?)');
-   const seen=new Set();let order=0;
+   let order=maxOrder;
+   next.run('BEGIN');
    try{
     for(let i=1;i<salesRows.length;i++){
      const r=salesRows[i],code=cell(r,si('Kode Baru'));if(!code)continue;
-     const key=code.toUpperCase();if(seen.has(key))continue;seen.add(key);order++;
+     const key=code.toUpperCase();
+     if(knownKeys.has(key)){salesAlreadyPresent++;continue}
      const div=cell(r,si('DIV'));
-     const status=oldStatus.get(key)||(['AB2','AB3','AB23','AB4','SPC BB','HGT'].includes(div.toUpperCase())?'AKTIF':'TIDAK AKTIF');
+     const status=['AB2','AB3','AB23','AB4','SPC BB','HGT'].includes(div.toUpperCase())?'AKTIF':'TIDAK AKTIF';
+     order++;
      ins.run([code,cell(r,si('DEPO')),cell(r,si('AREA')),cell(r,si('TEAM')),cell(r,si('URUT')),div,cell(r,si('NAMA DA')),order,status]);
+     knownKeys.add(key);salesAdded++;
     }
-   }finally{ins.free()}
-   salesCount=seen.size;
+    next.run('COMMIT');
+   }catch(e){try{next.run('ROLLBACK')}catch(_){}throw e}
+   finally{ins.free()}
+   salesCount=existingSales.length+salesAdded;
   }
   const salesMap=mainSalesMapFromDb(next);
   if(hasTxt&&!salesMap.size)throw Error('Master Sales belum tersedia. Import Master DA terlebih dahulu atau pilih Master DA bersamaan dengan Data Customer.');
@@ -2520,7 +2528,7 @@ async function importSourceFiles(){
   afterOpen();
   const summary=[];
   if(hasTxt)summary.push(`${customerImported.toLocaleString('id-ID')} penugasan dari ${txtFiles.length} TXT Data Customer`);
-  if(sf)summary.push(`${salesCount.toLocaleString('id-ID')} Master DA`);
+  if(sf)summary.push(`${salesAdded.toLocaleString('id-ID')} DA baru ditambahkan · ${salesAlreadyPresent.toLocaleString('id-ID')} kode DA sudah ada dilewati · total ${salesCount.toLocaleString('id-ID')} Master DA`);
   if(cf)summary.push(`${coverCount.toLocaleString('id-ID')} Area Cover`);
   if(hasTxt)summary.push(`${customerSkipped.toLocaleString('id-ID')} baris dilewati`);
   if(hasTxt&&unmatchedDA.size)summary.push(`${unmatchedDA.size.toLocaleString('id-ID')} kode DA tidak ditemukan di Master Sales`);
