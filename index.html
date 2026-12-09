@@ -1828,7 +1828,7 @@ body.v95-tools-modal-open{overflow:hidden}
 
  <div id="pwDetailView" class="pw-view">
   <div class="panel">
-   <div class="pw-cardhead"><div><h3>Detail Data Pecah Wilayah · Cache V20.6 · SQLite 1.16.0</h3><span class="pw-muted">Struktur mengikuti sheet detail Excel asli (113 kolom). LPD dan OMS disediakan pada posisi aslinya; nilai LPD menunggu sumber LPD dimuat dan kolom OMS sengaja dikosongkan sementara.</span></div><span class="pw-pill" id="pwDetailBadge">Belum ada data</span></div>
+   <div class="pw-cardhead"><div><h3>Detail Data Pecah Wilayah · Cache V20.8 · SQLite 1.16.0</h3><span class="pw-muted">Struktur mengikuti sheet detail Excel asli (113 kolom). LPD dan OMS disediakan pada posisi aslinya; nilai LPD menunggu sumber LPD dimuat dan kolom OMS sengaja dikosongkan sementara.</span></div><span class="pw-pill" id="pwDetailBadge">Belum ada data</span></div>
    <div class="pw-detail-tabs" id="pwDetailTabs">
     <button type="button" class="active" data-pwdetail="pecah">Detail Pecah Wilayah</button>
     <button type="button" data-pwdetail="dbnaik">Detail DB Naik Turun</button>
@@ -1949,8 +1949,8 @@ body.v95-tools-modal-open{overflow:hidden}
  </div>
  <div id="pwExportView" class="pw-view">
   <div class="panel" id="pwSelectedExcelExportPanel">
-   <div class="pw-cardhead"><div><h3>Export Workbook Simulasi Pecah Wilayah</h3><span class="pw-muted">Pilih sheet yang diperlukan. Angka dan detail diambil dari simulasi aktif, DA-KEC, dan hasil TOBE pada database. GeoJSON Loader V20.7 (same-origin + raw GitHub fallback).</span></div><span class="pw-pill ok">Excel multi-sheet</span></div>
-   <div class="pw-notice">Lima sheet RKP mengikuti struktur workbook acuan: jumlah LL TOBE per kecamatan, DA TOBE, dan LL per Rute 1–6 untuk Pekan 1–3 serta 2–4. Sheet <b>LL RC</b> memuat detail DA, Rute, dan Pekan TOBE. Peta di sisi kanan RKP memakai poligon administrasi kecamatan dari BIG dan diberi warna menurut DA TOBE.</div>
+   <div class="pw-cardhead"><div><h3>Export Workbook Simulasi Pecah Wilayah</h3><span class="pw-muted">Pilih sheet yang diperlukan. Angka dan detail diambil dari simulasi aktif, DA-KEC, dan hasil TOBE pada database. GeoJSON Loader V20.8 (Area RKP + Area Cover per depo).</span></div><span class="pw-pill ok">Excel multi-sheet</span></div>
+   <div class="pw-notice">Lima sheet RKP mengikuti struktur workbook acuan: jumlah LL TOBE per kecamatan, DA TOBE, dan LL per Rute 1–6 untuk Pekan 1–3 serta 2–4. Sheet <b>LL RC</b> memuat detail DA, Rute, dan Pekan TOBE. Peta di sisi kanan RKP memakai kecamatan pada kolom Area, dicocokkan dengan Area Cover per depo dan diberi warna menurut DA TOBE.</div>
    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:12px 0">
     <div style="border:1px solid var(--line);border-radius:10px;padding:12px"><b style="display:block;margin-bottom:8px">Ringkasan Area / Tim</b>
      <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="rkp-btg2" checked>RKP BTG2</label>
@@ -6221,8 +6221,8 @@ async function pwBuildDetailCache(targetDb=db,lookupEnabled=!!pwAreaDaLookupEnab
       OR instr(' '||replace(upper(trim(a.team)),'-',' ')||' ',' OT ')>0))
      OR upper(trim(a.divisi)) IN ('AB4','SPC BB'))`).n||0);
  const maxRow=Number(detailVal('SELECT COALESCE(MAX(rowid),0) n FROM assignments').n||0);
- pw$('pwDetailBadge').textContent='V20.6 · Menyiapkan…';
- pw$('pwDetailSummary').textContent=`V20.6 · Menyiapkan cache Detail Pecah Wilayah · ${total.toLocaleString('id-ID')} data`;
+ pw$('pwDetailBadge').textContent='V20.8 · Menyiapkan…';
+ pw$('pwDetailSummary').textContent=`V20.8 · Menyiapkan cache Detail Pecah Wilayah · ${total.toLocaleString('id-ID')} data`;
  pw$('pwDetailPageInfo').textContent='Membangun ringkasan dan indeks…';
  pw$('pwDetailRows').innerHTML='<tr><td colspan="40" class="pw-empty">Menyiapkan data Detail Pecah Wilayah. Proses ini dilakukan bertahap agar browser tetap responsif…</td></tr>';
 
@@ -6892,7 +6892,7 @@ async function pwRenderDetail(){
   [[63,x.customer_code],[64,x.da_asis],[65,1],[66,x.rute_asis],[67,0],[72,x.nama_da],[73,x.da_asis],[74,1],[75,x.rute_asis],[76,0],[82,x.urut],[83,x.da_asis],[84,x.rute_asis],[85,x.pekan_asis],[87,x.ll_asis_count],[89,1],[90,x.customer_code],[91,x.customer_label],[92,x.alamat],[93,x.kecamatan],[94,x.kelurahan],[95,x.lk],[96,x.tipe_rute],[97,x.rute_asis],[98,x.pekan_asis],[99,x.nama_da],[100,x.da_asis],[101,x.depo],[102,x.area],[103,x.team],[105,x.da_tobe],[106,x.da_tobe],[107,x.rute_tobe],[108,x.pekan_tobe],[109,x.depo],[110,x.area],[111,x.team],[112,x.usulan||''],[113,proc]].forEach(([n,v])=>put(n,v));
   return '<tr data-pw-compact-row="1">'+visibleCols.map(n=>{const v=c[n-1]??'';const s=String(v);return `<td title="${s.length>80?pwEscape(s):''}">${pwEscape(s)}</td>`}).join('')+'</tr>';
  }).join('');
- pw$('pwDetailBadge').textContent=total.toLocaleString('id-ID')+' baris · V20.6 · SQLite 1.16.0';pw$('pwDetailSummary').textContent=`${total.toLocaleString('id-ID')} data · halaman ${pwDetailPage+1} dari ${pages}`;pw$('pwDetailPageInfo').textContent=`Menampilkan ${total?pwDetailPage*size+1:0}–${Math.min(total,(pwDetailPage+1)*size)} dari ${total.toLocaleString('id-ID')}`;pw$('pwDetailPrev').disabled=pwDetailPage<=0;pw$('pwDetailNext').disabled=pwDetailPage>=pages-1;
+ pw$('pwDetailBadge').textContent=total.toLocaleString('id-ID')+' baris · V20.8 · SQLite 1.16.0';pw$('pwDetailSummary').textContent=`${total.toLocaleString('id-ID')} data · halaman ${pwDetailPage+1} dari ${pages}`;pw$('pwDetailPageInfo').textContent=`Menampilkan ${total?pwDetailPage*size+1:0}–${Math.min(total,(pwDetailPage+1)*size)} dari ${total.toLocaleString('id-ID')}`;pw$('pwDetailPrev').disabled=pwDetailPage<=0;pw$('pwDetailNext').disabled=pwDetailPage>=pages-1;
  const foot={pecah:'Detail Pecah Wilayah merupakan tampilan gabungan assignment aktif dengan sumber Usulan, RKP Naik Turun, Gabung, dan pemetaan area yang telah diterapkan. Kolom Sumber Data dapat berisi lebih dari satu jenis data; ini belum merupakan klasifikasi final CR/PR/GB/PW.',dbnaik:'DB Naik Turun dihitung dari customer unik pada AB2 dan AB3. Setiap divisi memiliki lookup RKP sendiri; jika customer tidak ditemukan pada RKP divisi tersebut, TOBE mengikuti ASIS.',rkp:'Menampilkan 16 kolom RKP Naik Turun. A-K berasal dari input manual; L-P dihitung/lookup dari Master Sales dan konversi RUTE/PEKAN.',usulan:'Menampilkan baris Usulan yang diimport. Klik Detail untuk melihat seluruh kolom sumber asli.',gabung:'Menampilkan pasangan customer ASIS dan customer TOBE. Klik Detail untuk memeriksa seluruh kolom sumber.'};pw$('pwDetailFoot').textContent=foot[type];pwApplyDetailColumnVisibility();
 }
 function pwShowDetailRaw(type,id){
@@ -7549,7 +7549,7 @@ function pwAddDetailDbNaikSheet(wb){
  return source.length;
 }
 
-function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson){
+function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson,geoPlan=null){
  const slot=teamDef.slot;
  const maps=rows('SELECT * FROM pw_area_map WHERE active=1 ORDER BY source_order,id').filter(m=>pwAreaSlotMatches(m,slot));
  const details=rows(`SELECT assignment_id,customer_code,customer_label,status_customer,depo,divisi,team,kecamatan,da_asis,da_tobe,rute_tobe,pekan_tobe,area_map_id FROM pw_detail_cache WHERE upper(trim(divisi))=upper(?) ORDER BY depo,kecamatan,customer_code`,[slot.divisi]).filter(d=>pwAreaSlotMatches({divisi:d.divisi,team:d.team},slot));
@@ -7578,7 +7578,7 @@ function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson){
  ws.mergeCells('G1:L1');ws.getCell('G1').value='1-3';ws.mergeCells('M1:R1');ws.getCell('M1').value='2-4';
  ws.getCell('B2').value=teamDef.title;ws.mergeCells('G2:L2');ws.getCell('G2').value='1-3';ws.mergeCells('M2:R2');ws.getCell('M2').value='2-4';
  const headers=['DEPO','AREA','LL','DA TO BE','LL/RUTE','1','2','3','4','5','6','1','2','3','4','5','6'];headers.forEach((v,i)=>{ws.getCell(3,i+2).value=v});
- allRows.forEach((x,i)=>{const row=i+4;const vals=[x.wil,x.kecamatan,x.total,x.target,'',...x.routes];vals.forEach((v,j)=>{const c=ws.getCell(row,j+2);c.value=v;if(j===2||j>=5)c.numFmt='#,##0';if(j===3)c.numFmt='@';c.alignment={vertical:'middle',horizontal:(j===1||j===3)?'left':'center'};c.border={bottom:{style:'hair',color:{argb:'FFE2E8F0'}}};if(row%2===0)c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFF8FAFC'}};});});
+ allRows.forEach((x,i)=>{const row=i+4;const vals=[x.depo,x.kecamatan,x.total,x.target,'',...x.routes];vals.forEach((v,j)=>{const c=ws.getCell(row,j+2);c.value=v;if(j===2||j>=5)c.numFmt='#,##0';if(j===3)c.numFmt='@';c.alignment={vertical:'middle',horizontal:(j===1||j===3)?'left':'center'};c.border={bottom:{style:'hair',color:{argb:'FFE2E8F0'}}};if(row%2===0)c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFF8FAFC'}};});});
  for(let c=2;c<=18;c++){const cell=ws.getCell(3,c);cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF334155'}};cell.font={bold:true,color:{argb:'FFFFFFFF'}};cell.alignment={horizontal:'center',vertical:'middle',wrapText:true};cell.border={top:{style:'thin',color:{argb:'FFCBD5E1'}},bottom:{style:'thin',color:{argb:'FFCBD5E1'}},left:{style:'thin',color:{argb:'FFCBD5E1'}},right:{style:'thin',color:{argb:'FFCBD5E1'}}};}ws.getRow(3).height=26;
  ws.getCell('B1').value=slot.kind==='bintang'?'RKP BINTANG':slot.kind==='ot'?'RKP OPERASIONAL':'RKP AB4';ws.getCell('B1').font={bold:true,color:{argb:'FF0F3B66'}};ws.getCell('C1').font={bold:true,color:{argb:'FF0F3B66'}};
  ws.getCell('G1').font={bold:true,color:{argb:'FF854D0E'}};ws.getCell('M1').font={bold:true,color:{argb:'FF0E7490'}};ws.getCell('B2').font={bold:true,color:{argb:'FFFFFFFF'}};ws.getCell('B2').fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF334155'}};ws.getRow(1).height=22;ws.getRow(2).height=22;
@@ -7587,8 +7587,8 @@ function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson){
  ws.autoFilter=`B3:R${Math.max(3,ws.rowCount)}`;
  let mapPreview='';
  if(includeMap){
-  const mapInfo=pwRenderAreaCoverMapCanvas(slot,maps,geojson);
-  if(!mapInfo.matched)throw new Error(`Peta ${teamDef.sheet}: poligon kecamatan tersedia, tetapi nama Wil/Kecamatan DA-KEC tidak cocok. Periksa awalan Kab./Kota/Kec. dan ejaan kecamatan.`);
+  const mapInfo=pwRenderAreaCoverMapCanvas(slot,maps,geojson,geoPlan);
+  if(!mapInfo.matched)throw new Error(`Peta ${teamDef.sheet}: tidak ada fitur GeoJSON yang cocok dengan Area pada RKP dan Area Cover. Periksa nama kecamatan serta kode KEMENDAGRI pada depo terkait.`);
   mapPreview=mapInfo.base64||'';
   ws.mergeCells('T1:AN1');ws.getCell('T1').value=`PETA ADMINISTRASI KECAMATAN · ${slot.header}`;ws.getCell('T1').font={bold:true,size:12,color:{argb:'FFFFFFFF'}};ws.getCell('T1').fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0F3B66'}};ws.getCell('T1').alignment={horizontal:'center',vertical:'middle'};
   const img=wb.addImage({base64:mapInfo.base64,extension:'png'});ws.addImage(img,'T2:AN35');
@@ -7599,7 +7599,7 @@ function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson){
  return {rows:allRows.length,mapCount:maps.length,mapPreview};
 }
 // GeoJSON Provinsi Jawa Tengah diproses offline dan dibagi per kabupaten/kota.
-// Manifest kecil dimuat sekali; file geometri hanya diambil untuk Wil yang dipakai
+// Manifest dan indeks kecamatan kecil dimuat sekali; file geometri hanya diambil untuk Area yang dipakai
 // oleh sheet terpilih. Hasil geometri tidak disimpan di global state agar heap browser
 // kembali ringan setelah workbook selesai dibangun.
 const pwJatengAdminRawBaseUrl='https://raw.githubusercontent.com/benibennn8888-jpg/CustomerStudio-V95/main/geojson_jateng/';
@@ -7698,6 +7698,165 @@ function pwJatengFindManifestItems(value,manifest){
  if(kind)matches=matches.filter(x=>kind==='kota'?/^\s*KOTA\b/i.test(String(x.name||'')):!/^\s*KOTA\b/i.test(String(x.name||'')));
  return matches;
 }
+
+// GeoJSON lookup is driven by the RKP "AREA" value (DA-KEC kec2/kec1),
+// never by the DA-KEC "Wil" label. "Wil" can be a routing zone such as JTB/JTS,
+// not a kabupaten/kota. The compact district index avoids loading all 35 files.
+let pwJatengDistrictIndexPromise=null;
+async function pwLoadJatengDistrictIndex(){
+ if(!pwJatengDistrictIndexPromise){
+  pwJatengDistrictIndexPromise=(async()=>{
+   const bases=[pwJatengAdminResolvedBaseUrl,...pwJatengAdminBaseCandidates()].filter(Boolean);
+   const result=await pwJatengReadJsonFromBases('district-index.json',bases);
+   const index=result.data;
+   if(index?.type!=='CustomerStudioAdminDistrictIndex'||!Array.isArray(index.districts)||!index.districts.length)
+    throw new Error(`Indeks kecamatan GeoJSON tidak valid dari ${result.url}.`);
+   const byKey=new Map(),byCode=new Map();
+   for(const item of index.districts){
+    const key=String(item.key||pwExportDistrictKey(item.name)||'').trim();
+    const countyCode=String(item.county_code||'').trim();
+    if(!key||!countyCode)continue;
+    if(!byKey.has(key))byKey.set(key,[]);
+    byKey.get(key).push(item);
+    const code=String(item.district_code||'').replace(/\D/g,'');
+    if(code){if(!byCode.has(code))byCode.set(code,[]);byCode.get(code).push(item);}
+   }
+   return {index,byKey,byCode,url:result.url};
+  })().catch(error=>{pwJatengDistrictIndexPromise=null;throw error;});
+ }
+ return pwJatengDistrictIndexPromise;
+}
+function pwJatengAreaDistrictKey(value){
+ return String(pwExportDistrictKey(value)||'').replace(/[^A-Z0-9]/g,'');
+}
+function pwJatengAreaMapSignature(m){
+ return [
+  String(m?.depo||'').trim().toUpperCase(),
+  String(m?.wil||'').trim().toUpperCase(),
+  pwJatengAreaDistrictKey(m?.kec1),
+  pwJatengAreaDistrictKey(m?.kec2),
+  String(m?.kemendagri||'').trim().toUpperCase(),
+  String(m?.podes||'').trim().toUpperCase()
+ ].join('|');
+}
+function pwJatengDistrictCodeMatches(sourceCode,districtCode){
+ const a=String(sourceCode??'').replace(/\D/g,'');
+ const b=String(districtCode??'').replace(/\D/g,'');
+ if(a.length<6||b.length<6)return false;
+ return a===b||(a.length>b.length&&a.startsWith(b))||(b.length>a.length&&b.startsWith(a));
+}
+function pwJatengUniqueCountyCandidates(items){
+ const byCode=new Map();
+ for(const x of items||[]){
+  const code=String(x.county_code||'').trim();
+  if(code&&!byCode.has(code))byCode.set(code,{code,name:String(x.county_name||'').trim()});
+ }
+ return [...byCode.values()];
+}
+async function pwResolveJatengAreaCoverPlan(maps,teamDef,statusFn){
+ const selectedMaps=[...(maps||[])];
+ if(!selectedMaps.length)throw new Error(`${teamDef.sheet}: tidak ada baris Area Cover aktif pada DA-KEC untuk tim ${teamDef.slot.header}.`);
+ const loaded=await pwLoadJatengDistrictIndex();
+ const uniqueRows=new Map();
+ for(const m of selectedMaps){
+  const sig=pwJatengAreaMapSignature(m);
+  if(!uniqueRows.has(sig))uniqueRows.set(sig,m);
+ }
+ const records=[];
+ for(const [signature,m] of uniqueRows){
+  // This is exactly the value written to column AREA on each RKP sheet.
+  const area=String(m.kec2||m.kec1||'').trim();
+  const key=pwJatengAreaDistrictKey(area);
+  const allCandidates=loaded.byKey.get(key)||[];
+  const codeCandidates=allCandidates.filter(x=>pwJatengDistrictCodeMatches(m.kemendagri,x.district_code));
+  const candidates=pwJatengUniqueCountyCandidates(codeCandidates.length?codeCandidates:allCandidates);
+  // Kecamatan1 can provide a second, independent geographic hint for a row
+  // whose AREA value is ambiguous in the province-wide list.
+  const contextKeys=[m.kec1,m.kec2].map(pwJatengAreaDistrictKey).filter(x=>x&&x!==key);
+  const contextCountyCodes=new Set();
+  for(const contextKey of contextKeys){
+   const contextCandidates=pwJatengUniqueCountyCandidates(loaded.byKey.get(contextKey)||[]);
+   if(contextCandidates.length===1)contextCountyCodes.add(contextCandidates[0].code);
+  }
+  records.push({
+   signature,
+   depo:String(m.depo||'').trim(),
+   wil:String(m.wil||'').trim(),
+   area,
+   areaKey:key,
+   kemendagri:String(m.kemendagri||'').trim(),
+   candidates,
+   contextCountyCodes,
+   county:null,
+   matchSource:codeCandidates.length?'KEMENDAGRI':(candidates.length===1?'nama kecamatan':'')
+  });
+ }
+ // Use exact/unique district matches as geographic evidence inside the same
+ // depo + Wil cover group. Wil is only a grouping key here; never a county name.
+ const groupCounties=new Map(),depoCounties=new Map();
+ const addCounty=(map,key,code)=>{
+  if(!map.has(key))map.set(key,new Set());
+  map.get(key).add(code);
+ };
+ for(const r of records){
+  const group=[r.depo.toUpperCase(),r.wil.toUpperCase()].join('|');
+  if(r.candidates.length===1)r.county=r.candidates[0];
+  const evidenceCodes=new Set([
+   ...(r.county?[r.county.code]:[]),
+   ...[...(r.contextCountyCodes||[])]
+  ]);
+  for(const code of evidenceCodes){
+   addCounty(groupCounties,group,code);
+   addCounty(depoCounties,r.depo.toUpperCase(),code);
+  }
+ }
+ // Resolve duplicate district names (e.g. Kaliwungu, Karanganyar) using the
+ // other kecamatan already assigned to that depot/Wil cover group.
+ for(const r of records){
+  if(r.county||!r.candidates.length)continue;
+  const sameRowHints=r.candidates.filter(x=>r.contextCountyCodes?.has(x.code));
+  if(sameRowHints.length===1){
+   r.county=sameRowHints[0];r.matchSource='kecamatan pendamping pada Area Cover';continue;
+  }
+  const group=[r.depo.toUpperCase(),r.wil.toUpperCase()].join('|');
+  const groupSet=groupCounties.get(group)||new Set();
+  let narrowed=r.candidates.filter(x=>groupSet.has(x.code));
+  if(narrowed.length!==1){
+   const depoSet=depoCounties.get(r.depo.toUpperCase())||new Set();
+   const byDepo=r.candidates.filter(x=>depoSet.has(x.code));
+   if(byDepo.length===1)narrowed=byDepo;
+  }
+  if(narrowed.length===1){
+   r.county=narrowed[0];
+   r.matchSource='area cover depo/Wil';
+  }
+ }
+ const unresolved=records.filter(r=>!r.county);
+ if(unresolved.length){
+  const details=unresolved.slice(0,12).map(r=>{
+   const choices=r.candidates.length?r.candidates.map(c=>`${c.name} (${c.code})`).join('/'):'tidak ada kecamatan dengan nama tersebut di GeoJSON';
+   return `${r.depo||'(depo kosong)'} · Area "${r.area||'(kosong)'}" · Wil ${r.wil||'-'} · kandidat: ${choices}${r.kemendagri?` · KEMENDAGRI ${r.kemendagri}`:''}`;
+  });
+  throw new Error(`Pemetaan GeoJSON untuk ${teamDef.sheet} belum dapat dipastikan dari Area Cover. Periksa nama Area/Kecamatan dan kode KEMENDAGRI pada modul DA-KEC. ${details.join(' || ')}`);
+ }
+ const countyByCode=new Map();
+ const rowCountyBySignature=new Map();
+ for(const r of records){
+  countyByCode.set(r.county.code,r.county);
+  rowCountyBySignature.set(r.signature,r.county.code);
+ }
+ const counties=[...countyByCode.values()];
+ if(typeof statusFn==='function')statusFn(`Area Cover ${teamDef.sheet}: ${records.length.toLocaleString('id-ID')} kecamatan pada ${new Set(records.map(r=>r.depo)).size} depo · ${counties.length} kabupaten/kota teridentifikasi…`);
+ return {
+  counties,
+  countyCodes:new Set(counties.map(x=>x.code)),
+  areaKeys:new Set(records.map(r=>r.county.code+'|'+r.areaKey)),
+  rowCountyBySignature,
+  records,
+  indexUrl:loaded.url
+ };
+}
+
 async function pwFetchLocalJatengGeoJSON(countyNames,statusFn){
  let manifest;
  try{manifest=await pwLoadJatengAdminManifest();}
@@ -7755,11 +7914,23 @@ async function pwFetchBigAdminGeoJSON(countyNames,statusFn){
  }
  return {type:'FeatureCollection',features,source:local.manifestUrl?'GeoJSON lokal Jawa Tengah / fallback BIG':'fallback BIG'};
 }
-function pwRenderAreaCoverMapCanvas(slot,maps,geojson){
- const mapped=new Map();const counties=new Set();
- for(const m of maps){const county=pwExportCountyKey(m.wil),district=pwExportDistrictKey(m.kec2||m.kec1);if(!county||!district)continue;counties.add(county);const key=county+'|'+district;if(!mapped.has(key))mapped.set(key,new Set());const da=pwDaCode(m.da_tobe||m.da_asis);if(da)mapped.get(key).add(da);}
- const features=(geojson.features||[]).filter(f=>counties.has(pwExportCountyKey(f.properties?.wadmkk||f.properties?.WADMKK)));
- const matchFeatures=features.filter(f=>mapped.has(pwExportCountyKey(f.properties?.wadmkk||f.properties?.WADMKK)+'|'+pwExportDistrictKey(f.properties?.wadmkc||f.properties?.WADMKC)));
+function pwRenderAreaCoverMapCanvas(slot,maps,geojson,geoPlan){
+ const mapped=new Map();
+ for(const m of maps){
+  const district=pwJatengAreaDistrictKey(m.kec2||m.kec1);
+  const countyCode=geoPlan?.rowCountyBySignature?.get(pwJatengAreaMapSignature(m));
+  if(!countyCode||!district)continue;
+  const key=countyCode+'|'+district;
+  if(!mapped.has(key))mapped.set(key,new Set());
+  const da=pwDaCode(m.da_tobe||m.da_asis);if(da)mapped.get(key).add(da);
+ }
+ const features=(geojson.features||[]).filter(f=>{
+  const p=f.properties||{};
+  const countyCode=String(p.kode_kk||'').trim();
+  const district=pwJatengAreaDistrictKey(p.wadmkc||p.WADMKC);
+  return countyCode&&district&&geoPlan?.countyCodes?.has(countyCode)&&mapped.has(countyCode+'|'+district);
+ });
+ const matchFeatures=features;
  if(!matchFeatures.length)return {matched:0,multi:0,base64:''};
  const daCodes=[...new Set([...mapped.values()].flatMap(s=>[...s]))].sort((a,b)=>a.localeCompare(b));
  const palette=['#2563EB','#DC2626','#059669','#7C3AED','#D97706','#0891B2','#DB2777','#65A30D','#4F46E5','#EA580C','#0D9488','#9333EA','#C026D3','#CA8A04','#0284C7','#16A34A','#B91C1C','#475569'];
@@ -7767,7 +7938,7 @@ function pwRenderAreaCoverMapCanvas(slot,maps,geojson){
  const paths=[];let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
  const projectRaw=(lon,lat)=>{const mid=0.5*((-8)+(-7));return [lon*Math.cos(mid*Math.PI/180),lat];};
  const polygonsFor=geometry=>{if(!geometry)return[];if(geometry.type==='Polygon')return [geometry.coordinates||[]];if(geometry.type==='MultiPolygon')return geometry.coordinates||[];return[];};
- for(const f of features){const county=pwExportCountyKey(f.properties?.wadmkk||f.properties?.WADMKK),district=pwExportDistrictKey(f.properties?.wadmkc||f.properties?.WADMKC),key=county+'|'+district,polys=polygonsFor(f.geometry);if(!polys.length)continue;const all=[];for(const poly of polys)for(const ring of poly)for(const pt of ring){const xy=projectRaw(Number(pt[0]),Number(pt[1]));all.push(xy);minX=Math.min(minX,xy[0]);maxX=Math.max(maxX,xy[0]);minY=Math.min(minY,xy[1]);maxY=Math.max(maxY,xy[1]);}paths.push({county,district,name:String(f.properties?.wadmkc||f.properties?.WADMKC||district),polys,key});}
+ for(const f of features){const county=String(f.properties?.kode_kk||'').trim(),district=pwJatengAreaDistrictKey(f.properties?.wadmkc||f.properties?.WADMKC),key=county+'|'+district,polys=polygonsFor(f.geometry);if(!polys.length)continue;const all=[];for(const poly of polys)for(const ring of poly)for(const pt of ring){const xy=projectRaw(Number(pt[0]),Number(pt[1]));all.push(xy);minX=Math.min(minX,xy[0]);maxX=Math.max(maxX,xy[0]);minY=Math.min(minY,xy[1]);maxY=Math.max(maxY,xy[1]);}paths.push({county,district,name:String(f.properties?.wadmkc||f.properties?.WADMKC||district),polys,key});}
  if(!paths.length||!Number.isFinite(minX))return {matched:0,multi:0,base64:''};
  const canvas=document.createElement('canvas');canvas.width=1400;canvas.height=860;const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Canvas browser tidak tersedia untuk menggambar peta Excel.');
  ctx.fillStyle='#F8FAFC';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#0F172A';ctx.font='bold 27px Arial';ctx.fillText('PETA AREA COVER · '+slot.header,30,42);ctx.fillStyle='#475569';ctx.font='16px Arial';ctx.fillText('Batas administrasi kecamatan · pewarnaan berdasarkan DA TOBE',30,70);
@@ -7819,18 +7990,18 @@ async function pwBuildSelectedWorkbook(selected,statusFn=pwExportStatus){
  const wb=new ExcelJS.Workbook();wb.creator='CustomerStudio V95';wb.subject='Output Simulasi Pecah Wilayah';wb.title='Simulasi Pecah Wilayah';wb.created=new Date();
  let totalRows=0;const mapPreviews={};
  for(const def of teamDefs){
-  let geojson=null;
+  let geojson=null,geoPlan=null;
   if(includeMap){
-   const countyNames=[...new Set(allMaps.filter(m=>pwAreaSlotMatches(m,def.slot)).map(m=>pwExportCountyKey(m.wil)).filter(Boolean))];
-   if(!countyNames.length)throw new Error(`Belum ada Wil/kecamatan pada DA-KEC untuk ${def.sheet}.`);
-   statusFn(`Memuat poligon lokal untuk ${def.sheet} · ${countyNames.length.toLocaleString('id-ID')} kabupaten/kota…`);
+   const areaMaps=allMaps.filter(m=>pwAreaSlotMatches(m,def.slot));
+   geoPlan=await pwResolveJatengAreaCoverPlan(areaMaps,def,statusFn);
+   const countyNames=geoPlan.counties.map(x=>x.name);
    geojson=await pwFetchBigAdminGeoJSON(countyNames,statusFn);
   }
   statusFn(`Menyusun ${def.sheet}…`);
   // This is intentionally after the optional GeoJSON await. Revalidate the
   // TEMP cache on the current db connection immediately before the sync SQL read.
   const result=await pwWithWorkbookDetailCache(
-   ()=>pwAddRKPSummarySheet(wb,def,includeMap,geojson),`sheet ${def.sheet}`
+   ()=>pwAddRKPSummarySheet(wb,def,includeMap,geojson,geoPlan),`sheet ${def.sheet}`
   );
   totalRows+=result.rows;
   if(result.mapPreview)mapPreviews[def.sheet]=result.mapPreview;

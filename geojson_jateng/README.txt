@@ -1,13 +1,14 @@
-Aset batas administrasi Jawa Tengah untuk CustomerStudio V95 V20.3.
+GeoJSON Jawa Tengah - aset pratinjau Excel Pecah Wilayah
 
-Folder ini wajib disalin/diunggah utuh ke root repository GitHub Pages, sejajar dengan index.html.
+manifest.json
+- Daftar file per kabupaten/kota.
 
-- manifest.json: daftar kabupaten/kota dan nama file poligon.
-- 33_XX.json: poligon kecamatan per kabupaten/kota.
+district-index.json
+- Indeks nama kecamatan -> kode kecamatan dan kabupaten/kota.
+- Dipakai untuk mencocokkan kolom AREA RKP dengan Area Cover per Depo.
+- File ini kecil; browser tidak perlu memuat seluruh GeoJSON provinsi.
 
-Browser hanya mengambil file untuk kabupaten/kota yang digunakan sheet RKP aktif. Tidak perlu mengunggah GeoJSON asli 48 MB.
-
-Sumber: Provinsi Jawa Tengah-KECAMATAN(1).geojson yang diberikan pengguna.
-Jumlah: 576 poligon kecamatan, 35 kabupaten/kota.
-Pengolahan offline: simplify preserve_topology, toleransi 0.0002 derajat, koordinat 6 desimal.
-Aset ini untuk visualisasi pratinjau Excel, bukan pengukuran batas hukum atau survei presisi.
+33_*.json
+- FeatureCollection per kabupaten/kota.
+- File geometri hanya dimuat saat kecamatan pada Area Cover untuk sheet RKP terpilih membutuhkannya.
+- Geometri disederhanakan untuk gambar pratinjau, bukan untuk penetapan batas hukum.
