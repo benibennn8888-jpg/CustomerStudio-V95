@@ -8259,7 +8259,7 @@ function pwRenderAreaCoverMapCanvas(slot,maps,geojson,geoPlan){
    ring.forEach((pt,i)=>{const xy=project(pt);commands.push((i?'L':'M')+fmt(xy[0])+' '+fmt(xy[1]));});
    commands.push('Z');
   }
-  svgParts.push('<path id="'+item.id+'" data-kecamatan="'+xmlEscape(item.name)+'" d="'+commands.join(' ')+'" fill="none" stroke="#252525" stroke-width="1.45"/>');
+  svgParts.push('<path id="'+item.id+'" data-kecamatan="'+xmlEscape(item.name)+'" d="'+commands.join(' ')+'" fill="none" fill-rule="evenodd" stroke="#252525" stroke-width="1.45"/>');
  }
  svgParts.push('</g><g id="nama-kecamatan" font-family="Arial, sans-serif" font-size="15" font-weight="500" text-anchor="middle" fill="#111111">');
  for(const item of featuresOut){
