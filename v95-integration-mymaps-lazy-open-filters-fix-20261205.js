@@ -2527,18 +2527,6 @@ let v95FieldSurveyStatusLoaded = false;
 let v95FieldSurveyStatusUpdatedAt = 0;
 let v95FieldSurveyStatusLoadPromise = null;
 let v95FieldSelectedCustomer = null;
-// Cache the heavy active-customer aggregation between page opens.
-let v95FieldCustomersCacheDb = null;
-let v95FieldCustomersCacheStamp = '';
-let v95FieldCustomersCache = null;
-let v95FieldCustomerSearchTimer = null;
-let v95FieldCustomerSearchSequence = 0;
-function v95FieldGetCustomerCacheStamp(){
- try{
-  const changes=Number(val('SELECT total_changes() n')?.n||0);
-  return changes+'|'+String(window.__v95PerfRevision||0);
- }catch(_){return 'revision:'+String(window.__v95PerfRevision||0);}
-}
 
 function v95FieldSurveyStatusStorageKey(){
  return `CustomerStudioV95:surveyStatus:${String(v95Session?.user?.id||'anonymous')}`;
@@ -2548,10 +2536,10 @@ function v95FieldSurveyStatusPaintState(message=''){
  const hint=document.getElementById('v95FieldSurveyStatusHint');
  // Keep the dropdown interactive while the first status query is loading.
  // A disabled select looked like an empty control whenever Supabase/RLS was slow.
- if(select){select.disabled=false;select.setAttribute('aria-busy',v95FieldSurveyStatusLoaded?'false':'true');}
+ if(select){select.disabled=false;select.setAttribute('aria-busy',v95FieldSurveyStatusLoadPromise?'true':'false');}
  if(hint)hint.textContent=message||(v95FieldSurveyStatusLoaded
   ?`Status berdasarkan tanggal terakhir survey · ${v95FormatNumber(v95FieldSurveyStatusByCustomer.size)} customer memiliki tanggal survey.`
-  :'Status tanggal survey dimuat saat filter status dipakai atau daftar diperbarui agar halaman tetap ringan.');
+  :'Status survey belum dimuat. Pilih filter Sudah/Belum Survey untuk mengambil data dari Supabase.');
 }
 function v95FieldRestoreSurveyStatusCache(){
  if(v95FieldSurveyStatusLoaded)return true;
@@ -2719,7 +2707,7 @@ function v95FieldActiveQuery(){
    AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
    AND (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB4','SPC BB')
      OR (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))='AB23' AND upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,'')))='2443-PWK'))
-`);
+  ORDER BY c.customer_label COLLATE NOCASE,c.customer_code`);
 }
 function v95FieldParseCoordinates(lat,lon,gpsText=''){
  const a=Number(lat),b=Number(lon);
@@ -2774,53 +2762,37 @@ function v95FieldBuildUniqueCustomers(){
   (a.depo||'').localeCompare(b.depo||'','id')||
   (a.kecamatan||'').localeCompare(b.kecamatan||'','id')||
   (a.kelurahan||'').localeCompare(b.kelurahan||'','id'));
- return [...map.values()].map(x=>{
-  const item={
-   customer_code:x.customer_code,customer_label:x.customer_label,
-   depo:[...x.depos].join(', '),divisi:[...x.divisions].join(', '),
-   depos:[...x.depos].sort((a,b)=>a.localeCompare(b,'id')),
-   divisions:[...x.divisions].sort((a,b)=>a.localeCompare(b,'id')),
-   kecamatan:[...x.kecamatans].join(', '),kelurahan:[...x.kelurahans].join(', '),
-   kecamatans:[...x.kecamatans].sort((a,b)=>a.localeCompare(b,'id')),
-   kelurahans:[...x.kelurahans].sort((a,b)=>a.localeCompare(b,'id')),
-   coverage:x.coverage,lat:x.lat,lon:x.lon
-  };
-  item._baseSearch=[item.customer_code,item.customer_label,item.divisi].join(' ').toLocaleLowerCase('id-ID');
-  item.coverage.forEach(a=>{a._searchText=[a.depo,a.kecamatan,a.kelurahan].join(' ').toLocaleLowerCase('id-ID');});
-  return item;
- }).sort((a,b)=>a.customer_label.localeCompare(b.customer_label,'id')||a.customer_code.localeCompare(b.customer_code,'id'));
+ return [...map.values()].map(x=>({
+  customer_code:x.customer_code,customer_label:x.customer_label,
+  depo:[...x.depos].join(', '),divisi:[...x.divisions].join(', '),
+  depos:[...x.depos].sort((a,b)=>a.localeCompare(b,'id')),
+  divisions:[...x.divisions].sort((a,b)=>a.localeCompare(b,'id')),
+  kecamatan:[...x.kecamatans].join(', '),kelurahan:[...x.kelurahans].join(', '),
+  kecamatans:[...x.kecamatans].sort((a,b)=>a.localeCompare(b,'id')),
+  kelurahans:[...x.kelurahans].sort((a,b)=>a.localeCompare(b,'id')),
+  coverage:x.coverage,lat:x.lat,lon:x.lon
+ }));
 }
-async function v95FieldRefreshCustomers(force=false){
+async function v95FieldRefreshCustomers(){
  const count=document.getElementById('v95FieldSurveyActiveCount'),info=document.getElementById('v95FieldSurveySearchInfo');
  const results=document.getElementById('v95FieldSurveyCustomerResults');
- if(!db||!v95CloudReady){if(info)info.textContent='Menunggu database Supabase selesai dimuat.';if(results)results.innerHTML='<div class="notice">Database belum siap.</div>';return false;}
- const stamp=v95FieldGetCustomerCacheStamp();
- const cacheValid=!force&&v95FieldCustomersCacheDb===db&&v95FieldCustomersCacheStamp===stamp&&Array.isArray(v95FieldCustomersCache);
- if(count)count.textContent=cacheValid?v95FormatNumber(v95FieldCustomersCache.length):'Memuat…';
- if(!cacheValid&&results)results.innerHTML='<div class="muted small">Mengambil customer aktif dari database…</div>';
+ if(!db||!v95CloudReady){if(info)info.textContent='Menunggu database Supabase selesai dimuat.';if(results)results.innerHTML='<div class="notice">Database belum siap.</div>';return;}
+ if(count)count.textContent='Memuat…';
+ if(results)results.innerHTML='<div class="muted small">Mengambil customer aktif dari database…</div>';
  try{
   v95FieldRestoreSurveyStatusCache();
-  if(cacheValid){
-   v95FieldActiveCustomers=v95FieldCustomersCache;
-  }else{
-   v95FieldActiveCustomers=v95FieldBuildUniqueCustomers();
-   v95FieldCustomersCacheDb=db;
-   v95FieldCustomersCacheStamp=v95FieldGetCustomerCacheStamp();
-   v95FieldCustomersCache=v95FieldActiveCustomers;
-  }
+  v95FieldActiveCustomers=v95FieldBuildUniqueCustomers();
   v95FieldPopulateFilters();
   if(count)count.textContent=v95FormatNumber(v95FieldActiveCustomers.length);
-  if(info)info.textContent=`Daftar ${cacheValid?'dari cache lokal':'terbaru dari database'}: status customer Aktif · DA Aktif di Master Sales · HP/Rute 1–6 · ${v95FormatNumber(v95FieldActiveCustomers.length)} kode customer unik.`;
+  if(info)info.textContent=`Daftar terbaru dari database: status customer Aktif · DA Aktif di Master Sales · HP/Rute 1–6 · ${v95FormatNumber(v95FieldActiveCustomers.length)} kode customer unik.`;
   v95FieldSurveyStatusPaintState();
   v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
-  // Avoid downloading both complete survey-history tables on every page open.
-  // Status data loads when the user selects a status filter or explicitly refreshes.
-  return true;
+  // Avoid pulling both complete Supabase survey tables during normal page-open.
+  // The full status map is fetched only when the user asks for a status filter.
  }catch(e){
   if(count)count.textContent='—';
   if(info)info.textContent='Gagal membaca daftar customer aktif: '+(e.message||e);
   if(results)results.innerHTML=`<div class="notice">Gagal mengambil customer: ${v95Esc(e.message||e)}</div>`;
-  return false;
  }
 }
 function v95FieldFillOneFilter(id,values,placeholder){
@@ -2884,7 +2856,8 @@ function v95FieldFilteredCustomers(searchText=''){
   const areas=v95FieldAreaRows(x);
   const matching=areas.filter(a=>(!f.depo||v95FieldNormAreaValue(a.depo)===v95FieldNormAreaValue(f.depo))&&(!f.kecamatan||v95FieldNormAreaValue(a.kecamatan)===v95FieldNormAreaValue(f.kecamatan))&&(!f.kelurahan||v95FieldNormAreaValue(a.kelurahan)===v95FieldNormAreaValue(f.kelurahan)));
   if(!matching.length)return false;
-  const textMatch=!q||String(x._baseSearch||'').includes(q)||matching.some(a=>String(a._searchText||'').includes(q));
+  const matchedText=matching.flatMap(a=>[a.depo,a.kecamatan,a.kelurahan]);
+  const textMatch=!q||[x.customer_code,x.customer_label,x.divisi,...matchedText].some(v=>String(v||'').toLowerCase().includes(q));
   if(!textMatch)return false;
   x._matchedCoverage=matching;
   return true;
@@ -2947,13 +2920,13 @@ function v95FieldRenderMap(filteredList=null){
  v95FieldMapMarkers.clearLayers();
  const source=filteredList||v95FieldFilteredCustomers(document.getElementById('v95FieldSurveySearch')?.value||'');
  const allGpsPoints=source.filter(x=>Number.isFinite(x.lat)&&Number.isFinite(x.lon));
- const points=allGpsPoints.slice(0,1200);
+ const points=allGpsPoints.slice(0,3000);
  const missingGps=source.length-allGpsPoints.length, cappedGps=allGpsPoints.length-points.length;
  const bounds=[];
  const info=document.getElementById('v95FieldSurveyMapInfo');
  if(info)info.textContent=`Menyiapkan ${points.length.toLocaleString('id-ID')} titik GPS toko…`;
  let index=0;
- const chunkSize=150;
+ const chunkSize=100;
  function addMarkerChunk(){
   if(token!==v95FieldMapRenderToken)return;
   const stop=Math.min(index+chunkSize,points.length),chunk=L.layerGroup();
@@ -2961,7 +2934,7 @@ function v95FieldRenderMap(filteredList=null){
    const x=points[index],matched=x._matchedCoverage?.length?x._matchedCoverage:v95FieldAreaRows(x),areaText=[...new Set(matched.map(a=>[a.depo,a.kecamatan,a.kelurahan].filter(Boolean).join(' · ')))].slice(0,3).join('<br>'),popup=`<b>${v95Esc(x.customer_code)} · ${v95Esc(x.customer_label)}</b><br>${areaText||v95Esc(x.depo||'-')}<br><button type="button" onclick="v95FieldChooseCustomer('${v95Esc(x.customer_code)}')">Pilih customer</button>`;
    // Standard Leaflet location pin, matching the main Peta Persebaran module.
    const marker=L.marker([x.lat,x.lon],{title:`${x.customer_code}-${x.customer_label}`,alt:`Lokasi ${x.customer_code} · ${x.customer_label}`})
-    .bindTooltip(`${v95Esc(x.customer_code)}-${v95Esc(x.customer_label||'')}`,{direction:'right',offset:[9,-10],className:'v95-survey-customer-label',opacity:.98})
+    .bindTooltip(`${v95Esc(x.customer_code)}-${v95Esc(x.customer_label||'')}`,{permanent:true,direction:'right',offset:[9,-10],className:'v95-survey-customer-label',opacity:.98})
     .bindPopup(popup);
    chunk.addLayer(marker);bounds.push([x.lat,x.lon]);
   }
@@ -3175,23 +3148,26 @@ function v95FieldUpdateFormDirty(){
 function v95FieldBind(){
  const el=id=>document.getElementById(id);if(!el('v95FieldSurveySearch'))return;
  el('v95FieldStoreCategory').innerHTML='<option value="">Pilih kategori toko</option>'+V95_FIELD_SURVEY_CATEGORY_OPTIONS.map(x=>`<option value="${v95Esc(x)}">${v95Esc(x)}</option>`).join('');
+ let v95FieldSearchRenderTimer=null;
  el('v95FieldSurveySearch').addEventListener('input',e=>{
-  const value=e.target.value,sequence=++v95FieldCustomerSearchSequence;
-  if(v95FieldCustomerSearchTimer)clearTimeout(v95FieldCustomerSearchTimer);
-  v95FieldCustomerSearchTimer=setTimeout(()=>{
-   v95FieldCustomerSearchTimer=null;
-   if(sequence===v95FieldCustomerSearchSequence)v95FieldRenderCustomerResults(value);
-  },180);
+  const value=e.target.value;
+  if(v95FieldSearchRenderTimer)clearTimeout(v95FieldSearchRenderTimer);
+  v95FieldSearchRenderTimer=setTimeout(()=>{v95FieldSearchRenderTimer=null;v95FieldRenderCustomerResults(value);},140);
  });
  el('v95FieldFilterDepo').addEventListener('change',v95FieldOnDepoChange);
  el('v95FieldFilterKecamatan').addEventListener('change',v95FieldOnKecamatanChange);
  el('v95FieldFilterKelurahan').addEventListener('change',()=>v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value));
  el('v95FieldSurveyStatusFilter').addEventListener('change',async()=>{
-  if(!v95FieldSurveyStatusLoaded){
-   const wanted=el('v95FieldSurveyStatusFilter').value;
-   const ok=await v95FieldLoadSurveyStatusMap(true);
-   if(!ok){el('v95FieldSurveyStatusFilter').value='all';v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value);alert('Tanggal terakhir survey belum berhasil dimuat. Periksa koneksi Supabase, lalu klik Perbarui daftar.');return;}
-   el('v95FieldSurveyStatusFilter').value=wanted;
+  const selected=window.v95MultiFilterValues?window.v95MultiFilterValues('v95FieldSurveyStatusFilter'):[el('v95FieldSurveyStatusFilter').value||'all'];
+  const wantsStatus=!(selected.includes('all')||(selected.includes('surveyed')&&selected.includes('unsurveyed')))&&selected.some(v=>v==='surveyed'||v==='unsurveyed');
+  if(wantsStatus){
+   const ok=await v95FieldLoadSurveyStatusMap(false);
+   if(!ok){
+    if(window.v95SetMultiFilterValues)window.v95SetMultiFilterValues('v95FieldSurveyStatusFilter',['all']);
+    else el('v95FieldSurveyStatusFilter').value='all';
+    v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value);
+    alert('Tanggal terakhir survey belum berhasil dimuat. Periksa koneksi Supabase, lalu coba lagi.');return;
+   }
   }
   v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value);
  });
@@ -3201,7 +3177,7 @@ function v95FieldBind(){
  el('v95FieldSurveyCustomerResults').addEventListener('click',e=>{
   const b=e.target.closest('[data-v95-field-customer]');if(b)v95FieldChooseCustomer(b.dataset.v95FieldCustomer).catch(err=>alert(err.message));
  });
- el('v95FieldSurveyRefreshCustomers').addEventListener('click',()=>{v95FieldRefreshCustomers(true).catch(e=>alert(e.message));v95FieldLoadSurveyStatusMap(true).catch(e=>console.warn(e));v95ScheduleBackgroundSync(50,'survey-refresh');});
+ el('v95FieldSurveyRefreshCustomers').addEventListener('click',()=>{v95FieldRefreshCustomers().catch(e=>alert(e.message));v95FieldLoadSurveyStatusMap(true).catch(e=>console.warn(e));v95ScheduleBackgroundSync(50,'survey-refresh');});
  el('v95FieldSurveySave').addEventListener('click',()=>v95FieldSaveSurvey());
  ['v95FieldStoreCategory','v95FieldRoadType','v95FieldLocation','v95FieldNumberCode','v95FieldSurveyDate','v95FieldProblemReason'].forEach(id=>{
   el(id).addEventListener('input',()=>{v95FieldRememberLastUsedValues();v95FieldUpdateFormDirty();});
