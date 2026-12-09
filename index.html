@@ -1949,7 +1949,7 @@ body.v95-tools-modal-open{overflow:hidden}
  </div>
  <div id="pwExportView" class="pw-view">
   <div class="panel" id="pwSelectedExcelExportPanel">
-   <div class="pw-cardhead"><div><h3>Export Workbook Simulasi Pecah Wilayah</h3><span class="pw-muted">Pilih sheet yang diperlukan. Angka dan detail diambil dari simulasi aktif, DA-KEC, dan hasil TOBE pada database. GeoJSON Loader V20.9 · Format RKP V21.0 (sesuai contoh, subtotal per DA, sheet terpisah per depo).</span></div><span class="pw-pill ok">Excel multi-sheet</span></div>
+   <div class="pw-cardhead"><div><h3>Export Workbook Simulasi Pecah Wilayah</h3><span class="pw-muted">Pilih sheet yang diperlukan. Angka dan detail diambil dari simulasi aktif, DA-KEC, dan hasil TOBE pada database. GeoJSON Loader V20.9 · Format RKP V21.1 (peta SVG transparan, warna kecamatan bisa diedit di Excel).</span></div><span class="pw-pill ok">Excel multi-sheet</span></div>
    <div class="pw-notice">Lima sheet RKP mengikuti struktur workbook acuan: jumlah LL TOBE per kecamatan, DA TOBE, dan LL per Rute 1–6 untuk Pekan 1–3 serta 2–4. Sheet <b>LL RC</b> memuat detail DA, Rute, dan Pekan TOBE. Peta di sisi kanan RKP memakai kecamatan pada kolom Area, dicocokkan dengan Area Cover per depo dan diberi warna menurut DA TOBE.</div>
    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:12px 0">
     <div style="border:1px solid var(--line);border-radius:10px;padding:12px"><b style="display:block;margin-bottom:8px">Ringkasan Area / Tim</b>
@@ -7777,16 +7777,15 @@ function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson,geoPlan=null){
   const mapInfo=pwRenderAreaCoverMapCanvas(mapSlot,maps,geojson,geoPlan);
   if(!mapInfo.matched)throw new Error(`Peta ${teamDef.sheet}: tidak ada fitur GeoJSON yang cocok dengan Area pada RKP dan Area Cover. Periksa nama kecamatan serta kode KEMENDAGRI pada depo terkait.`);
   mapPreview=mapInfo.base64||'';
-  ws.mergeCells('T1:AN1');ws.getCell('T1').value=`PETA ADMINISTRASI KECAMATAN · ${slot.header} · ${depoFilter||'SEMUA DEPO'}`;
-  ws.getCell('T1').font={bold:true,size:12,color:{argb:'FFFFFFFF'}};
-  ws.getCell('T1').fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0F3B66'}};
-  ws.getCell('T1').alignment={horizontal:'center',vertical:'middle'};
-  const img=wb.addImage({base64:mapInfo.base64,extension:'png'});ws.addImage(img,'T2:AN35');
-  ws.getCell('T36').value='Sumber geometri: GeoJSON Provinsi Jawa Tengah-KECAMATAN yang disediakan pengguna; disederhanakan untuk pratinjau.';
-  ws.mergeCells('T36:AN36');ws.getCell('T36').alignment={wrapText:true,vertical:'middle'};ws.getRow(36).height=30;
-  ws.getCell('T37').value='Aset lokal per kabupaten/kota · geojson_jateng/';
-  ws.mergeCells('T37:AN37');ws.getCell('T37').font={size:9,color:{argb:'FF475569'}};
-  ws.getCell('T38').value=`Kecamatan terpetakan: ${mapInfo.matched.toLocaleString('id-ID')} · multi-DA: ${mapInfo.multi.toLocaleString('id-ID')}`;
+  const img=wb.addImage({base64:mapInfo.base64,extension:'png'});
+  ws.addImage(img,'T1:AN35');
+  wb.__pwEditableMapSvgs=wb.__pwEditableMapSvgs||Object.create(null);
+  wb.__pwEditableMapSvgs[ws.name]=mapInfo.svg;
+  ws.getCell('T36').value='Peta SVG transparan · tanpa warna isi dan tanpa background.';
+  ws.mergeCells('T36:AN36');ws.getCell('T36').alignment={wrapText:true,vertical:'middle'};ws.getRow(36).height=24;
+  ws.getCell('T37').value='Excel Windows: klik kanan peta → Convert to Shape → pilih kecamatan → Shape Fill untuk memberi warna manual.';
+  ws.mergeCells('T37:AN37');ws.getCell('T37').font={size:9,color:{argb:'FF475569'}};ws.getCell('T37').alignment={wrapText:true,vertical:'middle'};ws.getRow(37).height=30;
+  ws.getCell('T38').value=`Nama kecamatan dan batas wilayah · ${mapInfo.matched.toLocaleString('id-ID')} poligon · objek SVG vektor.`;
   ws.mergeCells('T38:AN38');ws.getCell('T38').font={italic:true,size:9,color:{argb:'FF475569'}};
  }
  return {rows:districtRows.length,subtotalRows:orderedGroups.length,mapCount:maps.length,mapPreview};
@@ -8123,29 +8122,98 @@ function pwRenderAreaCoverMapCanvas(slot,maps,geojson,geoPlan){
   const district=pwJatengAreaDistrictKey(p.wadmkc||p.WADMKC);
   return countyCode&&district&&geoPlan?.countyCodes?.has(countyCode)&&mapped.has(countyCode+'|'+district);
  });
- const matchFeatures=features;
- if(!matchFeatures.length)return {matched:0,multi:0,base64:''};
- const daCodes=[...new Set([...mapped.values()].flatMap(s=>[...s]))].sort((a,b)=>a.localeCompare(b));
- const palette=['#2563EB','#DC2626','#059669','#7C3AED','#D97706','#0891B2','#DB2777','#65A30D','#4F46E5','#EA580C','#0D9488','#9333EA','#C026D3','#CA8A04','#0284C7','#16A34A','#B91C1C','#475569'];
- const color=new Map(daCodes.map((d,i)=>[d,palette[i%palette.length]]));
- const paths=[];let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
- const projectRaw=(lon,lat)=>{const mid=0.5*((-8)+(-7));return [lon*Math.cos(mid*Math.PI/180),lat];};
- const polygonsFor=geometry=>{if(!geometry)return[];if(geometry.type==='Polygon')return [geometry.coordinates||[]];if(geometry.type==='MultiPolygon')return geometry.coordinates||[];return[];};
- for(const f of features){const county=String(f.properties?.kode_kk||'').trim(),district=pwJatengAreaDistrictKey(f.properties?.wadmkc||f.properties?.WADMKC),key=county+'|'+district,polys=polygonsFor(f.geometry);if(!polys.length)continue;const all=[];for(const poly of polys)for(const ring of poly)for(const pt of ring){const xy=projectRaw(Number(pt[0]),Number(pt[1]));all.push(xy);minX=Math.min(minX,xy[0]);maxX=Math.max(maxX,xy[0]);minY=Math.min(minY,xy[1]);maxY=Math.max(maxY,xy[1]);}paths.push({county,district,name:String(f.properties?.wadmkc||f.properties?.WADMKC||district),polys,key});}
- if(!paths.length||!Number.isFinite(minX))return {matched:0,multi:0,base64:''};
- const canvas=document.createElement('canvas');canvas.width=1400;canvas.height=860;const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Canvas browser tidak tersedia untuk menggambar peta Excel.');
- ctx.fillStyle='#F8FAFC';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#0F172A';ctx.font='bold 27px Arial';ctx.fillText('PETA AREA COVER · '+slot.header,30,42);ctx.fillStyle='#475569';ctx.font='16px Arial';ctx.fillText('Batas administrasi kecamatan · pewarnaan berdasarkan DA TOBE',30,70);
- const pad={l:35,r:380,t:95,b:170},w=canvas.width-pad.l-pad.r,h=canvas.height-pad.t-pad.b,rangeX=Math.max(0.0001,maxX-minX),rangeY=Math.max(0.0001,maxY-minY),scale=Math.min(w/rangeX,h/rangeY),offX=pad.l+(w-rangeX*scale)/2,offY=pad.t+(h-rangeY*scale)/2;
- const project=pt=>[offX+(pt[0]-minX)*scale,offY+(maxY-pt[1])*scale];let multi=0;
- for(const p of paths){const codes=[...(mapped.get(p.key)||[])];if(codes.length>1)multi++;const fill=codes.length===1?(color.get(codes[0])||'#CBD5E1'):codes.length>1?'#CBD5E1':'#E2E8F0';ctx.beginPath();
-  for(const poly of p.polys)for(const ring of poly){if(!ring?.length)continue;ring.forEach((pt,i)=>{const xy=project(projectRaw(Number(pt[0]),Number(pt[1])));if(i===0)ctx.moveTo(xy[0],xy[1]);else ctx.lineTo(xy[0],xy[1]);});ctx.closePath();}
-  ctx.fillStyle=fill;ctx.fill('evenodd');ctx.lineWidth=1.4;ctx.strokeStyle='#475569';ctx.stroke();
-  if(codes.length>0){const ring=p.polys?.[0]?.[0]||[];if(ring.length){let cx=0,cy=0,n=0;for(const pt of ring){const xy=project(projectRaw(Number(pt[0]),Number(pt[1])));cx+=xy[0];cy+=xy[1];n++;}if(n){cx/=n;cy/=n;ctx.textAlign='center';ctx.font='bold 14px Arial';ctx.lineWidth=4;ctx.strokeStyle='rgba(255,255,255,.92)';const label=p.name+(codes.length>1?' · MULTI': ' · '+codes[0]);ctx.strokeText(label,cx,cy);ctx.fillStyle='#0F172A';ctx.fillText(label,cx,cy);}}}
+ if(!features.length)return {matched:0,multi:0,base64:'',svg:''};
+
+ // Peta transparan: tanpa warna isi polygon, panel, legenda, atau background.
+ // Setiap kecamatan adalah path SVG terpisah agar bisa dikonversi menjadi shape Excel.
+ const width=1400,height=860,pad=34;
+ const projectRaw=(lon,lat)=>{const mid=-7.5;return [lon*Math.cos(mid*Math.PI/180),lat];};
+ const polygonsFor=geometry=>{
+  if(!geometry)return [];
+  if(geometry.type==='Polygon')return [geometry.coordinates||[]];
+  if(geometry.type==='MultiPolygon')return geometry.coordinates||[];
+  return [];
+ };
+ const featuresOut=[];
+ let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,multi=0;
+ for(let index=0;index<features.length;index++){
+  const f=features[index],p=f.properties||{};
+  const county=String(p.kode_kk||'').trim();
+  const district=pwJatengAreaDistrictKey(p.wadmkc||p.WADMKC);
+  const key=county+'|'+district,codes=[...(mapped.get(key)||[])];
+  if(codes.length>1)multi++;
+  const polygons=polygonsFor(f.geometry);
+  if(!polygons.length)continue;
+  let bestCentroid=null,bestArea=0;
+  const projectedPolygons=[];
+  for(const polygon of polygons){
+   const projectedRings=[];
+   for(const ring of polygon||[]){
+    const points=(ring||[]).map(pt=>projectRaw(Number(pt[0]),Number(pt[1]))).filter(pt=>pt.every(Number.isFinite));
+    if(points.length<3)continue;
+    projectedRings.push(points);
+    for(const pt of points){minX=Math.min(minX,pt[0]);maxX=Math.max(maxX,pt[0]);minY=Math.min(minY,pt[1]);maxY=Math.max(maxY,pt[1]);}
+   }
+   if(!projectedRings.length)continue;
+   const outer=projectedRings[0];
+   let twiceArea=0,cx=0,cy=0;
+   for(let i=0,j=outer.length-1;i<outer.length;j=i++){
+    const cross=outer[j][0]*outer[i][1]-outer[i][0]*outer[j][1];
+    twiceArea+=cross;cx+=(outer[j][0]+outer[i][0])*cross;cy+=(outer[j][1]+outer[i][1])*cross;
+   }
+   const area=Math.abs(twiceArea/2);
+   const centroid=Math.abs(twiceArea)>1e-9?[cx/(3*twiceArea),cy/(3*twiceArea)]:outer.reduce((a,pt)=>[a[0]+pt[0]/outer.length,a[1]+pt[1]/outer.length],[0,0]);
+   if(area>bestArea){bestArea=area;bestCentroid=centroid;}
+   projectedPolygons.push(projectedRings);
+  }
+  if(projectedPolygons.length)featuresOut.push({
+   id:'kecamatan-'+(index+1),
+   name:String(p.wadmkc||p.WADMKC||district).trim(),
+   key,polygons:projectedPolygons,centroid:bestCentroid
+  });
  }
- const legendX=canvas.width-350;ctx.textAlign='left';ctx.fillStyle='#0F172A';ctx.font='bold 20px Arial';ctx.fillText('LEGENDA DA TOBE',legendX,120);
- const entries=daCodes.map(code=>({code,label:pwAreaDaLabel(code)}));const maxLegendRows=26;entries.slice(0,maxLegendRows).forEach((e,i)=>{const y=155+i*24;ctx.fillStyle=color.get(e.code);ctx.fillRect(legendX,y-13,18,18);ctx.fillStyle='#1E293B';ctx.font='14px Arial';ctx.fillText(`${e.code} · ${e.label||''}`.slice(0,36),legendX+28,y+1);});if(entries.length>maxLegendRows){ctx.fillStyle='#475569';ctx.font='13px Arial';ctx.fillText(`+ ${entries.length-maxLegendRows} DA lainnya`,legendX,155+maxLegendRows*24);}
- ctx.fillStyle='#475569';ctx.font='13px Arial';ctx.fillText('Warna sama = DA sama; abu-abu bergaris/label MULTI = lebih dari satu DA pada kecamatan.',30,canvas.height-92);ctx.fillText('Sumber geometri: GeoJSON Provinsi Jawa Tengah-KECAMATAN yang disediakan pengguna; disederhanakan untuk pratinjau.',30,canvas.height-62);ctx.fillText('Tidak semua batas administratif memiliki kesepakatan penuh; gunakan sebagai referensi area.',30,canvas.height-40);
- return {matched:matchFeatures.length,multi,base64:canvas.toDataURL('image/png').split(',')[1]};
+ if(!featuresOut.length||!Number.isFinite(minX))return {matched:0,multi,base64:'',svg:''};
+ const rangeX=Math.max(0.0001,maxX-minX),rangeY=Math.max(0.0001,maxY-minY);
+ const scale=Math.min((width-pad*2)/rangeX,(height-pad*2)/rangeY);
+ const offsetX=(width-rangeX*scale)/2,offsetY=(height-rangeY*scale)/2;
+ const project=pt=>[offsetX+(pt[0]-minX)*scale,offsetY+(maxY-pt[1])*scale];
+ const fmt=n=>Number(n).toFixed(2);
+ const xmlEscape=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[ch]));
+ const svgParts=['<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+'" viewBox="0 0 '+width+' '+height+'">'];
+ svgParts.push('<g id="batas-kecamatan" fill="none" stroke="#252525" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round">');
+ for(const item of featuresOut){
+  const commands=[];
+  for(const polygon of item.polygons)for(const ring of polygon){
+   ring.forEach((pt,i)=>{const xy=project(pt);commands.push((i?'L':'M')+fmt(xy[0])+' '+fmt(xy[1]));});
+   commands.push('Z');
+  }
+  svgParts.push('<path id="'+item.id+'" data-kecamatan="'+xmlEscape(item.name)+'" d="'+commands.join(' ')+'" fill="none" stroke="#252525" stroke-width="1.45"/>');
+ }
+ svgParts.push('</g><g id="nama-kecamatan" font-family="Arial, sans-serif" font-size="15" font-weight="500" text-anchor="middle" fill="#111111">');
+ for(const item of featuresOut){
+  if(!item.centroid)continue;
+  const xy=project(item.centroid);
+  svgParts.push('<text id="label-'+item.id+'" x="'+fmt(xy[0])+'" y="'+fmt(xy[1])+'">'+xmlEscape(item.name)+'</text>');
+ }
+ svgParts.push('</g></svg>');
+ const svg=svgParts.join('');
+
+ // PNG transparan dipakai sebagai preview dan fallback untuk pembaca Excel lama.
+ const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+ const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Canvas browser tidak tersedia untuk pratinjau peta Excel.');
+ ctx.clearRect(0,0,width,height);
+ ctx.strokeStyle='#252525';ctx.lineWidth=1.45;ctx.lineJoin='round';ctx.lineCap='round';
+ for(const item of featuresOut){
+  ctx.beginPath();
+  for(const polygon of item.polygons)for(const ring of polygon){
+   ring.forEach((pt,i)=>{const xy=project(pt);if(i===0)ctx.moveTo(xy[0],xy[1]);else ctx.lineTo(xy[0],xy[1]);});
+   ctx.closePath();
+  }
+  ctx.stroke();
+ }
+ ctx.fillStyle='#111111';ctx.font='500 15px Arial';ctx.textAlign='center';ctx.textBaseline='middle';
+ for(const item of featuresOut){if(!item.centroid)continue;const xy=project(item.centroid);ctx.fillText(item.name,xy[0],xy[1]);}
+ return {matched:featuresOut.length,multi,base64:canvas.toDataURL('image/png').split(',')[1],svg};
 }
 let pwSelectedExportPreviewState=null;
 // Run each workbook sheet that reads pw_detail_cache only after validating the
