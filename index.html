@@ -7941,17 +7941,18 @@ function pwRenderAreaCoverMapCanvas(slot,maps,geojson,geoPlan){
  for(const f of features){const county=String(f.properties?.kode_kk||'').trim(),district=pwJatengAreaDistrictKey(f.properties?.wadmkc||f.properties?.WADMKC),key=county+'|'+district,polys=polygonsFor(f.geometry);if(!polys.length)continue;const all=[];for(const poly of polys)for(const ring of poly)for(const pt of ring){const xy=projectRaw(Number(pt[0]),Number(pt[1]));all.push(xy);minX=Math.min(minX,xy[0]);maxX=Math.max(maxX,xy[0]);minY=Math.min(minY,xy[1]);maxY=Math.max(maxY,xy[1]);}paths.push({county,district,name:String(f.properties?.wadmkc||f.properties?.WADMKC||district),polys,key});}
  if(!paths.length||!Number.isFinite(minX))return {matched:0,multi:0,base64:''};
  const canvas=document.createElement('canvas');canvas.width=1400;canvas.height=860;const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Canvas browser tidak tersedia untuk menggambar peta Excel.');
- ctx.fillStyle='#F8FAFC';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#0F172A';ctx.font='bold 27px Arial';ctx.fillText('PETA AREA COVER · '+slot.header,30,42);ctx.fillStyle='#475569';ctx.font='16px Arial';ctx.fillText('Batas administrasi kecamatan · pewarnaan berdasarkan DA TOBE',30,70);
+ // Keep the canvas transparent outside the geographic shapes for a cleaner map export.
+ ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#000000';ctx.font='bold 27px Arial';ctx.fillText('PETA AREA COVER · '+slot.header,30,42);ctx.fillStyle='#000000';ctx.font='16px Arial';ctx.fillText('Batas administrasi kecamatan · pewarnaan berdasarkan DA TOBE',30,70);
  const pad={l:35,r:380,t:95,b:170},w=canvas.width-pad.l-pad.r,h=canvas.height-pad.t-pad.b,rangeX=Math.max(0.0001,maxX-minX),rangeY=Math.max(0.0001,maxY-minY),scale=Math.min(w/rangeX,h/rangeY),offX=pad.l+(w-rangeX*scale)/2,offY=pad.t+(h-rangeY*scale)/2;
  const project=pt=>[offX+(pt[0]-minX)*scale,offY+(maxY-pt[1])*scale];let multi=0;
  for(const p of paths){const codes=[...(mapped.get(p.key)||[])];if(codes.length>1)multi++;const fill=codes.length===1?(color.get(codes[0])||'#CBD5E1'):codes.length>1?'#CBD5E1':'#E2E8F0';ctx.beginPath();
   for(const poly of p.polys)for(const ring of poly){if(!ring?.length)continue;ring.forEach((pt,i)=>{const xy=project(projectRaw(Number(pt[0]),Number(pt[1])));if(i===0)ctx.moveTo(xy[0],xy[1]);else ctx.lineTo(xy[0],xy[1]);});ctx.closePath();}
   ctx.fillStyle=fill;ctx.fill('evenodd');ctx.lineWidth=1.4;ctx.strokeStyle='#475569';ctx.stroke();
-  if(codes.length>0){const ring=p.polys?.[0]?.[0]||[];if(ring.length){let cx=0,cy=0,n=0;for(const pt of ring){const xy=project(projectRaw(Number(pt[0]),Number(pt[1])));cx+=xy[0];cy+=xy[1];n++;}if(n){cx/=n;cy/=n;ctx.textAlign='center';ctx.font='bold 14px Arial';ctx.lineWidth=4;ctx.strokeStyle='rgba(255,255,255,.92)';const label=p.name+(codes.length>1?' · MULTI': ' · '+codes[0]);ctx.strokeText(label,cx,cy);ctx.fillStyle='#0F172A';ctx.fillText(label,cx,cy);}}}
+  if(codes.length>0){const ring=p.polys?.[0]?.[0]||[];if(ring.length){let cx=0,cy=0,n=0;for(const pt of ring){const xy=project(projectRaw(Number(pt[0]),Number(pt[1])));cx+=xy[0];cy+=xy[1];n++;}if(n){cx/=n;cy/=n;ctx.textAlign='center';ctx.font='bold 16px Arial';ctx.lineWidth=4.5;ctx.strokeStyle='rgba(255,255,255,.96)';const label=p.name+(codes.length>1?' · MULTI': ' · '+codes[0]);ctx.strokeText(label,cx,cy);ctx.fillStyle='#000000';ctx.fillText(label,cx,cy);}}}
  }
  const legendX=canvas.width-350;ctx.textAlign='left';ctx.fillStyle='#0F172A';ctx.font='bold 20px Arial';ctx.fillText('LEGENDA DA TOBE',legendX,120);
  const entries=daCodes.map(code=>({code,label:pwAreaDaLabel(code)}));const maxLegendRows=26;entries.slice(0,maxLegendRows).forEach((e,i)=>{const y=155+i*24;ctx.fillStyle=color.get(e.code);ctx.fillRect(legendX,y-13,18,18);ctx.fillStyle='#1E293B';ctx.font='14px Arial';ctx.fillText(`${e.code} · ${e.label||''}`.slice(0,36),legendX+28,y+1);});if(entries.length>maxLegendRows){ctx.fillStyle='#475569';ctx.font='13px Arial';ctx.fillText(`+ ${entries.length-maxLegendRows} DA lainnya`,legendX,155+maxLegendRows*24);}
- ctx.fillStyle='#475569';ctx.font='13px Arial';ctx.fillText('Warna sama = DA sama; abu-abu bergaris/label MULTI = lebih dari satu DA pada kecamatan.',30,canvas.height-92);ctx.fillText('Sumber geometri: GeoJSON Provinsi Jawa Tengah-KECAMATAN yang disediakan pengguna; disederhanakan untuk pratinjau.',30,canvas.height-62);ctx.fillText('Tidak semua batas administratif memiliki kesepakatan penuh; gunakan sebagai referensi area.',30,canvas.height-40);
+ ctx.fillStyle='#000000';ctx.font='13px Arial';ctx.fillText('Warna sama = DA sama; abu-abu bergaris/label MULTI = lebih dari satu DA pada kecamatan.',30,canvas.height-92);ctx.fillText('Sumber geometri: GeoJSON Provinsi Jawa Tengah-KECAMATAN yang disediakan pengguna; disederhanakan untuk pratinjau.',30,canvas.height-62);ctx.fillText('Tidak semua batas administratif memiliki kesepakatan penuh; gunakan sebagai referensi area.',30,canvas.height-40);
  return {matched:matchFeatures.length,multi,base64:canvas.toDataURL('image/png').split(',')[1]};
 }
 let pwSelectedExportPreviewState=null;
@@ -9224,10 +9225,10 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261209-v20-7-geojson-base-fallback"></script>
+<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261209-v20-9-survey-filter-export"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
-<script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
-<script src="v95-integration-open-performance-20261208.js?v=20261209-v20-5-detail-cache-batch-recovery"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-7-geojson-base-fallback"></script>
+<script src="v95-integration-multifilter-input-20261208.js?v=20261209-v20-9-survey-filter-index"></script>
+<script src="v95-integration-open-performance-20261208.js?v=20261209-v20-9-survey-filter-export"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-9-survey-filter-export"></script>
 </body></html>

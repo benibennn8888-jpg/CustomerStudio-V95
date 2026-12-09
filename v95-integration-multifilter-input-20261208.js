@@ -536,22 +536,45 @@
     v95FieldFillOneFilter('v95FieldFilterKelurahan',byArea.map(a=>a.kelurahan),'Semua Kelurahan');
   };
   window.v95FieldSelectedFilterValues=function(){return {depo:getValues('v95FieldFilterDepo'),kecamatan:getValues('v95FieldFilterKecamatan'),kelurahan:getValues('v95FieldFilterKelurahan')};};
+  // Cache normalized coverage strings per customer object. The list may contain
+  // tens of thousands of customers; rebuilding and lowercasing every area on
+  // every keypress creates avoidable allocations and UI stalls.
+  const v95FieldSurveyFilterIndex=new WeakMap();
+  function getFieldSurveyIndex(customer){
+    let cached=v95FieldSurveyFilterIndex.get(customer);if(cached)return cached;
+    const areas=v95FieldAreaRows(customer).map(a=>({
+      row:a,depo:v95FieldNormAreaValue(a.depo),kecamatan:v95FieldNormAreaValue(a.kecamatan),kelurahan:v95FieldNormAreaValue(a.kelurahan),
+      text:[a.depo,a.kecamatan,a.kelurahan].map(v=>String(v||'').toLocaleLowerCase('id')).join(' ')
+    }));
+    cached={areas,customerText:[customer.customer_code,customer.customer_label,customer.divisi].map(v=>String(v||'').toLocaleLowerCase('id')).join(' ')};
+    v95FieldSurveyFilterIndex.set(customer,cached);return cached;
+  }
   window.v95FieldFilteredCustomers=function(searchText=''){
-    const q=String(searchText||'').trim().toLowerCase(),f=window.v95FieldSelectedFilterValues();
+    const q=String(searchText||'').trim().toLocaleLowerCase('id'),f=window.v95FieldSelectedFilterValues();
+    const depots=new Set(f.depo.map(v95FieldNormAreaValue)),kecs=new Set(f.kecamatan.map(v95FieldNormAreaValue)),kels=new Set(f.kelurahan.map(v95FieldNormAreaValue));
     const statuses=getValues('v95FieldSurveyStatusFilter');
-    const statusAll=!statuses.length||statuses.includes('all')|| (statuses.includes('surveyed')&&statuses.includes('unsurveyed'));
-    let list=(v95FieldActiveCustomers||[]).filter(x=>{
+    const statusAll=!statuses.length||statuses.includes('all')||(statuses.includes('surveyed')&&statuses.includes('unsurveyed'));
+    const list=[];
+    for(const x of (v95FieldActiveCustomers||[])){
       const lastSurveyDate=v95FieldSurveyStatusByCustomer.get(String(x.customer_code))||'';
-      if(!statusAll&&statuses.includes('surveyed')&&!lastSurveyDate)return false;
-      if(!statusAll&&statuses.includes('unsurveyed')&&lastSurveyDate)return false;
-      const areas=v95FieldAreaRows(x);
-      const matching=areas.filter(a=>(!f.depo.length||f.depo.some(v=>v95FieldNormAreaValue(a.depo)===v95FieldNormAreaValue(v)))&&(!f.kecamatan.length||f.kecamatan.some(v=>v95FieldNormAreaValue(a.kecamatan)===v95FieldNormAreaValue(v)))&&(!f.kelurahan.length||f.kelurahan.some(v=>v95FieldNormAreaValue(a.kelurahan)===v95FieldNormAreaValue(v))));
-      if(!matching.length)return false;
-      const matchedText=matching.flatMap(a=>[a.depo,a.kecamatan,a.kelurahan]);
-      const textMatch=!q||[x.customer_code,x.customer_label,x.divisi,...matchedText].some(v=>String(v||'').toLowerCase().includes(q));
-      if(!textMatch)return false;x._matchedCoverage=matching;return true;
-    });
-    if(v95FieldPhoneGps)list=list.map(x=>({...x,distanceKm:x.lat===null?null:v95FieldHaversineKm(v95FieldPhoneGps,{lat:x.lat,lon:x.lon})})).sort((a,b)=>(a.distanceKm??Infinity)-(b.distanceKm??Infinity));
+      if(!statusAll&&statuses.includes('surveyed')&&!lastSurveyDate)continue;
+      if(!statusAll&&statuses.includes('unsurveyed')&&lastSurveyDate)continue;
+      const indexed=getFieldSurveyIndex(x),matching=[];let areaTextMatch=!q;
+      for(const item of indexed.areas){
+        if(depots.size&&!depots.has(item.depo))continue;
+        if(kecs.size&&!kecs.has(item.kecamatan))continue;
+        if(kels.size&&!kels.has(item.kelurahan))continue;
+        matching.push(item.row);
+        if(q&&!areaTextMatch&&item.text.includes(q))areaTextMatch=true;
+      }
+      if(!matching.length)continue;
+      if(q&&!areaTextMatch&&!indexed.customerText.includes(q))continue;
+      x._matchedCoverage=matching;list.push(x);
+    }
+    if(v95FieldPhoneGps){
+      for(const x of list)x.distanceKm=x.lat===null?null:v95FieldHaversineKm(v95FieldPhoneGps,{lat:x.lat,lon:x.lon});
+      list.sort((a,b)=>(a.distanceKm??Infinity)-(b.distanceKm??Infinity));
+    }
     return list;
   };
 
