@@ -2536,10 +2536,10 @@ function v95FieldSurveyStatusPaintState(message=''){
  const hint=document.getElementById('v95FieldSurveyStatusHint');
  // Keep the dropdown interactive while the first status query is loading.
  // A disabled select looked like an empty control whenever Supabase/RLS was slow.
- if(select){select.disabled=false;select.setAttribute('aria-busy',v95FieldSurveyStatusLoadPromise?'true':'false');}
+ if(select){select.disabled=false;select.setAttribute('aria-busy',v95FieldSurveyStatusLoaded?'false':'true');}
  if(hint)hint.textContent=message||(v95FieldSurveyStatusLoaded
   ?`Status berdasarkan tanggal terakhir survey · ${v95FormatNumber(v95FieldSurveyStatusByCustomer.size)} customer memiliki tanggal survey.`
-  :'Status survey belum dimuat. Pilih filter Sudah/Belum Survey untuk mengambil data dari Supabase.');
+  :'Pilihan status tersedia. Sedang mengambil tanggal survey; hasil filter akan diterapkan setelah data siap.');
 }
 function v95FieldRestoreSurveyStatusCache(){
  if(v95FieldSurveyStatusLoaded)return true;
@@ -2787,8 +2787,8 @@ async function v95FieldRefreshCustomers(){
   if(info)info.textContent=`Daftar terbaru dari database: status customer Aktif · DA Aktif di Master Sales · HP/Rute 1–6 · ${v95FormatNumber(v95FieldActiveCustomers.length)} kode customer unik.`;
   v95FieldSurveyStatusPaintState();
   v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
-  // Avoid pulling both complete Supabase survey tables during normal page-open.
-  // The full status map is fetched only when the user asks for a status filter.
+  // Load cloud survey dates in the background; cached status is usable immediately.
+  v95FieldLoadSurveyStatusMap(false).catch(e=>console.warn('Status survey:',e.message||e));
  }catch(e){
   if(count)count.textContent='—';
   if(info)info.textContent='Gagal membaca daftar customer aktif: '+(e.message||e);
@@ -2881,7 +2881,7 @@ function v95FieldRenderCustomerResults(searchText=''){
   <b>${v95Esc(x.customer_code)} · ${v95Esc(x.customer_label)}</b>
   <span>${v95Esc(depLabel)} · ${v95Esc(x.divisi||'-')}</span>
   <span class="v95-field-area">${v95Esc(areaLabel)}</span>
-  <span class="v95-field-distance">${!v95FieldSurveyStatusLoaded?'Status survey belum dimuat':v95FieldSurveyStatusByCustomer.get(String(x.customer_code))?`Sudah survey · terakhir ${v95Esc(v95DateDisplay(v95FieldSurveyStatusByCustomer.get(String(x.customer_code))))}`:'Belum survey'}</span>
+  <span class="v95-field-distance">${!v95FieldSurveyStatusLoaded?'Memuat status survey…':v95FieldSurveyStatusByCustomer.get(String(x.customer_code))?`Sudah survey · terakhir ${v95Esc(v95DateDisplay(v95FieldSurveyStatusByCustomer.get(String(x.customer_code))))}`:'Belum survey'}</span>
   ${x.distanceKm!==undefined&&x.distanceKm!==null?`<span class="v95-field-distance">${x.distanceKm.toFixed(2)} km dari GPS HP</span>`:''}
  </button>`;
  }).join(''):`<div class="notice">${String(searchText||'').trim()||Object.values(v95FieldSelectedFilterValues()).some(v=>Array.isArray(v)?v.length>0:!!v)?'Customer tidak ditemukan sesuai pencarian/filter.':'Tidak ada customer aktif.'}</div>`;
@@ -3148,26 +3148,16 @@ function v95FieldUpdateFormDirty(){
 function v95FieldBind(){
  const el=id=>document.getElementById(id);if(!el('v95FieldSurveySearch'))return;
  el('v95FieldStoreCategory').innerHTML='<option value="">Pilih kategori toko</option>'+V95_FIELD_SURVEY_CATEGORY_OPTIONS.map(x=>`<option value="${v95Esc(x)}">${v95Esc(x)}</option>`).join('');
- let v95FieldSearchRenderTimer=null;
- el('v95FieldSurveySearch').addEventListener('input',e=>{
-  const value=e.target.value;
-  if(v95FieldSearchRenderTimer)clearTimeout(v95FieldSearchRenderTimer);
-  v95FieldSearchRenderTimer=setTimeout(()=>{v95FieldSearchRenderTimer=null;v95FieldRenderCustomerResults(value);},140);
- });
+ el('v95FieldSurveySearch').addEventListener('input',e=>v95FieldRenderCustomerResults(e.target.value));
  el('v95FieldFilterDepo').addEventListener('change',v95FieldOnDepoChange);
  el('v95FieldFilterKecamatan').addEventListener('change',v95FieldOnKecamatanChange);
  el('v95FieldFilterKelurahan').addEventListener('change',()=>v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value));
  el('v95FieldSurveyStatusFilter').addEventListener('change',async()=>{
-  const selected=window.v95MultiFilterValues?window.v95MultiFilterValues('v95FieldSurveyStatusFilter'):[el('v95FieldSurveyStatusFilter').value||'all'];
-  const wantsStatus=!(selected.includes('all')||(selected.includes('surveyed')&&selected.includes('unsurveyed')))&&selected.some(v=>v==='surveyed'||v==='unsurveyed');
-  if(wantsStatus){
-   const ok=await v95FieldLoadSurveyStatusMap(false);
-   if(!ok){
-    if(window.v95SetMultiFilterValues)window.v95SetMultiFilterValues('v95FieldSurveyStatusFilter',['all']);
-    else el('v95FieldSurveyStatusFilter').value='all';
-    v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value);
-    alert('Tanggal terakhir survey belum berhasil dimuat. Periksa koneksi Supabase, lalu coba lagi.');return;
-   }
+  if(!v95FieldSurveyStatusLoaded){
+   const wanted=el('v95FieldSurveyStatusFilter').value;
+   const ok=await v95FieldLoadSurveyStatusMap(true);
+   if(!ok){el('v95FieldSurveyStatusFilter').value='all';v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value);alert('Tanggal terakhir survey belum berhasil dimuat. Periksa koneksi Supabase, lalu klik Perbarui daftar.');return;}
+   el('v95FieldSurveyStatusFilter').value=wanted;
   }
   v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value);
  });
