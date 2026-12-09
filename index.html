@@ -7630,6 +7630,30 @@ function pwRenderAreaCoverMapCanvas(slot,maps,geojson){
  return {matched:matchFeatures.length,multi,base64:canvas.toDataURL('image/png').split(',')[1]};
 }
 let pwSelectedExportPreviewState=null;
+// Run each workbook sheet that reads pw_detail_cache only after validating the
+// TEMP table on the currently active SQLite connection. GeoJSON fetches and
+// rekap rendering yield to the event loop, so the connection/cache may change
+// after the initial preparation. Retry once if a sibling lifecycle replaces it.
+async function pwWithWorkbookDetailCache(task,label='sheet export'){
+ let lastError=null;
+ for(let attempt=0;attempt<2;attempt++){
+  await pwEnsureDetailCache();
+  const activeDb=db;
+  if(!activeDb||pwDetailCacheDb!==activeDb||!pwDetailCacheTableExists(activeDb)){
+   pwDetailCacheReady=false;pwDetailCacheDb=null;pwDetailCacheStamp='';pwDetailFilterCacheStamp='';
+   lastError=new Error(`Cache Detail Pecah Wilayah belum tersedia pada koneksi database aktif saat menyusun ${label}.`);
+   continue;
+  }
+  try{return task();}
+  catch(error){
+   const missing=/no such table:\s*(?:temp\.)?pw_detail_cache/i.test(String(error?.message||error));
+   if(!missing||attempt===1)throw error;
+   lastError=error;
+   pwDetailCacheReady=false;pwDetailCacheDb=null;pwDetailCacheStamp='';pwDetailFilterCacheStamp='';
+  }
+ }
+ throw new Error(`Gagal menyiapkan cache Detail Pecah Wilayah untuk ${label}. ${lastError?.message||''}`.trim());
+}
 async function pwBuildSelectedWorkbook(selected,statusFn=pwExportStatus){
  await pwEnsureDetailCache();
  await pwEnsureRekapIndexes();
@@ -7652,12 +7676,17 @@ async function pwBuildSelectedWorkbook(selected,statusFn=pwExportStatus){
    geojson=await pwFetchBigAdminGeoJSON(countyNames,statusFn);
   }
   statusFn(`Menyusun ${def.sheet}…`);
-  const result=pwAddRKPSummarySheet(wb,def,includeMap,geojson);totalRows+=result.rows;
+  // This is intentionally after the optional GeoJSON await. Revalidate the
+  // TEMP cache on the current db connection immediately before the sync SQL read.
+  const result=await pwWithWorkbookDetailCache(
+   ()=>pwAddRKPSummarySheet(wb,def,includeMap,geojson),`sheet ${def.sheet}`
+  );
+  totalRows+=result.rows;
   if(result.mapPreview)mapPreviews[def.sheet]=result.mapPreview;
   // Lepaskan referensi ke seluruh koordinat sheet ini sebelum memuat sheet berikutnya.
   geojson=null;
  }
- if(selected.includes('ll-rc')){statusFn('Menyusun detail LL RC…');pwAddLLRCSheet(wb);}
+ if(selected.includes('ll-rc')){statusFn('Menyusun detail LL RC…');await pwWithWorkbookDetailCache(()=>pwAddLLRCSheet(wb),'sheet LL RC');}
  const jobs=[
   ['usulan',pwAddUsulanSheet],['naikturun',pwAddNaikTurunSheet],['detail-dbnaik',pwAddDetailDbNaikSheet],['gabung',pwAddGabungSheet],['area',pwAddAreaSheet],['review',pwAddReviewSheet],['approval',pwAddApprovalSheet],['exclusion',pwAddExclusionSheet],['history',pwAddHistorySheet]
  ];
@@ -8877,6 +8906,6 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
-<script src="v95-integration-open-performance-20261208.js?v=20261209-v20-3-jateng-geojson-lazy"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-3-jateng-geojson-lazy"></script>
+<script src="v95-integration-open-performance-20261208.js?v=20261209-v20-4-preview-detail-cache-lifecycle"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-4-preview-detail-cache-lifecycle"></script>
 </body></html>
