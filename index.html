@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=0.5, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
-<title>Customer Data Studio V95 — Survey Save Status Error Fix</title>
+<title>Customer Data Studio V95 — Pecah Wilayah Export Preview</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
 :root{--bg:#f4f6fa;--panel:#fff;--ink:#172033;--muted:#718096;--line:#e7ebf2;--blue:#315efb;--nav:#121b31;--green:#12a878;--red:#dc5353;--shadow:0 8px 28px #1720330b}
@@ -816,6 +816,26 @@ body.sidebar-hidden .main{margin-left:48px!important}
 .pw-detail-tabs button.active{background:#e8edff;color:#2448d8;border-color:#b7c6ff}
 .dark .pw-detail-tabs button.active{background:#263a69;color:#dce6ff;border-color:#415b91}
 .pw-detail-meta{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;margin:9px 0}
+
+/* V95 Pecah Wilayah — pratinjau workbook sebelum download */
+#pwExportPreviewModal{z-index:10040}
+#pwExportPreviewModal .pw-raw-box{width:min(1500px,98vw);max-height:96vh}
+.pw-export-preview-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.pw-export-preview-toolbar label{display:flex;gap:8px;align-items:center;font-size:12px;font-weight:700}
+.pw-export-preview-summary{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.pw-export-preview-chip{border:1px solid var(--line);background:var(--soft);border-radius:9px;padding:7px 10px;font-size:11px;color:var(--text)}
+.pw-export-preview-gridwrap{overflow:auto;max-height:52vh;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
+.pw-export-preview-grid{border-collapse:separate;border-spacing:0;min-width:max-content;font-size:11px;white-space:pre-wrap}
+.pw-export-preview-grid th,.pw-export-preview-grid td{padding:6px 8px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);max-width:280px;min-width:72px;vertical-align:top;overflow-wrap:anywhere}
+.pw-export-preview-grid th{position:sticky;top:0;z-index:3;background:var(--soft);color:var(--muted);text-align:center;font-weight:700}
+.pw-export-preview-grid td.pw-preview-rownum{position:sticky;left:0;z-index:2;min-width:44px;max-width:44px;background:var(--soft);color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+.pw-export-preview-grid tr.pw-preview-headerrow td{background:#eaf0ff;color:#213c83;font-weight:750}
+.dark .pw-export-preview-grid tr.pw-preview-headerrow td{background:#24365d;color:#dce7ff}
+.pw-export-preview-map{margin-top:14px;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--panel)}
+.pw-export-preview-map img{display:block;width:100%;height:auto;max-height:560px;object-fit:contain;background:#f8fafc;border-radius:7px}
+.pw-export-preview-foot{display:flex;gap:9px;justify-content:space-between;align-items:center;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--line);background:var(--panel)}
+@media(max-width:700px){#pwExportPreviewModal{padding:6px}#pwExportPreviewModal .pw-raw-box{width:100%;max-height:98vh}.pw-export-preview-gridwrap{max-height:48vh}.pw-export-preview-grid th,.pw-export-preview-grid td{max-width:200px;min-width:65px;padding:5px 6px}}
+
 .pw-raw-modal{display:none;position:fixed;inset:0;background:#0f172a88;z-index:9999;align-items:center;justify-content:center;padding:18px}
 .pw-raw-modal.show{display:flex}
 .pw-raw-box{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:16px;width:min(1080px,96vw);max-height:90vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px #0f172a33}
@@ -1961,9 +1981,9 @@ body.v95-tools-modal-open{overflow:hidden}
     <span class="pw-muted" style="font-size:11px">Peta diambil dari BIG saat export, perlu koneksi internet. Jika layanan peta tidak tersedia, export dengan peta akan dihentikan agar tidak menghasilkan peta kosong/palsu.</span>
    </div>
    <div class="pw-actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">
-    <button type="button" id="pwExportSelectAll">Pilih Semua</button><button type="button" id="pwExportClearAll">Kosongkan Pilihan</button><button type="button" class="primary" id="pwExportSelectedExcel">Export Excel · Sheet Terpilih</button>
+    <button type="button" id="pwExportSelectAll">Pilih Semua</button><button type="button" id="pwExportClearAll">Kosongkan Pilihan</button><button type="button" class="primary" id="pwExportSelectedExcel">Pratinjau Hasil sebelum Export</button>
    </div>
-   <div class="pw-filemeta" id="pwSelectedExportStatus" aria-live="polite">Semua sheet terpilih. Export akan mengambil data dari simulasi aktif.</div>
+   <div class="pw-filemeta" id="pwSelectedExportStatus" aria-live="polite">Semua sheet terpilih. Klik Pratinjau Hasil sebelum Export untuk memeriksa setiap sheet.</div>
   </div>
   <div class="panel"><div class="pw-cardhead"><div><h3>Salin Workbook Acuan Manual (Opsional)</h3><span class="pw-muted">Fitur lama untuk menyalin file acuan, terpisah dari export hasil simulasi otomatis di atas.</span></div></div>
    <div class="pw-notice">Pilih workbook <b>(CLP-PWK) SIMULASI PW OKTOBER 26.xlsx</b> dari perangkat. File acuan disimpan lokal di browser untuk ekspor berikutnya. Sheet tersembunyi tidak disertakan. Rumus yang bergantung pada sheet tersembunyi diubah menjadi nilai hasil agar tidak menghasilkan referensi rusak; rumus antar-sheet yang terlihat tetap dipertahankan. Karena workbook acuan sangat besar, jalankan ekspor ini di Chrome/Edge pada PC. Workbook awal juga memiliki objek gambar/grup khusus; objek tersebut mungkin tidak seluruhnya terbawa saat penulisan ulang.</div>
@@ -2358,6 +2378,17 @@ body.v95-tools-modal-open{overflow:hidden}
  </div>
 </div>
 <div id="salesModal" class="modal"><div class="modalbox" style="max-width:720px"><div class="modalhead"><h2 id="salesModalTitle">Tambah Data DA</h2><button type="button" onclick="closeSalesModal()">Tutup</button></div><div class="filters" style="grid-template-columns:repeat(2,minmax(180px,1fr));margin-top:16px"><label>Kode DA<input id="salesFormCode" placeholder="Kode DA"></label><label>Nama DA<input id="salesFormName" placeholder="Nama DA"></label><label>Depo<input id="salesFormDepo" placeholder="Depo"></label><label>Area<input id="salesFormArea" placeholder="Area"></label><label>Team<input id="salesFormTeam" placeholder="Team"></label><label>Divisi<input id="salesFormDiv" placeholder="Divisi"></label><label>Status DA<select id="salesFormStatus"><option value="AKTIF">Aktif</option><option value="TIDAK AKTIF">Tidak Aktif</option></select></label></div><div class="hint" id="salesFormNote" style="margin:10px 0">Isi data DA, lalu simpan.</div><div class="actions" style="justify-content:flex-end"><button type="button" onclick="closeSalesModal()">Batal</button><button type="button" class="primary" id="saveSalesForm">Simpan</button></div></div></div><div id="detailModal" class="modal"><div class="modalbox"><div class="modalhead"><h2 id="detailTitle">Detail Customer</h2><button onclick="closeModal()">Tutup</button></div><div id="detailContent"></div></div></div><div id="pwRawModal" class="pw-raw-modal" role="dialog" aria-modal="true"><div class="pw-raw-box"><div class="pw-raw-head"><b id="pwRawTitle">Detail Data</b><button type="button" id="pwRawClose">Tutup</button></div><pre id="pwRawBody"></pre></div></div>
+<div id="pwExportPreviewModal" class="pw-raw-modal" role="dialog" aria-modal="true" aria-labelledby="pwExportPreviewTitle">
+ <div class="pw-raw-box">
+  <div class="pw-raw-head"><div><b id="pwExportPreviewTitle">Pratinjau Workbook Pecah Wilayah</b><div class="pw-muted" id="pwExportPreviewSubtitle">Memeriksa isi sheet sebelum file Excel dibuat.</div></div><button type="button" id="pwExportPreviewClose">Tutup</button></div>
+  <div class="pw-raw-body">
+   <div class="pw-export-preview-toolbar"><label>Sheet yang dilihat <select id="pwExportPreviewSheet" style="min-width:220px"></select></label><label>Halaman baris <select id="pwExportPreviewPage" style="min-width:90px"><option value="0">1</option></select></label><span class="pw-muted" id="pwExportPreviewStatus">Pratinjau siap.</span></div>
+   <div class="pw-export-preview-summary" id="pwExportPreviewSummary"></div>
+   <div id="pwExportPreviewContent"></div>
+  </div>
+  <div class="pw-export-preview-foot"><span class="pw-muted" id="pwExportPreviewFootnote">Pratinjau hanya membaca data. Belum ada file yang diekspor.</span><div class="actions"><button type="button" id="pwExportPreviewCloseBottom">Kembali</button><button type="button" class="primary" id="pwExportPreviewDownload">Export Excel hasil pratinjau</button></div></div>
+ </div>
+</div>
 <script src="v95-config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <div id="v95AuthWall" class="show">
@@ -7175,16 +7206,18 @@ function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson){
  const widths={1:3,2:18,3:26,4:10,5:14,6:11};for(let c=1;c<=18;c++)ws.getColumn(c).width=widths[c]||7;
  ws.getColumn(19).width=3;for(let c=20;c<=40;c++)ws.getColumn(c).width=8;
  ws.autoFilter=`B3:R${Math.max(3,ws.rowCount)}`;
+ let mapPreview='';
  if(includeMap){
   const mapInfo=pwRenderAreaCoverMapCanvas(slot,maps,geojson);
   if(!mapInfo.matched)throw new Error(`Peta ${teamDef.sheet}: nama kecamatan dari DA-KEC tidak cocok dengan poligon BIG. Periksa penulisan Wil/Kecamatan.`);
+  mapPreview=mapInfo.base64||'';
   ws.mergeCells('T1:AN1');ws.getCell('T1').value=`PETA ADMINISTRASI KECAMATAN · ${slot.header}`;ws.getCell('T1').font={bold:true,size:12,color:{argb:'FFFFFFFF'}};ws.getCell('T1').fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0F3B66'}};ws.getCell('T1').alignment={horizontal:'center',vertical:'middle'};
   const img=wb.addImage({base64:mapInfo.base64,extension:'png'});ws.addImage(img,'T2:AN35');
   ws.getCell('T36').value='Sumber batas administrasi: Badan Informasi Geospasial (BIG), Peta Wilayah Administrasi Kecamatan, geodatabase edisi 2022 (revisi 27 Desember 2022).';ws.mergeCells('T36:AN36');ws.getCell('T36').alignment={wrapText:true,vertical:'middle'};ws.getRow(36).height=30;
   ws.getCell('T37').value='https://kspservices.big.go.id/satupeta/rest/services/PUBLIK/BATAS_WILAYAH/MapServer/3';ws.mergeCells('T37:AN37');ws.getCell('T37').font={size:9,color:{argb:'FF1D4ED8'},underline:true};
   ws.getCell('T38').value=`Kecamatan terpetakan: ${mapInfo.matched.toLocaleString('id-ID')} · multi-DA: ${mapInfo.multi.toLocaleString('id-ID')}`;ws.mergeCells('T38:AN38');ws.getCell('T38').font={italic:true,size:9,color:{argb:'FF475569'}};
  }
- return {rows:allRows.length,mapCount:maps.length};
+ return {rows:allRows.length,mapCount:maps.length,mapPreview};
 }
 async function pwFetchBigAdminGeoJSON(countyNames){
  const base='https://kspservices.big.go.id/satupeta/rest/services/PUBLIK/BATAS_WILAYAH/MapServer/3/query';const features=[];
@@ -7228,36 +7261,146 @@ function pwRenderAreaCoverMapCanvas(slot,maps,geojson){
  ctx.fillStyle='#475569';ctx.font='13px Arial';ctx.fillText('Warna sama = DA sama; abu-abu bergaris/label MULTI = lebih dari satu DA pada kecamatan.',30,canvas.height-92);ctx.fillText('Sumber geometri: Badan Informasi Geospasial (BIG) · Peta Wilayah Administrasi Kecamatan · edisi 2022 revisi 27-12-2022.',30,canvas.height-62);ctx.fillText('Tidak semua batas administratif memiliki kesepakatan penuh; gunakan sebagai referensi area.',30,canvas.height-40);
  return {matched:matchFeatures.length,multi,base64:canvas.toDataURL('image/png').split(',')[1]};
 }
-async function pwExportSelectedWorkbook(){
- const btn=pw$('pwExportSelectedExcel');const selected=pwExportSelectedKeys();if(!selected.length){alert('Pilih minimal satu sheet untuk diekspor.');return;}
+let pwSelectedExportPreviewState=null;
+async function pwBuildSelectedWorkbook(selected,statusFn=pwExportStatus){
+ await pwEnsureDetailCache();
+ const oldFilters=['pwRekapDepo','pwRekapDiv','pwRekapTeam'].map(id=>pw$(id)?.value||'');
+ ['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach(id=>{if(pw$(id))pw$(id).value='';});
+ try{pwBuildRekap();}finally{['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach((id,i)=>{if(pw$(id))pw$(id).value=oldFilters[i];});}
+ const teamDefs=pwExportTeamDefs.filter(x=>selected.includes(x.key));
+ const includeMap=!!pw$('pwExportIncludeMaps')?.checked;
+ let geojson=null;
+ if(includeMap&&teamDefs.length){
+  const allMaps=rows('SELECT * FROM pw_area_map WHERE active=1');
+  const countyNames=[...new Set(allMaps.filter(m=>teamDefs.some(t=>pwAreaSlotMatches(m,t.slot))).map(m=>pwExportCountyKey(m.wil)).filter(Boolean))];
+  if(!countyNames.length)throw new Error('Belum ada Wil/kecamatan pada DA-KEC untuk peta area cover.');
+  statusFn(`Memuat poligon administrasi BIG untuk ${countyNames.length} kabupaten/kota…`);
+  geojson=await pwFetchBigAdminGeoJSON(countyNames);
+ }
+ const wb=new ExcelJS.Workbook();wb.creator='CustomerStudio V95';wb.subject='Output Simulasi Pecah Wilayah';wb.title='Simulasi Pecah Wilayah';wb.created=new Date();
+ let totalRows=0;const mapPreviews={};
+ for(const def of teamDefs){
+  statusFn(`Menyusun ${def.sheet}…`);
+  const result=pwAddRKPSummarySheet(wb,def,includeMap,geojson);totalRows+=result.rows;
+  if(result.mapPreview)mapPreviews[def.sheet]=result.mapPreview;
+ }
+ if(selected.includes('ll-rc')){statusFn('Menyusun detail LL RC…');pwAddLLRCSheet(wb);}
+ const jobs=[
+  ['usulan',pwAddUsulanSheet],['naikturun',pwAddNaikTurunSheet],['detail-dbnaik',pwAddDetailDbNaikSheet],['gabung',pwAddGabungSheet],['area',pwAddAreaSheet],['review',pwAddReviewSheet],['approval',pwAddApprovalSheet],['exclusion',pwAddExclusionSheet],['history',pwAddHistorySheet]
+ ];
+ for(const [key,fn] of jobs)if(selected.includes(key)){statusFn(`Menyusun sheet ${key.toUpperCase()}…`);fn(wb);}
+ if(selected.includes('rekap-rute'))pwExportRouteExcel(wb);
+ if(selected.includes('rekap-jtb'))pwExportJtbExcel(wb);
+ if(selected.includes('rekap-range'))pwExportRangeExcel(wb);
+ if(!wb.worksheets.length)throw new Error('Tidak ada sheet yang berhasil dibuat.');
+ return {wb,totalRows,mapPreviews,selected:[...selected],includeMap,builtAt:new Date(),filename:`Simulasi_Pecah_Wilayah_${new Date().toISOString().slice(0,10)}.xlsx`};
+}
+function pwPreviewEscapeHtml(value){
+ return String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+function pwPreviewCellText(value){
+ if(value===null||value===undefined)return '';
+ if(value instanceof Date)return value.toLocaleString('id-ID');
+ if(typeof value==='object'){
+  if(Array.isArray(value.richText))return value.richText.map(x=>x.text||'').join('');
+  if(value.text!==undefined)return String(value.text);
+  if(value.hyperlink)return String(value.text||value.hyperlink);
+  if(value.result!==undefined)return pwPreviewCellText(value.result);
+  if(value.formula)return '='+String(value.formula);
+  try{return JSON.stringify(value)}catch(_){return String(value)}
+ }
+ return String(value);
+}
+function pwPreviewColName(n){let s='';while(n>0){const r=(n-1)%26;s=String.fromCharCode(65+r)+s;n=Math.floor((n-1)/26);}return s;}
+function pwRenderSelectedExportPreview(state){
+ const modal=pw$('pwExportPreviewModal'),select=pw$('pwExportPreviewSheet');
+ if(!modal||!select||!state?.wb)return;
+ select.innerHTML=state.wb.worksheets.map((ws,i)=>`<option value="${i}">${pwPreviewEscapeHtml(ws.name)}</option>`).join('');
+ pw$('pwExportPreviewSubtitle').textContent=`${state.wb.worksheets.length} sheet · dibuat ${state.builtAt.toLocaleString('id-ID')} · data simulasi aktif`;
+ pw$('pwExportPreviewFootnote').textContent='Pratinjau menampilkan 50 baris per halaman. Gunakan pilihan halaman untuk memeriksa seluruh isi setiap sheet sebelum export.';
+ state.previewPages={};
+ select.onchange=()=>pwRenderSelectedExportSheet(state,Number(select.value),0);
+ pw$('pwExportPreviewPage').onchange=()=>pwRenderSelectedExportSheet(state,Number(select.value),Number(pw$('pwExportPreviewPage').value||0));
+ pwRenderSelectedExportSheet(state,0,0);
+ modal.classList.add('show');
+}
+function pwRenderSelectedExportSheet(state,index,page=0){
+ const ws=state.wb.worksheets[index];if(!ws)return;
+ const isRkp=/^RKP (BTG2|BTG3|OT2|OT3|AB4)$/i.test(ws.name);
+ const isLLRC=ws.name==='LL RC';
+ const isArea=ws.name==='DA-KEC';
+ const previewCols=isRkp?Array.from({length:17},(_,i)=>i+2):Array.from({length:Math.max(1,ws.columnCount||1)},(_,i)=>i+1);
+ const allRowNums=Array.from({length:ws.rowCount},(_,i)=>i+1);
+ // LL RC and data-module sheets are appended contiguously; avoid scanning every cell in very large sheets.
+ const nonEmptyRows=(isRkp||isArea)?allRowNums.filter(r=>previewCols.some(c=>pwPreviewCellText(ws.getCell(r,c).value).trim()!=='')):allRowNums;
+ const pageSize=50,pageCount=Math.max(1,Math.ceil(nonEmptyRows.length/pageSize));
+ page=Math.min(Math.max(0,Number(page)||0),pageCount-1);
+ const displayRows=nonEmptyRows.slice(page*pageSize,(page+1)*pageSize);
+ const rowCount=nonEmptyRows.length;
+ const dataStart=isRkp||isLLRC?4:isArea?3:2;
+ state.previewPages=state.previewPages||{};state.previewPages[index]=page;
+ const pageSelect=pw$('pwExportPreviewPage');
+ if(pageSelect){pageSelect.innerHTML=Array.from({length:pageCount},(_,i)=>`<option value="${i}">${i+1} / ${pageCount}</option>`).join('');pageSelect.value=String(page);pageSelect.disabled=pageCount<=1;}
+ const dataCount=nonEmptyRows.filter(r=>r>=dataStart).length;
+ const info=pw$('pwExportPreviewSummary');
+ info.innerHTML=[
+  `<span class="pw-export-preview-chip"><b>${pwPreviewEscapeHtml(ws.name)}</b></span>`,
+  `<span class="pw-export-preview-chip">${dataCount.toLocaleString('id-ID')} baris data</span>`,
+  `<span class="pw-export-preview-chip">${previewCols.length} kolom tabel</span>`,
+  `<span class="pw-export-preview-chip">${isRkp?(state.includeMap?'Peta disertakan':'Tanpa peta'): 'Sheet data'}</span>`
+ ].join('');
+ const content=pw$('pwExportPreviewContent');
+ if(!displayRows.length){content.innerHTML='<div class="pw-empty">Sheet ini tidak memiliki baris untuk ditampilkan.</div>';}
+ else{
+  let html='<div class="pw-export-preview-gridwrap"><table class="pw-export-preview-grid"><thead><tr><th>Baris</th>'+previewCols.map(c=>`<th>${pwPreviewColName(c)}</th>`).join('')+'</tr></thead><tbody>';
+  for(const r of displayRows){
+   const rowClass=(isRkp&&r===3)||(isLLRC&&r===3)||(isArea&&r===2)?' class="pw-preview-headerrow"':'';
+   html+=`<tr${rowClass}><td class="pw-preview-rownum">${r}</td>`;
+   for(const c of previewCols){
+    const value=pwPreviewCellText(ws.getCell(r,c).value);
+    html+=`<td title="${pwPreviewEscapeHtml(value)}">${pwPreviewEscapeHtml(value).replace(/\n/g,'<br>')}</td>`;
+   }
+   html+='</tr>';
+  }
+  html+='</tbody></table></div>';
+  if(rowCount>0)html+=`<div class="pw-muted" style="margin-top:7px">Halaman ${page+1} dari ${pageCount} · menampilkan baris ${page*pageSize+1}–${Math.min((page+1)*pageSize,rowCount)} dari ${rowCount.toLocaleString('id-ID')} baris terisi. Semua data tetap masuk ke file Excel.</div>`;
+  const map=state.mapPreviews?.[ws.name];
+  if(isRkp&&state.includeMap&&map)html+=`<div class="pw-export-preview-map"><b style="display:block;margin-bottom:8px">Peta administrasi area cover · ${pwPreviewEscapeHtml(ws.name)}</b><img alt="Pratinjau peta ${pwPreviewEscapeHtml(ws.name)}" src="data:image/png;base64,${map}"></div>`;
+  else if(isRkp&&state.includeMap)html+='<div class="pw-notice" style="margin-top:10px">Peta tidak tersedia untuk sheet ini. Periksa apakah tim memiliki pemetaan kecamatan aktif pada DA-KEC.</div>';
+  content.innerHTML=html;
+ }
+ pw$('pwExportPreviewStatus').textContent=`Sheet ${index+1} dari ${state.wb.worksheets.length} · ${rowCount.toLocaleString('id-ID')} baris · halaman ${page+1}/${pageCount}.`;
+}
+function pwCloseSelectedExportPreview(){
+ const modal=pw$('pwExportPreviewModal');if(modal)modal.classList.remove('show');
+ pwSelectedExportPreviewState=null;
+}
+async function pwOpenSelectedExportPreview(){
+ const btn=pw$('pwExportSelectedExcel'),selected=pwExportSelectedKeys();
+ if(!selected.length){alert('Pilih minimal satu sheet untuk diperiksa dan diekspor.');return;}
  if(!db){alert('Database CustomerStudio belum aktif. Login dan tunggu data selesai dimuat.');return;}
  if(!window.ExcelJS){alert('Library ExcelJS belum siap. Periksa koneksi internet.');return;}
- btn.disabled=true;btn.textContent='Menyiapkan workbook…';pwExportStatus('Menyiapkan data Pecah Wilayah untuk export…');
+ btn.disabled=true;btn.textContent='Menyusun pratinjau…';pwExportStatus('Menyiapkan data pratinjau Pecah Wilayah…');
  try{
-  await pwEnsureDetailCache();
-  const oldFilters=['pwRekapDepo','pwRekapDiv','pwRekapTeam'].map(id=>pw$(id)?.value||'');
-  ['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach(id=>{if(pw$(id))pw$(id).value='';});
-  try{pwBuildRekap();}finally{['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach((id,i)=>{if(pw$(id))pw$(id).value=oldFilters[i];});}
-  const teamDefs=pwExportTeamDefs.filter(x=>selected.includes(x.key));
-  let geojson=null;const includeMap=!!pw$('pwExportIncludeMaps')?.checked;
-  if(includeMap&&teamDefs.length){const allMaps=rows('SELECT * FROM pw_area_map WHERE active=1');const countyNames=[...new Set(allMaps.filter(m=>teamDefs.some(t=>pwAreaSlotMatches(m,t.slot))).map(m=>pwExportCountyKey(m.wil)).filter(Boolean))];if(!countyNames.length)throw new Error('Belum ada Wil/kecamatan pada DA-KEC untuk peta area cover.');pwExportStatus(`Memuat poligon administrasi BIG untuk ${countyNames.length} kabupaten/kota…`);geojson=await pwFetchBigAdminGeoJSON(countyNames);}
-  const wb=new ExcelJS.Workbook();wb.creator='CustomerStudio V95';wb.subject='Output Simulasi Pecah Wilayah';wb.title='Simulasi Pecah Wilayah';wb.created=new Date();
-  let totalRows=0;
-  for(const def of teamDefs){pwExportStatus(`Menyusun ${def.sheet}…`);const result=pwAddRKPSummarySheet(wb,def,includeMap,geojson);totalRows+=result.rows;}
-  if(selected.includes('ll-rc')){pwExportStatus('Menyusun detail LL RC…');pwAddLLRCSheet(wb);}
-  const jobs=[
-   ['usulan',pwAddUsulanSheet],['naikturun',pwAddNaikTurunSheet],['detail-dbnaik',pwAddDetailDbNaikSheet],['gabung',pwAddGabungSheet],['area',pwAddAreaSheet],['review',pwAddReviewSheet],['approval',pwAddApprovalSheet],['exclusion',pwAddExclusionSheet],['history',pwAddHistorySheet]
-  ];
-  for(const [key,fn] of jobs)if(selected.includes(key)){pwExportStatus(`Menyusun sheet ${key.toUpperCase()}…`);fn(wb);}
-  if(selected.includes('rekap-rute'))pwExportRouteExcel(wb);
-  if(selected.includes('rekap-jtb'))pwExportJtbExcel(wb);
-  if(selected.includes('rekap-range'))pwExportRangeExcel(wb);
-  if(!wb.worksheets.length)throw new Error('Tidak ada sheet yang berhasil dibuat.');
-  pwExportStatus(`Membuat file Excel · ${wb.worksheets.length} sheet…`);
-  const filename=`Simulasi_Pecah_Wilayah_${new Date().toISOString().slice(0,10)}.xlsx`;await pwExcelDownload(wb,filename);
-  pwExportStatus(`Berhasil: ${wb.worksheets.length} sheet diekspor. RKP detail ${totalRows.toLocaleString('id-ID')} baris mapping.`);toast(`Export Pecah Wilayah berhasil · ${wb.worksheets.length} sheet.`);
- }catch(e){console.error('Export workbook Pecah Wilayah gagal:',e);pwExportStatus('Export gagal: '+(e.message||e),true);alert('Export Excel Pecah Wilayah gagal: '+(e.message||e));}
- finally{btn.disabled=false;btn.textContent='Export Excel · Sheet Terpilih';}
+  pwSelectedExportPreviewState=await pwBuildSelectedWorkbook(selected,msg=>{pwExportStatus(msg);});
+  pwRenderSelectedExportPreview(pwSelectedExportPreviewState);
+  pwExportStatus(`Pratinjau siap · ${pwSelectedExportPreviewState.wb.worksheets.length} sheet · periksa isi sebelum export.`);
+ }catch(e){
+  pwSelectedExportPreviewState=null;console.error('Pratinjau workbook Pecah Wilayah gagal:',e);pwExportStatus('Pratinjau gagal: '+(e.message||e),true);alert('Pratinjau Excel Pecah Wilayah gagal: '+(e.message||e));
+ }finally{btn.disabled=false;btn.textContent='Pratinjau Hasil sebelum Export';}
+}
+async function pwDownloadReviewedExport(){
+ const state=pwSelectedExportPreviewState,btn=pw$('pwExportPreviewDownload');
+ if(!state?.wb){alert('Pratinjau sudah tidak tersedia. Silakan buat pratinjau ulang.');return;}
+ if(!window.ExcelJS){alert('Library ExcelJS belum siap.');return;}
+ btn.disabled=true;btn.textContent='Membuat file Excel…';
+ try{
+  await pwExcelDownload(state.wb,state.filename);
+  pwExportStatus(`Berhasil: ${state.wb.worksheets.length} sheet diekspor setelah diperiksa.`);
+  toast(`Export Pecah Wilayah berhasil · ${state.wb.worksheets.length} sheet.`);
+  pwCloseSelectedExportPreview();
+ }catch(e){console.error('Download workbook Pecah Wilayah gagal:',e);pwExportStatus('Export gagal: '+(e.message||e),true);alert('Export Excel Pecah Wilayah gagal: '+(e.message||e));}
+ finally{btn.disabled=false;btn.textContent='Export Excel hasil pratinjau';}
 }
 
 
@@ -8307,7 +8450,8 @@ function pwBind(){
  pw$('pwExclusionRows').addEventListener('click',e=>{const b=e.target.closest('.pw-toggle-exclusion');if(b)pwToggleExclusion(b.dataset.code,b.dataset.div,Number(b.dataset.active)!==1)});
  pw$('pwRekapRefresh').onclick=pwRenderRekapLL;pw$('pwRekapTabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{pwRekapTab=b.dataset.rekaptab;pwRenderRekapPane()});pw$('pwRekapRouteMode').querySelectorAll('button').forEach(b=>b.onclick=()=>{pw$('pwRekapRouteMode').querySelectorAll('button').forEach(x=>x.classList.toggle('active',x===b));pwRenderRekapPane()});['pwRekapDepo','pwRekapDiv','pwRekapTeam','pwJtbDepo','pwRangeDepo','pwRangeDiv'].forEach(id=>pw$(id).addEventListener('change',pwRenderRekapLL));pw$('pwSaveRangeSettings').onclick=()=>{try{pwSaveRangeSettings()}catch(e){alert(e.message)}};pw$('pwExportRekapRute').onclick=()=>pwExportRekap('rute');pw$('pwExportJTB').onclick=()=>pwExportRekap('jtb');pw$('pwExportRange').onclick=()=>pwExportRekap('range');pw$('pwSaveFullWorkbook').onclick=pwSaveFullWorkbookTemplate;pw$('pwExportFullWorkbook').onclick=pwExportFullWorkbook;pwUpdateTemplateStatus().catch(e=>console.warn('Status workbook acuan:',e.message));
  pw$('pwExportPW').onclick=pwExportReview;pw$('pwExportGB').onclick=pwExportGabung;pw$('pwExportReport').onclick=pwExportReport;
- pw$('pwExportSelectAll').onclick=()=>pwExportSetChecks(true);pw$('pwExportClearAll').onclick=()=>pwExportSetChecks(false);pw$('pwExportSelectedExcel').onclick=pwExportSelectedWorkbook;
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&pw$('pwExportPreviewModal')?.classList.contains('show'))pwCloseSelectedExportPreview();});
+ pw$('pwExportSelectAll').onclick=()=>pwExportSetChecks(true);pw$('pwExportClearAll').onclick=()=>pwExportSetChecks(false);pw$('pwExportSelectedExcel').onclick=pwOpenSelectedExportPreview;pw$('pwExportPreviewClose').onclick=pwCloseSelectedExportPreview;pw$('pwExportPreviewCloseBottom').onclick=pwCloseSelectedExportPreview;pw$('pwExportPreviewDownload').onclick=pwDownloadReviewedExport;pw$('pwExportPreviewModal').addEventListener('click',e=>{if(e.target===pw$('pwExportPreviewModal'))pwCloseSelectedExportPreview();});
 }
 const pwOldAfterOpen=afterOpen;
 afterOpen=function(){pwOldAfterOpen();if(document.getElementById('pecahWilayah')?.classList.contains('active')){try{pwEnsureStore();pwRefreshAll()}catch(e){console.warn('Pecah Wilayah init:',e.message)}}};
@@ -8352,5 +8496,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v18-9-selected-excel-export"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v19-0-preview-before-excel-export"></script>
 </body></html>
