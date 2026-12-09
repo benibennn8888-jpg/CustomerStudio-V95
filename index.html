@@ -1949,8 +1949,8 @@ body.v95-tools-modal-open{overflow:hidden}
  </div>
  <div id="pwExportView" class="pw-view">
   <div class="panel" id="pwSelectedExcelExportPanel">
-   <div class="pw-cardhead"><div><h3>Export Workbook Simulasi Pecah Wilayah</h3><span class="pw-muted">Pilih sheet yang diperlukan. Angka dan detail diambil dari simulasi aktif, DA-KEC, dan hasil TOBE pada database. GeoJSON Loader V20.8 (Area RKP + Area Cover per depo).</span></div><span class="pw-pill ok">Excel multi-sheet</span></div>
-   <div class="pw-notice">Lima sheet RKP mengikuti struktur workbook acuan: jumlah LL TOBE per kecamatan, DA TOBE, dan LL per Rute 1–6 untuk Pekan 1–3 serta 2–4. Sheet <b>LL RC</b> memuat detail DA, Rute, dan Pekan TOBE. Peta di sisi kanan RKP memakai kecamatan pada kolom Area, dicocokkan dengan Area Cover per depo dan diberi warna menurut DA TOBE.</div>
+   <div class="pw-cardhead"><div><h3>Export Workbook Simulasi Pecah Wilayah</h3><span class="pw-muted">Pilih sheet dan satu depo. Setiap ekspor hanya memuat data dari depo yang dipilih. GeoJSON Loader V20.8 (Area RKP + Area Cover per depo).</span></div><span class="pw-pill ok">Excel multi-sheet</span></div>
+   <div class="pw-notice">Lima sheet RKP mengikuti format tabel acuan: DA, AREA, LL, DA TO BE, LL/RUTE, lalu kelompok Rute 1–6 untuk Pekan 1–3 dan 2–4. Setiap DA memiliki rincian kecamatan dan subtotal. Peta ditampilkan di sisi kanan. Pilih satu depo untuk membuat workbook khusus depo tersebut; ekspor tidak menggabungkan seluruh depo.</div>
    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:12px 0">
     <div style="border:1px solid var(--line);border-radius:10px;padding:12px"><b style="display:block;margin-bottom:8px">Ringkasan Area / Tim</b>
      <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="rkp-btg2" checked>RKP BTG2</label>
@@ -1978,11 +1978,11 @@ body.v95-tools-modal-open{overflow:hidden}
     </div>
    </div>
    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px">
-    <label style="display:flex;gap:8px;align-items:center;font-weight:700">Cakupan Depo
-     <select id="pwExportDepotScope" style="min-width:190px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel)"><option value="">Semua Depo</option></select>
+    <label style="display:flex;gap:8px;align-items:center;font-weight:700">Pilih Depo untuk Export
+     <select id="pwExportDepotScope" required style="min-width:190px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel)"><option value="">Pilih Depo…</option></select>
     </label>
     <label style="display:flex;gap:8px;align-items:center;font-weight:700"><input type="checkbox" id="pwExportIncludeMaps" checked>Tambahkan peta administrasi pada lima sheet RKP</label>
-    <span class="pw-muted" style="font-size:11px">Peta diambil dari BIG saat export, perlu koneksi internet. Jika layanan peta tidak tersedia, export dengan peta akan dihentikan agar tidak menghasilkan peta kosong/palsu.</span>
+    <span class="pw-muted" style="font-size:11px">Pilih satu depo sebelum pratinjau. File Excel hanya berisi depo terpilih. Peta diambil dari aset GeoJSON saat export; bila peta tim tertentu tidak tersedia, tabel tetap dapat dibuat tanpa peta untuk tim tersebut.</span>
    </div>
    <div class="pw-actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">
     <button type="button" id="pwExportSelectAll">Pilih Semua</button><button type="button" id="pwExportClearAll">Kosongkan Pilihan</button><button type="button" class="primary" id="pwExportSelectedExcel">Pratinjau Hasil sebelum Export</button>
@@ -2144,7 +2144,7 @@ body.v95-tools-modal-open{overflow:hidden}
  <div class="panel v95-field-survey-customer-panel">
   <div class="sectiontitle">
    <h3>1. Pilih Customer Aktif</h3>
-   <button type="button" id="v95FieldSurveyRefreshCustomers" class="tiny">↻ Perbarui daftar</button>
+   <button type="button" id="v95FieldSurveyRefreshCustomers" class="tiny">↻ Muat / Perbarui daftar</button>
   </div>
   <label class="v95-field-label" for="v95FieldSurveySearch">Cari kode customer / nama toko</label>
   <input id="v95FieldSurveySearch" class="v95-field-search" type="search" autocomplete="off" placeholder="Ketik kode atau nama toko…">
@@ -5564,7 +5564,7 @@ function pwRefreshAll(){
 function pwSetTab(tab){
  const ids={home:'pwHomeView',usulan:'pwUsulanView',naikturun:'pwNaikView',gabung:'pwGabungView',area:'pwAreaView',detail:'pwDetailView',review:'pwReviewView',export:'pwExportView',rekapll:'pwRekapLLView'};
  Object.entries(ids).forEach(([k,id])=>pw$(id).classList.toggle('active',k===tab));pw$('pwSubnav').querySelectorAll('button').forEach(b=>b.classList.toggle('active',b.dataset.pwtab===tab));
- if(db){try{pwEnsureStore();if(tab==='area'){pwAreaInvalidateRenderData();pwRenderArea();pwRenderHistory()}if(tab==='rekapll'){pwLoadRangeSettings();pwRenderRekapLL()}if(tab==='detail')pwRenderDetail();if(tab==='review')pwRenderReview();if(tab==='export')pwRefreshAll()}catch(e){console.error('Gagal membuka tab '+tab,e);alert('Tab '+tab+' gagal dibuka: '+(e.message||e))}}
+ if(db){try{pwEnsureStore();if(tab==='area'){pwAreaInvalidateRenderData();pwRenderArea();pwRenderHistory()}if(tab==='rekapll'){pwLoadRangeSettings();pwRenderRekapLL()}if(tab==='detail')pwRenderDetail();if(tab==='review')pwRenderReview();if(tab==='export'){pwPopulateExportDepotScope();pwRefreshAll()}}catch(e){console.error('Gagal membuka tab '+tab,e);alert('Tab '+tab+' gagal dibuka: '+(e.message||e))}}
 }
 function pwDownloadCsv(headers,records,filename,appendBlankRow=false){
  const quote=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
@@ -7488,7 +7488,7 @@ function pwExportNormDepot(v){return String(v??'').trim().toUpperCase();}
 function pwExportDepotMatches(v){return !pwExportWorkbookDepotScope||pwExportNormDepot(v)===pwExportNormDepot(pwExportWorkbookDepotScope);}
 function pwPopulateExportDepotScope(){
  const el=pw$('pwExportDepotScope');if(!el||!db)return;
- const previous=el.value;
+ const previous=String(el.value||'').trim();
  const depots=rows(`SELECT depo FROM assignments WHERE trim(COALESCE(depo,''))<>''
   UNION SELECT depo FROM pw_area_map WHERE trim(COALESCE(depo,''))<>''
   ORDER BY depo`).map(x=>String(x.depo||'').trim()).filter(Boolean);
@@ -7497,7 +7497,8 @@ function pwPopulateExportDepotScope(){
   const rank=x=>({ '2612-CLC':1,'2613-PWK':2,'2443-PWK':3,'2751-PWK':4 }[pwExportNormDepot(x)]||5);
   return rank(a)-rank(b)||a.localeCompare(b,'id');
  });
- el.innerHTML='<option value="">Semua Depo</option>'+unique.map(x=>`<option value="${pwPreviewEscapeHtml(x)}">${pwPreviewEscapeHtml(x)}</option>`).join('');
+ el.innerHTML='<option value="">Pilih Depo…</option>'+unique.map(x=>`<option value="${pwPreviewEscapeHtml(x)}">${pwPreviewEscapeHtml(x)}</option>`).join('');
+ el.required=true;
  el.value=unique.find(x=>pwExportNormDepot(x)===pwExportNormDepot(previous))||'';
 }
 /* V95 Pecah Wilayah — selective Excel export with RKP maps */
@@ -7630,52 +7631,135 @@ function pwAddDetailDbNaikSheet(wb){
 
 function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson,geoPlan=null){
  const slot=teamDef.slot;
- const maps=rows(`SELECT * FROM pw_area_map WHERE active=1 AND (?='' OR upper(trim(depo))=upper(trim(?))) ORDER BY source_order,id`,[pwExportWorkbookDepotScope,pwExportWorkbookDepotScope]).filter(m=>pwAreaSlotMatches(m,slot));
- const details=rows(`SELECT assignment_id,customer_code,customer_label,status_customer,depo,divisi,team,kecamatan,da_asis,da_tobe,rute_tobe,pekan_tobe,area_map_id FROM pw_detail_cache WHERE upper(trim(divisi))=upper(?) AND (?='' OR upper(trim(depo))=upper(trim(?))) ORDER BY depo,kecamatan,customer_code`,[slot.divisi,pwExportWorkbookDepotScope,pwExportWorkbookDepotScope]).filter(d=>pwAreaSlotMatches({divisi:d.divisi,team:d.team},slot));
+ const depoScope=String(pwExportWorkbookDepotScope||'').trim();
+ if(!depoScope)throw new Error('Pilih satu depo sebelum membuat sheet RKP.');
+ const maps=rows(`SELECT * FROM pw_area_map WHERE active=1 AND upper(trim(depo))=upper(trim(?)) ORDER BY source_order,id`,[depoScope]).filter(m=>pwAreaSlotMatches(m,slot));
+ const details=rows(`SELECT assignment_id,customer_code,customer_label,status_customer,depo,divisi,team,kecamatan,da_asis,da_tobe,rute_tobe,pekan_tobe,area_map_id FROM pw_detail_cache WHERE upper(trim(divisi))=upper(?) AND upper(trim(depo))=upper(trim(?)) ORDER BY depo,kecamatan,customer_code`,[slot.divisi,depoScope]).filter(d=>pwAreaSlotMatches({divisi:d.divisi,team:d.team},slot));
  const districtOf=v=>pwExportDistrictKey(v);
- const rowGroups=new Map();const mapRowsByDist=new Map();
- for(const m of maps){const dist=districtOf(m.kec2||m.kec1),county=pwExportCountyKey(m.wil),key=[String(m.depo||'').toUpperCase(),county,dist].join('|');if(!mapRowsByDist.has(key))mapRowsByDist.set(key,[]);mapRowsByDist.get(key).push(m);}
- const mapKeys=new Set();
- for(const [key,list] of mapRowsByDist){const d=list[0],targetCodes=[...new Set(list.map(m=>pwDaCode(m.da_tobe||m.da_asis)).filter(Boolean))];for(const target of targetCodes){const rowKey=[String(d.depo||'').toUpperCase(),pwExportCountyKey(d.wil),districtOf(d.kec2||d.kec1),target].join('|');if(!rowGroups.has(rowKey))rowGroups.set(rowKey,{depo:d.depo||'',wil:d.wil||'',kecamatan:d.kec2||d.kec1||'',target,sourceMaps:list});mapKeys.add(rowKey);}}
- // Keep RKP detail rows that are not yet connected to an active DA-KEC row, rather than silently dropping them.
- for(const d of details){if(!pwExportIsLLStatus(d.status_customer))continue;const target=pwDaCode(d.da_tobe||d.da_asis);if(!target)continue;const countyMap=maps.find(m=>String(m.depo||'').toUpperCase()===String(d.depo||'').toUpperCase()&&districtOf(m.kec2||m.kec1)===districtOf(d.kecamatan));const county=pwExportCountyKey(countyMap?.wil||'');const district=districtOf(d.kecamatan);const rowKey=[String(d.depo||'').toUpperCase(),county,district,target].join('|');if(!rowGroups.has(rowKey))rowGroups.set(rowKey,{depo:d.depo||'',wil:countyMap?.wil||d.area||d.depo||'',kecamatan:countyMap?.kec2||d.kecamatan||'',target,sourceMaps:countyMap?[countyMap]:[]});}
- const allRows=[];
- for(const item of rowGroups.values()){
-  const regionDetails=details.filter(d=>String(d.depo||'').toUpperCase()===String(item.depo||'').toUpperCase()&&districtOf(d.kecamatan)===districtOf(item.kecamatan)&&pwExportIsLLStatus(d.status_customer));
-  const llTotal=new Set(regionDetails.map(d=>String(d.customer_code||'').trim()).filter(Boolean)).size;
-  const routes=Array(12).fill(0);const counted=new Set();
-  for(const d of regionDetails){if(pwDaCode(d.da_tobe||d.da_asis)!==item.target)continue;const route=pwExportNormRoute(d.rute_tobe),week=pwExportNormWeek(d.pekan_tobe);if(!route)continue;const code=String(d.customer_code||'').trim();if(!code)continue;
-   const slots=[];if(week==='1-3'||week==='1-2-3-4')slots.push((route-1));if(week==='2-4'||week==='1-2-3-4')slots.push(6+(route-1));
-   for(const idx of slots){const k=code+'|'+idx;if(counted.has(k))continue;counted.add(k);routes[idx]++;}
-  }
-  allRows.push({wil:item.wil,depo:item.depo,kecamatan:item.kecamatan,total:llTotal,target:item.target,routes});
+ const areaByKey=new Map();
+ const areaKey=(depo,kec,target)=>[pwExportNormDepot(depo),districtOf(kec),pwDaCode(target)].join('|');
+ // Each active DA-KEC target gets one row per Kecamatan, not one combined row per district.
+ for(const m of maps){
+  const kec=String(m.kec2||m.kec1||'').trim(),target=pwDaCode(m.da_tobe||m.da_asis);
+  if(!kec||!target)continue;
+  const key=areaKey(m.depo||depoScope,kec,target);
+  if(!areaByKey.has(key))areaByKey.set(key,{depo:m.depo||depoScope,kecamatan:kec,target,sourceMaps:[]});
+  areaByKey.get(key).sourceMaps.push(m);
  }
- const depoOrder=x=>{const d=String(x||'').toUpperCase();return d==='2612-CLC'?1:d==='2613-PWK'?2:d==='2443-PWK'?3:d==='2751-PWK'?4:5;};
- allRows.sort((a,b)=>depoOrder(a.depo)-depoOrder(b.depo)||String(a.depo).localeCompare(String(b.depo))||String(a.wil).localeCompare(String(b.wil))||String(a.kecamatan).localeCompare(String(b.kecamatan),'id')||String(a.target).localeCompare(String(b.target)));
- const ws=wb.addWorksheet(teamDef.sheet,{views:[{state:'frozen',ySplit:3,xSplit:3}]});
- ws.getCell('C1').value=slot.header;if(teamDef.tag.startsWith('OT'))ws.getCell('D1').value=teamDef.tag;
- ws.mergeCells('G1:L1');ws.getCell('G1').value='1-3';ws.mergeCells('M1:R1');ws.getCell('M1').value='2-4';
- ws.getCell('B2').value=teamDef.title;ws.mergeCells('G2:L2');ws.getCell('G2').value='1-3';ws.mergeCells('M2:R2');ws.getCell('M2').value='2-4';
- const headers=['DEPO','AREA','LL','DA TO BE','LL/RUTE','1','2','3','4','5','6','1','2','3','4','5','6'];headers.forEach((v,i)=>{ws.getCell(3,i+2).value=v});
- allRows.forEach((x,i)=>{const row=i+4;const vals=[x.depo,x.kecamatan,x.total,x.target,'',...x.routes];vals.forEach((v,j)=>{const c=ws.getCell(row,j+2);c.value=v;if(j===2||j>=5)c.numFmt='#,##0';if(j===3)c.numFmt='@';c.alignment={vertical:'middle',horizontal:(j===1||j===3)?'left':'center'};c.border={bottom:{style:'hair',color:{argb:'FFE2E8F0'}}};if(row%2===0)c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFF8FAFC'}};});});
- for(let c=2;c<=18;c++){const cell=ws.getCell(3,c);cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF334155'}};cell.font={bold:true,color:{argb:'FFFFFFFF'}};cell.alignment={horizontal:'center',vertical:'middle',wrapText:true};cell.border={top:{style:'thin',color:{argb:'FFCBD5E1'}},bottom:{style:'thin',color:{argb:'FFCBD5E1'}},left:{style:'thin',color:{argb:'FFCBD5E1'}},right:{style:'thin',color:{argb:'FFCBD5E1'}}};}ws.getRow(3).height=26;
- ws.getCell('B1').value=slot.kind==='bintang'?'RKP BINTANG':slot.kind==='ot'?'RKP OPERASIONAL':'RKP AB4';ws.getCell('B1').font={bold:true,color:{argb:'FF0F3B66'}};ws.getCell('C1').font={bold:true,color:{argb:'FF0F3B66'}};
- ws.getCell('G1').font={bold:true,color:{argb:'FF854D0E'}};ws.getCell('M1').font={bold:true,color:{argb:'FF0E7490'}};ws.getCell('B2').font={bold:true,color:{argb:'FFFFFFFF'}};ws.getCell('B2').fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF334155'}};ws.getRow(1).height=22;ws.getRow(2).height=22;
- const widths={1:3,2:18,3:26,4:10,5:14,6:11};for(let c=1;c<=18;c++)ws.getColumn(c).width=widths[c]||7;
- ws.getColumn(19).width=3;for(let c=20;c<=40;c++)ws.getColumn(c).width=8;
- ws.autoFilter=`B3:R${Math.max(3,ws.rowCount)}`;
+ // Keep assigned customer areas even when their DA-KEC map has not yet been created.
+ for(const d of details){
+  if(!pwExportIsLLStatus(d.status_customer))continue;
+  const target=pwDaCode(d.da_tobe||d.da_asis),kec=String(d.kecamatan||'').trim();
+  if(!target||!kec)continue;
+  const key=areaKey(d.depo||depoScope,kec,target);
+  if(!areaByKey.has(key)){
+   const matching=maps.filter(m=>pwExportNormDepot(m.depo||depoScope)===pwExportNormDepot(d.depo||depoScope)
+      &&districtOf(m.kec2||m.kec1)===districtOf(kec)
+      &&pwDaCode(m.da_tobe||m.da_asis)===target);
+   areaByKey.set(key,{depo:d.depo||depoScope,kecamatan:kec,target,sourceMaps:matching});
+  }
+ }
+ const areaRows=[];
+ for(const item of areaByKey.values()){
+  const region=details.filter(d=>pwExportNormDepot(d.depo||'')===pwExportNormDepot(item.depo)
+    &&districtOf(d.kecamatan)===districtOf(item.kecamatan)
+    &&pwDaCode(d.da_tobe||d.da_asis)===item.target
+    &&pwExportIsLLStatus(d.status_customer));
+  const customerCodes=new Set(region.map(d=>String(d.customer_code||'').trim()).filter(Boolean));
+  const routes=Array(12).fill(0),seen=new Set();
+  for(const d of region){
+   const route=pwExportNormRoute(d.rute_tobe),week=pwExportNormWeek(d.pekan_tobe),code=String(d.customer_code||'').trim();
+   if(!route||!code)continue;
+   const slots=[];
+   if(week==='1-3'||week==='1-2-3-4')slots.push(route-1);
+   if(week==='2-4'||week==='1-2-3-4')slots.push(6+route-1);
+   for(const slotIndex of slots){const key=code+'|'+slotIndex;if(seen.has(key))continue;seen.add(key);routes[slotIndex]++;}
+  }
+  const areaChanged=item.sourceMaps.some(m=>{const asis=pwDaCode(m.da_asis),tobe=pwDaCode(m.da_tobe);return !!asis&&!!tobe&&asis!==tobe;});
+  areaRows.push({...item,ll:customerCodes.size,customerCodes,routes,areaChanged});
+ }
+ const daGroups=new Map();
+ for(const row of areaRows){if(!daGroups.has(row.target))daGroups.set(row.target,[]);daGroups.get(row.target).push(row);}
+ const salesOrderRows=rows(`SELECT da_code,MIN(COALESCE(display_order,rowid)) AS sales_order FROM sales WHERE upper(trim(divisi))=upper(?) AND upper(trim(depo))=upper(trim(?)) GROUP BY da_code`,[slot.divisi,depoScope]);
+ const salesOrder=new Map(salesOrderRows.map(x=>[pwDaCode(x.da_code),Number(x.sales_order)||999999]));
+ const groups=[...daGroups.entries()].map(([target,items])=>({target,label:pwAreaDaLabel(target),items:items.sort((a,b)=>String(a.kecamatan||'').localeCompare(String(b.kecamatan||''),'id',{numeric:true,sensitivity:'base'}))}));
+ groups.sort((a,b)=>(salesOrder.get(a.target)||999999)-(salesOrder.get(b.target)||999999)||a.target.localeCompare(b.target,'id',{numeric:true}));
+
+ const ws=wb.addWorksheet(teamDef.sheet,{views:[{state:'frozen',ySplit:2,xSplit:1}]});
+ ws.getCell('A1').value='TO BE';
+ ws.mergeCells('F1:K1');ws.getCell('F1').value='1-3';
+ ws.mergeCells('L1:Q1');ws.getCell('L1').value='2-4';
+ const headers=['DA','AREA','LL','DA TO BE','LL/RUTE','1','2','3','4','5','6','1','2','3','4','5','6'];
+ headers.forEach((v,i)=>{ws.getCell(2,i+1).value=v;});
+ const black={style:'thin',color:{argb:'FF000000'}};
+ const border={top:black,bottom:black,left:black,right:black};
+ const yellow={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFC000'}};
+ for(let c=1;c<=17;c++){
+  const top=ws.getCell(1,c);
+  top.font={name:'Arial',size:10,bold:true,color:{argb:'FF000000'}};
+  top.alignment={vertical:'middle',horizontal:c===1?'left':'center'};
+  if(c>=6)top.fill=yellow;
+  top.border=border;
+  const h=ws.getCell(2,c);
+  h.fill=yellow;h.font={name:'Arial',size:10,bold:true,color:{argb:'FF000000'}};
+  h.alignment={vertical:'middle',horizontal:'center',wrapText:true};h.border=border;
+ }
+ ws.getRow(1).height=19;ws.getRow(2).height=22;
+ let totalLLGlobal=new Set(),totalRoutes=Array(12).fill(0),r=3;
+ for(const group of groups){
+  const groupCustomers=new Set(),groupRoutes=Array(12).fill(0);
+  for(const item of group.items){
+   const values=[group.label,item.kecamatan,item.ll,item.target,'',...item.routes];
+   const row=ws.getRow(r++);row.height=18;
+   values.forEach((value,i)=>{
+    const cell=row.getCell(i+1);cell.value=value;
+    cell.font={name:'Arial',size:9,color:{argb:'FF000000'}};
+    cell.alignment={vertical:'middle',horizontal:[0,1,3].includes(i)?'left':'center'};
+    cell.border={top:{style:'hair',color:{argb:'FF000000'}},bottom:{style:'dotted',color:{argb:'FF000000'}},left:black,right:black};
+    if(i===1&&item.areaChanged)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFFF00'}};
+    if(i===2||i>=5)cell.numFmt='#,##0';
+    if(i===3)cell.numFmt='@';
+   });
+   for(const code of item.customerCodes){groupCustomers.add(code);totalLLGlobal.add(code);}
+   item.routes.forEach((n,i)=>groupRoutes[i]+=n);
+  }
+  groupRoutes.forEach((n,i)=>{totalRoutes[i]+=n;});
+  const subtotal=ws.getRow(r++);subtotal.height=20;
+  const subtotalValues=['','',groupCustomers.size,group.target,Math.round(groupCustomers.size/12),...groupRoutes];
+  subtotalValues.forEach((value,i)=>{
+   const cell=subtotal.getCell(i+1);cell.value=value;
+   cell.fill=i===4?{type:'pattern',pattern:'solid',fgColor:{argb:'FFFFFF00'}}:{type:'pattern',pattern:'solid',fgColor:{argb:'FFDDEBF7'}};
+   cell.font={name:'Arial',size:9,bold:true,color:{argb:'FF000000'}};
+   cell.alignment={vertical:'middle',horizontal:'center'};cell.border=border;
+   if(i===2||i===4||i>=5)cell.numFmt='#,##0';
+   if(i===3)cell.numFmt='@';
+  });
+ }
+ const lastSubtotalRow=r-1;
+ // Match the reference workbook: after the last DA subtotal leave a blank row,
+ // then show only the overall LL count in column C (no extra global route totals).
+ r++;
+ const grand=ws.getRow(r++);grand.height=19;
+ const grandCell=grand.getCell(3);grandCell.value=totalLLGlobal.size;
+ grandCell.font={name:'Arial',size:10,bold:true,color:{argb:'FF000000'}};
+ grandCell.alignment={vertical:'middle',horizontal:'center'};grandCell.numFmt='#,##0';
+ const widths=[34,25,9,13,11,7,7,7,7,7,7,7,7,7,7,7,7];
+ widths.forEach((width,i)=>ws.getColumn(i+1).width=width);
+ ws.getColumn(18).width=3;ws.getColumn(19).width=3;for(let c=20;c<=40;c++)ws.getColumn(c).width=8;
+ ws.autoFilter=`A2:Q${Math.max(2,lastSubtotalRow)}`;
+ ws.pageSetup={orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,paperSize:ws.PAPERSIZE_A4};
  let mapPreview='';
  if(includeMap){
   const mapInfo=pwRenderAreaCoverMapCanvas(slot,maps,geojson,geoPlan);
-  if(!mapInfo.matched)throw new Error(`Peta ${teamDef.sheet}: tidak ada fitur GeoJSON yang cocok dengan Area pada RKP dan Area Cover. Periksa nama kecamatan serta kode KEMENDAGRI pada depo terkait.`);
+  if(!mapInfo.matched)throw new Error(`Peta ${teamDef.sheet}: tidak ada fitur GeoJSON yang cocok dengan Area dan Area Cover depo ${depoScope}.`);
   mapPreview=mapInfo.base64||'';
-  ws.mergeCells('T1:AN1');ws.getCell('T1').value=`PETA ADMINISTRASI KECAMATAN · ${slot.header}`;ws.getCell('T1').font={bold:true,size:12,color:{argb:'FFFFFFFF'}};ws.getCell('T1').fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0F3B66'}};ws.getCell('T1').alignment={horizontal:'center',vertical:'middle'};
+  ws.mergeCells('T1:AN1');ws.getCell('T1').value=`PETA ADMINISTRASI KECAMATAN · ${slot.header} · ${depoScope}`;ws.getCell('T1').font={bold:true,size:12,color:{argb:'FFFFFFFF'}};ws.getCell('T1').fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0F3B66'}};ws.getCell('T1').alignment={horizontal:'center',vertical:'middle'};
   const img=wb.addImage({base64:mapInfo.base64,extension:'png'});ws.addImage(img,'T2:AN35');
-  ws.getCell('T36').value='Sumber geometri: GeoJSON Provinsi Jawa Tengah-KECAMATAN yang disediakan pengguna; disederhanakan untuk pratinjau.';ws.mergeCells('T36:AN36');ws.getCell('T36').alignment={wrapText:true,vertical:'middle'};ws.getRow(36).height=30;
-  ws.getCell('T37').value='Aset lokal per kabupaten/kota · geojson_jateng/';ws.mergeCells('T37:AN37');ws.getCell('T37').font={size:9,color:{argb:'FF475569'}};
+  ws.getCell('T36').value='Sumber geometri: GeoJSON Provinsi Jawa Tengah-KECAMATAN; digunakan sebagai referensi area.';ws.mergeCells('T36:AN36');ws.getCell('T36').alignment={wrapText:true,vertical:'middle'};ws.getRow(36).height=30;
+  ws.getCell('T37').value=`Depo: ${depoScope} · aset lokal geojson_jateng/`;ws.mergeCells('T37:AN37');ws.getCell('T37').font={size:9,color:{argb:'FF475569'}};
   ws.getCell('T38').value=`Kecamatan terpetakan: ${mapInfo.matched.toLocaleString('id-ID')} · multi-DA: ${mapInfo.multi.toLocaleString('id-ID')}`;ws.mergeCells('T38:AN38');ws.getCell('T38').font={italic:true,size:9,color:{argb:'FF475569'}};
  }
- return {rows:allRows.length,mapCount:maps.length,mapPreview};
+ return {rows:areaRows.length,mapCount:maps.length,mapPreview,customerCount:totalLLGlobal.size,groupCount:groups.length};
 }
 // GeoJSON Provinsi Jawa Tengah diproses offline dan dibagi per kabupaten/kota.
 // Manifest dan indeks kecamatan kecil dimuat sekali; file geometri hanya diambil untuk Area yang dipakai
@@ -8058,6 +8142,7 @@ async function pwWithWorkbookDetailCache(task,label='sheet export'){
 }
 async function pwBuildSelectedWorkbook(selected,statusFn=pwExportStatus){
  const depoScope=String(pw$('pwExportDepotScope')?.value||'').trim();
+ if(!depoScope)throw new Error('Pilih satu depo pada bagian Cakupan Depo. Setiap file Excel hanya dibuat untuk satu depo.');
  const previousScope=pwExportWorkbookDepotScope,previousRekapCache={...pwRekapCache};
  pwExportWorkbookDepotScope=depoScope;
  try{
@@ -8107,8 +8192,8 @@ async function pwBuildSelectedWorkbook(selected,statusFn=pwExportStatus){
   if(selected.includes('rekap-jtb'))pwExportJtbExcel(wb);
   if(selected.includes('rekap-range'))pwExportRangeExcel(wb);
   if(!wb.worksheets.length)throw new Error('Tidak ada sheet yang berhasil dibuat.');
-  const safeScope=depoScope?depoScope.replace(/[^A-Za-z0-9_-]+/g,'_'):'SEMUA_DEPO';
-  return {wb,totalRows,mapPreviews,selected:[...selected],includeMap,exportDepot:depoScope||'Semua Depo',builtAt:new Date(),filename:`Simulasi_Pecah_Wilayah_${safeScope}_${new Date().toISOString().slice(0,10)}.xlsx`};
+  const safeScope=depoScope.replace(/[^A-Za-z0-9_-]+/g,'_');
+  return {wb,totalRows,mapPreviews,selected:[...selected],includeMap,exportDepot:depoScope,builtAt:new Date(),filename:`Simulasi_Pecah_Wilayah_${safeScope}_${new Date().toISOString().slice(0,10)}.xlsx`};
  }finally{
   for(const key of Object.keys(pwRekapCache))delete pwRekapCache[key];
   Object.assign(pwRekapCache,previousRekapCache);
@@ -8136,7 +8221,7 @@ function pwRenderSelectedExportPreview(state){
  const modal=pw$('pwExportPreviewModal'),select=pw$('pwExportPreviewSheet');
  if(!modal||!select||!state?.wb)return;
  select.innerHTML=state.wb.worksheets.map((ws,i)=>`<option value="${i}">${pwPreviewEscapeHtml(ws.name)}</option>`).join('');
- pw$('pwExportPreviewSubtitle').textContent=`${state.wb.worksheets.length} sheet · ${state.exportDepot||'Semua Depo'} · dibuat ${state.builtAt.toLocaleString('id-ID')} · data simulasi aktif`;
+ pw$('pwExportPreviewSubtitle').textContent=`${state.wb.worksheets.length} sheet · ${state.exportDepot||'Depo belum dipilih'} · dibuat ${state.builtAt.toLocaleString('id-ID')} · data simulasi aktif`;
  pw$('pwExportPreviewFootnote').textContent='Pratinjau menampilkan 50 baris per halaman. Gunakan pilihan halaman untuk memeriksa seluruh isi setiap sheet sebelum export.';
  state.previewPages={};
  select.onchange=()=>pwRenderSelectedExportSheet(state,Number(select.value),0);
@@ -8149,7 +8234,7 @@ function pwRenderSelectedExportSheet(state,index,page=0){
  const isRkp=/^RKP (BTG2|BTG3|OT2|OT3|AB4)$/i.test(ws.name);
  const isLLRC=ws.name==='LL RC';
  const isArea=ws.name==='DA-KEC';
- const previewCols=isRkp?Array.from({length:17},(_,i)=>i+2):Array.from({length:Math.max(1,ws.columnCount||1)},(_,i)=>i+1);
+ const previewCols=isRkp?Array.from({length:17},(_,i)=>i+1):Array.from({length:Math.max(1,ws.columnCount||1)},(_,i)=>i+1);
  const allRowNums=Array.from({length:ws.rowCount},(_,i)=>i+1);
  // LL RC and data-module sheets are appended contiguously; avoid scanning every cell in very large sheets.
  const nonEmptyRows=(isRkp||isArea)?allRowNums.filter(r=>previewCols.some(c=>pwPreviewCellText(ws.getCell(r,c).value).trim()!=='')):allRowNums;
@@ -8157,7 +8242,7 @@ function pwRenderSelectedExportSheet(state,index,page=0){
  page=Math.min(Math.max(0,Number(page)||0),pageCount-1);
  const displayRows=nonEmptyRows.slice(page*pageSize,(page+1)*pageSize);
  const rowCount=nonEmptyRows.length;
- const dataStart=isRkp||isLLRC?4:isArea?3:2;
+ const dataStart=isRkp?3:isLLRC?4:isArea?3:2;
  state.previewPages=state.previewPages||{};state.previewPages[index]=page;
  const pageSelect=pw$('pwExportPreviewPage');
  if(pageSelect){pageSelect.innerHTML=Array.from({length:pageCount},(_,i)=>`<option value="${i}">${i+1} / ${pageCount}</option>`).join('');pageSelect.value=String(page);pageSelect.disabled=pageCount<=1;}
@@ -8174,7 +8259,7 @@ function pwRenderSelectedExportSheet(state,index,page=0){
  else{
   let html='<div class="pw-export-preview-gridwrap"><table class="pw-export-preview-grid"><thead><tr><th>Baris</th>'+previewCols.map(c=>`<th>${pwPreviewColName(c)}</th>`).join('')+'</tr></thead><tbody>';
   for(const r of displayRows){
-   const rowClass=(isRkp&&r===3)||(isLLRC&&r===3)||(isArea&&r===2)?' class="pw-preview-headerrow"':'';
+   const rowClass=(isRkp&&r===2)||(isLLRC&&r===3)||(isArea&&r===2)?' class="pw-preview-headerrow"':'';
    html+=`<tr${rowClass}><td class="pw-preview-rownum">${r}</td>`;
    for(const c of previewCols){
     const value=pwPreviewCellText(ws.getCell(r,c).value);
@@ -8205,7 +8290,7 @@ async function pwOpenSelectedExportPreview(){
  try{
   pwSelectedExportPreviewState=await pwBuildSelectedWorkbook(selected,msg=>{pwExportStatus(msg);});
   pwRenderSelectedExportPreview(pwSelectedExportPreviewState);
-  pwExportStatus(`Pratinjau siap · ${pwSelectedExportPreviewState.wb.worksheets.length} sheet · periksa isi sebelum export.`);
+  pwExportStatus(`Pratinjau siap · ${pwSelectedExportPreviewState.exportDepot} · ${pwSelectedExportPreviewState.wb.worksheets.length} sheet · periksa isi sebelum export.`);
  }catch(e){
   pwSelectedExportPreviewState=null;console.error('Pratinjau workbook Pecah Wilayah gagal:',e);pwExportStatus('Pratinjau gagal: '+(e.message||e),true);alert('Pratinjau Excel Pecah Wilayah gagal: '+(e.message||e));
  }finally{btn.disabled=false;btn.textContent='Pratinjau Hasil sebelum Export';}
@@ -8217,7 +8302,7 @@ async function pwDownloadReviewedExport(){
  btn.disabled=true;btn.textContent='Membuat file Excel…';
  try{
   await pwExcelDownload(state.wb,state.filename);
-  pwExportStatus(`Berhasil: ${state.wb.worksheets.length} sheet diekspor setelah diperiksa.`);
+  pwExportStatus(`Berhasil: ${state.exportDepot} · ${state.wb.worksheets.length} sheet diekspor setelah diperiksa.`);
   toast(`Export Pecah Wilayah berhasil · ${state.wb.worksheets.length} sheet.`);
   pwCloseSelectedExportPreview();
  }catch(e){console.error('Download workbook Pecah Wilayah gagal:',e);pwExportStatus('Export gagal: '+(e.message||e),true);alert('Export Excel Pecah Wilayah gagal: '+(e.message||e));}
@@ -9318,10 +9403,11 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261209-v20-10-dashboard-survey-export"></script>
+<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261210-v20-11-rkp-depot-performance"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
-<script src="v95-integration-multifilter-input-20261208.js?v=20261209-v20-10-dashboard-survey-export"></script>
-<script src="v95-integration-open-performance-20261208.js?v=20261209-v20-10-dashboard-survey-export"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-10-dashboard-survey-export"></script>
+<script src="v95-integration-multifilter-input-20261208.js?v=20261210-v20-11-rkp-depot-performance"></script>
+<script src="v95-integration-open-performance-20261208.js?v=20261210-v20-11-rkp-depot-performance"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261210-v20-11-rkp-depot-performance"></script>
+<script src="v95-integration-v20-11-performance.js?v=20261210-v20-11-rkp-depot-performance"></script>
 </body></html>
