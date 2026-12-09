@@ -1949,7 +1949,7 @@ body.v95-tools-modal-open{overflow:hidden}
  </div>
  <div id="pwExportView" class="pw-view">
   <div class="panel" id="pwSelectedExcelExportPanel">
-   <div class="pw-cardhead"><div><h3>Export Workbook Simulasi Pecah Wilayah</h3><span class="pw-muted">Pilih sheet yang diperlukan. Angka dan detail diambil dari simulasi aktif, DA-KEC, dan hasil TOBE pada database.</span></div><span class="pw-pill ok">Excel multi-sheet</span></div>
+   <div class="pw-cardhead"><div><h3>Export Workbook Simulasi Pecah Wilayah</h3><span class="pw-muted">Pilih sheet yang diperlukan. Angka dan detail diambil dari simulasi aktif, DA-KEC, dan hasil TOBE pada database. GeoJSON Loader V20.7 (same-origin + raw GitHub fallback).</span></div><span class="pw-pill ok">Excel multi-sheet</span></div>
    <div class="pw-notice">Lima sheet RKP mengikuti struktur workbook acuan: jumlah LL TOBE per kecamatan, DA TOBE, dan LL per Rute 1–6 untuk Pekan 1–3 serta 2–4. Sheet <b>LL RC</b> memuat detail DA, Rute, dan Pekan TOBE. Peta di sisi kanan RKP memakai poligon administrasi kecamatan dari BIG dan diberi warna menurut DA TOBE.</div>
    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:12px 0">
     <div style="border:1px solid var(--line);border-radius:10px;padding:12px"><b style="display:block;margin-bottom:8px">Ringkasan Area / Tim</b>
@@ -7602,65 +7602,158 @@ function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson){
 // Manifest kecil dimuat sekali; file geometri hanya diambil untuk Wil yang dipakai
 // oleh sheet terpilih. Hasil geometri tidak disimpan di global state agar heap browser
 // kembali ringan setelah workbook selesai dibangun.
+const pwJatengAdminRawBaseUrl='https://raw.githubusercontent.com/benibennn8888-jpg/CustomerStudio-V95/main/geojson_jateng/';
 let pwJatengAdminManifestPromise=null;
-function pwJatengAdminAssetBase(){return new URL('./geojson_jateng/',document.baseURI);}
+let pwJatengAdminResolvedBaseUrl='';
+let pwJatengAdminManifestSourceUrl='';
+function pwJatengAdminBaseCandidates(){
+ const list=[];
+ const add=v=>{try{const u=new URL(v);if(!list.includes(u.toString()))list.push(u.toString());}catch(_){}};
+ // Relative to the actual page path (works for both user and project Pages).
+ try{add(new URL('geojson_jateng/',new URL('.',window.location.href)).toString());}catch(_){}
+ try{add(new URL('./geojson_jateng/',document.baseURI).toString());}catch(_){}
+ // Explicit project/root variants protect deployments with a custom Pages base path.
+ try{add(new URL('/CustomerStudio-V95/geojson_jateng/',window.location.origin).toString());}catch(_){}
+ try{add(new URL('/geojson_jateng/',window.location.origin).toString());}catch(_){}
+ // Public repository fallback: use only if the same-origin Pages asset path is unavailable.
+ add(pwJatengAdminRawBaseUrl);
+ return list;
+}
+async function pwJatengReadJson(base,file){
+ const url=new URL(file,base);
+ const sameOrigin=url.origin===window.location.origin;
+ const response=await fetch(url.toString(),{
+  credentials:sameOrigin?'same-origin':'omit',
+  mode:'cors',
+  cache:file==='manifest.json'?'no-cache':'force-cache'
+ });
+ if(!response.ok)throw new Error(`HTTP ${response.status} saat membaca ${url.toString()}`);
+ let data;
+ try{data=await response.json();}
+ catch(e){throw new Error(`Respons bukan JSON valid dari ${url.toString()}: ${e?.message||e}`);}
+ return {data,url:url.toString()};
+}
+async function pwJatengReadJsonFromBases(file,bases){
+ const errors=[];
+ for(const base of [...new Set(bases)]){
+  try{return await pwJatengReadJson(base,file);}
+  catch(e){errors.push(String(e?.message||e));}
+ }
+ throw new Error(errors.join(' || ')||`Tidak ada alamat aset untuk ${file}.`);
+}
 async function pwLoadJatengAdminManifest(){
  if(!pwJatengAdminManifestPromise){
   pwJatengAdminManifestPromise=(async()=>{
-   const url=new URL('manifest.json',pwJatengAdminAssetBase());
-   const response=await fetch(url.toString(),{credentials:'same-origin',cache:'force-cache'});
-   if(!response.ok)throw new Error(`GeoJSON lokal tidak ditemukan (${response.status}).`);
-   const manifest=await response.json();
-   if(manifest?.type!=='CustomerStudioAdminGeoManifest'||!Array.isArray(manifest.counties))throw new Error('Manifest GeoJSON lokal tidak valid.');
-   return manifest;
-  })().catch(error=>{pwJatengAdminManifestPromise=null;throw error;});
+   const bases=pwJatengAdminBaseCandidates();
+   const errors=[];
+   for(const base of bases){
+    try{
+     const result=await pwJatengReadJson(base,'manifest.json');
+     const manifest=result.data;
+     if(manifest?.type!=='CustomerStudioAdminGeoManifest'||!Array.isArray(manifest.counties)||!manifest.counties.length)
+      throw new Error(`Manifest tidak valid dari ${result.url}`);
+     pwJatengAdminResolvedBaseUrl=base;
+     pwJatengAdminManifestSourceUrl=result.url;
+     return manifest;
+    }catch(e){errors.push(String(e?.message||e));}
+   }
+   throw new Error(`Manifest GeoJSON tidak bisa dimuat. URL yang dicoba: ${errors.join(' || ')}`);
+  })().catch(error=>{pwJatengAdminManifestPromise=null;pwJatengAdminResolvedBaseUrl='';pwJatengAdminManifestSourceUrl='';throw error;});
  }
  return pwJatengAdminManifestPromise;
 }
+function pwJatengCountyCode(value){
+ const s=String(value??'');
+ const m=s.match(/(?:^|[^0-9])(33)[.\-]?(\d{2})(?=$|[^0-9])/);
+ return m?`${m[1]}.${m[2]}`:'';
+}
+function pwJatengCountyKind(value){
+ const s=String(value??'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
+ if(/\bKOTA(?:\s+ADMINISTRASI)?\b/.test(s))return 'kota';
+ if(/\bKAB(?:UPATEN)?\.?\b/.test(s))return 'kabupaten';
+ return '';
+}
+function pwJatengCountyName(value){
+ let s=String(value??'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
+ s=s.replace(/^\s*33[.\-]?\d{2}\s*[-:|]?\s*/,'');
+ s=s.replace(/\bPROVINSI\b|\bJAWA\s+TENGAH\b|\bWILAYAH\b/g,' ');
+ s=s.replace(/\bKABUPATEN\b|\bKAB\.?\b|\bKOTA(?:\s+ADMINISTRASI)?\b/g,' ');
+ s=s.replace(/\([^)]*\)/g,' ');
+ return s.replace(/[^A-Z0-9]+/g,' ').trim().replace(/\s+/g,' ');
+}
+function pwJatengFindManifestItems(value,manifest){
+ const raw=String(value??'').trim();
+ const code=pwJatengCountyCode(raw);
+ if(code){const byCode=manifest.counties.filter(x=>String(x.code||'').trim()===code);if(byCode.length)return byCode;}
+ const key=pwJatengCountyName(raw);if(!key)return[];
+ const kind=pwJatengCountyKind(raw);
+ let matches=manifest.counties.filter(x=>pwJatengCountyName(x.name)===key);
+ if(kind)matches=matches.filter(x=>kind==='kota'?/^\s*KOTA\b/i.test(String(x.name||'')):!/^\s*KOTA\b/i.test(String(x.name||'')));
+ if(matches.length)return matches;
+ // Accept DA-KEC values with extra labels such as "Wil. Kabupaten Banyumas".
+ matches=manifest.counties.filter(x=>{
+  const n=pwJatengCountyName(x.name);
+  return n&&(key.includes(n)||n.includes(key));
+ });
+ if(kind)matches=matches.filter(x=>kind==='kota'?/^\s*KOTA\b/i.test(String(x.name||'')):!/^\s*KOTA\b/i.test(String(x.name||'')));
+ return matches;
+}
 async function pwFetchLocalJatengGeoJSON(countyNames,statusFn){
  let manifest;
- try{manifest=await pwLoadJatengAdminManifest();}catch(error){return {features:[],missing:[...new Set(countyNames.map(pwExportCountyKey).filter(Boolean))],warning:String(error?.message||error)};}
- const byName=new Map();
- for(const item of manifest.counties){const key=pwExportCountyKey(item.name);if(!byName.has(key))byName.set(key,[]);byName.get(key).push(item);}
- const wanted=[...new Set(countyNames.map(pwExportCountyKey).filter(Boolean))];
- const selected=[],missing=[];
- for(const name of wanted){const items=byName.get(name);if(items?.length)selected.push(...items);else missing.push(name);}
- const features=[];let cursor=0,loaded=0;
+ try{manifest=await pwLoadJatengAdminManifest();}
+ catch(error){return {features:[],missing:[...new Set(countyNames.map(pwExportCountyKey).filter(Boolean))],warning:String(error?.message||error),fileErrors:[],manifestUrl:''};}
+ const selectedByFile=new Map(),missing=[];
+ for(const rawName of countyNames){
+  const hits=pwJatengFindManifestItems(rawName,manifest);
+  if(!hits.length){missing.push(String(rawName||'').trim()||'(kosong)');continue;}
+  for(const item of hits)if(item?.file)selectedByFile.set(item.file,item);
+ }
+ const selected=[...selectedByFile.values()];
+ const features=[],fileErrors=[];let cursor=0,loaded=0;
+ const fileBases=[pwJatengAdminResolvedBaseUrl,...pwJatengAdminBaseCandidates()];
  const worker=async()=>{
   while(cursor<selected.length){
    const item=selected[cursor++];
    try{
-    const url=new URL(item.file,pwJatengAdminAssetBase());
-    const response=await fetch(url.toString(),{credentials:'same-origin',cache:'force-cache'});
-    if(!response.ok)throw new Error(`HTTP ${response.status}`);
-    const data=await response.json();
-    if(data?.type!=='FeatureCollection'||!Array.isArray(data.features)||!data.features.length)throw new Error('struktur file tidak valid');
+    if(!/^[A-Za-z0-9_.-]+\.json$/i.test(String(item.file||'')))throw new Error(`Nama file manifest tidak aman: ${item.file}`);
+    const result=await pwJatengReadJsonFromBases(item.file,fileBases);
+    const data=result.data;
+    if(data?.type!=='FeatureCollection'||!Array.isArray(data.features)||!data.features.length)throw new Error(`Struktur FeatureCollection kosong/tidak valid dari ${result.url}`);
     features.push(...data.features);
-   }catch(error){missing.push(item.name);}
+   }catch(error){missing.push(item.name);fileErrors.push(`${item.name} (${item.file}): ${String(error?.message||error)}`);}
    loaded++;
    if(typeof statusFn==='function')statusFn(`Memuat poligon lokal Jawa Tengah · ${loaded.toLocaleString('id-ID')} / ${selected.length.toLocaleString('id-ID')} kabupaten/kota…`);
   }
  };
  await Promise.all(Array.from({length:Math.min(3,selected.length)},()=>worker()));
- return {features,missing,loaded,selected:selected.length,warning:''};
+ return {features,missing:[...new Set(missing)],loaded,selected:selected.length,warning:'',fileErrors,manifestUrl:pwJatengAdminManifestSourceUrl,selectedNames:selected.map(x=>x.name)};
 }
 async function pwFetchBigAdminGeoJSON(countyNames,statusFn){
  const local=await pwFetchLocalJatengGeoJSON(countyNames,statusFn);
- const features=[...local.features];
- // BIG tetap menjadi fallback hanya untuk Wil yang tidak tersedia pada aset lokal.
+ const features=[...local.features],fallbackErrors=[];
  for(const county of [...new Set(local.missing)]){
-  const safe=String(county).replace(/'/g,"''");let offset=0,more=true,guard=0;
+  const safe=String(pwExportCountyKey(county)||county).replace(/'/g,"''");let offset=0,more=true,guard=0;
   if(typeof statusFn==='function')statusFn(`Memuat fallback BIG untuk ${county}…`);
-  while(more&&guard++<10){
-   const params=new URLSearchParams({where:`UPPER(wadmkk) LIKE '%${safe.toUpperCase()}%'`,'outFields':'wadmkc,wadmkk,wadmpr','returnGeometry':'true','outSR':'4326','geometryPrecision':'5','maxAllowableOffset':'0.00015','resultRecordCount':'1000','resultOffset':String(offset),'orderByFields':'wadmkc','f':'geojson'});
-   const response=await fetch('https://kspservices.big.go.id/satupeta/rest/services/PUBLIK/BATAS_WILAYAH/MapServer/3/query?'+params.toString(),{mode:'cors',credentials:'omit',cache:'force-cache'});
-   if(!response.ok)throw new Error(`GeoJSON lokal untuk ${county} tidak tersedia dan layanan BIG gagal (${response.status}). Pastikan folder geojson_jateng ikut diunggah.`);
-   const data=await response.json();if(data.error)throw new Error(`BIG: ${data.error.message||'query batas administrasi ditolak'}`);if(data.type!=='FeatureCollection'||!Array.isArray(data.features))throw new Error(`Respons peta BIG tidak valid untuk ${county}.`);
-   features.push(...data.features);more=!!data.exceededTransferLimit&&data.features.length>0;offset+=data.features.length;if(data.features.length===0)more=false;
-  }
+  try{
+   while(more&&guard++<10){
+    const params=new URLSearchParams({where:`UPPER(wadmkk) LIKE '%${safe.toUpperCase()}%'`,'outFields':'wadmkc,wadmkk,wadmpr,kode_kk','returnGeometry':'true','outSR':'4326','geometryPrecision':'5','maxAllowableOffset':'0.00015','resultRecordCount':'1000','resultOffset':String(offset),'orderByFields':'wadmkc','f':'geojson'});
+    const response=await fetch('https://kspservices.big.go.id/satupeta/rest/services/PUBLIK/BATAS_WILAYAH/MapServer/3/query?'+params.toString(),{mode:'cors',credentials:'omit',cache:'force-cache'});
+    if(!response.ok)throw new Error(`HTTP ${response.status}`);
+    const data=await response.json();if(data.error)throw new Error(data.error.message||'query batas administrasi ditolak');if(data.type!=='FeatureCollection'||!Array.isArray(data.features))throw new Error('respons GeoJSON BIG tidak valid');
+    features.push(...data.features);more=!!data.exceededTransferLimit&&data.features.length>0;offset+=data.features.length;if(data.features.length===0)more=false;
+   }
+   if(guard>=10&&more)throw new Error('batas paging BIG terlampaui');
+  }catch(error){fallbackErrors.push(`${county}: ${String(error?.message||error)}`);}
  }
- if(!features.length)throw new Error('Poligon kecamatan tidak tersedia. Pastikan folder geojson_jateng ikut diunggah bersama index.html.');
- return {type:'FeatureCollection',features};
+ if(!features.length){
+  const names=[...new Set(countyNames.map(x=>String(x||'').trim()).filter(Boolean))].join(', ');
+  const manifestInfo=local.manifestUrl?`Manifest terbaca dari ${local.manifestUrl}.`:(local.warning||'Manifest belum berhasil dibaca.');
+  const fileInfo=local.fileErrors?.length?`Kegagalan file lokal: ${local.fileErrors.slice(0,5).join(' || ')}.`:'';
+  const matchInfo=local.missing?.length?`Wilayah DA-KEC tidak cocok dengan manifest: ${local.missing.join(', ')}.`:'';
+  const bigInfo=fallbackErrors.length?`Fallback BIG: ${fallbackErrors.join(' || ')}.`:'BIG tidak mengembalikan poligon.';
+  throw new Error(`Poligon kecamatan tidak tersedia. Wilayah yang diminta: ${names||'(tidak ada)'}. ${manifestInfo} ${fileInfo} ${matchInfo} ${bigInfo}`.replace(/\s+/g,' ').trim());
+ }
+ return {type:'FeatureCollection',features,source:local.manifestUrl?'GeoJSON lokal Jawa Tengah / fallback BIG':'fallback BIG'};
 }
 function pwRenderAreaCoverMapCanvas(slot,maps,geojson){
  const mapped=new Map();const counties=new Set();
@@ -8960,10 +9053,10 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261209-sqljs-1-16-0-export-temp-safe-v20-6"></script>
+<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261209-v20-7-geojson-base-fallback"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261209-v20-5-detail-cache-batch-recovery"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-6-sqljs-export-temp-safe"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-7-geojson-base-fallback"></script>
 </body></html>
