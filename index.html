@@ -7390,8 +7390,8 @@ function pwExportStatus(message,error=false){const el=pw$('pwSelectedExportStatu
 function pwExportNormWeek(v){return String(v??'').trim().toUpperCase().replace(/^P/,'').replace(/[–—]/g,'-').replace(/\s/g,'');}
 function pwExportNormRoute(v){const n=Number(String(v??'').trim());return Number.isInteger(n)&&n>=1&&n<=6?n:0;}
 function pwExportIsLLStatus(v){const s=pwNorm(v).toUpperCase();if(!s)return true;if(/TIDAK AKTIF|NON ?AKTIF|INACTIVE|NONACTIVE|TUTUP|CLOSED/.test(s))return false;return true;}
-function pwExportCountyKey(v){return pwNorm(String(v??'').replace(/^\s*(?:kabupaten|kab\.?|kota(?:\s+administrasi)?)\s+/i,'').replace(/^\s*[\d.]+\s*-\s*/,'')).toUpperCase();}
-function pwExportDistrictKey(v){return pwDistrictKey(v).replace(/[^A-Z0-9]/g,'');}
+function pwExportCountyKey(v){let s=String(v??'').trim();s=s.replace(/^\s*[\d.]+\s*-\s*/,'');s=s.replace(/^\s*(?:kabupaten|kab\.?|kota(?:\s+administrasi)?)\s+/i,'');s=s.replace(/^\s*[\d.]+\s*-\s*/,'');return pwNorm(s).toUpperCase();}
+function pwExportDistrictKey(v){return pwDistrictKey(v).replace(/^(?:KECAMATAN|KEC)\.?\s*/i,'').replace(/[^A-Z0-9]/g,'');}
 function pwExportTargetDepo(code){return String(pwRkpSalesLookup(code)?.depo||'').trim();}
 function pwExportProcessRow(d){
  if(d.area_da_pending)return 'MENUNGGU ACC PUSAT';
@@ -7527,28 +7527,78 @@ function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson){
  let mapPreview='';
  if(includeMap){
   const mapInfo=pwRenderAreaCoverMapCanvas(slot,maps,geojson);
-  if(!mapInfo.matched)throw new Error(`Peta ${teamDef.sheet}: nama kecamatan dari DA-KEC tidak cocok dengan poligon BIG. Periksa penulisan Wil/Kecamatan.`);
+  if(!mapInfo.matched)throw new Error(`Peta ${teamDef.sheet}: poligon kecamatan tersedia, tetapi nama Wil/Kecamatan DA-KEC tidak cocok. Periksa awalan Kab./Kota/Kec. dan ejaan kecamatan.`);
   mapPreview=mapInfo.base64||'';
   ws.mergeCells('T1:AN1');ws.getCell('T1').value=`PETA ADMINISTRASI KECAMATAN · ${slot.header}`;ws.getCell('T1').font={bold:true,size:12,color:{argb:'FFFFFFFF'}};ws.getCell('T1').fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0F3B66'}};ws.getCell('T1').alignment={horizontal:'center',vertical:'middle'};
   const img=wb.addImage({base64:mapInfo.base64,extension:'png'});ws.addImage(img,'T2:AN35');
-  ws.getCell('T36').value='Sumber batas administrasi: Badan Informasi Geospasial (BIG), Peta Wilayah Administrasi Kecamatan, geodatabase edisi 2022 (revisi 27 Desember 2022).';ws.mergeCells('T36:AN36');ws.getCell('T36').alignment={wrapText:true,vertical:'middle'};ws.getRow(36).height=30;
-  ws.getCell('T37').value='https://kspservices.big.go.id/satupeta/rest/services/PUBLIK/BATAS_WILAYAH/MapServer/3';ws.mergeCells('T37:AN37');ws.getCell('T37').font={size:9,color:{argb:'FF1D4ED8'},underline:true};
+  ws.getCell('T36').value='Sumber geometri: GeoJSON Provinsi Jawa Tengah-KECAMATAN yang disediakan pengguna; disederhanakan untuk pratinjau.';ws.mergeCells('T36:AN36');ws.getCell('T36').alignment={wrapText:true,vertical:'middle'};ws.getRow(36).height=30;
+  ws.getCell('T37').value='Aset lokal per kabupaten/kota · geojson_jateng/';ws.mergeCells('T37:AN37');ws.getCell('T37').font={size:9,color:{argb:'FF475569'}};
   ws.getCell('T38').value=`Kecamatan terpetakan: ${mapInfo.matched.toLocaleString('id-ID')} · multi-DA: ${mapInfo.multi.toLocaleString('id-ID')}`;ws.mergeCells('T38:AN38');ws.getCell('T38').font={italic:true,size:9,color:{argb:'FF475569'}};
  }
  return {rows:allRows.length,mapCount:maps.length,mapPreview};
 }
-async function pwFetchBigAdminGeoJSON(countyNames){
- const base='https://kspservices.big.go.id/satupeta/rest/services/PUBLIK/BATAS_WILAYAH/MapServer/3/query';const features=[];
- for(const county of countyNames){
+// GeoJSON Provinsi Jawa Tengah diproses offline dan dibagi per kabupaten/kota.
+// Manifest kecil dimuat sekali; file geometri hanya diambil untuk Wil yang dipakai
+// oleh sheet terpilih. Hasil geometri tidak disimpan di global state agar heap browser
+// kembali ringan setelah workbook selesai dibangun.
+let pwJatengAdminManifestPromise=null;
+function pwJatengAdminAssetBase(){return new URL('./geojson_jateng/',document.baseURI);}
+async function pwLoadJatengAdminManifest(){
+ if(!pwJatengAdminManifestPromise){
+  pwJatengAdminManifestPromise=(async()=>{
+   const url=new URL('manifest.json',pwJatengAdminAssetBase());
+   const response=await fetch(url.toString(),{credentials:'same-origin',cache:'force-cache'});
+   if(!response.ok)throw new Error(`GeoJSON lokal tidak ditemukan (${response.status}).`);
+   const manifest=await response.json();
+   if(manifest?.type!=='CustomerStudioAdminGeoManifest'||!Array.isArray(manifest.counties))throw new Error('Manifest GeoJSON lokal tidak valid.');
+   return manifest;
+  })().catch(error=>{pwJatengAdminManifestPromise=null;throw error;});
+ }
+ return pwJatengAdminManifestPromise;
+}
+async function pwFetchLocalJatengGeoJSON(countyNames,statusFn){
+ let manifest;
+ try{manifest=await pwLoadJatengAdminManifest();}catch(error){return {features:[],missing:[...new Set(countyNames.map(pwExportCountyKey).filter(Boolean))],warning:String(error?.message||error)};}
+ const byName=new Map();
+ for(const item of manifest.counties){const key=pwExportCountyKey(item.name);if(!byName.has(key))byName.set(key,[]);byName.get(key).push(item);}
+ const wanted=[...new Set(countyNames.map(pwExportCountyKey).filter(Boolean))];
+ const selected=[],missing=[];
+ for(const name of wanted){const items=byName.get(name);if(items?.length)selected.push(...items);else missing.push(name);}
+ const features=[];let cursor=0,loaded=0;
+ const worker=async()=>{
+  while(cursor<selected.length){
+   const item=selected[cursor++];
+   try{
+    const url=new URL(item.file,pwJatengAdminAssetBase());
+    const response=await fetch(url.toString(),{credentials:'same-origin',cache:'force-cache'});
+    if(!response.ok)throw new Error(`HTTP ${response.status}`);
+    const data=await response.json();
+    if(data?.type!=='FeatureCollection'||!Array.isArray(data.features)||!data.features.length)throw new Error('struktur file tidak valid');
+    features.push(...data.features);
+   }catch(error){missing.push(item.name);}
+   loaded++;
+   if(typeof statusFn==='function')statusFn(`Memuat poligon lokal Jawa Tengah · ${loaded.toLocaleString('id-ID')} / ${selected.length.toLocaleString('id-ID')} kabupaten/kota…`);
+  }
+ };
+ await Promise.all(Array.from({length:Math.min(3,selected.length)},()=>worker()));
+ return {features,missing,loaded,selected:selected.length,warning:''};
+}
+async function pwFetchBigAdminGeoJSON(countyNames,statusFn){
+ const local=await pwFetchLocalJatengGeoJSON(countyNames,statusFn);
+ const features=[...local.features];
+ // BIG tetap menjadi fallback hanya untuk Wil yang tidak tersedia pada aset lokal.
+ for(const county of [...new Set(local.missing)]){
   const safe=String(county).replace(/'/g,"''");let offset=0,more=true,guard=0;
+  if(typeof statusFn==='function')statusFn(`Memuat fallback BIG untuk ${county}…`);
   while(more&&guard++<10){
    const params=new URLSearchParams({where:`UPPER(wadmkk) LIKE '%${safe.toUpperCase()}%'`,'outFields':'wadmkc,wadmkk,wadmpr','returnGeometry':'true','outSR':'4326','geometryPrecision':'5','maxAllowableOffset':'0.00015','resultRecordCount':'1000','resultOffset':String(offset),'orderByFields':'wadmkc','f':'geojson'});
-   const response=await fetch(base+'?'+params.toString(),{mode:'cors',credentials:'omit',cache:'force-cache'});if(!response.ok)throw new Error(`Layanan peta BIG gagal (${response.status}) untuk ${county}.`);
+   const response=await fetch('https://kspservices.big.go.id/satupeta/rest/services/PUBLIK/BATAS_WILAYAH/MapServer/3/query?'+params.toString(),{mode:'cors',credentials:'omit',cache:'force-cache'});
+   if(!response.ok)throw new Error(`GeoJSON lokal untuk ${county} tidak tersedia dan layanan BIG gagal (${response.status}). Pastikan folder geojson_jateng ikut diunggah.`);
    const data=await response.json();if(data.error)throw new Error(`BIG: ${data.error.message||'query batas administrasi ditolak'}`);if(data.type!=='FeatureCollection'||!Array.isArray(data.features))throw new Error(`Respons peta BIG tidak valid untuk ${county}.`);
    features.push(...data.features);more=!!data.exceededTransferLimit&&data.features.length>0;offset+=data.features.length;if(data.features.length===0)more=false;
   }
  }
- if(!features.length)throw new Error('BIG tidak mengembalikan poligon kecamatan untuk Wil yang ada di DA-KEC.');
+ if(!features.length)throw new Error('Poligon kecamatan tidak tersedia. Pastikan folder geojson_jateng ikut diunggah bersama index.html.');
  return {type:'FeatureCollection',features};
 }
 function pwRenderAreaCoverMapCanvas(slot,maps,geojson){
@@ -7576,7 +7626,7 @@ function pwRenderAreaCoverMapCanvas(slot,maps,geojson){
  }
  const legendX=canvas.width-350;ctx.textAlign='left';ctx.fillStyle='#0F172A';ctx.font='bold 20px Arial';ctx.fillText('LEGENDA DA TOBE',legendX,120);
  const entries=daCodes.map(code=>({code,label:pwAreaDaLabel(code)}));const maxLegendRows=26;entries.slice(0,maxLegendRows).forEach((e,i)=>{const y=155+i*24;ctx.fillStyle=color.get(e.code);ctx.fillRect(legendX,y-13,18,18);ctx.fillStyle='#1E293B';ctx.font='14px Arial';ctx.fillText(`${e.code} · ${e.label||''}`.slice(0,36),legendX+28,y+1);});if(entries.length>maxLegendRows){ctx.fillStyle='#475569';ctx.font='13px Arial';ctx.fillText(`+ ${entries.length-maxLegendRows} DA lainnya`,legendX,155+maxLegendRows*24);}
- ctx.fillStyle='#475569';ctx.font='13px Arial';ctx.fillText('Warna sama = DA sama; abu-abu bergaris/label MULTI = lebih dari satu DA pada kecamatan.',30,canvas.height-92);ctx.fillText('Sumber geometri: Badan Informasi Geospasial (BIG) · Peta Wilayah Administrasi Kecamatan · edisi 2022 revisi 27-12-2022.',30,canvas.height-62);ctx.fillText('Tidak semua batas administratif memiliki kesepakatan penuh; gunakan sebagai referensi area.',30,canvas.height-40);
+ ctx.fillStyle='#475569';ctx.font='13px Arial';ctx.fillText('Warna sama = DA sama; abu-abu bergaris/label MULTI = lebih dari satu DA pada kecamatan.',30,canvas.height-92);ctx.fillText('Sumber geometri: GeoJSON Provinsi Jawa Tengah-KECAMATAN yang disediakan pengguna; disederhanakan untuk pratinjau.',30,canvas.height-62);ctx.fillText('Tidak semua batas administratif memiliki kesepakatan penuh; gunakan sebagai referensi area.',30,canvas.height-40);
  return {matched:matchFeatures.length,multi,base64:canvas.toDataURL('image/png').split(',')[1]};
 }
 let pwSelectedExportPreviewState=null;
@@ -7588,20 +7638,24 @@ async function pwBuildSelectedWorkbook(selected,statusFn=pwExportStatus){
  try{await pwBuildRekap();}finally{['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach((id,i)=>{if(pw$(id))pw$(id).value=oldFilters[i];});}
  const teamDefs=pwExportTeamDefs.filter(x=>selected.includes(x.key));
  const includeMap=!!pw$('pwExportIncludeMaps')?.checked;
- let geojson=null;
- if(includeMap&&teamDefs.length){
-  const allMaps=rows('SELECT * FROM pw_area_map WHERE active=1');
-  const countyNames=[...new Set(allMaps.filter(m=>teamDefs.some(t=>pwAreaSlotMatches(m,t.slot))).map(m=>pwExportCountyKey(m.wil)).filter(Boolean))];
-  if(!countyNames.length)throw new Error('Belum ada Wil/kecamatan pada DA-KEC untuk peta area cover.');
-  statusFn(`Memuat poligon administrasi BIG untuk ${countyNames.length} kabupaten/kota…`);
-  geojson=await pwFetchBigAdminGeoJSON(countyNames);
- }
+ // Baca daftar DA-KEC sekali, tetapi ambil geometri per sheet agar puncak memori
+ // hanya menampung kabupaten/kota milik satu sheet pada satu waktu.
+ const allMaps=includeMap&&teamDefs.length?rows('SELECT * FROM pw_area_map WHERE active=1'):[];
  const wb=new ExcelJS.Workbook();wb.creator='CustomerStudio V95';wb.subject='Output Simulasi Pecah Wilayah';wb.title='Simulasi Pecah Wilayah';wb.created=new Date();
  let totalRows=0;const mapPreviews={};
  for(const def of teamDefs){
+  let geojson=null;
+  if(includeMap){
+   const countyNames=[...new Set(allMaps.filter(m=>pwAreaSlotMatches(m,def.slot)).map(m=>pwExportCountyKey(m.wil)).filter(Boolean))];
+   if(!countyNames.length)throw new Error(`Belum ada Wil/kecamatan pada DA-KEC untuk ${def.sheet}.`);
+   statusFn(`Memuat poligon lokal untuk ${def.sheet} · ${countyNames.length.toLocaleString('id-ID')} kabupaten/kota…`);
+   geojson=await pwFetchBigAdminGeoJSON(countyNames,statusFn);
+  }
   statusFn(`Menyusun ${def.sheet}…`);
   const result=pwAddRKPSummarySheet(wb,def,includeMap,geojson);totalRows+=result.rows;
   if(result.mapPreview)mapPreviews[def.sheet]=result.mapPreview;
+  // Lepaskan referensi ke seluruh koordinat sheet ini sebelum memuat sheet berikutnya.
+  geojson=null;
  }
  if(selected.includes('ll-rc')){statusFn('Menyusun detail LL RC…');pwAddLLRCSheet(wb);}
  const jobs=[
@@ -8823,6 +8877,6 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
-<script src="v95-integration-open-performance-20261208.js?v=20261209-v20-2-sales-stats-preserve"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-2-no-temp-cache-rekap-lazy"></script>
+<script src="v95-integration-open-performance-20261208.js?v=20261209-v20-3-jateng-geojson-lazy"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-3-jateng-geojson-lazy"></script>
 </body></html>
