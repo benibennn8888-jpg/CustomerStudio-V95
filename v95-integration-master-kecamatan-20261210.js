@@ -131,7 +131,7 @@
   return {records,validRows,sourceName:file.name||'Master Kecamatan.xlsx',sheetName:book.SheetNames[0]};
  }
  function mkBuildDepotOptions(){
-  const list=mkRows(`SELECT depo FROM sales WHERE COALESCE(TRIM(depo),'')<>'' UNION SELECT depo FROM master_kecamatan WHERE COALESCE(TRIM(depo_cover),'')<>'' UNION SELECT depo FROM traffic_asp WHERE COALESCE(TRIM(depo),'')<>'' UNION SELECT depo FROM traffic_asp_tobe WHERE COALESCE(TRIM(depo),'')<>'' ORDER BY depo`).map(x=>x.depo).filter(Boolean);
+  const list=mkRows(`SELECT depo FROM sales WHERE COALESCE(TRIM(depo),'')<>'' UNION SELECT depo_cover AS depo FROM master_kecamatan WHERE COALESCE(TRIM(depo_cover),'')<>'' UNION SELECT depo FROM traffic_asp WHERE COALESCE(TRIM(depo),'')<>'' UNION SELECT depo FROM traffic_asp_tobe WHERE COALESCE(TRIM(depo),'')<>'' ORDER BY depo`).map(x=>x.depo).filter(Boolean);
   const preferred=['2612-CLC','2613-PWK'];list.sort((a,b)=>{const ia=preferred.indexOf(String(a).toUpperCase()),ib=preferred.indexOf(String(b).toUpperCase());return (ia<0?99:ia)-(ib<0?99:ib)||String(a).localeCompare(String(b));});
   const opts='<option value="">Gunakan Depo Cover pada Master</option>'+[...new Set(list)].map(x=>`<option value="${mkEsc(x)}">${mkEsc(x)}</option>`).join('');
   for(const id of ['mkTargetDepot','mkAspDepot']){const el=$mk(id);if(!el)continue;const previous=el.value;el.innerHTML=(id==='mkTargetDepot'?opts:'<option value="">Pilih depo untuk Area ASP</option>'+[...new Set(list)].map(x=>`<option value="${mkEsc(x)}">${mkEsc(x)}</option>`).join(''));if([...el.options].some(o=>o.value===previous))el.value=previous;}
