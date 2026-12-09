@@ -7370,9 +7370,81 @@ function pwExcelStyleHeader(row,fill='#1f2937',fontColor='#ffffff'){
 function pwExcelStyleBody(ws,startRow,endRow,startCol,endCol){
  for(let r=startRow;r<=endRow;r++)for(let c=startCol;c<=endCol;c++){const cell=ws.getCell(r,c);cell.alignment={vertical:'middle',wrapText:c<=5};cell.border={bottom:{style:'hair',color:{argb:'FFE2E8F0'}}};if(r%2===0)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFF8FAFC'}};}
 }
+async function pwEmbedEditableMapSvgs(workbook,buffer){
+ const mapSvgs=workbook&&workbook.__pwEditableMapSvgs;
+ if(!mapSvgs||!Object.keys(mapSvgs).length)return buffer;
+ if(!window.JSZip||!window.JSZip.loadAsync)throw new Error('JSZip belum siap untuk menyisipkan peta SVG editable. Refresh halaman lalu coba lagi.');
+ const zip=await JSZip.loadAsync(buffer);
+ const xmlAttr=(tag,name)=>{
+  const match=tag.match(new RegExp('\\b'+name+'="([^"]*)"'));
+  return match?match[1]:'';
+ };
+ const resolvePath=(base,target)=>{
+  if(String(target).startsWith('/'))return String(target).slice(1);
+  const parts=base.split('/').filter(Boolean);
+  for(const bit of String(target).split('/')){
+   if(!bit||bit==='.')continue;
+   if(bit==='..')parts.pop();else parts.push(bit);
+  }
+  return parts.join('/');
+ };
+ let attached=0;
+ for(const ws of workbook.worksheets||[]){
+  const svg=mapSvgs[ws.name];if(!svg)continue;
+  const sheetId=ws.id;
+  const sheetRelPath='xl/worksheets/_rels/sheet'+sheetId+'.xml.rels';
+  const sheetRelsFile=zip.file(sheetRelPath);
+  if(!sheetRelsFile)throw new Error('Relasi worksheet '+ws.name+' tidak ditemukan saat menyisipkan SVG.');
+  const sheetRels=await sheetRelsFile.async('string');
+  const sheetRelTags=sheetRels.match(/<Relationship\b[^>]*\/?>/g)||[];
+  const drawingRelTag=sheetRelTags.find(tag=>xmlAttr(tag,'Type').endsWith('/drawing'));
+  if(!drawingRelTag)throw new Error('Drawing worksheet '+ws.name+' tidak ditemukan saat menyisipkan SVG.');
+  const drawingPath=resolvePath('xl/worksheets',xmlAttr(drawingRelTag,'Target'));
+  const drawingFile=zip.file(drawingPath);
+  if(!drawingFile)throw new Error('File drawing '+drawingPath+' tidak ditemukan.');
+  const drawingBase=drawingPath.split('/').slice(0,-1).join('/');
+  const drawingRelPath=drawingBase+'/_rels/'+drawingPath.split('/').pop()+'.rels';
+  const drawingRelsFile=zip.file(drawingRelPath);
+  if(!drawingRelsFile)throw new Error('Relasi gambar pada '+ws.name+' tidak ditemukan.');
+  let drawingXml=await drawingFile.async('string');
+  let drawingRels=await drawingRelsFile.async('string');
+  const relTags=drawingRels.match(/<Relationship\b[^>]*\/?>/g)||[];
+  const imageRels=relTags.filter(tag=>xmlAttr(tag,'Type').endsWith('/image'));
+  const pngRel=imageRels.find(tag=>/\.png(?:$|[?#])/i.test(xmlAttr(tag,'Target')));
+  if(!pngRel)throw new Error('Gambar fallback PNG untuk peta '+ws.name+' tidak ditemukan.');
+  const pngRid=xmlAttr(pngRel,'Id');
+  const blips=drawingXml.match(/<a:blip\b[^>]*\/?>/g)||[];
+  const blipTag=blips.find(tag=>xmlAttr(tag,'r:embed')===pngRid);
+  if(!blipTag)throw new Error('Anchor gambar pada '+ws.name+' tidak cocok dengan relasi PNG.');
+  const usedIds=new Set(relTags.map(tag=>xmlAttr(tag,'Id')));
+  let svgRid='rIdPwSvgMap',n=1;
+  while(usedIds.has(svgRid)){svgRid='rIdPwSvgMap'+(++n);}
+  const mediaName='pw-map-sheet-'+sheetId+'.svg';
+  zip.file('xl/media/'+mediaName,svg);
+  const newRel='<Relationship Id="'+svgRid+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/'+mediaName+'"/>';
+  drawingRels=drawingRels.replace('</Relationships>',newRel+'</Relationships>');
+  const extMarkup='<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="'+svgRid+'"/></a:ext></a:extLst>';
+  const replacement=blipTag.replace(/\/>$/,'>')+extMarkup+(blipTag.endsWith('/>')?'</a:blip>':'');
+  drawingXml=drawingXml.replace(blipTag,replacement);
+  zip.file(drawingPath,drawingXml);
+  zip.file(drawingRelPath,drawingRels);
+  attached++;
+ }
+ if(!attached)throw new Error('Tidak ada SVG peta yang berhasil dipasang ke workbook.');
+ const contentTypesFile=zip.file('[Content_Types].xml');
+ if(!contentTypesFile)throw new Error('Content_Types.xml tidak ditemukan dalam workbook.');
+ let contentTypes=await contentTypesFile.async('string');
+ if(!/<Default\b[^>]*Extension="svg"/i.test(contentTypes)){
+  contentTypes=contentTypes.replace('</Types>','<Default Extension="svg" ContentType="image/svg+xml"/></Types>');
+  zip.file('[Content_Types].xml',contentTypes);
+ }
+ return await zip.generateAsync({type:'uint8array',compression:'DEFLATE',compressionOptions:{level:6}});
+}
 async function pwExcelDownload(workbook,filename){
  if(!window.ExcelJS)throw new Error('Library ExcelJS belum termuat. Periksa koneksi internet lalu refresh halaman.');
- const buf=await workbook.xlsx.writeBuffer();const blob=new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+ let buf=await workbook.xlsx.writeBuffer();
+ buf=await pwEmbedEditableMapSvgs(workbook,buf);
+ const blob=new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
 function pwExportRouteExcel(wb){
  const mode=document.querySelector('#pwRekapRouteMode button.active')?.dataset.routeMode||'asis';
