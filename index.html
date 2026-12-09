@@ -486,6 +486,30 @@ body.dark #lpdPage .lpd-table thead th{
  border-radius:8px;background:var(--soft);font-size:11px;
 }
 #salesNamePreview .sales-name-table{max-height:48vh;overflow:auto;border:1px solid var(--line);border-radius:8px}
+
+#salesAddDaPanel .sales-add-da-actions{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:12px 0}
+#salesAddDaPanel .sales-add-da-actions label{display:flex;align-items:center;gap:8px;flex:1 1 300px;min-width:220px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--card);font-size:12px;font-weight:700}
+#salesAddDaPanel .sales-add-da-actions input[type=file]{min-width:140px;flex:1;border:0;background:transparent;padding:3px}
+#salesAddDaPanel .sales-add-defaults{display:grid;grid-template-columns:repeat(5,minmax(120px,1fr));gap:8px;align-items:end;margin:12px 0}
+#salesAddDaPanel .sales-add-defaults label{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--muted)}
+#salesAddDaPanel .sales-add-defaults input{width:100%;min-width:0;box-sizing:border-box}
+#salesAddDaPanel .sales-add-da-table{max-height:58vh;overflow:auto;border:1px solid var(--line);border-radius:8px}
+#salesAddDaPanel table{min-width:1450px;width:100%;border-collapse:separate;border-spacing:0}
+#salesAddDaPanel th{position:sticky;top:0;background:#eef2f8!important;color:#25324a;z-index:2}
+#salesAddDaPanel td{vertical-align:middle}
+#salesAddDaPanel td input,#salesAddDaPanel td select{width:100%;min-width:95px;box-sizing:border-box;padding:6px 7px}
+#salesAddDaPanel td .da-map-missing{border-color:#dc6464;background:#fff4f4}
+#salesAddDaPanel .sales-add-da-summary{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 10px}
+#salesAddDaPanel .sales-add-da-summary span{display:inline-flex;gap:5px;padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:var(--soft);font-size:11px}
+#salesAddDaPanel .sales-add-da-pager{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:8px 0}
+#customerClearPanel .customer-clear-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+#customerClearPanel .customer-clear-depo-picker{display:grid;grid-template-columns:minmax(230px,1fr) minmax(240px,1.2fr) auto;gap:10px;align-items:end;margin-top:14px}
+#customerClearPanel .customer-clear-depo-picker label{display:flex;flex-direction:column;gap:4px}
+#customerClearPanel #customerClearDepoSelect{min-height:112px;width:100%;padding:8px;border:1px solid var(--line,#cbd5e1);border-radius:8px;background:var(--soft,#fff);color:inherit}
+@media(max-width:760px){#customerClearPanel .customer-clear-depo-picker{grid-template-columns:1fr}#customerClearPanel #customerClearDepoSelect{min-height:126px}}
+#customerClearPanel .customer-clear-danger{background:#b42318!important;color:#fff!important;border:1px solid #b42318!important}
+#customerClearPanel .customer-clear-danger:disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:760px){#salesAddDaPanel .sales-add-defaults{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #salesNamePreview table{min-width:1000px;width:100%;border-collapse:separate;border-spacing:0}
 #salesNamePreview th{position:sticky;top:0;background:#eef2f8!important;color:#25324a;z-index:2}
 #salesNamePreview td,#salesNamePreview th{font-size:11px;padding:7px 8px;white-space:nowrap;border-bottom:1px solid var(--line)}
@@ -538,7 +562,7 @@ body.dark #lpdPage .lpd-table thead th{
 #mainSourceImportCard .main-import-source{display:flex;flex-direction:column;gap:7px;min-width:0;padding:13px;border:1px solid var(--line);border-radius:10px;background:var(--soft);font-size:12px}
 #mainSourceImportCard .main-import-source span{font-size:11px;color:var(--muted);min-height:30px;line-height:1.4}
 #mainSourceImportCard .main-import-source input[type=file]{display:block!important;width:100%;min-width:0;box-sizing:border-box;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
-#mainSourceImportCard .main-import-summary{margin-top:12px;padding:9px 11px;border:1px dashed var(--line);border-radius:8px;background:var(--card);font-size:12px;color:var(--muted)}
+#mainSourceImportCard .main-import-summary{margin-top:12px;padding:9px 11px;border:1px dashed var(--line);border-radius:8px;background:var(--card);font-size:12px;color:var(--muted);white-space:pre-line;overflow-wrap:anywhere}
 @media(max-width:900px){#mainSourceImportCard .main-import-grid{grid-template-columns:1fr}}
 
 
@@ -1470,11 +1494,49 @@ body.v95-tools-modal-open{overflow:hidden}
  <div class="small muted" style="margin-top:8px">Import hanya memperbarui kolom Nama DA pada Master Sales dan snapshot Nama DA di Data Customer untuk Kode DA yang sudah ada. Depo, Area, Tim, Divisi, Status, Kode DA, dan urutan Master Sales tidak diubah. Kode DA baru yang belum ada di Master Sales hanya ditampilkan sebagai tidak ditemukan, tidak dibuat otomatis.</div>
 </div>
 
+<div class="card" id="salesAddDaPanel" style="margin:12px 0;border:2px solid #9abfa7">
+ <div class="sectiontitle">
+  <div><h3>TAMBAH DA KE MASTER SALES — IMPORT TXT DT037</h3><span class="hint">Menambahkan kode DA baru dari laporan DAFTAR DA tanpa menimpa Master Sales yang sudah ada.</span></div>
+  <span class="status">Tambah Master Sales</span>
+ </div>
+ <div class="notice"><b>Import ini bersifat tambah (append), bukan replace.</b> Kode DA yang sudah ada akan dilewati. Seluruh baris DA dengan kode dan nama valid ikut dibaca, termasuk baris MR. X / DA cadangan. Nama disimpan sebagai <b>Kode DA-Nama DA dari TXT</b>. Team diambil langsung dari kolom Kd-Ket Team DT037. Kolom Area, Divisi, dan Urut tidak tersedia secara langsung di TXT; sistem hanya mengisi otomatis bila menemukan pasangan Team + prefix nama yang cocok unik di Master Sales saat ini. Kolom yang belum pasti wajib dilengkapi pada pratinjau sebelum disimpan.</div>
+ <div class="sales-add-da-actions">
+  <label><span>Pilih satu atau beberapa TXT DT037</span><input type="file" id="salesAddDaRawFile" accept=".txt,text/plain" multiple></label>
+  <button type="button" id="salesAddDaCheck">Periksa TXT & Petakan DA</button>
+  <button type="button" id="salesAddDaCommit" class="primary" disabled>Tambahkan DA ke Master Sales</button>
+ </div>
+ <div id="salesAddDaStatus" class="small muted" style="margin-top:8px">Belum ada file yang diperiksa.</div>
+ <div id="salesAddDaDefaultsBox" style="display:none;margin-top:10px">
+  <div class="small muted"><b>Nilai umum (opsional).</b> Isi untuk menerapkan nilai yang sama ke semua DA baru yang sedang ditampilkan. Gunakan untuk file yang berasal dari satu depo/area/divisi/urutan yang sama; nilai per baris tetap dapat diedit di tabel.</div>
+  <div class="sales-add-defaults">
+   <label>Depo default<input id="salesAddDefaultDepo" placeholder="mis. 2613-PWK"></label>
+   <label>Area default<input id="salesAddDefaultArea" placeholder="mis. 26-AREA PURWOKERTO"></label>
+   <label>Divisi default<input id="salesAddDefaultDiv" placeholder="mis. AB2"></label>
+   <label>Urut default<input id="salesAddDefaultUrut" placeholder="mis. 1"></label>
+   <button type="button" id="salesAddApplyDefaults">Terapkan nilai umum</button>
+  </div>
+ </div>
+ <div id="salesAddDaPreview" style="margin-top:10px"></div>
+ <div class="small muted" style="margin-top:8px">Data disimpan ke tabel Master Sales dengan kolom Kode DA, Depo, Area, Team, Urut, Divisi, Nama DA, Status DA, dan display order. Tidak mengubah data Customer/penugasan yang sudah ada. Setelah import Data Customer untuk depo tersebut, nama dan atribut DA dapat dipakai sebagai lookup seperti DA lain.</div>
+</div>
+
+<div class="card" id="customerClearPanel" style="margin:12px 0;border:2px solid #e5a5a5">
+ <div class="sectiontitle"><div><h3>HAPUS SELURUH DATA CUSTOMER</h3><span class="hint">Mengosongkan data customer dan penugasan saja, tanpa menghapus Master Sales.</span></div><span class="status">Hapus Data Customer</span></div>
+ <div class="notice"><b>Yang dihapus hanya data pada tabel <code>customers</code> dan <code>assignments</code>.</b> Pilih depo tertentu untuk membersihkan depo lain saja, atau gunakan Hapus Semua Data Customer untuk seluruh depo. Master Sales/DA, Area Cover, LPD, Trafik Kiriman, Pecah Wilayah, riwayat, pengaturan, serta tabel lain tidak dihapus. Foto/dokumen dan riwayat survei yang disimpan terpisah juga tidak disentuh.</div>
+ <div id="customerClearSummary" class="small muted" style="margin-top:9px">Buka database untuk melihat jumlah data.</div>
+ <div class="customer-clear-depo-picker">
+  <label for="customerClearDepoSelect"><b>Hapus Customer berdasarkan Depo</b><span class="small muted">Pilih satu atau beberapa depo. Penugasan depo lain tidak dihapus; Customer induk yang masih dipakai depo lain tetap dipertahankan.</span></label>
+  <select id="customerClearDepoSelect" multiple size="5" aria-label="Pilih depo yang customer dan penugasannya akan dihapus"><option value="" disabled>Buka database untuk memuat daftar depo…</option></select>
+  <button type="button" class="customer-clear-danger" id="customerClearSelectedBtn" disabled>Hapus Customer Depo Terpilih</button>
+ </div>
+ <div class="customer-clear-actions"><button type="button" class="customer-clear-danger" id="customerClearAllBtn" disabled>Hapus Semua Data Customer</button><span id="customerClearStatus" class="small muted">Menunggu database dibuka.</span></div>
+</div>
+
 <div class="card" style="margin-bottom:12px"><div class="sectiontitle"><h3>Kelola Database SQLite</h3><span class="hint">Buka, backup, atau pulihkan database</span></div><div class="actions" style="gap:9px;flex-wrap:wrap"><button id="openDbBtn" class="primary">Buka database</button><button id="backupBtn" disabled>Backup SQLite</button><button id="restoreBtn">Pulihkan backup</button><input id="dbFile" type="file" accept=".sqlite,.db,.sqlite3" hidden><input id="restoreFile" type="file" accept=".sqlite,.db,.sqlite3" hidden></div><p class="small muted" style="margin:10px 0 0">Gunakan Buka database untuk memilih file SQLite, Backup SQLite untuk menyimpan salinan database aktif, atau Pulihkan backup untuk memuat database dari file cadangan.</p></div><div class="card" id="mainSourceImportCard" style="margin-bottom:12px">
  <div class="sectiontitle"><h3>Import / Update Data Utama</h3><span class="status">Bisa satu per satu atau sekaligus</span></div>
  <p class="muted">Pilih satu, dua, atau ketiga sumber. Sistem hanya memperbarui sumber yang dipilih. Sumber yang tidak dipilih tetap dipertahankan. Data Customer memakai TXT delimiter <b>|</b>; Master DA dan Area Cover memakai Excel (.xlsx/.xls).</p>
  <div class="main-import-grid">
-  <label class="main-import-source"><b>1. Data Customer (TXT)</b><span>Memperbarui daftar customer dan penugasan terbaru.</span><input id="rawTxtFile" type="file" accept=".txt,.csv,.dat,text/plain"></label>
+  <label class="main-import-source"><b>1. Data Customer (TXT)</b><span>Pilih beberapa TXT sekaligus (misalnya 3 depo). Semua file diproses dalam satu impor; delimiter <b>|</b> dan header tiap file harus sesuai.</span><input id="rawTxtFile" type="file" accept=".txt,.csv,.dat,text/plain" multiple></label>
   <label class="main-import-source"><b>2. Master DA (Excel)</b><span>Memperbarui kode, nama, Depo, Area, Tim, Divisi, dan urutan DA.</span><input id="salesXlsxFile" type="file" accept=".xlsx,.xls"></label>
   <label class="main-import-source"><b>3. Area Cover (Excel)</b><span>Memperbarui master wilayah dan kecamatan.</span><input id="coverXlsxFile" type="file" accept=".xlsx,.xls"></label>
  </div>
@@ -2281,17 +2343,39 @@ function excelRows(file){return file.arrayBuffer().then(buf=>{let wb=XLSX.read(b
 function progressImport(pct,msg){$('importProgressBox').style.display='block';$('importProgressBar').style.width=Math.max(0,Math.min(100,pct))+'%';$('importProgressText').textContent=msg;$('importStatus').textContent=msg}
 
 function mainImportSelection(){
- const selected=[];
- if($('rawTxtFile').files[0])selected.push('Data Customer');
+ const selected=[],txtFiles=Array.from($('rawTxtFile').files||[]);
+ if(txtFiles.length)selected.push(txtFiles.length===1?'Data Customer (1 TXT)':`Data Customer (${txtFiles.length} TXT)`);
  if($('salesXlsxFile').files[0])selected.push('Master DA');
  if($('coverXlsxFile').files[0])selected.push('Area Cover');
  return selected;
 }
 function updateMainImportSelection(){
- const selected=mainImportSelection();
+ const selected=mainImportSelection(),files=Array.from($('rawTxtFile').files||[]);
+ const names=files.length?`\nFile TXT: ${files.map(f=>f.name).join(' · ')}`:'';
  $('mainImportSelection').textContent=selected.length
-  ?`Sumber dipilih (${selected.length}): ${selected.join(' · ')}. Hanya sumber ini yang akan diperbarui.`
+  ?`Sumber dipilih (${selected.length}): ${selected.join(' · ')}. Hanya sumber ini yang akan diperbarui.${names}`
   :'Belum ada file dipilih. Pilih satu atau beberapa file untuk diproses.';
+}
+function mainCustomerTxtHeader(headerLine,fileName){
+ const header=splitPipeLine(String(headerLine||'').replace(/^\uFEFF/, '')).map(normHead);
+ const indexes={};
+ const required=['kd da','customer','status customer','no. identitas','alamat','kecamatan','kelurahan','lk','tipe rute','nuk','hp','hb','minggu','titik gps'];
+ for(const name of required){const at=header.indexOf(normHead(name));if(at<0)throw Error(`File ${fileName}: kolom TXT Data Customer tidak lengkap (${name}).`);indexes[name]=at;}
+ return indexes;
+}
+async function preflightMainCustomerTxt(files){
+ const checked=[];
+ for(let i=0;i<files.length;i++){
+  const file=files[i];
+  if(!file.size)throw Error(`File ${file.name} kosong.`);
+  const sample=await file.slice(0,Math.min(file.size,65536)).text();
+  const newline=sample.search(/\r?\n/);
+  if(newline<0&&file.size>65536)throw Error(`Header file ${file.name} terlalu panjang atau tidak memiliki baris baru.`);
+  const headerLine=newline<0?sample:sample.slice(0,newline);
+  const indexes=mainCustomerTxtHeader(headerLine,file.name);
+  checked.push({file,indexes});
+ }
+ return checked;
 }
 function mainCoreSchema(d){
  d.exec(`PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF;
@@ -2313,22 +2397,19 @@ function mainSalesMapFromDb(d){
  return out;
 }
 async function importSourceFiles(){
- const txt=$('rawTxtFile').files[0],sf=$('salesXlsxFile').files[0],cf=$('coverXlsxFile').files[0];
+ const txtFiles=Array.from($('rawTxtFile').files||[]),hasTxt=txtFiles.length>0,sf=$('salesXlsxFile').files[0],cf=$('coverXlsxFile').files[0];
  const selected=mainImportSelection();
  if(!selected.length){alert('Pilih minimal satu sumber: Data Customer, Master DA, atau Area Cover.');return}
  if(!SQL||!window.XLSX)throw Error('Library SQLite atau Excel belum siap. Periksa koneksi internet.');
- if(db&&!confirm(`Import akan memperbarui: ${selected.join(', ')}.\n\nSumber lain dan modul LPD/Pecah Wilayah tetap dipertahankan. Lanjutkan?`))return;
+ if(db&&!confirm(`Import akan memperbarui: ${selected.join(', ')}.\n\n${hasTxt?`Semua ${txtFiles.length} file TXT akan diproses bersama dalam satu transaksi database.\n\n`:''}Sumber lain dan modul LPD/Pecah Wilayah tetap dipertahankan. Lanjutkan?`))return;
  const btn=$('startImportBtn');btn.disabled=true;
  let next=null,previous=db;
  try{
-  progressImport(2,'Membaca file sumber yang dipilih…');
-  let lines=null,ix=null,salesRows=null,si=null,coverRows=null;
-  if(txt){
-   const raw=await txt.text();lines=raw.replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());
-   if(lines.length<2)throw Error('File TXT Data Customer tidak memiliki baris data.');
-   const header=splitPipeLine(lines[0]).map(normHead);ix=name=>header.indexOf(normHead(name));
-   const required=['kd da','customer','status customer','no. identitas','alamat','kecamatan','kelurahan','lk','tipe rute','nuk','hp','hb','minggu','titik gps'];
-   const missing=required.filter(x=>ix(x)<0);if(missing.length)throw Error('Kolom TXT Data Customer tidak lengkap: '+missing.join(', '));
+  progressImport(2,'Memvalidasi file sumber yang dipilih…');
+  let salesRows=null,si=null,coverRows=null,txtFilesChecked=[];
+  if(hasTxt){
+   txtFilesChecked=await preflightMainCustomerTxt(txtFiles);
+   progressImport(5,`${txtFiles.length} file TXT lolos pemeriksaan header.`);
   }
   if(sf){
    salesRows=await excelRows(sf);if(salesRows.length<2)throw Error('Master DA Excel kosong.');
@@ -2360,10 +2441,10 @@ async function importSourceFiles(){
    salesCount=seen.size;
   }
   const salesMap=mainSalesMapFromDb(next);
-  if(txt&&!salesMap.size)throw Error('Master Sales belum tersedia. Import Master DA terlebih dahulu atau pilih Master DA bersamaan dengan Data Customer.');
+  if(hasTxt&&!salesMap.size)throw Error('Master Sales belum tersedia. Import Master DA terlebih dahulu atau pilih Master DA bersamaan dengan Data Customer.');
 
-  let customerImported=0,customerSkipped=0,coverCount=0,approvalCleared=0;const unmatchedDA=new Set();
-  if(txt){
+  let customerImported=0,customerSkipped=0,coverCount=0,approvalCleared=0;const unmatchedDA=new Set(),txtImportDetails=[];
+  if(hasTxt){
    next.run('BEGIN');
    try{
     const hasApproval=rowsFromDb(next,"SELECT name FROM sqlite_master WHERE type='table' AND name='pw_area_adjustment_approval'").length>0;
@@ -2372,20 +2453,36 @@ async function importSourceFiles(){
     const insC=next.prepare('INSERT OR REPLACE INTO customers VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
     const insA=next.prepare(`INSERT INTO assignments(customer_code,customer_label,da_code,hp,hb,minggu,depo,area,team,divisi,nama_da,urut,status_customer,alamat,kecamatan,kelurahan,lk,tipe_rute,nuk,gps,gps_lat,gps_lon) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
     try{
-     for(let i=1;i<lines.length;i++){
-      const r=splitPipeLine(lines[i]),label=cell(r,ix('Customer'));
-      const code=label.includes('-')?label.slice(0,label.indexOf('-')).trim():label,da=cell(r,ix('Kd DA'));
-      if(!code||!da){customerSkipped++;continue}
-      const status=cell(r,ix('Status Customer')),ident=cell(r,ix('No. Identitas')),alamat=cell(r,ix('Alamat'));
-      const kec=cell(r,ix('Kecamatan')),kel=cell(r,ix('Kelurahan')),lk=cell(r,ix('LK'));
-      const tipe=cell(r,ix('Tipe Rute')),nuk=cell(r,ix('NUK')),hp=cell(r,ix('HP')),hb=cell(r,ix('HB'));
-      const minggu=cell(r,ix('Minggu')),gps=cell(r,ix('Titik GPS')),[lat,lon]=gpsParts(gps);
-      const sale=salesMap.get(da.toUpperCase())||{};
-      if(!sale.divisi)unmatchedDA.add(da);
-      insC.run([code,label,status,ident,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon]);
-      insA.run([code,label,da,hp,hb,minggu,sale.depo||'',sale.area||'',sale.team||'',sale.divisi||'',sale.nama_da||'',sale.urut||'',status,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon]);
-      customerImported++;
-      if(i%3000===0){progressImport(30+Math.round(i/lines.length*48),`Memproses Data Customer ${i.toLocaleString('id-ID')} / ${(lines.length-1).toLocaleString('id-ID')} baris…`);await new Promise(resolve=>setTimeout(resolve,0))}
+     for(let fi=0;fi<txtFilesChecked.length;fi++){
+      const entry=txtFilesChecked[fi],file=entry.file;
+      const raw=await file.text(),lines=raw.replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());
+      if(lines.length<2)throw Error(`File TXT ${file.name} tidak memiliki baris data.`);
+      const header=splitPipeLine(lines[0]).map(normHead);
+      const indexes=entry.indexes;
+      if(indexes['customer']!==header.indexOf(normHead('Customer'))||indexes['kd da']!==header.indexOf(normHead('Kd DA')))
+       throw Error(`Header file ${file.name} berubah saat dibaca. Pilih ulang file dan coba lagi.`);
+      const ix=name=>indexes[normHead(name)]??header.indexOf(normHead(name));
+      let fileImported=0,fileSkipped=0;
+      for(let i=1;i<lines.length;i++){
+       const r=splitPipeLine(lines[i]),label=cell(r,ix('Customer'));
+       const code=label.includes('-')?label.slice(0,label.indexOf('-')).trim():label,da=cell(r,ix('Kd DA'));
+       if(!code||!da){customerSkipped++;fileSkipped++;continue}
+       const status=cell(r,ix('Status Customer')),ident=cell(r,ix('No. Identitas')),alamat=cell(r,ix('Alamat'));
+       const kec=cell(r,ix('Kecamatan')),kel=cell(r,ix('Kelurahan')),lk=cell(r,ix('LK'));
+       const tipe=cell(r,ix('Tipe Rute')),nuk=cell(r,ix('NUK')),hp=cell(r,ix('HP')),hb=cell(r,ix('HB'));
+       const minggu=cell(r,ix('Minggu')),gps=cell(r,ix('Titik GPS')),[lat,lon]=gpsParts(gps);
+       const sale=salesMap.get(da.toUpperCase())||{};
+       if(!sale.divisi)unmatchedDA.add(da);
+       insC.run([code,label,status,ident,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon]);
+       insA.run([code,label,da,hp,hb,minggu,sale.depo||'',sale.area||'',sale.team||'',sale.divisi||'',sale.nama_da||'',sale.urut||'',status,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon]);
+       customerImported++;fileImported++;
+       if(i%3000===0){
+        const fraction=(fi+(i/Math.max(1,lines.length-1)))/txtFilesChecked.length;
+        progressImport(8+Math.round(fraction*70),`Memproses TXT ${fi+1}/${txtFilesChecked.length} · ${file.name} · ${i.toLocaleString('id-ID')} / ${(lines.length-1).toLocaleString('id-ID')} baris…`);
+        await new Promise(resolve=>setTimeout(resolve,0));
+       }
+      }
+      txtImportDetails.push(`${file.name}: ${fileImported.toLocaleString('id-ID')} masuk, ${fileSkipped.toLocaleString('id-ID')} dilewati`);
      }
     }finally{insC.free();insA.free()}
     next.run('COMMIT');
@@ -2420,14 +2517,14 @@ async function importSourceFiles(){
   if(oldDb&&oldDb!==db)oldDb.close();
   afterOpen();
   const summary=[];
-  if(txt)summary.push(`${customerImported.toLocaleString('id-ID')} penugasan Data Customer`);
+  if(hasTxt)summary.push(`${customerImported.toLocaleString('id-ID')} penugasan dari ${txtFiles.length} TXT Data Customer`);
   if(sf)summary.push(`${salesCount.toLocaleString('id-ID')} Master DA`);
   if(cf)summary.push(`${coverCount.toLocaleString('id-ID')} Area Cover`);
-  if(txt)summary.push(`${customerSkipped.toLocaleString('id-ID')} baris dilewati`);
-  if(txt&&unmatchedDA.size)summary.push(`${unmatchedDA.size.toLocaleString('id-ID')} kode DA tidak ditemukan di Master Sales`);
-  if(txt&&approvalCleared)summary.push(`${approvalCleared.toLocaleString('id-ID')} ACC per-penugasan direset untuk mencegah ACC lama diterapkan ke assignment baru`);
-  progressImport(100,'Selesai · '+summary.join(' · ')+'.');
-  toast(selected.length===1?`${selected[0]} berhasil diperbarui.`:'Sumber terpilih berhasil diperbarui.');
+  if(hasTxt)summary.push(`${customerSkipped.toLocaleString('id-ID')} baris dilewati`);
+  if(hasTxt&&unmatchedDA.size)summary.push(`${unmatchedDA.size.toLocaleString('id-ID')} kode DA tidak ditemukan di Master Sales`);
+  if(hasTxt&&approvalCleared)summary.push(`${approvalCleared.toLocaleString('id-ID')} ACC per-penugasan direset untuk mencegah ACC lama diterapkan ke assignment baru`);
+  progressImport(100,'Selesai · '+summary.join(' · ')+'.'+(txtImportDetails.length?'\n'+txtImportDetails.join(' | '):''));
+  toast(hasTxt&&txtFiles.length>1?`${txtFiles.length} file TXT Data Customer berhasil diimpor bersama.`:selected.length===1?`${selected[0]} berhasil diperbarui.`:'Sumber terpilih berhasil diperbarui.');
   updateMainImportSelection();
  }catch(e){
   if(next)next.close();
@@ -2443,6 +2540,7 @@ function afterOpen(){
  $('backupBtn').disabled=false;$('exportCustomer').disabled=false;if($('exportAllExcel'))$('exportAllExcel').disabled=false;
  $('dbStatus').innerHTML='<b>Database aktif.</b> '+Number(c).toLocaleString('id-ID')+' customer · '+Number(a).toLocaleString('id-ID')+' penugasan';
  $('dbDetails').innerHTML=`<p>Customer: <b>${Number(c).toLocaleString('id-ID')}</b></p><p>Penugasan DA: <b>${Number(a).toLocaleString('id-ID')}</b></p><p>Master DA: <b>${Number(s).toLocaleString('id-ID')}</b></p><p>Area Cover: <b>${Number(v).toLocaleString('id-ID')}</b></p><p>Cache tersimpan di IndexedDB browser.</p>`;
+ try{if(typeof customerClearRefresh==='function')customerClearRefresh()}catch(_){}
  window.__v95BaseFiltersReady=false;
  // Dashboard render is deferred until the browser is idle so the login overlay can close first.
  const paintDashboard=()=>{if(db&&$('dashboard')?.classList.contains('active')){try{dashboard()}catch(e){console.warn('Dashboard awal:',e)}}};
@@ -6996,6 +7094,334 @@ function salesNameBind(){
  });
 }
 
+// Add new DA rows from fixed-width DT037. Unlike the name updater above,
+// this intentionally includes placeholder/MR.X rows because these are still
+// valid DA records in the operational master list.
+let salesAddDaPending=null,salesAddDaPage=0,salesAddDaPageSize=50;
+function salesAddDaNormalizeTeam(value){
+ return String(value??'').trim().replace(/\s*-\s*/g,'-').replace(/\s+/g,' ').toUpperCase();
+}
+function salesAddDaNamePrefix(value){
+ const raw=String(value??'').trim();
+ if(!raw)return '';
+ const firstDash=raw.indexOf('-');
+ return (firstDash>=0?raw.slice(firstDash+1):raw).split('-')[0].trim().toUpperCase();
+}
+function salesAddDaInfer(item,existingSales){
+ const prefix=String(item.name||'').split('-')[0].trim().toUpperCase();
+ const teamKey=salesAddDaNormalizeTeam(item.team);
+ const prefixMatches=existingSales.filter(x=>salesAddDaNormalizeTeam(x.team)===teamKey&&salesAddDaNamePrefix(x.nama_da)===prefix);
+ const tuples=new Map();
+ for(const x of prefixMatches){
+  const key=[x.depo||'',x.area||'',x.divisi||'',x.urut||''].join('\u001f');
+  tuples.set(key,x);
+ }
+ let exact=tuples.size===1?[...tuples.values()][0]:null;
+ let siteNumber=String(item.site||'').slice(2);
+ let depo=exact?.depo||'';
+ if(!depo&&siteNumber){
+  const siteDepots=[...new Set(existingSales.filter(x=>String(x.depo||'').toUpperCase().startsWith(siteNumber.toUpperCase()+'-')).map(x=>String(x.depo||'')))];
+  if(siteDepots.length===1)depo=siteDepots[0];
+ }
+ if(!depo){
+  const prefixDepots=[...new Set(existingSales.filter(x=>salesAddDaNamePrefix(x.nama_da)===prefix&&String(x.depo||'').trim()).map(x=>String(x.depo)))];
+  if(prefixDepots.length===1)depo=prefixDepots[0];
+ }
+ let area=exact?.area||'';
+ if(!area&&depo){
+  const areas=[...new Set(existingSales.filter(x=>String(x.depo||'').toUpperCase()===depo.toUpperCase()&&String(x.area||'').trim()).map(x=>String(x.area)))];
+  if(areas.length===1)area=areas[0];
+ }
+ if(!area){
+  const areaCode=String(item.site||'').slice(2,4);
+  const areas=[...new Set(existingSales.filter(x=>String(x.area||'').trim().startsWith(areaCode+'-')).map(x=>String(x.area)))];
+  if(areaCode&&areas.length===1)area=areas[0];
+ }
+ return {
+  depo,area,team:String(item.team||''),
+  urut:exact?.urut??'',divisi:exact?.divisi??''
+ };
+}
+function salesAddDaParseDT037(text,fileName){
+ const lines=String(text??'').split(/\r?\n/),fullText=lines.join('\n');
+ if(!/DAFTAR\s+DA/i.test(fullText))throw new Error(`${fileName}: judul DAFTAR DA tidak ditemukan.`);
+ if(!/Status\s+Aktif\s+Employee\s*:\s*Yes/i.test(fullText))throw new Error(`${fileName}: laporan harus menggunakan filter Status Aktif Employee: Yes.`);
+ let reportDate='';
+ for(const line of lines.slice(0,20)){
+  const m=salesNameCleanLine(line).match(/\b(\d{2}\/\d{2}\/\d{4})\s+\d{2}:\d{2}\b/);
+  if(m){reportDate=m[1];break;}
+ }
+ const records=[],seen=new Map();let rawRows=0,skippedInvalid=0;
+ for(let i=0;i<lines.length;i++){
+  const line=salesNameCleanLine(lines[i]);
+  if(!/^(\d{6})\s{2,}([A-Z0-9]{5,7})\s{2,}/i.test(line))continue;
+  rawRows++;
+  const site=String(line.slice(0,6)||'').trim();
+  const code=String(line.slice(8,15)||'').trim().toUpperCase();
+  const name=String(line.slice(16,47)||'').trim().replace(/\s+/g,' ');
+  const employee=String(line.slice(47,60)||'').trim().toUpperCase();
+  const team=String(line.slice(68,93)||'').trim().replace(/\s*-\s*/g,'-').replace(/\s+/g,' ');
+  const groupTeam=String(line.slice(93,112)||'').trim();
+  const divTablet=String(line.slice(112,128)||'').trim();
+  const divLpd=String(line.slice(128,146)||'').trim();
+  const activeDa=String(line.slice(220,228)||'').trim();
+  if(!code||!name){skippedInvalid++;continue;}
+  const newName=`${code}-${name}`;
+  const item={site,code,name,employee,team,groupTeam,divTablet,divLpd,activeDa,newName,namePrefix:name.split('-')[0].trim().toUpperCase(),sourceFile:fileName,sourceLine:i+1,reportDate};
+  const prior=seen.get(code);
+  if(prior){
+   if(prior.newName.toUpperCase()!==item.newName.toUpperCase())throw new Error(`${fileName}: Kode DA ${code} memiliki nama berbeda di baris ${prior.sourceLine} dan ${item.sourceLine}.`);
+   continue;
+  }
+  seen.set(code,item);records.push(item);
+ }
+ if(!rawRows)throw new Error(`${fileName}: tidak ditemukan baris data Kode DA dan Nama DA.`);
+ if(!reportDate)throw new Error(`${fileName}: tanggal laporan tidak ditemukan pada header.`);
+ return {fileName,reportDate,rawRows,records,skippedInvalid,sites:[...new Set(records.map(x=>x.site))]};
+}
+function salesAddDaFilteredIndices(){
+ if(!salesAddDaPending)return [];
+ const q=String($('salesAddDaSearch')?.value||'').trim().toLowerCase();
+ const list=salesAddDaPending.records;
+ if(!q)return list.map((x,i)=>i);
+ return list.map((x,i)=>({x,i})).filter(({x})=>[x.site,x.code,x.name,x.employee,x.depo,x.area,x.team,x.urut,x.divisi,x.divTablet,x.divLpd].some(v=>String(v??'').toLowerCase().includes(q))).map(x=>x.i);
+}
+function salesAddDaMissingFields(x){
+ return ['depo','area','team','urut','divisi'].filter(k=>!String(x[k]??'').trim());
+}
+function salesAddDaRenderPreview(){
+ const host=$('salesAddDaPreview');
+ if(!salesAddDaPending){host.innerHTML='';return;}
+ const all=salesAddDaFilteredIndices(),total=all.length,pages=Math.max(1,Math.ceil(total/salesAddDaPageSize));
+ salesAddDaPage=Math.max(0,Math.min(salesAddDaPage,pages-1));
+ const indices=all.slice(salesAddDaPage*salesAddDaPageSize,(salesAddDaPage+1)*salesAddDaPageSize);
+ const records=salesAddDaPending.records;
+ const incomplete=records.reduce((n,x)=>n+(salesAddDaMissingFields(x).length?1:0),0);
+ const duplicate=salesAddDaPending.duplicates||0;
+ const summary=`<div class="sales-add-da-summary">
+  <span><b>${salesAddDaPending.rawRows.toLocaleString('id-ID')}</b> baris DT037</span>
+  <span><b>${records.length.toLocaleString('id-ID')}</b> DA baru untuk ditambahkan</span>
+  <span><b>${duplicate.toLocaleString('id-ID')}</b> kode sudah ada / duplikat dilewati</span>
+  <span><b>${salesAddDaPending.skippedInvalid.toLocaleString('id-ID')}</b> baris tidak valid</span>
+  <span><b>${incomplete.toLocaleString('id-ID')}</b> DA belum lengkap</span>
+  <span><b>${esc(salesAddDaPending.sites.join(', ')||'-')}</b> Site</span>
+  <span><b>${esc(salesAddDaPending.reportDates.join(', ')||'-')}</b> Tanggal laporan</span>
+ </div>`;
+ const table=`<div class="filters" style="grid-template-columns:minmax(180px,1fr) auto;margin:8px 0">
+  <input id="salesAddDaSearch" placeholder="Cari kode, nama, site, team…" value="${esc($('salesAddDaSearch')?.value||'')}">
+  <label class="small muted">Per halaman <select id="salesAddDaPageSize"><option value="50" ${salesAddDaPageSize===50?'selected':''}>50</option><option value="100" ${salesAddDaPageSize===100?'selected':''}>100</option><option value="200" ${salesAddDaPageSize===200?'selected':''}>200</option></select></label>
+ </div>
+ <div class="sales-add-da-pager"><span class="small muted">Menampilkan ${indices.length.toLocaleString('id-ID')} dari ${total.toLocaleString('id-ID')} hasil filter · Halaman ${salesAddDaPage+1}/${pages}</span><div class="actions"><button type="button" id="salesAddDaPrev" ${salesAddDaPage===0?'disabled':''}>Sebelumnya</button><button type="button" id="salesAddDaNext" ${salesAddDaPage>=pages-1?'disabled':''}>Berikutnya</button></div></div>
+ <div class="sales-add-da-table"><table><thead><tr><th>Site</th><th>Kode DA</th><th>Nama DA</th><th>Employee</th><th>Depo</th><th>Area</th><th>Team</th><th>Urut</th><th>Divisi Master</th><th>Status</th><th>Div raw DT037</th></tr></thead><tbody>${indices.map(i=>{
+  const x=records[i],missing=salesAddDaMissingFields(x);
+  const inp=(k,w=110)=>`<input data-sales-add-idx="${i}" data-sales-add-field="${k}" value="${esc(x[k]??'')}" style="min-width:${w}px" class="${missing.includes(k)?'da-map-missing':''}" aria-label="${k} ${esc(x.code)}">`;
+  return `<tr><td>${esc(x.site)}</td><td><b>${esc(x.code)}</b></td><td title="${esc(x.name)}">${esc(x.newName)}</td><td>${esc(x.employee||'-')}</td><td>${inp('depo',115)}</td><td>${inp('area',165)}</td><td>${inp('team',150)}</td><td>${inp('urut',65)}</td><td>${inp('divisi',115)}</td><td><select data-sales-add-idx="${i}" data-sales-add-field="status_da"><option value="AKTIF" ${x.status_da==='AKTIF'?'selected':''}>AKTIF</option><option value="TIDAK AKTIF" ${x.status_da==='TIDAK AKTIF'?'selected':''}>TIDAK AKTIF</option></select></td><td title="Team group: ${esc(x.groupTeam)}">${esc((x.divTablet||'-')+' / '+(x.divLpd||'-'))}</td></tr>`;
+ }).join('')||'<tr><td colspan="11" class="empty">Tidak ada DA baru yang cocok.</td></tr>'}</tbody></table></div>
+ <div class="sales-add-da-pager"><span class="small muted">Kolom berpagar merah belum diisi.</span><div class="actions"><button type="button" id="salesAddDaPrev2" ${salesAddDaPage===0?'disabled':''}>Sebelumnya</button><button type="button" id="salesAddDaNext2" ${salesAddDaPage>=pages-1?'disabled':''}>Berikutnya</button></div></div>`;
+ host.innerHTML=summary+table;
+ $('salesAddDaSearch').addEventListener('input',()=>{salesAddDaPage=0;salesAddDaRenderPreview()});
+ $('salesAddDaPageSize').addEventListener('change',e=>{salesAddDaPageSize=Number(e.target.value)||50;salesAddDaPage=0;salesAddDaRenderPreview()});
+ const go=d=>{salesAddDaPage+=d;salesAddDaRenderPreview()};
+ $('salesAddDaPrev').onclick=()=>go(-1);$('salesAddDaPrev2').onclick=()=>go(-1);
+ $('salesAddDaNext').onclick=()=>go(1);$('salesAddDaNext2').onclick=()=>go(1);
+}
+async function salesAddDaCheckFiles(){
+ try{
+  if(!db)throw new Error('Buka database utama terlebih dahulu.');
+  const files=[...($('salesAddDaRawFile')?.files||[])];
+  if(!files.length)throw new Error('Pilih minimal satu TXT DT037.');
+  $('salesAddDaStatus').textContent='Memeriksa file DT037…';
+  const parsed=[];
+  for(let i=0;i<files.length;i++){
+   parsed.push(salesAddDaParseDT037(await files[i].text(),files[i].name));
+   $('salesAddDaStatus').textContent=`Membaca ${i+1} dari ${files.length} file…`;
+   await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  const combined=new Map();
+  for(const file of parsed)for(const item of file.records){
+   const prior=combined.get(item.code);
+   if(prior&&prior.newName.toUpperCase()!==item.newName.toUpperCase())throw new Error(`Kode DA ${item.code} memiliki nama berbeda pada file yang dipilih.`);
+   if(!prior)combined.set(item.code,{...item,sourceFiles:[file.fileName]});else prior.sourceFiles.push(file.fileName);
+  }
+  const existingSales=rows('SELECT da_code,depo,area,team,urut,divisi,nama_da FROM sales');
+  const existingCodes=new Set(existingSales.map(x=>String(x.da_code||'').trim().toUpperCase()));
+  let duplicates=0;
+  const records=[];
+  for(const item of combined.values()){
+   if(existingCodes.has(item.code)){duplicates++;continue;}
+   const inferred=salesAddDaInfer(item,existingSales);
+   records.push({...item,...inferred,status_da:String(item.activeDa||'').toUpperCase()==='YA'?'AKTIF':'TIDAK AKTIF'});
+  }
+  if(!records.length)throw new Error('Tidak ada Kode DA baru. Semua kode sudah ada di Master Sales atau baris TXT tidak valid.');
+  salesAddDaPending={parsed,records,duplicates,rawRows:parsed.reduce((n,x)=>n+x.rawRows,0),skippedInvalid:parsed.reduce((n,x)=>n+x.skippedInvalid,0),sites:[...new Set(parsed.flatMap(x=>x.sites))],reportDates:[...new Set(parsed.map(x=>x.reportDate).filter(Boolean))]};
+  salesAddDaPage=0;
+  $('salesAddDaDefaultsBox').style.display='block';
+  $('salesAddDaCommit').disabled=false;
+  $('salesAddDaStatus').textContent=`Pemeriksaan selesai · ${records.length.toLocaleString('id-ID')} DA baru · ${duplicates.toLocaleString('id-ID')} kode yang sudah ada dilewati.`;
+  salesAddDaRenderPreview();
+ }catch(e){
+  salesAddDaPending=null;$('salesAddDaCommit').disabled=true;$('salesAddDaDefaultsBox').style.display='none';
+  $('salesAddDaStatus').textContent='Pemeriksaan gagal: '+(e.message||e);
+  $('salesAddDaPreview').innerHTML=`<div class="error">${esc(e.message||String(e))}</div>`;
+ }
+}
+function salesAddDaApplyDefaults(){
+ if(!salesAddDaPending)return;
+ const defaults={depo:$('salesAddDefaultDepo').value.trim(),area:$('salesAddDefaultArea').value.trim(),divisi:$('salesAddDefaultDiv').value.trim(),urut:$('salesAddDefaultUrut').value.trim()};
+ if(!Object.values(defaults).some(Boolean)){toast('Isi minimal satu nilai default terlebih dahulu.');return;}
+ salesAddDaPending.records.forEach(x=>{for(const [k,v] of Object.entries(defaults))if(v)x[k]=v;});
+ salesAddDaRenderPreview();
+ toast('Nilai umum diterapkan ke seluruh DA baru dalam daftar.');
+}
+function salesAddDaBind(){
+ $('salesAddDaCheck').onclick=salesAddDaCheckFiles;
+ $('salesAddDaCommit').onclick=salesAddDaCommitRecords;
+ $('salesAddApplyDefaults').onclick=salesAddDaApplyDefaults;
+ $('salesAddDaRawFile').addEventListener('change',()=>{
+  salesAddDaPending=null;$('salesAddDaCommit').disabled=true;$('salesAddDaDefaultsBox').style.display='none';
+  $('salesAddDaPreview').innerHTML='';$('salesAddDaStatus').textContent=`${$('salesAddDaRawFile').files.length} file dipilih. Klik Periksa TXT & Petakan DA.`;
+ });
+ $('salesAddDaPreview').addEventListener('input',e=>{
+  const el=e.target.closest('[data-sales-add-idx][data-sales-add-field]');if(!el||!salesAddDaPending)return;
+  const x=salesAddDaPending.records[Number(el.dataset.salesAddIdx)];if(x)x[el.dataset.salesAddField]=el.value;
+  if(x){const missing=salesAddDaMissingFields(x);el.classList.toggle('da-map-missing',missing.includes(el.dataset.salesAddField));}
+ });
+ $('salesAddDaPreview').addEventListener('change',e=>{
+  const el=e.target.closest('[data-sales-add-idx][data-sales-add-field]');if(!el||!salesAddDaPending)return;
+  const x=salesAddDaPending.records[Number(el.dataset.salesAddIdx)];if(x)x[el.dataset.salesAddField]=el.value;
+ });
+}
+async function salesAddDaCommitRecords(){
+ const btn=$('salesAddDaCommit');
+ try{
+  if(!db)throw new Error('Database belum dibuka.');
+  if(!salesAddDaPending)throw new Error('Periksa file DT037 terlebih dahulu.');
+  const records=salesAddDaPending.records;
+  const invalid=records.filter(x=>salesAddDaMissingFields(x).length);
+  if(invalid.length){
+   $('salesAddDaStatus').textContent=`Belum dapat disimpan · ${invalid.length.toLocaleString('id-ID')} DA masih memiliki kolom kosong.`;
+   const first=records.findIndex(x=>salesAddDaMissingFields(x).length);salesAddDaPage=Math.floor(first/salesAddDaPageSize);salesAddDaRenderPreview();
+   throw new Error(`${invalid.length.toLocaleString('id-ID')} DA belum lengkap. Isi Depo, Area, Team, Urut, dan Divisi pada tabel terlebih dahulu.`);
+  }
+  const existing=new Set(rows('SELECT upper(trim(da_code)) code FROM sales').map(x=>String(x.code||'')));
+  const duplicatesNow=records.filter(x=>existing.has(String(x.code).toUpperCase()));
+  if(duplicatesNow.length)throw new Error(`Ada ${duplicatesNow.length} kode DA yang sudah terdaftar sejak pemeriksaan. Periksa ulang file sebelum menyimpan.`);
+  const message=`Akan menambahkan ${records.length.toLocaleString('id-ID')} DA baru ke Master Sales.\n\nData lama tidak diganti. Kode yang sudah terdaftar dilewati. Data Customer/penugasan dan tabel master lain tidak diubah.\n\nLanjutkan?`;
+  if(!confirm(message))return;
+  ensureSalesStatusColumn();
+  const maxOrder=Number(val('SELECT COALESCE(MAX(display_order),0) n FROM sales').n||0);
+  const insert=db.prepare('INSERT INTO sales(da_code,depo,area,team,urut,divisi,nama_da,status_da,display_order) VALUES(?,?,?,?,?,?,?,?,?)');
+  let added=0;
+  btn.disabled=true;btn.textContent='Menambahkan DA…';
+  db.run('BEGIN');
+  try{
+   for(let i=0;i<records.length;i++){
+    const x=records[i];
+    insert.run([x.code,x.depo,x.area,x.team,x.urut,x.divisi,x.newName,x.status_da,maxOrder+i+1]);
+    added++;
+   }
+   db.run('COMMIT');
+  }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
+  finally{insert.free();}
+  await persist();
+  salesAddDaPending=null;$('salesAddDaCommit').disabled=true;$('salesAddDaDefaultsBox').style.display='none';
+  $('salesAddDaStatus').textContent=`Selesai · ${added.toLocaleString('id-ID')} DA baru ditambahkan. Perubahan disimpan dan masuk antrean sinkronisasi cloud.`;
+  $('salesAddDaPreview').innerHTML=`<div class="notice">Berhasil menambahkan <b>${added.toLocaleString('id-ID')} DA</b> ke Master Sales. Semua kode baru ditambahkan tanpa menghapus atau mengganti DA sebelumnya. Data Customer dan penugasan tetap seperti semula.</div>`;
+  afterOpen();fillFilters();refreshScopedFilters('salesDepo','salesDiv',null,'salesDA','sales');loadSales();dashboard();
+  toast(`${added.toLocaleString('id-ID')} DA baru ditambahkan ke Master Sales.`);
+ }catch(e){
+  $('salesAddDaStatus').textContent='Import belum diselesaikan: '+(e.message||e);
+  if(e.message&&e.message.includes('belum lengkap')){}else alert('Tambah DA gagal: '+(e.message||e));
+ }finally{btn.disabled=!salesAddDaPending;btn.textContent='Tambahkan DA ke Master Sales';}
+}
+
+// This destructive action deliberately removes only the two core customer
+// tables. Triggers installed by V95 enqueue the corresponding cloud deletions.
+function customerClearRefresh(){
+ if(!db)return;
+ const c=Number(val('SELECT COUNT(*) n FROM customers').n||0),a=Number(val('SELECT COUNT(*) n FROM assignments').n||0),s=Number(val('SELECT COUNT(*) n FROM sales').n||0);
+ $('customerClearSummary').textContent=`Saat ini: ${c.toLocaleString('id-ID')} customer · ${a.toLocaleString('id-ID')} penugasan · ${s.toLocaleString('id-ID')} Master Sales/DA (tetap dipertahankan).`;
+ const select=$('customerClearDepoSelect'),previous=[...select.selectedOptions].map(o=>o.value);
+ const depots=rows(`SELECT depo,COUNT(*) assignment_count,COUNT(DISTINCT customer_code) customer_count
+  FROM assignments WHERE trim(COALESCE(depo,''))<>'' GROUP BY depo
+  ORDER BY CASE upper(trim(depo)) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 ELSE 4 END,depo COLLATE NOCASE`);
+ select.innerHTML=depots.map(x=>`<option value="${esc(x.depo)}">${esc(x.depo)} · ${Number(x.assignment_count).toLocaleString('id-ID')} penugasan · ${Number(x.customer_count).toLocaleString('id-ID')} customer</option>`).join('')||'<option value="" disabled>Tidak ada penugasan per depo.</option>';
+ [...select.options].forEach(o=>{o.selected=previous.includes(o.value)});
+ $('customerClearSelectedBtn').disabled=!depots.length||!previous.some(x=>depots.some(d=>d.depo===x));
+ $('customerClearAllBtn').disabled=!(c||a);
+}
+async function customerClearSelectedDepots(){
+ const btn=$('customerClearSelectedBtn'),select=$('customerClearDepoSelect');
+ try{
+  if(!db)throw new Error('Buka database utama terlebih dahulu.');
+  const depots=[...select.selectedOptions].map(o=>o.value).filter(Boolean);
+  if(!depots.length)throw new Error('Pilih minimal satu depo pada daftar.');
+  const marks=depots.map(()=>'?').join(',');
+  const assignmentCount=Number(val(`SELECT COUNT(*) n FROM assignments WHERE depo IN (${marks})`,depots).n||0);
+  const customerCodes=rows(`SELECT DISTINCT customer_code FROM assignments WHERE depo IN (${marks}) AND trim(COALESCE(customer_code,''))<>''`,depots).map(x=>String(x.customer_code));
+  if(!assignmentCount){toast('Tidak ada penugasan untuk depo terpilih.');customerClearRefresh();return;}
+  const label=depots.join(', '),beforeCustomers=Number(val('SELECT COUNT(*) n FROM customers').n||0);
+  const msg=`KONFIRMASI HAPUS CUSTOMER DEPO TERPILIH\n\nDepo: ${label}\nPenugasan yang dihapus: ${assignmentCount.toLocaleString('id-ID')}\nKode Customer terkait: ${customerCodes.length.toLocaleString('id-ID')}\n\nCustomer induk hanya akan dihapus bila tidak lagi memiliki penugasan pada depo lain.\n\nMaster Sales/DA dan semua tabel master/pendukung tetap dipertahankan. Lanjutkan?`;
+  if(!confirm(msg))return;
+  btn.disabled=true;btn.textContent='Menghapus…';$('customerClearStatus').textContent=`Menghapus Customer dan penugasan depo ${label}…`;
+  db.run('BEGIN');
+  try{
+   db.run(`DELETE FROM assignments WHERE depo IN (${marks})`,depots);
+   const removeCustomer=db.prepare(`DELETE FROM customers WHERE customer_code=? AND NOT EXISTS (
+    SELECT 1 FROM assignments a WHERE upper(trim(a.customer_code))=upper(trim(customers.customer_code))
+   )`);
+   try{for(const code of customerCodes)removeCustomer.run([code]);}
+   finally{removeCustomer.free();}
+   db.run('COMMIT');
+  }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
+  const afterCustomers=Number(val('SELECT COUNT(*) n FROM customers').n||0),customerDeleted=Math.max(0,beforeCustomers-afterCustomers);
+  await persist();afterOpen();fillFilters();
+  if(typeof loadCustomers==='function')loadCustomers();
+  if(typeof dashboard==='function')dashboard();
+  if(typeof v95RefreshCustomerLinkedFilters==='function')v95RefreshCustomerLinkedFilters(false);
+  $('customerClearStatus').textContent=`Selesai · ${assignmentCount.toLocaleString('id-ID')} penugasan dan ${customerDeleted.toLocaleString('id-ID')} Customer induk yang tidak lagi digunakan berhasil dihapus untuk depo terpilih. Master Sales tetap ada.`;
+  customerClearRefresh();toast(`Data Customer depo ${label} berhasil dibersihkan.`);
+ }catch(e){
+  $('customerClearStatus').textContent='Penghapusan depo gagal: '+(e.message||e);
+  alert('Hapus Customer depo gagal: '+(e.message||e));
+ }finally{btn.disabled=!([...select.selectedOptions].length&&db);btn.textContent='Hapus Customer Depo Terpilih';}
+}
+
+async function customerClearAll(){
+ const btn=$('customerClearAllBtn');
+ try{
+  if(!db)throw new Error('Buka database utama terlebih dahulu.');
+  const c=Number(val('SELECT COUNT(*) n FROM customers').n||0),a=Number(val('SELECT COUNT(*) n FROM assignments').n||0);
+  if(!c&&!a){toast('Data Customer dan penugasan sudah kosong.');customerClearRefresh();return;}
+  const msg=`KONFIRMASI HAPUS DATA CUSTOMER\n\nAkan menghapus:\n• ${c.toLocaleString('id-ID')} baris Customer\n• ${a.toLocaleString('id-ID')} baris Penugasan DA\n\nTetap dipertahankan:\n• Master Sales/DA\n• Area Cover\n• Data LPD, Trafik Kiriman, Pecah Wilayah, riwayat dan pengaturan lainnya\n• Foto/dokumen serta riwayat survei pada penyimpanan terpisah\n\nTindakan ini tidak dapat dibatalkan dari aplikasi. Lanjutkan?`;
+  if(!confirm(msg))return;
+  btn.disabled=true;btn.textContent='Menghapus…';$('customerClearStatus').textContent='Menghapus data Customer dan Penugasan…';
+  db.run('BEGIN');
+  try{db.run('DELETE FROM assignments');db.run('DELETE FROM customers');db.run('COMMIT');}
+  catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
+  await persist();
+  afterOpen();
+  fillFilters();
+  if(typeof loadCustomers==='function')loadCustomers();
+  if(typeof dashboard==='function')dashboard();
+  if(typeof v95RefreshCustomerLinkedFilters==='function')v95RefreshCustomerLinkedFilters(false);
+  $('customerClearStatus').textContent='Selesai · data customer dan penugasan dihapus. Perubahan masuk antrean sinkronisasi cloud.';
+  customerClearRefresh();
+  toast('Seluruh data Customer dan Penugasan berhasil dihapus. Master Sales tetap ada.');
+ }catch(e){
+  $('customerClearStatus').textContent='Penghapusan gagal: '+(e.message||e);
+  alert('Hapus data Customer gagal: '+(e.message||e));
+ }finally{btn.disabled=!(db&&(Number(val('SELECT COUNT(*) n FROM customers').n||0)||Number(val('SELECT COUNT(*) n FROM assignments').n||0)));btn.textContent='Hapus Semua Data Customer';}
+}
+function customerClearBind(){
+ $('customerClearAllBtn').onclick=customerClearAll;
+ $('customerClearSelectedBtn').onclick=customerClearSelectedDepots;
+ $('customerClearDepoSelect').addEventListener('change',()=>{
+  $('customerClearSelectedBtn').disabled=!([...$('customerClearDepoSelect').selectedOptions].length&&db);
+ });
+ customerClearRefresh();
+}
+
 function lpdCount(){
  return Number(val("SELECT COUNT(*) n FROM lpd_records").n||0);
 }
@@ -7268,8 +7694,10 @@ setPage=function(p){pwOldSetPage(p);if(p==='pecahWilayah'){pw$('pageTitle').text
 pwBind();
 if(db){try{pwEnsureStore();pwRefreshAll()}catch(e){console.warn(e)}}
 
-// DT037 Master Sales name update.
+// DT037 Master Sales name update and append-only new DA importer.
 salesNameBind();
+salesAddDaBind();
+customerClearBind();
 
 // LPD bindings and database lifecycle.
 function lpdBind(){
@@ -7302,5 +7730,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-traffic-auto-shift-history-v16"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v18-customer-clear-add-da"></script>
 </body></html>
