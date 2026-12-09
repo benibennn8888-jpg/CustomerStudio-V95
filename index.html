@@ -1881,6 +1881,14 @@ body.v95-tools-modal-open{overflow:hidden}
  <div id="pwReviewView" class="pw-view">
   <div class="panel">
    <div class="pw-cardhead"><div><h3>Review Daftar Calon PW</h3><span class="pw-muted">Daftar dihasilkan dari kecamatan, tim, dan divisi yang pemetaan DA-KEC-nya berubah.</span></div><span class="pw-pill warn" id="pwReviewBadge">Belum ada proses</span></div>
+   <div class="pw-runbar" style="border:1px solid #9bb7eb;background:#f7faff;padding:10px;border-radius:9px;margin-bottom:10px">
+    <label style="min-width:180px;flex:1">Nama simulasi<input id="pwSavedSimulationName" maxlength="100" placeholder="Contoh: PW CLP-PWK menunggu ACC" style="min-width:190px"></label>
+    <button type="button" id="pwSaveSimulation" class="primary">Simpan Simulasi</button>
+    <label style="min-width:220px;flex:1">Simulasi tersimpan<select id="pwSavedSimulationSelect" style="min-width:210px"><option value="">Belum ada simulasi tersimpan</option></select></label>
+    <button type="button" id="pwLoadSimulation">Muat / Pulihkan</button>
+    <button type="button" id="pwDeleteSimulation" disabled>Hapus Simulasi</button>
+   </div>
+   <div class="pw-notice">Simpan Simulasi membuat snapshot data kerja Pecah Wilayah: Usulan, RKP, Gabung, DA-KEC, hasil Review PW, ACC Pusat, pengecualian, riwayat penerapan, dan pengaturan. Muat/Pulihkan mengganti data kerja Pecah Wilayah saat ini dengan snapshot terpilih. Data Customer, Assignments, Master Sales, dan simulasi Trafik tidak diubah.</div>
    <div class="pw-runbar"><select id="pwReviewRun"><option value="">Proses terakhir</option></select><select id="pwReviewFilter"><option value="">Semua keputusan</option><option value="PW">Masuk PW</option><option value="BATAL">Dibatalkan</option></select><input id="pwReviewSearch" placeholder="Cari kode / nama / kecamatan" style="min-width:180px;flex:1"><button type="button" id="pwReviewRefresh">Muat ulang</button><button type="button" id="pwReviewExport" class="primary" disabled>Export PW</button></div>
    <div class="pw-notice">Pengecualian sementara hanya berlaku pada proses ini. Pengecualian tetap disimpan sebagai aturan Aktif/Nonaktif untuk customer dan divisi terkait.</div>
    <div class="pw-tablewrap"><table class="pw-table"><thead><tr><th>Customer</th><th>Nama</th><th>Divisi / Tim</th><th>Kecamatan</th><th>DA ASIS</th><th>DA TOBE</th><th>Rute / Pekan ASIS</th><th>Keputusan</th><th>Jenis</th><th>Catatan</th><th>Aksi</th></tr></thead><tbody id="pwReviewRows"><tr><td colspan="11" class="pw-empty">Terapkan perubahan area untuk membuat daftar review.</td></tr></tbody></table></div>
@@ -5159,6 +5167,143 @@ function pwRenderHistory(){
  pw$('pwAreaHistoryCount').textContent=`${Number(val('SELECT COUNT(*) n FROM pw_area_history').n||0).toLocaleString('id-ID')} catatan`;
  pw$('pwAreaHistoryRows').innerHTML=h.length?h.map(x=>`<tr><td>${pwEscape(new Date(x.applied_at).toLocaleString('id-ID'))}</td><td>${pwEscape(x.wil)}</td><td>${pwEscape(x.depo)}</td><td>${pwEscape(x.kec2||x.kec1)}</td><td>${pwEscape(x.divisi)}</td><td>${pwEscape(x.team)}</td><td>${pwEscape(x.da_asis)}</td><td>${pwEscape(x.da_tobe_before||x.da_asis)}</td><td>${pwEscape(x.da_tobe)}</td></tr>`).join(''):'<tr><td colspan="9" class="pw-empty">Belum ada riwayat perubahan.</td></tr>';
 }
+const pwSimulationSnapshotTables=[
+ 'pw_uploads','pw_records','pw_area_map','pw_area_history','pw_runs',
+ 'pw_pw_review','pw_exclusions','pw_range_settings','pw_area_adjustment_approval'
+];
+function pwSavedSimulationMeta(row){
+ try{
+  const x=JSON.parse(String(row.summary||''));
+  if(x&&x.kind==='V95_PW_SIMULATION'&&x.version===1)return x;
+ }catch(_){}
+ return null;
+}
+function pwRenderSavedSimulations(){
+ if(!db)return;
+ const select=pw$('pwSavedSimulationSelect');if(!select)return;
+ const previous=String(select.value||'');
+ const sims=rows("SELECT id,created_at,total_candidates,summary FROM pw_runs WHERE run_type='SAVED_SIMULATION' ORDER BY id DESC");
+ select.innerHTML='<option value="">Pilih snapshot simulasi tersimpan…</option>'+sims.map(r=>{
+  const meta=pwSavedSimulationMeta(r),name=meta?.name||'Simulasi Pecah Wilayah';
+  const date=r.created_at?new Date(r.created_at).toLocaleString('id-ID'):'Tanggal tidak tersedia';
+  const n=Number(meta?.counts?.areaMap||0);
+  return `<option value="${r.id}">${pwEscape(name)} · ${pwEscape(date)} · ${n.toLocaleString('id-ID')} DA-KEC</option>`;
+ }).join('');
+ if(previous&&sims.some(x=>String(x.id)===previous))select.value=previous;
+ const del=pw$('pwDeleteSimulation'),load=pw$('pwLoadSimulation');
+ if(del)del.disabled=!select.value;
+ if(load)load.disabled=!select.value;
+}
+function pwCreateSimulationSnapshot(name){
+ const tables={};
+ for(const table of pwSimulationSnapshotTables){
+  if(table==='pw_runs')tables[table]=rows("SELECT * FROM pw_runs WHERE COALESCE(run_type,'')<>'SAVED_SIMULATION' ORDER BY id");
+  else tables[table]=rows(`SELECT * FROM ${table}`);
+ }
+ const activeRun=Number(pwCurrentRunId||pw$('pwReviewRun')?.value||0)||null;
+ const counts={};for(const [table,list] of Object.entries(tables))counts[table.replace(/^pw_/,'')]=list.length;
+ counts.areaMap=Number(counts.area_map||0);
+ counts.review=Number(counts.pw_review||0);
+ return {kind:'V95_PW_SIMULATION',version:1,name,createdAt:pwNow(),activeRunId:activeRun,counts,tables};
+}
+async function pwSaveSimulation(){
+ try{
+  pwRequireDB();
+  const name=String(pw$('pwSavedSimulationName')?.value||'').trim();
+  if(!name)throw new Error('Isi nama simulasi terlebih dahulu.');
+  const snapshot=pwCreateSimulationSnapshot(name);
+  const nonEmpty=['pw_records','pw_area_map'].some(t=>(snapshot.tables[t]||[]).length>0);
+  if(!nonEmpty)throw new Error('Belum ada data Usulan/RKP/Gabung atau DA-KEC untuk disimpan.');
+  const summary=JSON.stringify(snapshot);
+  if(summary.length>20*1024*1024)throw new Error('Snapshot lebih dari 20 MB. Pisahkan pekerjaan menjadi beberapa snapshot yang lebih kecil.');
+  const reviewCount=Number(snapshot.counts.review||0),now=pwNow();
+  db.run('INSERT INTO pw_runs(created_at,run_type,total_candidates,summary) VALUES(?,?,?,?)',[now,'SAVED_SIMULATION',reviewCount,summary]);
+  const id=Number(val('SELECT last_insert_rowid() id').id||0);
+  await persist();
+  pw$('pwSavedSimulationName').value='';pwRenderSavedSimulations();pw$('pwSavedSimulationSelect').value=String(id);pwRenderSavedSimulations();
+  toast(`Simulasi "${name}" tersimpan · ${Number(snapshot.counts.areaMap||0).toLocaleString('id-ID')} pemetaan DA-KEC · ${reviewCount.toLocaleString('id-ID')} baris review.`);
+ }catch(e){alert('Gagal menyimpan simulasi Pecah Wilayah: '+(e.message||e))}
+}
+function pwInsertSnapshotRows(table,list,runIdMap){
+ if(!Array.isArray(list))throw new Error(`Snapshot ${table} tidak valid.`);
+ if(!list.length)return;
+ const schema=rows(`PRAGMA table_info(${table})`).map(x=>x.name);
+ if(!schema.length)throw new Error(`Tabel ${table} belum tersedia.`);
+ const source=list.map(original=>{
+  const row={...original};
+  if(table==='pw_pw_review')row.run_id=runIdMap.get(Number(row.run_id))||row.run_id;
+  if(table==='pw_area_adjustment_approval'){
+   const found=val(`SELECT assignment_id FROM assignments
+    WHERE trim(customer_code)=trim(?) AND upper(trim(divisi))=upper(trim(?))
+     AND upper(trim(COALESCE(depo,'')))=upper(trim(COALESCE(? ,'')))
+     AND upper(trim(COALESCE(team,'')))=upper(trim(COALESCE(? ,'')))
+     AND upper(trim(COALESCE(kecamatan,'')))=upper(trim(COALESCE(? ,'')))
+     AND upper(trim(COALESCE(da_code,'')))=upper(trim(COALESCE(? ,'')))
+    ORDER BY assignment_id LIMIT 1`,[row.customer_code,row.divisi,row.depo,row.team,row.kecamatan,row.da_asis]);
+   // No matching current assignment: retain the approval row as an archived/orphan record
+   // with a negative key so it cannot accidentally approve a different customer after reimport.
+   row.assignment_id=found.assignment_id!=null?Number(found.assignment_id):-Math.max(1,Math.abs(Number(row.assignment_id)||1));
+  }
+  return row;
+ });
+ const cols=schema.filter(c=>Object.prototype.hasOwnProperty.call(source[0],c));
+ if(!cols.length)throw new Error(`Kolom snapshot ${table} tidak cocok dengan skema saat ini.`);
+ const st=db.prepare(`INSERT INTO ${table}(${cols.map(c=>'"'+c+'"').join(',')}) VALUES(${cols.map(()=>'?').join(',')})`);
+ try{for(const row of source)st.run(cols.map(c=>row[c]??null));}finally{st.free();}
+}
+async function pwLoadSimulation(){
+ try{
+  pwRequireDB();const id=Number(pw$('pwSavedSimulationSelect')?.value||0);
+  if(!id)throw new Error('Pilih simulasi tersimpan yang akan dimuat.');
+  const saved=val("SELECT id,created_at,total_candidates,summary FROM pw_runs WHERE id=? AND run_type='SAVED_SIMULATION'",[id]);
+  if(!saved.id)throw new Error('Snapshot simulasi tidak ditemukan.');
+  const meta=pwSavedSimulationMeta(saved);if(!meta||!meta.tables)throw new Error('Isi snapshot tidak valid atau berasal dari versi yang tidak didukung.');
+  for(const table of pwSimulationSnapshotTables){if(!Array.isArray(meta.tables[table]))throw new Error(`Snapshot tidak lengkap: ${table}. Tidak ada data yang diubah.`);}
+  const counts=meta.counts||{};
+  const msg=`Pulihkan simulasi "${meta.name||'Pecah Wilayah'}"?\n\nData kerja Pecah Wilayah saat ini akan diganti dengan snapshot ${saved.created_at?new Date(saved.created_at).toLocaleString('id-ID'):''}.\nDA-KEC: ${Number(counts.areaMap||0).toLocaleString('id-ID')}\nData sumber: ${Number(counts.records||0).toLocaleString('id-ID')}\nReview PW: ${Number(counts.review||counts.pw_review||0).toLocaleString('id-ID')}\nACC/approval: ${Number(counts.area_adjustment_approval||0).toLocaleString('id-ID')}\n\nCustomer, Assignments, Master Sales, Trafik Kiriman, dan snapshot tersimpan lainnya tidak dihapus.`;
+  if(!confirm(msg))return;
+  const deleteTables=['pw_area_adjustment_approval','pw_pw_review','pw_area_history','pw_area_map','pw_records','pw_uploads','pw_exclusions','pw_range_settings'];
+  const runRows=meta.tables.pw_runs||[];
+  const runIdMap=new Map();
+  db.run('BEGIN');
+  try{
+   for(const table of deleteTables)db.run(`DELETE FROM ${table}`);
+   db.run("DELETE FROM pw_runs WHERE COALESCE(run_type,'')<>'SAVED_SIMULATION'");
+   // Restore source rows and DA-KEC first, preserving their original IDs for map/upload relations.
+   ['pw_uploads','pw_records','pw_area_map','pw_area_history','pw_exclusions','pw_range_settings'].forEach(table=>pwInsertSnapshotRows(table,meta.tables[table],runIdMap));
+   // Run IDs are regenerated to avoid collisions with saved-snapshot rows that were created later.
+   for(const run of runRows){
+    const row={...run},oldId=Number(row.id);delete row.id;
+    const cols=rows('PRAGMA table_info(pw_runs)').map(x=>x.name).filter(c=>Object.prototype.hasOwnProperty.call(row,c));
+    const st=db.prepare(`INSERT INTO pw_runs(${cols.map(c=>'"'+c+'"').join(',')}) VALUES(${cols.map(()=>'?').join(',')})`);
+    try{st.run(cols.map(c=>row[c]??null));}finally{st.free();}
+    runIdMap.set(oldId,Number(val('SELECT last_insert_rowid() id').id||0));
+   }
+   pwInsertSnapshotRows('pw_pw_review',meta.tables.pw_pw_review,runIdMap);
+   pwInsertSnapshotRows('pw_area_adjustment_approval',meta.tables.pw_area_adjustment_approval,runIdMap);
+   db.run('COMMIT');
+  }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
+  const mappedRun=meta.activeRunId?runIdMap.get(Number(meta.activeRunId)):null;
+  pwCurrentRunId=mappedRun||Number(val("SELECT id FROM pw_runs WHERE run_type='AREA' ORDER BY id DESC LIMIT 1").id||0)||null;
+  await persist();pwRefreshAll();
+  if(pwCurrentRunId)pw$('pwReviewRun').value=String(pwCurrentRunId);
+  pwRenderReview();pw$('pwSavedSimulationSelect').value=String(id);pwRenderSavedSimulations();
+  toast(`Simulasi "${meta.name||'Pecah Wilayah'}" berhasil dipulihkan. Periksa kembali status ACC terhadap database Customer aktif.`);
+ }catch(e){alert('Gagal memuat simulasi Pecah Wilayah: '+(e.message||e))}
+}
+async function pwDeleteSimulation(){
+ try{
+  pwRequireDB();const id=Number(pw$('pwSavedSimulationSelect')?.value||0);
+  if(!id)throw new Error('Pilih simulasi tersimpan yang akan dihapus.');
+  const saved=val("SELECT id,created_at,total_candidates,summary FROM pw_runs WHERE id=? AND run_type='SAVED_SIMULATION'",[id]);
+  if(!saved.id)throw new Error('Simulasi tersimpan tidak ditemukan.');
+  const meta=pwSavedSimulationMeta(saved),name=meta?.name||'Simulasi Pecah Wilayah';
+  if(!confirm(`Hapus snapshot simulasi "${name}"?\n\nHanya satu snapshot ini yang dihapus. Data kerja Pecah Wilayah saat ini, DA-KEC, ACC, riwayat, dan simulasi lainnya tidak diubah.`))return;
+  db.run("DELETE FROM pw_runs WHERE id=? AND run_type='SAVED_SIMULATION'",[id]);
+  await persist();pwRenderSavedSimulations();toast(`Snapshot simulasi "${name}" dihapus.`);
+ }catch(e){alert('Gagal menghapus simulasi Pecah Wilayah: '+(e.message||e))}
+}
+
 function pwRenderReview(){
  if(!db)return;const runs=rows("SELECT id,created_at,total_candidates FROM pw_runs WHERE run_type='AREA' ORDER BY id DESC");const sel=pw$('pwReviewRun'),old=sel.value;
  sel.innerHTML='<option value="">Proses terakhir</option>'+runs.map(r=>`<option value="${r.id}">${pwEscape(new Date(r.created_at).toLocaleString('id-ID'))} · ${Number(r.total_candidates).toLocaleString('id-ID')} calon</option>`).join('');
@@ -5178,8 +5323,8 @@ function pwRefreshAll(){
  if(!db){pw$('pwDbBadge').textContent='Buka database utama';pw$('pwDbBadge').className='pw-pill warn';return}
  pwEnsureStore();pw$('pwDbBadge').textContent='Database SQLite aktif';pw$('pwDbBadge').className='pw-pill ok';
  pw$('pwCountUsulan').textContent=pwCount('usulan').toLocaleString('id-ID');pw$('pwCountNaik').textContent=pwCount('naikturun').toLocaleString('id-ID');pw$('pwCountGabung').textContent=pwCount('gabung').toLocaleString('id-ID');pw$('pwCountArea').textContent=Number(val('SELECT COUNT(*) n FROM pw_area_map WHERE active=1').n||0).toLocaleString('id-ID');
- ['usulan','naikturun','gabung'].forEach(pwRenderGeneric);pwRenderUploads();pwRenderArea();pwRenderHistory();pwRenderReview();if(pw$('pwDetailView')?.classList.contains('active'))pwRenderDetail();
- pw$('pwExportPW').disabled=!Number(val("SELECT COUNT(*) n FROM pw_pw_review WHERE decision='PW'").n||0);pw$('pwExportGB').disabled=!pwCount('gabung');pw$('pwExportReport').disabled=!Number(val('SELECT COUNT(*) n FROM pw_runs').n||0);
+ ['usulan','naikturun','gabung'].forEach(pwRenderGeneric);pwRenderUploads();pwRenderArea();pwRenderHistory();pwRenderReview();pwRenderSavedSimulations();if(pw$('pwDetailView')?.classList.contains('active'))pwRenderDetail();
+ pw$('pwExportPW').disabled=!Number(val("SELECT COUNT(*) n FROM pw_pw_review WHERE decision='PW'").n||0);pw$('pwExportGB').disabled=!pwCount('gabung');pw$('pwExportReport').disabled=!Number(val("SELECT COUNT(*) n FROM pw_runs WHERE run_type='AREA'").n||0);
 }
 function pwSetTab(tab){
  const ids={home:'pwHomeView',usulan:'pwUsulanView',naikturun:'pwNaikView',gabung:'pwGabungView',area:'pwAreaView',detail:'pwDetailView',review:'pwReviewView',export:'pwExportView',rekapll:'pwRekapLLView'};
@@ -5231,7 +5376,7 @@ function pwExportGabung(){
  pwDownloadCsv(['Kode Site','Kode Customer ASIS','DA ASIS','Customer TOBE','DA TOBE','Keterangan','Divisi'],data.map(x=>[x.depo,x.customer_code,x.da_asis,x.status,x.da_tobe,x.reason,x.divisi]),'GB_Gabung_Langganan_Dasar.csv',true);
 }
 function pwExportReport(){
- if(!db)return;const runs=rows('SELECT * FROM pw_runs ORDER BY id DESC LIMIT 1')[0];if(!runs)return alert('Belum ada hasil simulasi.');
+ if(!db)return;const runs=rows("SELECT * FROM pw_runs WHERE run_type='AREA' ORDER BY id DESC LIMIT 1")[0];if(!runs)return alert('Belum ada hasil simulasi area.');
  const data=rows('SELECT customer_code,customer_label,divisi,team,kecamatan,da_asis,da_tobe,decision,exception_scope,note FROM pw_pw_review WHERE run_id=? ORDER BY divisi,team,customer_code',[runs.id]);
  pwDownloadCsv(['Kode Customer','Nama','Divisi','Tim','Kecamatan','DA ASIS','DA TOBE','Keputusan','Jenis Pengecualian','Catatan'],data.map(x=>[x.customer_code,x.customer_label,x.divisi,x.team,x.kecamatan,x.da_asis,x.da_tobe,x.decision,x.exception_scope,x.note]),'Laporan_Simulasi_Area.csv');
 }
@@ -7884,6 +8029,7 @@ function pwBind(){
  });pw$('pwRawClose').onclick=()=>pw$('pwRawModal').classList.remove('show');pw$('pwRawModal').addEventListener('click',e=>{if(e.target.id==='pwRawModal')pw$('pwRawModal').classList.remove('show')});
  pw$('pwAreaHistoryBtn').onclick=()=>{pwRenderHistory();document.getElementById('pwAreaHistoryRows').scrollIntoView({behavior:'smooth',block:'nearest'})};
  pw$('pwAreaExport').onclick=pwExportAreaExcel;
+ pw$('pwSavedSimulationSelect').onchange=pwRenderSavedSimulations;pw$('pwSaveSimulation').onclick=pwSaveSimulation;pw$('pwLoadSimulation').onclick=pwLoadSimulation;pw$('pwDeleteSimulation').onclick=pwDeleteSimulation;
  pw$('pwReviewRun').onchange=()=>{pwCurrentRunId=Number(pw$('pwReviewRun').value)||null;pwRenderReview()};pw$('pwReviewFilter').onchange=pwRenderReview;pw$('pwReviewSearch').addEventListener('input',pwRenderReview);pw$('pwReviewRefresh').onclick=pwRenderReview;pw$('pwReviewExport').onclick=pwExportReview;
  pw$('pwReviewRows').addEventListener('click',e=>{const b=e.target.closest('.pw-save-review');if(b)pwSaveReviewRow(b.closest('tr'))});
  pw$('pwExclusionRows').addEventListener('click',e=>{const b=e.target.closest('.pw-toggle-exclusion');if(b)pwToggleExclusion(b.dataset.code,b.dataset.div,Number(b.dataset.active)!==1)});
@@ -7933,5 +8079,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v18-7-independent-traffic-lookups"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v18-8-saved-simulation-management"></script>
 </body></html>

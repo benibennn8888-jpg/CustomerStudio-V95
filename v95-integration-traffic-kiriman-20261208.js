@@ -95,7 +95,7 @@
     if(!planCols.includes('reference_signature'))db.run('ALTER TABLE traffic_plans ADD COLUMN reference_signature TEXT');
   }
   function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=msg||'';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
-  function setBusy(flag,label){isBusy=!!flag;['v95TrafficBuild','v95TrafficExport','v95TrafficSave','v95TrafficAutoShift','v95TrafficUndoShift','v95TrafficClearShifts'].forEach(id=>{const b=$(id);if(b)b.disabled=isBusy;});if(!isBusy){const hasShifts=currentItems.some(isManualRouteSwitchChange),hasHistory=currentItems.some(x=>x.scenario==='SHIFT_HISTORY');const undo=$('v95TrafficUndoShift'),clear=$('v95TrafficClearShifts'),auto=$('v95TrafficAutoShift');if(undo)undo.disabled=!(hasShifts||hasHistory);if(clear)clear.disabled=!(hasShifts||hasHistory);if(auto)auto.disabled=!(currentPlanId&&currentItems.some(x=>x.scenario==='TOBE'));}if(label)setStatus(label);}
+  function setBusy(flag,label){isBusy=!!flag;['v95TrafficBuild','v95TrafficExport','v95TrafficSave','v95TrafficDeletePlan','v95TrafficAutoShift','v95TrafficUndoShift','v95TrafficClearShifts'].forEach(id=>{const b=$(id);if(b)b.disabled=isBusy;});if(!isBusy){const hasShifts=currentItems.some(isManualRouteSwitchChange),hasHistory=currentItems.some(x=>x.scenario==='SHIFT_HISTORY');const undo=$('v95TrafficUndoShift'),clear=$('v95TrafficClearShifts'),auto=$('v95TrafficAutoShift');if(undo)undo.disabled=!(hasShifts||hasHistory);if(clear)clear.disabled=!(hasShifts||hasHistory);if(auto)auto.disabled=!(currentPlanId&&currentItems.some(x=>x.scenario==='TOBE'));const del=$('v95TrafficDeletePlan');if(del)del.disabled=!currentPlanId;}if(label)setStatus(label);}
   function setTab(name){
     activeTab=name;
     document.querySelectorAll('[data-v95-traffic-tab]').forEach(b=>b.classList.toggle('active',b.dataset.v95TrafficTab===name));
@@ -564,6 +564,7 @@
     const list=localRows('SELECT id,plan_name,period_label,created_at,updated_at,reference_signature FROM traffic_plans WHERE depo=? ORDER BY COALESCE(updated_at,created_at) DESC,created_at DESC',[currentDepot()]);
     el.innerHTML='<option value="">Pilih simulasi tersimpan…</option>'+list.map(x=>`<option value="${esc(x.id)}">${esc(x.plan_name||'Trafik')} · ${esc(x.period_label||'')}</option>`).join('');
     if(currentPlanId)el.value=currentPlanId;
+    const del=$('v95TrafficDeletePlan');if(del)del.disabled=!currentPlanId||!list.some(x=>String(x.id)===String(currentPlanId));
     return list;
   }
   function restorePlanForCurrentDepot(){
@@ -578,10 +579,34 @@
 
   function loadPlan(id){
     const p=localRows('SELECT * FROM traffic_plans WHERE id=?',[id])[0];if(!p)throw new Error('Simulasi tidak ditemukan.');
-    currentPlan=p;currentPlanId=id;currentItems=localRows('SELECT * FROM traffic_plan_items WHERE plan_id=? ORDER BY scenario,week_code,route_no,asp_code,sort_no',[id]);currentDbllRows=[];dbllPage=0;
+    currentPlan=p;currentPlanId=id;const deletePlanButton=$('v95TrafficDeletePlan');if(deletePlanButton)deletePlanButton.disabled=false;currentItems=localRows('SELECT * FROM traffic_plan_items WHERE plan_id=? ORDER BY scenario,week_code,route_no,asp_code,sort_no',[id]);currentDbllRows=[];dbllPage=0;
     $('v95TrafficPlanName').value=p.plan_name||'';$('v95TrafficPeriod').value=p.period_label||'';$('v95TrafficTargetMin').value=p.target_min_da||3;$('v95TrafficTargetMax').value=p.target_max_da||4;$('v95TrafficKmSame').value=p.km_same_district||5;$('v95TrafficKmDifferent').value=p.km_different_district||10;
     renderAllTabs();if(activeTab==='dbll')renderDbll();setStatus(planReferencesCurrent(p)?`Simulasi ${p.plan_name} berhasil dimuat · ${fmt(currentItems.length)} baris detail.`:`Simulasi ${p.plan_name} adalah arsip dengan referensi lama. Untuk jadwal terbaru, bangun ulang simulasi sebelum simpan/export.`);
   }
+  async function deleteCurrentPlan(){
+    if(!db)throw new Error('Database CustomerStudio belum siap.');
+    const selected=String($('v95TrafficPlanSelect')?.value||currentPlanId||'').trim();
+    if(!selected)throw new Error('Pilih simulasi Trafik tersimpan yang akan dihapus.');
+    const plan=localRows('SELECT id,depo,plan_name,period_label FROM traffic_plans WHERE id=? AND depo=?',[selected,currentDepot()])[0];
+    if(!plan)throw new Error('Simulasi tidak ditemukan pada depo yang sedang dipilih.');
+    const count=Number(localRows('SELECT COUNT(*) n FROM traffic_plan_items WHERE plan_id=?',[selected])[0]?.n||0);
+    if(!confirm(`Hapus simulasi Trafik tersimpan ini?\n\n${plan.plan_name||'Trafik'} · ${plan.depo} · ${plan.period_label||''}\n${fmt(count)} baris detail akan dihapus.\n\nSimulasi lain, Area ASP, DA-KEC, Customer, dan Master Sales tidak akan dihapus.`))return false;
+    db.run('BEGIN');
+    try{
+      db.run('DELETE FROM traffic_plan_items WHERE plan_id=?',[selected]);
+      db.run('DELETE FROM traffic_plans WHERE id=? AND depo=?',[selected,currentDepot()]);
+      const left=Number(localRows('SELECT COUNT(*) n FROM traffic_plans WHERE id=? AND depo=?',[selected,currentDepot()])[0]?.n||0);
+      if(left)throw new Error('Simulasi gagal dihapus dari database aktif.');
+      db.run('COMMIT');
+    }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
+    await persist();
+    if(String(currentPlanId)===selected){currentPlanId='';currentPlan=null;currentItems=[];currentDbllRows=[];dbllPage=0;}
+    if($('v95TrafficPlanSelect'))$('v95TrafficPlanSelect').value='';
+    loadPlans();renderAllTabsAndSummary();
+    setStatus(`Simulasi ${plan.plan_name||'Trafik'} pada ${plan.depo} berhasil dihapus. Simulasi lain dan referensi tetap tersimpan.`);
+    return true;
+  }
+
   function updateSummary(){
     const host=$('v95TrafficSummary');if(!host)return;
     const asis=currentItems.filter(x=>x.scenario==='ASIS'),tobe=currentItems.filter(x=>x.scenario==='TOBE'),changes=currentItems.filter(isManualRouteSwitchChange);
@@ -1196,6 +1221,7 @@
     });
     $('v95TrafficDepot')?.addEventListener('change',()=>{currentPlanId='';currentPlan=null;currentItems=[];currentDbllRows=[];dbllPage=0;loadRefs();loadPlans();renderAllTabsAndSummary();restorePlanForCurrentDepot();});
     $('v95TrafficPlanSelect')?.addEventListener('change',e=>{if(e.target.value)try{loadPlan(e.target.value)}catch(err){setStatus(err.message,true)}});
+    $('v95TrafficDeletePlan')?.addEventListener('click',async()=>{if(isBusy)return;setBusy(true,'Menghapus simulasi Trafik terpilih…');try{await deleteCurrentPlan();}catch(err){setStatus('Gagal menghapus simulasi: '+(err.message||String(err)),true);}finally{setBusy(false);}});
     $('v95TrafficWeekView')?.addEventListener('change',()=>{renderSchedule('ASIS');renderSchedule('TOBE')});
     $('v95TrafficBuild')?.addEventListener('click',()=>buildSimulation().catch(err=>{console.error('Trafik Kiriman:',err);setStatus('Simulasi gagal: '+(err.message||err),true)}));
     $('v95TrafficExport')?.addEventListener('click',async()=>{try{setBusy(true,'Menyiapkan DB LL dan workbook ekspor…');await exportWorkbook();setStatus('Workbook trafik berhasil diekspor. Sheet DB LL berisi DA TOBE, R TOBE, P TOBE per customer.')}catch(e){setStatus(e.message,true)}finally{setBusy(false)}});
@@ -1253,6 +1279,7 @@
       <label>KM beda kecamatan<input id="v95TrafficKmDifferent" type="number" min="0" value="10" style="width:70px"></label>
       <div class="v95-traffic-actions"><button id="v95TrafficBuild" type="button" class="primary">Bangun Simulasi</button><button id="v95TrafficSave" type="button">Simpan Perubahan</button><button id="v95TrafficExport" type="button">Export Excel</button></div>
       <label>Simulasi tersimpan<select id="v95TrafficPlanSelect" style="min-width:190px"></select></label>
+      <button id="v95TrafficDeletePlan" type="button" disabled>Hapus Simulasi Terpilih</button>
       <button id="v95TrafficReloadRefs" type="button">Muat Referensi</button>
     </div>
     <div class="card" style="margin-bottom:12px"><div id="v95TrafficSummary" class="v95-traffic-kpi"><div><b>0</b><small>ASP</small></div></div></div>
