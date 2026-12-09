@@ -7551,8 +7551,17 @@ function pwAddDetailDbNaikSheet(wb){
 
 function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson,geoPlan=null){
  const slot=teamDef.slot;
- const maps=rows('SELECT * FROM pw_area_map WHERE active=1 ORDER BY source_order,id').filter(m=>pwAreaSlotMatches(m,slot));
- const details=rows(`SELECT assignment_id,customer_code,customer_label,status_customer,depo,divisi,team,kecamatan,da_asis,da_tobe,rute_tobe,pekan_tobe,area_map_id FROM pw_detail_cache WHERE upper(trim(divisi))=upper(?) ORDER BY depo,kecamatan,customer_code`,[slot.divisi]).filter(d=>pwAreaSlotMatches({divisi:d.divisi,team:d.team},slot));
+ // A worksheet represents one RKP category + one depot. Query only that depot
+ // so customer detail and map-cover rows from different depots can never mix.
+ const depoFilter=String(teamDef.depoFilter||'').trim();
+ const mapsSql=depoFilter
+  ? 'SELECT * FROM pw_area_map WHERE active=1 AND upper(trim(depo))=upper(?) ORDER BY source_order,id'
+  : 'SELECT * FROM pw_area_map WHERE active=1 ORDER BY source_order,id';
+ const maps=rows(mapsSql,depoFilter?[depoFilter]:[]).filter(m=>pwAreaSlotMatches(m,slot));
+ const detailSql=depoFilter
+  ? `SELECT assignment_id,customer_code,customer_label,status_customer,depo,divisi,team,kecamatan,da_asis,da_tobe,rute_tobe,pekan_tobe,area_map_id FROM pw_detail_cache WHERE upper(trim(divisi))=upper(?) AND upper(trim(depo))=upper(?) ORDER BY depo,kecamatan,customer_code`
+  : `SELECT assignment_id,customer_code,customer_label,status_customer,depo,divisi,team,kecamatan,da_asis,da_tobe,rute_tobe,pekan_tobe,area_map_id FROM pw_detail_cache WHERE upper(trim(divisi))=upper(?) ORDER BY depo,kecamatan,customer_code`;
+ const details=rows(detailSql,depoFilter?[slot.divisi,depoFilter]:[slot.divisi]).filter(d=>pwAreaSlotMatches({divisi:d.divisi,team:d.team},slot));
  const districtOf=v=>pwExportDistrictKey(v);
  const rowGroups=new Map();const mapRowsByDist=new Map();
  for(const m of maps){const dist=districtOf(m.kec2||m.kec1),county=pwExportCountyKey(m.wil),key=[String(m.depo||'').toUpperCase(),county,dist].join('|');if(!mapRowsByDist.has(key))mapRowsByDist.set(key,[]);mapRowsByDist.get(key).push(m);}
@@ -7587,7 +7596,8 @@ function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson,geoPlan=null){
  ws.autoFilter=`B3:R${Math.max(3,ws.rowCount)}`;
  let mapPreview='';
  if(includeMap){
-  const mapInfo=pwRenderAreaCoverMapCanvas(slot,maps,geojson,geoPlan);
+  const mapSlot=teamDef.depoFilter?{...slot,header:`${slot.header} · ${teamDef.depoFilter}`} : slot;
+  const mapInfo=pwRenderAreaCoverMapCanvas(mapSlot,maps,geojson,geoPlan);
   if(!mapInfo.matched)throw new Error(`Peta ${teamDef.sheet}: tidak ada fitur GeoJSON yang cocok dengan Area pada RKP dan Area Cover. Periksa nama kecamatan serta kode KEMENDAGRI pada depo terkait.`);
   mapPreview=mapInfo.base64||'';
   ws.mergeCells('T1:AN1');ws.getCell('T1').value=`PETA ADMINISTRASI KECAMATAN · ${slot.header}`;ws.getCell('T1').font={bold:true,size:12,color:{argb:'FFFFFFFF'}};ws.getCell('T1').fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0F3B66'}};ws.getCell('T1').alignment={horizontal:'center',vertical:'middle'};
@@ -7982,32 +7992,79 @@ async function pwBuildSelectedWorkbook(selected,statusFn=pwExportStatus){
  const oldFilters=['pwRekapDepo','pwRekapDiv','pwRekapTeam'].map(id=>pw$(id)?.value||'');
  ['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach(id=>{if(pw$(id))pw$(id).value='';});
  try{await pwBuildRekap();}finally{['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach((id,i)=>{if(pw$(id))pw$(id).value=oldFilters[i];});}
+
  const teamDefs=pwExportTeamDefs.filter(x=>selected.includes(x.key));
  const includeMap=!!pw$('pwExportIncludeMaps')?.checked;
- // Baca daftar DA-KEC sekali, tetapi ambil geometri per sheet agar puncak memori
- // hanya menampung kabupaten/kota milik satu sheet pada satu waktu.
- const allMaps=includeMap&&teamDefs.length?rows('SELECT * FROM pw_area_map WHERE active=1'):[];
+ // Area Cover dibaca sekali. Detail metadata DISTINCT dipakai untuk memastikan
+ // depo yang belum memiliki mapping aktif tetap tidak tercampur ke depo lain.
+ const allMaps=teamDefs.length?rows('SELECT * FROM pw_area_map WHERE active=1'):[];
+ const divisiList=[...new Set(teamDefs.map(x=>String(x.slot.divisi||'').trim()).filter(Boolean))];
+ const detailMeta=divisiList.length
+  ? rows(`SELECT DISTINCT depo,divisi,team FROM pw_detail_cache WHERE upper(trim(divisi)) IN (${divisiList.map(()=>'?').join(',')})`,divisiList)
+  : [];
+
  const wb=new ExcelJS.Workbook();wb.creator='CustomerStudio V95';wb.subject='Output Simulasi Pecah Wilayah';wb.title='Simulasi Pecah Wilayah';wb.created=new Date();
  let totalRows=0;const mapPreviews={};
- for(const def of teamDefs){
-  let geojson=null,geoPlan=null;
-  if(includeMap){
-   const areaMaps=allMaps.filter(m=>pwAreaSlotMatches(m,def.slot));
-   geoPlan=await pwResolveJatengAreaCoverPlan(areaMaps,def,statusFn);
-   const countyNames=geoPlan.counties.map(x=>x.name);
-   geojson=await pwFetchBigAdminGeoJSON(countyNames,statusFn);
+ const depotOrder=value=>{
+  const d=String(value||'').trim().toUpperCase();
+  return d==='2612-CLC'?1:d==='2613-PWK'?2:d==='2443-PWK'?3:d==='2751-PWK'?4:10;
+ };
+ const sheetNameFor=(def,depo)=>{
+  const label=String(depo||'TANPA DEPO').trim().replace(/[\\/?*\[\]:]/g,' ').replace(/\s+/g,' ');
+  const base=(`${def.sheet} - ${label}`).slice(0,31);
+  let name=base,n=2;
+  while(wb.worksheets.some(ws=>ws.name.toUpperCase()===name.toUpperCase())){
+   const suffix=` ${n++}`;name=base.slice(0,31-suffix.length)+suffix;
   }
-  statusFn(`Menyusun ${def.sheet}…`);
-  // This is intentionally after the optional GeoJSON await. Revalidate the
-  // TEMP cache on the current db connection immediately before the sync SQL read.
-  const result=await pwWithWorkbookDetailCache(
-   ()=>pwAddRKPSummarySheet(wb,def,includeMap,geojson,geoPlan),`sheet ${def.sheet}`
-  );
-  totalRows+=result.rows;
-  if(result.mapPreview)mapPreviews[def.sheet]=result.mapPreview;
-  // Lepaskan referensi ke seluruh koordinat sheet ini sebelum memuat sheet berikutnya.
-  geojson=null;
+  return name;
+ };
+
+ for(const def of teamDefs){
+  const areaMapsForTeam=allMaps.filter(m=>pwAreaSlotMatches(m,def.slot));
+  const detailMetaForTeam=detailMeta.filter(d=>pwAreaSlotMatches(d,def.slot));
+  const depotsByKey=new Map();
+  const addDepot=value=>{
+   const label=String(value??'').trim(),key=label.toUpperCase();
+   if(key&&!depotsByKey.has(key))depotsByKey.set(key,label);
+  };
+  areaMapsForTeam.forEach(m=>addDepot(m.depo));
+  detailMetaForTeam.forEach(d=>addDepot(d.depo));
+  const depots=[...depotsByKey.entries()]
+   .sort((a,b)=>depotOrder(a[1])-depotOrder(b[1])||a[1].localeCompare(b[1],'id'))
+   .map(([key,label])=>({key,label}));
+
+  if(!depots.length){
+   statusFn(`${def.sheet}: tidak ada data Depo pada Area Cover maupun Detail Pecah Wilayah; dilewati.`);
+   continue;
+  }
+
+  for(const depot of depots){
+   const depoMaps=areaMapsForTeam.filter(m=>String(m.depo||'').trim().toUpperCase()===depot.key);
+   const sheetDef={...def,sheet:sheetNameFor(def,depot.label),depoFilter:depot.label};
+   let geojson=null,geoPlan=null;
+   const includeMapForDepot=includeMap&&depoMaps.length>0;
+
+   if(includeMapForDepot){
+    geoPlan=await pwResolveJatengAreaCoverPlan(depoMaps,sheetDef,statusFn);
+    const countyNames=geoPlan.counties.map(x=>x.name);
+    geojson=await pwFetchBigAdminGeoJSON(countyNames,statusFn);
+   }else if(includeMap){
+    statusFn(`${sheetDef.sheet}: tidak ada Area Cover aktif untuk depo ini; sheet dibuat tanpa peta.`);
+   }
+
+   statusFn(`Menyusun ${sheetDef.sheet}…`);
+   const result=await pwWithWorkbookDetailCache(
+    ()=>pwAddRKPSummarySheet(wb,sheetDef,includeMapForDepot,geojson,geoPlan),
+    `sheet ${sheetDef.sheet}`
+   );
+   totalRows+=result.rows;
+   if(result.mapPreview)mapPreviews[sheetDef.sheet]=result.mapPreview;
+   // Lepaskan geometri satu depo sebelum memuat depo berikutnya.
+   geojson=null;
+   geoPlan=null;
+  }
  }
+
  if(selected.includes('ll-rc')){statusFn('Menyusun detail LL RC…');await pwWithWorkbookDetailCache(()=>pwAddLLRCSheet(wb),'sheet LL RC');}
  const jobs=[
   ['usulan',pwAddUsulanSheet],['naikturun',pwAddNaikTurunSheet],['detail-dbnaik',pwAddDetailDbNaikSheet],['gabung',pwAddGabungSheet],['area',pwAddAreaSheet],['review',pwAddReviewSheet],['approval',pwAddApprovalSheet],['exclusion',pwAddExclusionSheet],['history',pwAddHistorySheet]
@@ -8016,7 +8073,7 @@ async function pwBuildSelectedWorkbook(selected,statusFn=pwExportStatus){
  if(selected.includes('rekap-rute'))pwExportRouteExcel(wb);
  if(selected.includes('rekap-jtb'))pwExportJtbExcel(wb);
  if(selected.includes('rekap-range'))pwExportRangeExcel(wb);
- if(!wb.worksheets.length)throw new Error('Tidak ada sheet yang berhasil dibuat.');
+ if(!wb.worksheets.length)throw new Error('Tidak ada sheet yang berhasil dibuat. Periksa pilihan dan data per Depo.');
  return {wb,totalRows,mapPreviews,selected:[...selected],includeMap,builtAt:new Date(),filename:`Simulasi_Pecah_Wilayah_${new Date().toISOString().slice(0,10)}.xlsx`};
 }
 function pwPreviewEscapeHtml(value){
@@ -8050,7 +8107,7 @@ function pwRenderSelectedExportPreview(state){
 }
 function pwRenderSelectedExportSheet(state,index,page=0){
  const ws=state.wb.worksheets[index];if(!ws)return;
- const isRkp=/^RKP (BTG2|BTG3|OT2|OT3|AB4)$/i.test(ws.name);
+ const isRkp=/^RKP (BTG2|BTG3|OT2|OT3|AB4)(?:\\s|$)/i.test(ws.name);
  const isLLRC=ws.name==='LL RC';
  const isArea=ws.name==='DA-KEC';
  const previewCols=isRkp?Array.from({length:17},(_,i)=>i+2):Array.from({length:Math.max(1,ws.columnCount||1)},(_,i)=>i+1);
