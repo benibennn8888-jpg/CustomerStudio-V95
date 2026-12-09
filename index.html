@@ -7728,7 +7728,7 @@ function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson,geoPlan=null){
  ws.getColumn(5).width=11;
  ws.getColumn(6).width=9;
  for(let col=7;col<=18;col++)ws.getColumn(col).width=8.5;
- ws.autoFilter={from:{row:2,column:2},to:{row:2,column:18}};
+ ws.autoFilter={from:{row:2,column:2},to:{row:Math.max(2,row-1),column:18}};
  ws.views=[{state:'frozen',ySplit:2,xSplit:2}];
  ws.pageSetup={orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitleRows:'1:2'};
  ws.properties.defaultRowHeight=17;
@@ -7751,7 +7751,7 @@ function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson,geoPlan=null){
   ws.getCell('T38').value=`Kecamatan terpetakan: ${mapInfo.matched.toLocaleString('id-ID')} · multi-DA: ${mapInfo.multi.toLocaleString('id-ID')}`;
   ws.mergeCells('T38:AN38');ws.getCell('T38').font={italic:true,size:9,color:{argb:'FF475569'}};
  }
- return {rows:districtRows.length,mapCount:maps.length,mapPreview};
+ return {rows:districtRows.length,subtotalRows:orderedGroups.length,mapCount:maps.length,mapPreview};
 }
 // GeoJSON Provinsi Jawa Tengah diproses offline dan dibagi per kabupaten/kota.
 // Manifest dan indeks kecamatan kecil dimuat sekali; file geometri hanya diambil untuk Area yang dipakai
