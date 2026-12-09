@@ -861,6 +861,13 @@ body.sidebar-hidden .main{margin-left:48px!important}
 .pw-filemeta{font-size:11px;color:var(--muted);margin-top:8px}
 .pw-dirty{color:#aa6b00;font-weight:750}
 .pw-runbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.pw-area-filterbar{gap:8px;align-items:flex-end}
+.pw-area-filterbar>label{display:flex;flex-direction:column;gap:4px;min-width:145px;font-size:10px;font-weight:750;color:var(--muted)}
+.pw-area-filterbar>label select{width:100%;min-width:145px;max-width:210px}
+.pw-area-filterbar>#pwAreaSearch{min-width:210px;flex:1 1 220px}
+.pw-area-filterbar>#pwAreaDivFilter{min-width:120px;max-width:155px}
+@media(max-width:760px){.pw-area-filterbar>label{flex:1 1 145px}.pw-area-filterbar>label select{max-width:none}.pw-area-filterbar>#pwAreaSearch{flex:1 1 100%}}
+
 .pw-helpgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .pw-helpstep{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
 .pw-helpstep b{display:block;margin-bottom:5px}
@@ -1789,7 +1796,15 @@ body.v95-tools-modal-open{overflow:hidden}
    <div class="pw-cardhead"><div><h3>DA-KEC & Perubahan Area</h3><span class="pw-muted">Tampilan mengikuti struktur DA-KEC: Wil, Depo, Kecamatan, PODES, lima cover DA ASIS–DA TOBE, lalu ASP Cover untuk Area TOBE ASP.</span></div><span id="pwAreaBadge" class="pw-pill">Belum diimport</span></div>
    <div class="pw-uploadbox"><div class="pw-uploadgrid"><label>File Excel/CSV<input id="pwAreaFile" type="file" accept=".xlsx,.xls,.csv"></label><label>Sheet sumber<select id="pwAreaSheet"><option value="DA-KEC">DA-KEC</option></select></label><button type="button" class="primary" id="pwAreaImport">Import DA-KEC</button><button type="button" class="pw-template-btn" id="pwAreaTemplate">Unduh Template</button></div><div id="pwAreaFileMeta" class="pw-filemeta">Format Area Kecamatan: header utama baris 1, nama tim COVER baris 2, data mulai baris 3. Import bersifat GABUNG: menambah pemetaan baru dan memperbarui referensi yang cocok. Pemetaan lama, DA TOBE, ASP Cover, ACC, dan riwayat tidak dihapus.</div></div>
    <div class="pw-notice">Kolom COVER DA TOBE menjadi sumber Area TOBE DA untuk simulasi Trafik Kiriman. ASP Cover setelah B6-PILOT AB4 PRINCIPLE menetapkan ASP TOBE untuk kecamatan tersebut; daftar dan area ASP tujuan diatur terpisah pada Trafik Kiriman (termasuk penambahan ASP6 dan seterusnya). Perubahan ini menjadi rancangan TOBE dan tidak mengubah assignment customer sampai proses penerapan Pecah Wilayah dijalankan.</div>
-   <div class="pw-runbar"><input id="pwAreaSearch" placeholder="Cari kecamatan / DA..." style="min-width:180px;flex:1"><select id="pwAreaDivFilter"><option value="">Semua Divisi</option></select><button type="button" id="pwAreaAddToggle">＋ Tambah Pemetaan</button><button type="button" id="pwAreaSyncNames">Sinkron Nama DA</button><button type="button" id="pwAreaHistoryBtn">Riwayat Area</button></div>
+   <div class="pw-runbar pw-area-filterbar">
+    <input id="pwAreaSearch" placeholder="Cari kecamatan / DA..." aria-label="Cari kecamatan atau DA">
+    <label>Depo<select id="pwAreaDepoFilter"><option value="">Semua Depo</option></select></label>
+    <label>Tim COVER<select id="pwAreaTeamFilter"><option value="">Semua Tim</option><option value="ab2_bintang">72-BINTANG AB2</option><option value="ab3_bintang">73-BINTANG AB3</option><option value="ab2_ot">A5-TIM OT AB2</option><option value="ab3_ot">A6-TIM OT AB3</option><option value="ab4_pilot">B6-PILOT AB4 PRINCIPLE</option></select></label>
+    <label>Urutkan<select id="pwAreaSort"><option value="depo">Kelompok Depo</option><option value="district">Depo → Kecamatan</option><option value="team" disabled>Depo → DA Tim Terpilih</option></select></label>
+    <select id="pwAreaDivFilter" aria-label="Filter Divisi"><option value="">Semua Divisi</option></select>
+    <button type="button" id="pwAreaFilterReset">Reset Filter</button>
+    <button type="button" id="pwAreaAddToggle">＋ Tambah Pemetaan</button><button type="button" id="pwAreaSyncNames">Sinkron Nama DA</button><button type="button" id="pwAreaHistoryBtn">Riwayat Area</button>
+   </div>
    <div class="pw-notice" id="pwAreaSyncStatus">Nama DA pada lima kolom COVER ditampilkan dari Master Sales. Lima COVER DA TOBE menjadi acuan perubahan area DA. Pilih ASP Cover setelah kolom B6-PILOT AB4 PRINCIPLE untuk menetapkan ASP tujuan kecamatan; daftar dan cakupan ASP TOBE dapat ditambah atau diubah pada modul Trafik Kiriman. Perubahan hanya digunakan sebagai simulasi sebelum diterapkan ke assignment customer.</div>
    <div class="pw-runbar pw-area-exportbar"><label for="pwAreaExportDepo">Export Depo</label><select id="pwAreaExportDepo"><option value="">Semua Depo</option></select><button type="button" id="pwAreaExport" class="pw-template-btn">Export Excel</button></div>
    <div id="pwAreaDirtyInfo" class="pw-muted" style="margin:0 0 8px">Belum ada perubahan yang belum diterapkan.</div>
@@ -5102,7 +5117,10 @@ function pwAreaGetRenderData(force=false){
  if(!force&&pwAreaRenderDataCache.db===db&&pwAreaRenderDataCache.revision===revision&&pwAreaRenderDataCache.data)return pwAreaRenderDataCache.data;
  const areaRows=rows(`SELECT id,wil,depo,kec1,kec2,kemendagri,podes,divisi,team,da_asis,da_tobe,asp_cover,active,source_order,updated_at
   FROM pw_area_map WHERE active=1
-  ORDER BY source_order,wil,CASE upper(trim(COALESCE(depo,''))) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 WHEN '2751-PWK' THEN 4 ELSE 5 END,depo COLLATE NOCASE,kec1`);
+  ORDER BY
+   (SELECT MIN(COALESCE(NULLIF(p2.source_order,0),p2.id)) FROM pw_area_map p2
+     WHERE p2.active=1 AND upper(trim(COALESCE(p2.depo,'')))=upper(trim(COALESCE(pw_area_map.depo,'')))),
+   COALESCE(NULLIF(source_order,0),id),id`);
  const salesRows=rows('SELECT da_code,area,nama_da,team,divisi,depo,status_da,display_order,rowid FROM sales ORDER BY COALESCE(display_order,rowid),rowid');
  const salesMap=new Map(salesRows.map(x=>[String(x.da_code||'').trim().toUpperCase(),x]));
  const aspByDepo=new Map();let aspRows=[];
@@ -5374,6 +5392,12 @@ function pwRenderArea(){
  const divSel=pw$('pwAreaDivFilter'),old=divSel.value,divs=renderData.divs;
  divSel.innerHTML='<option value="">Semua Divisi</option>'+divs.map(v=>`<option value="${pwEscape(v)}">${pwEscape(v)}</option>`).join('');
  if(divs.includes(old))divSel.value=old;
+ const depoSel=pw$('pwAreaDepoFilter'),oldDepo=String(depoSel?.value||'');
+ if(depoSel){depoSel.innerHTML='<option value="">Semua Depo</option>'+renderData.depots.map(v=>`<option value="${pwEscape(v)}">${pwEscape(v)}</option>`).join('');if(renderData.depots.includes(oldDepo))depoSel.value=oldDepo;}
+ const teamSel=pw$('pwAreaTeamFilter'),teamFilter=String(teamSel?.value||'');
+ const sortSel=pw$('pwAreaSort');
+ if(sortSel){const teamSort=sortSel.querySelector('option[value="team"]');if(teamSort)teamSort.disabled=!teamFilter;if(sortSel.value==='team'&&!teamFilter)sortSel.value='depo';}
+ const sortMode=String(sortSel?.value||'depo');
  const cols=pwAreaCols(),q=pwNorm(pw$('pwAreaSearch').value),filterDivs=window.v95MultiFilterValues?window.v95MultiFilterValues('pwAreaDivFilter'):[];
  const areaRows=renderData.areaRows;
  const groups=new Map();
@@ -5382,10 +5406,29 @@ function pwRenderArea(){
   if(!groups.has(key))groups.set(key,{base:m,maps:[]});
   groups.get(key).maps.push(m);
  }
+ // Preserve the first-seen order of each depot as the group order. New mappings
+ // (source_order=999999) are sorted to the end of their own depot, not the end of all depots.
+ const depoOrder=new Map();
+ for(const g of groups.values()){
+  const k=String(g.base.depo||'').trim().toUpperCase();
+  if(!depoOrder.has(k))depoOrder.set(k,depoOrder.size);
+ }
+ const selectedSlot=pwAreaCoverSlots.find(slot=>slot.key===teamFilter)||null;
  const out=[...groups.values()].filter(g=>{
   const txt=pwNorm([g.base.wil,g.base.depo,g.base.kec1,g.base.kec2,g.base.kemendagri,g.base.podes,...g.maps.flatMap(m=>[m.da_asis,m.da_tobe,m.team])].join(' '));
-  return (!q||txt.includes(q))&&(!filterDivs.length||g.maps.some(m=>filterDivs.includes(m.divisi)));
+  const depoOK=!oldDepo||String(g.base.depo||'').trim().toUpperCase()===oldDepo.trim().toUpperCase();
+  const teamOK=!selectedSlot||g.maps.some(m=>pwAreaSlotMatches(m,selectedSlot));
+  return depoOK&&teamOK&&(!q||txt.includes(q))&&(!filterDivs.length||g.maps.some(m=>filterDivs.includes(m.divisi)));
  });
+ if(sortMode==='district'){
+  out.sort((a,b)=>(depoOrder.get(String(a.base.depo||'').trim().toUpperCase())??999)-(depoOrder.get(String(b.base.depo||'').trim().toUpperCase())??999)||
+   String(a.base.kec2||a.base.kec1||'').localeCompare(String(b.base.kec2||b.base.kec1||''),'id',{numeric:true,sensitivity:'base'})||Number(a.base.id||0)-Number(b.base.id||0));
+ }else if(sortMode==='team'&&selectedSlot){
+  const daFor=g=>{const m=g.maps.find(x=>pwAreaSlotMatches(x,selectedSlot));return String(pwDaCode(m?.da_tobe||m?.da_asis||''));};
+  out.sort((a,b)=>(depoOrder.get(String(a.base.depo||'').trim().toUpperCase())??999)-(depoOrder.get(String(b.base.depo||'').trim().toUpperCase())??999)||
+   daFor(a).localeCompare(daFor(b),'id',{numeric:true,sensitivity:'base'})||
+   String(a.base.kec2||a.base.kec1||'').localeCompare(String(b.base.kec2||b.base.kec1||''),'id',{numeric:true,sensitivity:'base'}));
+ }
  const pageCount=Math.max(1,Math.ceil(out.length/pwAreaPageSize));
  if(pwAreaPage>=pageCount)pwAreaPage=pageCount-1;
  if(pwAreaPage<0)pwAreaPage=0;
@@ -9423,6 +9466,8 @@ function pwBind(){
  pw$('pwAreaKecForm').addEventListener('submit',e=>{e.preventDefault();pwSaveAreaKecamatan()});
  pw$('pwAreaSearch').addEventListener('input',()=>{pwAreaPage=0;if(pwAreaSearchTimer)clearTimeout(pwAreaSearchTimer);pwAreaSearchTimer=setTimeout(()=>{pwAreaSearchTimer=null;pwRenderArea();},160);});
  pw$('pwAreaDivFilter').addEventListener('change',()=>{pwAreaPage=0;pwRenderArea();});
+ ['pwAreaDepoFilter','pwAreaTeamFilter','pwAreaSort'].forEach(id=>pw$(id)?.addEventListener('change',()=>{pwAreaPage=0;pwRenderArea();}));
+ pw$('pwAreaFilterReset').onclick=()=>{pw$('pwAreaSearch').value='';pw$('pwAreaDepoFilter').value='';pw$('pwAreaTeamFilter').value='';pw$('pwAreaSort').value='depo';pw$('pwAreaDivFilter').value='';pwAreaPage=0;pwRenderArea();};
  pw$('pwAreaPrev').onclick=()=>{if(pwAreaPage>0){pwAreaPage--;pwRenderArea();}};
  pw$('pwAreaNext').onclick=()=>{pwAreaPage++;pwRenderArea();};
  pw$('pwAreaTable').addEventListener('change',e=>{const asp=e.target.closest('[data-pw-asp-cover]');if(asp){pwSetAreaAspCover(asp.dataset.pwAspCover,asp.value).catch(err=>alert('ASP Cover gagal disimpan: '+(err.message||err)));return;}const el=e.target.closest('[data-pw-map]');if(el)pwSetAreaDA(Number(el.dataset.pwMap),el.value)});
@@ -9518,5 +9563,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-open-performance-20261208.js?v=20261210-v20-11-rkp-depot-performance"></script>
 <script src="v95-integration-traffic-kiriman-20261208.js?v=20261210-v20-11-rkp-depot-performance"></script>
 <script src="v95-integration-v20-11-performance.js?v=20261210-v20-11-rkp-depot-performance"></script>
-<script src="v95-integration-master-kecamatan-20261210.js?v=20261210-v20-12-2-team-da-active-filter"></script>
+<script src="v95-integration-master-kecamatan-20261210.js?v=20261210-v20-12-3-team-da-active-filter"></script>
 </body></html>
