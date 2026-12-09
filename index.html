@@ -7562,6 +7562,15 @@ function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson,geoPlan=null){
   : `SELECT assignment_id,customer_code,customer_label,status_customer,depo,divisi,team,kecamatan,da_asis,da_tobe,rute_tobe,pekan_tobe,area_map_id FROM pw_detail_cache WHERE upper(trim(divisi))=upper(?) ORDER BY depo,kecamatan,customer_code`;
  const details=rows(detailSql,depoFilter?[slot.divisi,depoFilter]:[slot.divisi]).filter(d=>pwAreaSlotMatches({divisi:d.divisi,team:d.team},slot));
  const districtOf=v=>pwExportDistrictKey(v);
+ const countyCodeOf=m=>{
+  if(!m)return '';
+  return String(
+   geoPlan?.rowCountyBySignature?.get(pwJatengAreaMapSignature(m))||
+   pwJatengCountyCode(m.kemendagri)||
+   pwJatengCountyCode(m.wil)||
+   ''
+  ).trim();
+ };
  const rowGroups=new Map();
 
  // Rincian utama mengikuti daftar DA-KEC (source_order), bukan urut alfabet
@@ -7570,13 +7579,15 @@ function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson,geoPlan=null){
   const area=String(m.kec2||m.kec1||'').trim();
   const dist=districtOf(area);
   if(!dist)continue;
-  const mapKey=[String(m.depo||'').trim().toUpperCase(),dist].join('|');
+  const countyCode=countyCodeOf(m);
+  const mapKey=[String(m.depo||'').trim().toUpperCase(),countyCode||'NOCOUNTY',dist].join('|');
   if(!rowGroups.has(mapKey))rowGroups.set(mapKey,{
-   depo:String(m.depo||'').trim(),area,wil:String(m.wil||'').trim(),
-   sourceOrder:Number(m.source_order)||0,maps:[]
+   depo:String(m.depo||'').trim(),area,wil:String(m.wil||'').trim(),countyCode,
+   sourceOrder:Number(m.source_order)||0,maps:[],mapIds:new Set()
   });
   const group=rowGroups.get(mapKey);
   group.maps.push(m);
+  if(m.id!==undefined&&m.id!==null)group.mapIds.add(String(m.id));
   const order=Number(m.source_order)||0;
   if(!group.sourceOrder||order<group.sourceOrder)group.sourceOrder=order;
  }
@@ -7589,23 +7600,41 @@ function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson,geoPlan=null){
   if(!dist)continue;
   const depo=String(d.depo||'').trim(),key=[depo.toUpperCase(),dist].join('|');
   if(!rowGroups.has(key)){
-   const cover=maps.find(m=>String(m.depo||'').trim().toUpperCase()===depo.toUpperCase()&&districtOf(m.kec2||m.kec1)===dist);
+   const candidates=maps.filter(m=>String(m.depo||'').trim().toUpperCase()===depo.toUpperCase()&&districtOf(m.kec2||m.kec1)===dist);
+   const matchById=candidates.find(m=>d.area_map_id&&String(m.id)===String(d.area_map_id));
+   const candidateCounties=[...new Set(candidates.map(countyCodeOf).filter(Boolean))];
+   if(!matchById&&candidateCounties.length>1&&!d.area_map_id){
+    throw new Error(`RKP ${teamDef.sheet}: kecamatan "${d.kecamatan}" di Depo ${depo} memiliki nama ganda pada beberapa kabupaten, tetapi detail tidak memiliki ID Area Cover untuk membedakannya.`);
+   }
+   const cover=matchById||candidates[0]||null;
+   const countyCode=countyCodeOf(cover);
+   const key=[depo.toUpperCase(),countyCode||'NOCOUNTY',dist].join('|');
    rowGroups.set(key,{
     depo,area:String(cover?.kec2||cover?.kec1||d.kecamatan||'').trim(),
-    wil:String(cover?.wil||'').trim(),
+    wil:String(cover?.wil||'').trim(),countyCode,
     sourceOrder:Number(cover?.source_order)||Number.MAX_SAFE_INTEGER,
-    maps:cover?[cover]:[]
+    maps:cover?[cover]:[],mapIds:new Set(cover?.id!==undefined&&cover?.id!==null?[String(cover.id)]:[])
    });
   }
  }
 
  const districtRows=[];
+ const sameNameAreaGroups=new Map();
  for(const item of rowGroups.values()){
-  const regionDetails=details.filter(d=>
-   String(d.depo||'').trim().toUpperCase()===item.depo.toUpperCase()&&
-   districtOf(d.kecamatan)===districtOf(item.area)&&
-   pwExportIsLLStatus(d.status_customer)
-  );
+  const areaKey=[item.depo.toUpperCase(),districtOf(item.area)].join('|');
+  if(!sameNameAreaGroups.has(areaKey))sameNameAreaGroups.set(areaKey,new Set());
+  if(item.countyCode)sameNameAreaGroups.get(areaKey).add(item.countyCode);
+ }
+ for(const item of rowGroups.values()){
+  const areaKey=[item.depo.toUpperCase(),districtOf(item.area)].join('|');
+  const ambiguous=sameNameAreaGroups.get(areaKey)?.size>1;
+  const regionDetails=details.filter(d=>{
+   if(String(d.depo||'').trim().toUpperCase()!==item.depo.toUpperCase()||
+      districtOf(d.kecamatan)!==districtOf(item.area)||!pwExportIsLLStatus(d.status_customer))return false;
+   const areaMapId=String(d.area_map_id||'').trim();
+   if(areaMapId)return item.mapIds.has(areaMapId);
+   return !ambiguous;
+  });
   const llTotal=new Set(regionDetails.map(d=>String(d.customer_code||'').trim()).filter(Boolean)).size;
   const targetCodes=[...new Set(item.maps.map(m=>pwDaCode(m.da_tobe||m.da_asis)).filter(Boolean))];
   // Jika kecamatan hanya muncul dari Detail Data (belum ada DA-KEC),
