@@ -1949,7 +1949,7 @@ body.v95-tools-modal-open{overflow:hidden}
  </div>
  <div id="pwExportView" class="pw-view">
   <div class="panel" id="pwSelectedExcelExportPanel">
-   <div class="pw-cardhead"><div><h3>Export Workbook Simulasi Pecah Wilayah</h3><span class="pw-muted">Pilih sheet yang diperlukan. Angka dan detail diambil dari simulasi aktif, DA-KEC, dan hasil TOBE pada database. GeoJSON Loader V20.9 · Format RKP V22.1 (font kecamatan hitam, filter export Depo, Input Survey lebih ringan).</span></div><span class="pw-pill ok">Excel multi-sheet</span></div>
+   <div class="pw-cardhead"><div><h3>Export Workbook Simulasi Pecah Wilayah</h3><span class="pw-muted">Pilih sheet yang diperlukan. Angka dan detail diambil dari simulasi aktif, DA-KEC, dan hasil TOBE pada database. GeoJSON Loader V20.9 · Format RKP V22.2 (font hitam, filter export Depo, Input Survey lebih ringan).</span></div><span class="pw-pill ok">Excel multi-sheet</span></div>
    <div class="pw-notice">Lima sheet RKP mengikuti struktur workbook acuan: jumlah LL TOBE per kecamatan, DA TOBE, dan LL per Rute 1–6 untuk Pekan 1–3 serta 2–4. Sheet <b>LL RC</b> memuat detail DA, Rute, dan Pekan TOBE. Peta di sisi kanan RKP memakai kecamatan pada kolom Area, dicocokkan dengan Area Cover per depo dan diberi warna menurut DA TOBE.</div>
    <div class="filters" style="grid-template-columns:minmax(220px,330px) minmax(240px,1fr);align-items:end;margin:12px 0">
     <label>Filter Depo untuk Export
@@ -7575,7 +7575,13 @@ function pwAddUsulanSheet(wb,depoFilter=''){
  let source=rows("SELECT customer_code,divisi,raw_json FROM pw_records WHERE module='usulan' ORDER BY id");
  if(depoFilter){
   const allowed=new Set(rows(`SELECT DISTINCT a.customer_code FROM assignments a LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code)) WHERE upper(trim(COALESCE(NULLIF(trim(a.depo),''),s.depo,'')))=upper(?)`,[depoFilter]).map(x=>String(x.customer_code||'').trim()));
-  source=source.filter(x=>allowed.has(String(x.customer_code||'').trim()));
+  source=source.filter(x=>{
+   let raw={};try{raw=JSON.parse(x.raw_json||'{}')}catch(_){}
+   const storedDepo=String(raw['G · Depo']||raw.depo||'').trim();
+   return storedDepo
+    ? storedDepo.toUpperCase()===depoFilter.toUpperCase()
+    : allowed.has(String(x.customer_code||'').trim());
+  });
  }
  const ws=wb.addWorksheet('Usulan',{views:[{state:'frozen',ySplit:1,topLeftCell:'A2'}]});ws.addRow(headers);
  source.forEach(rec=>{let raw={};try{raw=JSON.parse(rec.raw_json||'{}')}catch(_){}raw['J · DA']=pwLookupUsulanDaLabel(rec.customer_code,rec.divisi)||raw['J · DA']||'';ws.addRow(headers.map((_,i)=>raw[`${String.fromCharCode(65+i)} · ${headers[i]}`]??''));});
@@ -7614,7 +7620,7 @@ function pwAddAreaSheet(wb,depoFilter=''){
 function pwAddReviewSheet(wb,depoFilter=''){
  const headers=['ID Proses','Waktu Proses','ID DA-KEC','Kode Customer','Nama Customer','Divisi','Tim','Kecamatan','DA ASIS','DA TOBE','Rute ASIS','Pekan ASIS','Keputusan','Jenis Pengecualian','Catatan','Dibuat','Diperbarui'];
  const source=rows(`SELECT r.run_id,run.created_at AS run_created_at,r.map_id,r.customer_code,r.customer_label,r.divisi,r.team,r.kecamatan,r.da_asis,r.da_tobe,r.route_asis,r.week_asis,r.decision,r.exception_scope,r.note,r.created_at,r.updated_at FROM pw_pw_review r LEFT JOIN pw_runs run ON run.id=r.run_id
-  WHERE (?='' OR EXISTS(SELECT 1 FROM assignments a LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code)) WHERE a.customer_code=r.customer_code AND upper(trim(a.divisi))=upper(trim(r.divisi)) AND upper(trim(COALESCE(NULLIF(trim(a.depo),''),s.depo,'')))=upper(?)))
+  WHERE (?='' OR EXISTS(SELECT 1 FROM pw_area_map m WHERE m.id=r.map_id AND upper(trim(m.depo))=upper(?)))
   ORDER BY r.run_id DESC,r.divisi,r.team,r.kecamatan,r.customer_code`,[depoFilter,depoFilter]);
  const ws=wb.addWorksheet('Review PW',{views:[{state:'frozen',ySplit:1} ]});ws.addRow(headers);source.forEach(x=>ws.addRow([x.run_id,x.run_created_at,x.map_id,x.customer_code,x.customer_label,x.divisi,x.team,x.kecamatan,x.da_asis,x.da_tobe,x.route_asis,x.week_asis,x.decision,x.exception_scope,x.note,x.created_at,x.updated_at]));
  ws.columns=[10,22,12,18,26,12,24,24,12,12,12,12,16,20,36,22,22].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter=`A1:Q${Math.max(1,ws.rowCount)}`;
@@ -9743,7 +9749,7 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261209-survey-cache-debounce-1"></script>
+<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261209-survey-cache-debounce-2"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
