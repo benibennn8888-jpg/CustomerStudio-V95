@@ -1978,6 +1978,9 @@ body.v95-tools-modal-open{overflow:hidden}
     </div>
    </div>
    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px">
+    <label style="display:flex;gap:8px;align-items:center;font-weight:700">Cakupan Depo
+     <select id="pwExportDepotScope" style="min-width:190px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel)"><option value="">Semua Depo</option></select>
+    </label>
     <label style="display:flex;gap:8px;align-items:center;font-weight:700"><input type="checkbox" id="pwExportIncludeMaps" checked>Tambahkan peta administrasi pada lima sheet RKP</label>
     <span class="pw-muted" style="font-size:11px">Peta diambil dari BIG saat export, perlu koneksi internet. Jika layanan peta tidak tersedia, export dengan peta akan dihentikan agar tidak menghasilkan peta kosong/palsu.</span>
    </div>
@@ -2674,15 +2677,17 @@ async function importSourceFiles(){
 async function openFile(file){if(!SQL)throw Error('SQLite belum siap');$('dbStatus').textContent='Membaca database…';let bytes=new Uint8Array(await file.arrayBuffer());let next=new SQL.Database(bytes);let required=['customers','assignments','sales','area_cover'];let names=rowsFromDb(next,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name);for(let t of required)if(!names.includes(t))throw Error('Tabel '+t+' tidak ditemukan.');if(typeof v95EnsureLocalSchema==='function')v95EnsureLocalSchema(next);if(typeof v95InstallChangeQueue==='function')v95InstallChangeQueue(next);if(db)db.close();db=next;await persist();afterOpen()}
 function rowsFromDb(d,s,p=[]){let st=d.prepare(s),a=[];try{if(p&&p.length)st.bind(p);while(st.step())a.push(st.getAsObject());}finally{st.free()}return a}
 function afterOpen(){
- const c=val('SELECT COUNT(*) n FROM customers').n,a=val('SELECT COUNT(*) n FROM assignments').n,s=val('SELECT COUNT(*) n FROM sales').n,v=val('SELECT COUNT(*) n FROM area_cover').n;
+ // Keep login/open responsive: avoid repeated full-table COUNT scans here.
+ // The dashboard performs one cached summary pass when the browser is idle.
  $('backupBtn').disabled=false;$('exportCustomer').disabled=false;if($('exportAllExcel'))$('exportAllExcel').disabled=false;
- $('dbStatus').innerHTML='<b>Database aktif.</b> '+Number(c).toLocaleString('id-ID')+' customer · '+Number(a).toLocaleString('id-ID')+' penugasan';
- $('dbDetails').innerHTML=`<p>Customer: <b>${Number(c).toLocaleString('id-ID')}</b></p><p>Penugasan DA: <b>${Number(a).toLocaleString('id-ID')}</b></p><p>Master DA: <b>${Number(s).toLocaleString('id-ID')}</b></p><p>Area Cover: <b>${Number(v).toLocaleString('id-ID')}</b></p><p>Cache tersimpan di IndexedDB browser.</p>`;
- try{if(typeof customerClearRefresh==='function')customerClearRefresh()}catch(_){}
+ $('dbStatus').innerHTML='<b>Database aktif.</b> Menyiapkan ringkasan…';
+ $('dbDetails').innerHTML='<p>Database tersambung dan cache lokal siap.</p><p>Ringkasan jumlah data akan diperbarui saat Dashboard ditampilkan.</p>';
+ if($('importPage')?.classList.contains('active')){
+  try{if(typeof customerClearRefresh==='function')customerClearRefresh()}catch(_){}
+ }
  window.__v95BaseFiltersReady=false;
- // Dashboard render is deferred until the browser is idle so the login overlay can close first.
  const paintDashboard=()=>{if(db&&$('dashboard')?.classList.contains('active')){try{dashboard()}catch(e){console.warn('Dashboard awal:',e)}}};
- if('requestIdleCallback' in window)requestIdleCallback(paintDashboard,{timeout:1800});else setTimeout(paintDashboard,80);
+ if('requestIdleCallback' in window)requestIdleCallback(paintDashboard,{timeout:2200});else setTimeout(paintDashboard,120);
 }
 function fill(id,sql,label){let el=$(id),old=el.value;el.innerHTML='<option value="">'+label+'</option>'+rows(sql).map(r=>`<option value="${esc(r.v)}">${esc(r.v)}</option>`).join('');if([...el.options].some(o=>o.value===old))el.value=old}
 function fillFilters(){fill('fDepo',"SELECT DISTINCT depo v FROM assignments WHERE depo IS NOT NULL AND depo<>'' ORDER BY CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE",'Semua Depo');fill('fDiv',"SELECT DISTINCT divisi v FROM assignments WHERE divisi IS NOT NULL AND divisi<>'' ORDER BY divisi",'Semua Divisi');fill('fTeam',"SELECT DISTINCT team v FROM assignments WHERE team IS NOT NULL AND team<>'' ORDER BY team",'Semua Tim');{let el=$('fDA'),old=el.value;el.innerHTML='<option value="">Semua DA</option>'+rows("SELECT a.da_code,COALESCE(MAX(s.nama_da),MAX(a.nama_da)) nama_da FROM assignments a LEFT JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE WHERE a.da_code IS NOT NULL AND a.da_code<>'' GROUP BY a.da_code ORDER BY COALESCE(MIN(s.display_order),2147483647),COALESCE(MIN(s.rowid),2147483647),a.da_code").map(r=>`<option value="${esc(r.da_code)}">${esc(r.da_code+' — '+(r.nama_da||''))}</option>`).join('');if([...el.options].some(o=>o.value===old))el.value=old;}fill('fHp',"SELECT DISTINCT hp v FROM assignments WHERE hp IS NOT NULL AND hp<>'' ORDER BY CAST(hp AS INTEGER),hp",'Semua Rute/HP');fill('fMinggu',"SELECT DISTINCT minggu v FROM assignments WHERE minggu IS NOT NULL AND minggu<>'' ORDER BY minggu",'Semua Pekan/Minggu');fill('salesDepo','SELECT DISTINCT depo v FROM sales WHERE depo IS NOT NULL ORDER BY CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE','Semua Depo');fill('salesDiv','SELECT DISTINCT divisi v FROM sales WHERE divisi IS NOT NULL ORDER BY divisi','Semua Divisi');{let el=$('salesDA'),old=el.value;el.innerHTML='<option value="">Semua DA</option>'+rows("SELECT da_code,nama_da FROM sales ORDER BY COALESCE(display_order,rowid),rowid").map(r=>`<option value="${esc(r.da_code)}">${esc(r.da_code+' — '+(r.nama_da||''))}</option>`).join('');if([...el.options].some(o=>o.value===old))el.value=old;}fill('coverDepo','SELECT DISTINCT depo v FROM area_cover WHERE depo IS NOT NULL ORDER BY CASE upper(trim(COALESCE(depo,\'\'))) WHEN \'2612-CLC\' THEN 1 WHEN \'2613-PWK\' THEN 2 WHEN \'2443-PWK\' THEN 3 ELSE 4 END, depo COLLATE NOCASE','Semua Depo');for(let id of ['mapDepo','mapDiv']){let src={mapDepo:'fDepo',mapDiv:'fDiv'}[id];$(id).innerHTML=$(src).innerHTML}fill('mapKec',"SELECT DISTINCT kecamatan v FROM customers WHERE kecamatan IS NOT NULL AND kecamatan<>'' ORDER BY kecamatan",'Semua Kecamatan');{let el=$('mapDA'),old=el.value;el.innerHTML='<option value="">Semua DA</option>'+rows("SELECT da_code,nama_da FROM sales ORDER BY COALESCE(display_order,rowid),rowid").map(r=>`<option value="${esc(r.da_code)}">${esc(r.da_code+' — '+(r.nama_da||''))}</option>`).join('');if([...el.options].some(o=>o.value===old))el.value=old;}fill('mapHp',"SELECT DISTINCT hp v FROM assignments WHERE hp IS NOT NULL AND hp<>'' ORDER BY CAST(hp AS INTEGER),hp",'Semua Rute/HP');fill('mapMinggu',"SELECT DISTINCT minggu v FROM assignments WHERE minggu IS NOT NULL AND minggu<>'' ORDER BY minggu",'Semua Pekan/Minggu');v95RefreshCustomerLinkedFilters(false)}
@@ -2717,7 +2722,48 @@ function refreshRouteWeekFilters(depoId,divId,teamId,daId,hpId,weekId){
  const weekRows=rows(`SELECT DISTINCT minggu v FROM assignments ${ww}${ww?' AND':'WHERE'} minggu IS NOT NULL AND trim(minggu)<>'' ORDER BY minggu`,wp);
  const oldWeek=$(weekId).value;setFilterOptions(weekId,'Semua Pekan/Minggu',weekRows,weekRows.some(x=>x.v===oldWeek)?oldWeek:'');
 }
-function dashboard(){let c=val('SELECT COUNT(*) n FROM customers').n,a=val('SELECT COUNT(*) n FROM assignments').n,s=val('SELECT COUNT(*) n FROM sales').n,v=val('SELECT COUNT(*) n FROM area_cover').n;$('metrics').innerHTML=[[c,'Customer'],[a,'Penugasan DA'],[s,'Master DA'],[v,'Area Cover']].map((x,i)=>`<div class="card kpi" role="button" tabindex="0" onclick="setPage(['customers','customers','sales','cover'][${i}])"><div class="kpi-label">${x[1]}</div><div class="metric">${Number(x[0]).toLocaleString('id-ID')}</div><div class="hint">Lihat detail →</div></div>`).join('');$('depoStats').innerHTML=rows('SELECT depo,COUNT(*) n FROM assignments GROUP BY depo ORDER BY n DESC').map(r=>`<p>${esc(r.depo||'(kosong)')} <b style="float:right">${Number(r.n).toLocaleString('id-ID')}</b></p>`).join('');$('divStats').innerHTML=rows('SELECT divisi,COUNT(*) n FROM assignments GROUP BY divisi ORDER BY n DESC').map(r=>`<p>${esc(r.divisi||'(kosong)')} <b style="float:right">${Number(r.n).toLocaleString('id-ID')}</b></p>`).join('')}
+let dashboardPaintSequence=0;
+async function dashboard(){
+ const run=++dashboardPaintSequence,sourceDb=db,sourceRev=Number(window.__v95PerfRevision||0);
+ const isCurrent=()=>run===dashboardPaintSequence&&db===sourceDb&&sourceRev===Number(window.__v95PerfRevision||0)&&$('dashboard')?.classList.contains('active');
+ if(!sourceDb||!isCurrent())return false;
+ // Paint the dashboard shell immediately; aggregate assignments in bounded
+ // rowid batches so a large local database cannot freeze the first screen.
+ $('metrics').innerHTML=[['Customer','…'],['Penugasan DA','…'],['Master DA','…'],['Area Cover','…']].map((x,i)=>`<div class="card kpi" role="button" tabindex="0" onclick="setPage(['customers','customers','sales','cover'][${i}])"><div class="kpi-label">${x[0]}</div><div class="metric">${x[1]}</div><div class="hint">Memuat ringkasan…</div></div>`).join('');
+ $('depoStats').innerHTML='<p class="muted">Menghitung ringkasan per depo…</p>';
+ $('divStats').innerHTML='<p class="muted">Menghitung ringkasan per divisi…</p>';
+ $('dbStatus').innerHTML='<b>Database aktif.</b> Menyiapkan ringkasan dashboard…';
+ $('dbDetails').innerHTML='<p>Ringkasan dihitung bertahap agar dashboard tetap responsif.</p>';
+ try{
+  const c=Number(val('SELECT COUNT(*) n FROM customers').n||0);
+  const s=Number(val('SELECT COUNT(*) n FROM sales').n||0);
+  const v=Number(val('SELECT COUNT(*) n FROM area_cover').n||0);
+  const depoMap=new Map(),divMap=new Map();let a=0,cursor=0;
+  while(true){
+   if(!isCurrent())return false;
+   const batch=rows(`SELECT rowid AS _cursor_id,
+    COALESCE(NULLIF(trim(depo),''),'(kosong)') depo,
+    COALESCE(NULLIF(trim(divisi),''),'(kosong)') divisi
+    FROM assignments WHERE rowid>? ORDER BY rowid LIMIT 8000`,[cursor]);
+   if(!batch.length)break;
+   for(const r of batch){cursor=Number(r._cursor_id)||cursor;a++;depoMap.set(r.depo,(depoMap.get(r.depo)||0)+1);divMap.set(r.divisi,(divMap.get(r.divisi)||0)+1);}
+   $('dbStatus').innerHTML='<b>Database aktif.</b> Menghitung penugasan '+a.toLocaleString('id-ID')+'…';
+   await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  if(!isCurrent())return false;
+  const depoRows=[...depoMap].map(([depo,n])=>({depo,n})).sort((x,y)=>y.n-x.n||x.depo.localeCompare(y.depo));
+  const divRows=[...divMap].map(([divisi,n])=>({divisi,n})).sort((x,y)=>y.n-x.n||x.divisi.localeCompare(y.divisi));
+  $('metrics').innerHTML=[[c,'Customer'],[a,'Penugasan DA'],[s,'Master DA'],[v,'Area Cover']].map((x,i)=>`<div class="card kpi" role="button" tabindex="0" onclick="setPage(['customers','customers','sales','cover'][${i}])"><div class="kpi-label">${x[1]}</div><div class="metric">${Number(x[0]).toLocaleString('id-ID')}</div><div class="hint">Lihat detail →</div></div>`).join('');
+  $('depoStats').innerHTML=depoRows.map(r=>`<p>${esc(r.depo)} <b style="float:right">${r.n.toLocaleString('id-ID')}</b></p>`).join('');
+  $('divStats').innerHTML=divRows.map(r=>`<p>${esc(r.divisi)} <b style="float:right">${r.n.toLocaleString('id-ID')}</b></p>`).join('');
+  $('dbStatus').innerHTML='<b>Database aktif.</b> '+c.toLocaleString('id-ID')+' customer · '+a.toLocaleString('id-ID')+' penugasan';
+  $('dbDetails').innerHTML=`<p>Customer: <b>${c.toLocaleString('id-ID')}</b></p><p>Penugasan DA: <b>${a.toLocaleString('id-ID')}</b></p><p>Master DA: <b>${s.toLocaleString('id-ID')}</b></p><p>Area Cover: <b>${v.toLocaleString('id-ID')}</b></p><p>Cache tersimpan di IndexedDB browser.</p>`;
+  return true;
+ }catch(error){
+  if(isCurrent()){$('dbStatus').innerHTML='<b>Database aktif.</b> Ringkasan belum dapat dihitung.';$('dbDetails').textContent='Gagal membaca ringkasan: '+(error.message||error);}
+  console.warn('Dashboard summary:',error);return false;
+ }
+}
 function v95CustomerDistrictParts(value){
  let s=String(value??'').trim().replace(/\s+/g,' ');
  if(!s)return {code:'',name:''};
@@ -3385,7 +3431,7 @@ function initSidebarToggle(){
  paint(hidden);
  btn.onclick=()=>{hidden=!document.body.classList.contains('sidebar-hidden');paint(hidden);try{localStorage.setItem(key,hidden?'1':'0')}catch(e){}};
 }
-function setPage(p){const titles={dashboard:'Dashboard',customers:'Data Customer',importPage:'Import Data',sales:'Master Sales',routeRecap:'Rekap Rute DA',cover:'Area Cover',mapPage:'Peta Persebaran',myMapsPage:'My Maps Generator',moveRoutePage:'Pindah Rute & Cross Divisi',trafficPage:'Trafik Kiriman',about:'Status & Bantuan'};if($('pageTitle'))$('pageTitle').textContent=titles[p]||'Customer Data Studio';document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===p));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===p));if(p==='mapPage')setTimeout(()=>{if(map)map.invalidateSize(true)},250);if(p==='moveRoutePage'&&db){try{mvLoadHistory()}catch(e){console.warn(e)}}if(p==='trafficPage'&&db){try{window.v95TrafficOpen?.()}catch(e){console.warn('Trafik Kiriman:',e)}}if(db&&['customers','sales','cover','mapPage','myMapsPage','routeRecap'].includes(p)&&!window.__v95BaseFiltersReady){fillFilters();window.__v95BaseFiltersReady=true;}if(p==='dashboard'&&db){try{dashboard()}catch(e){console.warn(e)}}if(p==='customers'&&db){refreshScopedFilters('fDepo','fDiv','fTeam','fDA','assignments');v95RefreshCustomerLinkedFilters(false);refreshRouteWeekFilters('fDepo','fDiv','fTeam','fDA','fHp','fMinggu');loadCustomers()}if(p==='sales'&&db){refreshScopedFilters('salesDepo','salesDiv',null,'salesDA','sales');loadSales()}if(p==='cover'&&db)loadCover();if(p==='routeRecap'&&db){rrFillFilters();rrLoadSettings();rrUpdateLegend();rrRefreshAddDA();rrBuild()}}
+function setPage(p){const titles={dashboard:'Dashboard',customers:'Data Customer',importPage:'Import Data',sales:'Master Sales',routeRecap:'Rekap Rute DA',cover:'Area Cover',mapPage:'Peta Persebaran',myMapsPage:'My Maps Generator',moveRoutePage:'Pindah Rute & Cross Divisi',trafficPage:'Trafik Kiriman',about:'Status & Bantuan'};if($('pageTitle'))$('pageTitle').textContent=titles[p]||'Customer Data Studio';document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===p));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===p));if(p==='mapPage')setTimeout(()=>{if(map)map.invalidateSize(true)},250);if(p==='importPage'&&db){try{customerClearRefresh()}catch(e){console.warn('Panel pengelolaan customer:',e)}}if(p==='moveRoutePage'&&db){try{mvLoadHistory()}catch(e){console.warn(e)}}if(p==='trafficPage'&&db){try{window.v95TrafficOpen?.()}catch(e){console.warn('Trafik Kiriman:',e)}}if(db&&['customers','sales','cover','mapPage','myMapsPage','routeRecap'].includes(p)&&!window.__v95BaseFiltersReady){fillFilters();window.__v95BaseFiltersReady=true;}if(p==='dashboard'&&db){try{dashboard()}catch(e){console.warn(e)}}if(p==='customers'&&db){refreshScopedFilters('fDepo','fDiv','fTeam','fDA','assignments');v95RefreshCustomerLinkedFilters(false);refreshRouteWeekFilters('fDepo','fDiv','fTeam','fDA','fHp','fMinggu');loadCustomers()}if(p==='sales'&&db){refreshScopedFilters('salesDepo','salesDiv',null,'salesDA','sales');loadSales()}if(p==='cover'&&db)loadCover();if(p==='routeRecap'&&db){rrFillFilters();rrLoadSettings();rrUpdateLegend();rrRefreshAddDA();rrBuild()}}
 function initMap(){
  if(map||!window.L)return;
  map=L.map('map',{preferCanvas:true}).setView([-7.45,109.25],10);
@@ -7376,7 +7422,7 @@ async function pwExcelDownload(workbook,filename){
 }
 function pwExportRouteExcel(wb){
  const mode=document.querySelector('#pwRekapRouteMode button.active')?.dataset.routeMode||'asis';
- const asis=pwRekapCache.ruteAsis||[],tobe=pwRekapCache.ruteTobe||[];
+ const asis=(pwRekapCache.ruteAsis||[]).filter(x=>pwExportDepotMatches(x.depo)),tobe=(pwRekapCache.ruteTobe||[]).filter(x=>pwExportDepotMatches(x.depo));
  const ws=wb.addWorksheet('Rekap LL per DA',{views:[{state:'frozen',ySplit:mode==='both'?3:2,xSplit:5}]});
  const routeNames=['R1','R2','R3','R4','R5','R6'];
  const vals=x=>[x.p13r1,x.p13r2,x.p13r3,x.p13r4,x.p13r5,x.p13r6,x.p24r1,x.p24r2,x.p24r3,x.p24r4,x.p24r5,x.p24r6];
@@ -7411,7 +7457,7 @@ function pwExportRouteExcel(wb){
 }
 function pwExportJtbExcel(wb){
  const ws=wb.addWorksheet('Rekap Form JTB',{views:[{state:'frozen',ySplit:1}]});
- const deps=window.v95MultiFilterValues?window.v95MultiFilterValues('pwJtbDepo'):[],arr=(pwRekapCache.jtb||[]).filter(x=>!deps.length||deps.includes(x.depo));
+ const arr=(pwRekapCache.jtb||[]).filter(x=>pwExportDepotMatches(x.depo));
  const headers=['Depo','Kode DA','DA','LL ASIS','Naik','Turun','Turun R7 BTG','Bangkrut','Double Customer','Tidak Potensi','Tutup Permanen','Alih Usaha','Fiktif','Blacklist','LTT','Tidak Update KTP','Total','Turun DR BTG','Naik KE BTG','LL TOBE'];
  ws.addRow(headers);
  for(const x of arr)ws.addRow([x.depo,x.da,x.nama,x.ll_asis,x.naik,x.turun,x.turun_r7,x.bangkrut,x.double_customer,x.tidak_potensi,x.tutup_permanen,x.alih_usaha,x.fiktif,x.blacklist,x.ltt,x.tdk_update_ktp,x.total,x.turun_dr_btg,x.naik_ke_btg,x.ll_tobe]);
@@ -7419,9 +7465,8 @@ function pwExportJtbExcel(wb){
 }
 function pwExportRangeExcel(wb){
  const ws=wb.addWorksheet('Rekap Range LL',{views:[{state:'frozen',ySplit:2,xSplit:12}]});
- const deps=window.v95MultiFilterValues?window.v95MultiFilterValues('pwRangeDepo'):[],divs=window.v95MultiFilterValues?window.v95MultiFilterValues('pwRangeDiv'):[];
- const left=(pwRekapCache.rangeAsis||[]).filter(x=>(!deps.length||deps.includes(x.depo))&&(!divs.length||divs.includes(x.divisi)));
- const right=(pwRekapCache.rangeTobe||[]).filter(x=>(!deps.length||deps.includes(x.depo))&&(!divs.length||divs.includes(x.divisi)));
+ const left=(pwRekapCache.rangeAsis||[]).filter(x=>pwExportDepotMatches(x.depo));
+ const right=(pwRekapCache.rangeTobe||[]).filter(x=>pwExportDepotMatches(x.depo));
  const key=x=>[x.depo,x.divisi,x.team,x.da].join('|'),lm=new Map(left.map(x=>[key(x),x])),rm=new Map(right.map(x=>[key(x),x]));const keys=[...new Set([...left.map(key),...right.map(key)])];
  const headers=['Total LL','LL/Rute','LL < batas 1','%','Range 2','%','Range 3','%','Range 4','%','Range tertinggi','%'];
  ws.mergeCells('A1:L1');ws.mergeCells('M1:M2');ws.mergeCells('N1:Y1');ws.getCell('A1').value='ASIS · Mapping LL / Rute';ws.getCell('M1').value='DA';ws.getCell('N1').value='TOBE · Mapping LL / Rute';
@@ -7436,6 +7481,24 @@ function pwExportRangeExcel(wb){
  ws.columns=[{width:12},{width:10},{width:14},{width:8},{width:12},{width:8},{width:12},{width:8},{width:12},{width:8},{width:16},{width:8},{width:28},...Array(12).fill(0).map((_,i)=>({width:i%2===0?14:8}))];
  for(let r=3;r<=ws.rowCount;r++){for(let c=1;c<=25;c++){const cell=ws.getCell(r,c);cell.alignment={vertical:'middle',horizontal:c===13?'left':'center'};cell.border={bottom:{style:'hair',color:{argb:'FFE2E8F0'}}};if(r%2===0)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFF8FAFC'}};if([4,6,8,10,12,16,18,20,22,24].includes(c)&&typeof cell.value==='number')cell.numFmt='0%';}}
  ws.autoFilter={from:{row:2,column:1},to:{row:2,column:25}};
+}
+/* Export Workbook depot scope (empty means every depot). */
+let pwExportWorkbookDepotScope='';
+function pwExportNormDepot(v){return String(v??'').trim().toUpperCase();}
+function pwExportDepotMatches(v){return !pwExportWorkbookDepotScope||pwExportNormDepot(v)===pwExportNormDepot(pwExportWorkbookDepotScope);}
+function pwPopulateExportDepotScope(){
+ const el=pw$('pwExportDepotScope');if(!el||!db)return;
+ const previous=el.value;
+ const depots=rows(`SELECT depo FROM assignments WHERE trim(COALESCE(depo,''))<>''
+  UNION SELECT depo FROM pw_area_map WHERE trim(COALESCE(depo,''))<>''
+  ORDER BY depo`).map(x=>String(x.depo||'').trim()).filter(Boolean);
+ const uniqueMap=new Map();for(const depo of depots){const key=pwExportNormDepot(depo);if(key&&!uniqueMap.has(key))uniqueMap.set(key,depo);}
+ const unique=[...uniqueMap.values()].sort((a,b)=>{
+  const rank=x=>({ '2612-CLC':1,'2613-PWK':2,'2443-PWK':3,'2751-PWK':4 }[pwExportNormDepot(x)]||5);
+  return rank(a)-rank(b)||a.localeCompare(b,'id');
+ });
+ el.innerHTML='<option value="">Semua Depo</option>'+unique.map(x=>`<option value="${pwPreviewEscapeHtml(x)}">${pwPreviewEscapeHtml(x)}</option>`).join('');
+ el.value=unique.find(x=>pwExportNormDepot(x)===pwExportNormDepot(previous))||'';
 }
 /* V95 Pecah Wilayah — selective Excel export with RKP maps */
 const pwExportTeamDefs=[
@@ -7472,27 +7535,32 @@ function pwExportOrderedTeams(rowsIn){
 }
 function pwAddUsulanSheet(wb){
  const headers=['Kunci Lookup','Kd Customer','Kd DA','Divisi','KODE COST','NAMA COST','ALAMAT','KEC','KEL','DA','DA Tobe','Keterangan','ACC','Keterangan di simulasi','Keterangan data','Status Rute'];
- const source=rows("SELECT customer_code,divisi,raw_json FROM pw_records WHERE module='usulan' ORDER BY id");
+ const source=rows(`SELECT customer_code,divisi,raw_json FROM pw_records p WHERE module='usulan'
+  AND (?='' OR EXISTS(SELECT 1 FROM assignments a WHERE a.customer_code=p.customer_code
+   AND upper(trim(a.divisi))=upper(trim(p.divisi)) AND upper(trim(a.depo))=upper(trim(?)))) ORDER BY id`,[pwExportWorkbookDepotScope,pwExportWorkbookDepotScope]);
  const ws=wb.addWorksheet('Usulan',{views:[{state:'frozen',ySplit:1,topLeftCell:'A2'}]});ws.addRow(headers);
  source.forEach(rec=>{let raw={};try{raw=JSON.parse(rec.raw_json||'{}')}catch(_){}raw['J · DA']=pwLookupUsulanDaLabel(rec.customer_code,rec.divisi)||raw['J · DA']||'';ws.addRow(headers.map((_,i)=>raw[`${String.fromCharCode(65+i)} · ${headers[i]}`]??''));});
  ws.columns=[15,16,10,10,14,24,34,22,22,32,18,28,14,32,24,22].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter=`A1:P${Math.max(1,ws.rowCount)}`;
 }
 function pwAddNaikTurunSheet(wb){
  const headers=['No','Kd Customer','Nama Customer','Kecamatan','Keterangan','Divisi','Depo','Alasan','DA','RUTE','PEKAN','FLAG TIM','KODE DA','HARI KUNJUNG AB2','PEKAN KUNJUNG AB2','KETERANGAN'];
- const source=rows("SELECT * FROM pw_records WHERE module='naikturun' ORDER BY id");
+ const source=rows(`SELECT * FROM pw_records p WHERE module='naikturun'
+  AND (?='' OR EXISTS(SELECT 1 FROM assignments a WHERE a.customer_code=p.customer_code
+   AND upper(trim(a.divisi))=upper(trim(p.divisi)) AND upper(trim(a.depo))=upper(trim(?)))) ORDER BY id`,[pwExportWorkbookDepotScope,pwExportWorkbookDepotScope]);
  const ws=wb.addWorksheet('RKP naik turun',{views:[{state:'frozen',ySplit:1,topLeftCell:'A2'}]});ws.addRow(headers);
  source.forEach(x=>{let raw={};try{raw=JSON.parse(pwRkpRecordFromStored(x).raw_json||x.raw_json||'{}')}catch(_){}ws.addRow(headers.map((label,i)=>raw[`${String.fromCharCode(65+i)} · ${label}`]??''));});
  ws.columns=[8,16,24,22,22,12,14,42,14,10,12,14,36,22,24,24].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter=`A1:P${Math.max(1,ws.rowCount)}`;
 }
 function pwAddGabungSheet(wb){
  const headers=['KODE SITE','CUSTOMER ASIS','DA ASIS','CUSTOMER TOBE','DA TOBE','NAMA TOBE','KETERANGAN','DETAIL'];
- const source=rows("SELECT depo,customer_code,da_asis,customer_tobe_code,customer_tobe_label,da_tobe,reason FROM pw_records WHERE module='gabung' ORDER BY id");
+ const source=rows(`SELECT depo,customer_code,da_asis,customer_tobe_code,customer_tobe_label,da_tobe,reason FROM pw_records
+  WHERE module='gabung' AND (?='' OR upper(trim(depo))=upper(trim(?))) ORDER BY id`,[pwExportWorkbookDepotScope,pwExportWorkbookDepotScope]);
  const ws=wb.addWorksheet('gabung',{views:[{state:'frozen',ySplit:1,topLeftCell:'A2'}]});ws.addRow(headers);
  source.forEach(x=>ws.addRow([x.depo||'',x.customer_code||'',x.da_asis||'',x.customer_tobe_code||'',x.da_tobe||'',String(x.customer_tobe_label||pwGabungCustomerName(x.customer_tobe_code)||'').trim(),x.reason||'','']));
  ws.columns=[16,20,16,20,28,32,48,14].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter=`A1:H${Math.max(1,ws.rowCount)}`;
 }
 function pwAddAreaSheet(wb){
- const groups=pwBuildAreaGroupedRows(''),cols=pwAreaCols(),ws=wb.addWorksheet('DA-KEC');
+ const groups=pwBuildAreaGroupedRows(pwExportWorkbookDepotScope),cols=pwAreaCols(),ws=wb.addWorksheet('DA-KEC');
  const baseHeaders=['Wil','Depo','Nama Kecamatan1','Nama Kecamatan2','KEMENDAGRI','PODES'];
  baseHeaders.forEach((v,i)=>{ws.getCell(1,i+1).value=v;ws.mergeCells(1,i+1,2,i+1)});ws.mergeCells('G1:K1');ws.getCell('G1').value='COVER DA TOBE';ws.mergeCells('L1:L2');ws.getCell('L1').value='ASP Cover';cols.forEach((c,i)=>{ws.getCell(2,7+i).value=c.header});
  const thin={style:'thin',color:{argb:'FF000000'}},border={top:thin,bottom:thin,left:thin,right:thin},yellow={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFC000'}};
@@ -7503,22 +7571,29 @@ function pwAddAreaSheet(wb){
 }
 function pwAddReviewSheet(wb){
  const headers=['ID Proses','Waktu Proses','ID DA-KEC','Kode Customer','Nama Customer','Divisi','Tim','Kecamatan','DA ASIS','DA TOBE','Rute ASIS','Pekan ASIS','Keputusan','Jenis Pengecualian','Catatan','Dibuat','Diperbarui'];
- const source=rows(`SELECT r.run_id,run.created_at AS run_created_at,r.map_id,r.customer_code,r.customer_label,r.divisi,r.team,r.kecamatan,r.da_asis,r.da_tobe,r.route_asis,r.week_asis,r.decision,r.exception_scope,r.note,r.created_at,r.updated_at FROM pw_pw_review r LEFT JOIN pw_runs run ON run.id=r.run_id ORDER BY r.run_id DESC,r.divisi,r.team,r.kecamatan,r.customer_code`);
+ const source=rows(`SELECT r.run_id,run.created_at AS run_created_at,r.map_id,r.customer_code,r.customer_label,r.divisi,r.team,r.kecamatan,r.da_asis,r.da_tobe,r.route_asis,r.week_asis,r.decision,r.exception_scope,r.note,r.created_at,r.updated_at
+  FROM pw_pw_review r LEFT JOIN pw_runs run ON run.id=r.run_id
+  WHERE (?='' OR EXISTS(SELECT 1 FROM pw_area_map m WHERE m.id=r.map_id AND upper(trim(m.depo))=upper(trim(?))))
+  ORDER BY r.run_id DESC,r.divisi,r.team,r.kecamatan,r.customer_code`,[pwExportWorkbookDepotScope,pwExportWorkbookDepotScope]);
  const ws=wb.addWorksheet('Review PW',{views:[{state:'frozen',ySplit:1} ]});ws.addRow(headers);source.forEach(x=>ws.addRow([x.run_id,x.run_created_at,x.map_id,x.customer_code,x.customer_label,x.divisi,x.team,x.kecamatan,x.da_asis,x.da_tobe,x.route_asis,x.week_asis,x.decision,x.exception_scope,x.note,x.created_at,x.updated_at]));
  ws.columns=[10,22,12,18,26,12,24,24,12,12,12,12,16,20,36,22,22].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter=`A1:Q${Math.max(1,ws.rowCount)}`;
 }
 function pwAddApprovalSheet(wb){
  const headers=['ID Approval','ID Assignment','ID DA-KEC','Kode Customer','Divisi','Depo','Tim','Kecamatan','DA ASIS','DA Rencana','Status ACC','No. / Referensi ACC','Diperbarui'];
- const source=rows('SELECT id,assignment_id,map_id,customer_code,divisi,depo,team,kecamatan,da_asis,da_tobe,approval_status,approval_ref,updated_at FROM pw_area_adjustment_approval ORDER BY depo,divisi,team,kecamatan,customer_code');
+ const source=rows(`SELECT id,assignment_id,map_id,customer_code,divisi,depo,team,kecamatan,da_asis,da_tobe,approval_status,approval_ref,updated_at
+  FROM pw_area_adjustment_approval WHERE (?='' OR upper(trim(depo))=upper(trim(?))) ORDER BY depo,divisi,team,kecamatan,customer_code`,[pwExportWorkbookDepotScope,pwExportWorkbookDepotScope]);
  const ws=wb.addWorksheet('ACC Pusat',{views:[{state:'frozen',ySplit:1}]});ws.addRow(headers);const keyMap={'ID Approval':'id','ID Assignment':'assignment_id','ID DA-KEC':'map_id','Kode Customer':'customer_code','Divisi':'divisi','Depo':'depo','Tim':'team','Kecamatan':'kecamatan','DA ASIS':'da_asis','DA Rencana':'da_tobe','Status ACC':'approval_status','No. / Referensi ACC':'approval_ref','Diperbarui':'updated_at'};source.forEach(x=>ws.addRow(headers.map(k=>x[keyMap[k]]??'')));
  ws.columns=[12,14,12,18,12,14,24,24,12,12,18,28,22].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter=`A1:M${Math.max(1,ws.rowCount)}`;
 }
 function pwAddExclusionSheet(wb){
- const headers=['ID','Kode Customer','Divisi','Aktif','Catatan','Dibuat','Diperbarui'];const source=rows('SELECT id,customer_code,divisi,active,note,created_at,updated_at FROM pw_exclusions ORDER BY divisi,customer_code');
+ const headers=['ID','Kode Customer','Divisi','Aktif','Catatan','Dibuat','Diperbarui'];const source=rows(`SELECT id,customer_code,divisi,active,note,created_at,updated_at FROM pw_exclusions e
+  WHERE (?='' OR EXISTS(SELECT 1 FROM assignments a WHERE a.customer_code=e.customer_code
+   AND upper(trim(a.divisi))=upper(trim(e.divisi)) AND upper(trim(a.depo))=upper(trim(?)))) ORDER BY divisi,customer_code`,[pwExportWorkbookDepotScope,pwExportWorkbookDepotScope]);
  const ws=wb.addWorksheet('Pengecualian',{views:[{state:'frozen',ySplit:1}]});ws.addRow(headers);source.forEach(x=>ws.addRow([x.id,x.customer_code,x.divisi,Number(x.active)===1?'YA':'TIDAK',x.note,x.created_at,x.updated_at]));ws.columns=[10,18,14,12,40,22,22].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.autoFilter=`A1:G${Math.max(1,ws.rowCount)}`;
 }
 function pwAddHistorySheet(wb){
- const headers=['ID','Waktu','Aksi','ID DA-KEC','Wil','Depo','Kecamatan 1','Kecamatan 2','PODES','Divisi','Tim','DA ASIS','DA TOBE Sebelumnya','DA TOBE','BP'];const source=rows('SELECT * FROM pw_area_history ORDER BY id');
+ const headers=['ID','Waktu','Aksi','ID DA-KEC','Wil','Depo','Kecamatan 1','Kecamatan 2','PODES','Divisi','Tim','DA ASIS','DA TOBE Sebelumnya','DA TOBE','BP'];const source=rows(`SELECT * FROM pw_area_history
+  WHERE (?='' OR upper(trim(depo))=upper(trim(?))) ORDER BY id`,[pwExportWorkbookDepotScope,pwExportWorkbookDepotScope]);
  const ws=wb.addWorksheet('Riwayat Area',{views:[{state:'frozen',ySplit:1}]});ws.addRow(headers);source.forEach(x=>ws.addRow([x.id,x.applied_at,x.action,x.map_id,x.wil,x.depo,x.kec1,x.kec2,x.podes,x.divisi,x.team,x.da_asis,x.da_tobe_before,x.da_tobe,x.bp]));ws.columns=[10,22,16,12,16,14,24,24,16,12,24,12,16,12,16].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.autoFilter=`A1:O${Math.max(1,ws.rowCount)}`;
 }
 function pwExportDetailRecord(d){
@@ -7528,7 +7603,8 @@ function pwExportDetailRecord(d){
 }
 function pwAddLLRCSheet(wb){
  const headers=['DIVCustomer','Customer','Nama Customer','Alamat','Kecamatan','Kelurahan','LK','NUK','HP','Minggu','DA','Kd DA','DEPO','AREA','TEAM','URUT','Titik GPS','HB','No. Identitas','Status Customer','Tipe Rute','DIV','KETERANGAN','DA TOBE','R TOBE','P TOBE','PROSES'];
- const source=rows(`SELECT assignment_id,customer_code,customer_label,alamat,kecamatan,kelurahan,lk,nuk,hp,minggu,da_asis,nama_da,urut,gps,hb,no_identitas,status_customer,tipe_rute,depo,area,team,divisi,da_tobe,area_da_pending,area_da_rejected,area_da_approved,rute_asis,rute_tobe,pekan_asis,pekan_tobe,usulan,gabung_ke,area_map_id FROM pw_detail_cache ORDER BY depo_sort,div_sort,da_order,route_num,week_sort,kecamatan,customer_code,assignment_id`).filter(d=>pwExportTeamDefs.some(t=>pwAreaSlotMatches({divisi:d.divisi,team:d.team},t.slot)));
+ const source=rows(`SELECT assignment_id,customer_code,customer_label,alamat,kecamatan,kelurahan,lk,nuk,hp,minggu,da_asis,nama_da,urut,gps,hb,no_identitas,status_customer,tipe_rute,depo,area,team,divisi,da_tobe,area_da_pending,area_da_rejected,area_da_approved,rute_asis,rute_tobe,pekan_asis,pekan_tobe,usulan,gabung_ke,area_map_id FROM pw_detail_cache
+  WHERE (?='' OR upper(trim(depo))=upper(trim(?))) ORDER BY depo_sort,div_sort,da_order,route_num,week_sort,kecamatan,customer_code,assignment_id`,[pwExportWorkbookDepotScope,pwExportWorkbookDepotScope]).filter(d=>pwExportTeamDefs.some(t=>pwAreaSlotMatches({divisi:d.divisi,team:d.team},t.slot)));
  const ws=wb.addWorksheet('LL RC',{views:[{state:'frozen',ySplit:3,xSplit:2}]});ws.mergeCells('A1:AA1');ws.getCell('A1').value='DETAIL DA · RUTE · PEKAN TOBE — SIMULASI PECAH WILAYAH';ws.mergeCells('A2:AA2');ws.getCell('A2').value=`Snapshot ${new Date().toLocaleString('id-ID')} · ${source.length.toLocaleString('id-ID')} penugasan · Lima tim RKP`;ws.addRow(headers);source.forEach(d=>ws.addRow(pwExportDetailRecord(d)));
  const widths=[18,15,27,38,22,24,14,12,9,12,36,12,14,24,28,10,20,10,22,18,16,10,20,14,10,12,26];ws.columns=widths.map(width=>({width}));pwExcelStyleHeader(ws.getRow(3),'#334155');pwExcelStyleBody(ws,4,ws.rowCount,1,headers.length);ws.getRow(1).font={bold:true,size:14,color:{argb:'FFFFFFFF'}};ws.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0F3B66'}};ws.getRow(1).height=27;ws.getRow(2).font={italic:true,color:{argb:'FF475569'}};ws.getRow(2).height=20;ws.autoFilter=`A3:AA${Math.max(3,ws.rowCount)}`;
  for(let r=4;r<=ws.rowCount;r++){for(const c of [2,8,12,24,25])ws.getCell(r,c).numFmt='@';}
@@ -7537,7 +7613,10 @@ function pwAddLLRCSheet(wb){
 function pwAddDetailDbNaikSheet(wb){
  const headers=['Kode Customer','Nama Customer','AB2 Depo ASIS','AB2 Flag ASIS','AB2 DA ASIS','AB2 Hari ASIS','AB2 Pekan ASIS','AB2 Depo TOBE','AB2 Flag TOBE','AB2 DA TOBE','AB2 Hari TOBE','AB2 Pekan TOBE','AB3 Depo ASIS','AB3 Flag ASIS','AB3 DA ASIS','AB3 Hari ASIS','AB3 Pekan ASIS','AB3 Depo TOBE','AB3 Flag TOBE','AB3 DA TOBE','AB3 Hari TOBE','AB3 Pekan TOBE','Sumber TOBE'];
  const keyMap=['customer_code','customer_label','ab2_depo_asis','ab2_flag_asis','ab2_da_asis','ab2_hari_asis','ab2_pekan_asis','ab2_depo_tobe','ab2_flag_tobe','ab2_da_tobe','ab2_hari_tobe','ab2_pekan_tobe','ab3_depo_asis','ab3_flag_asis','ab3_da_asis','ab3_hari_asis','ab3_pekan_asis','ab3_depo_tobe','ab3_flag_tobe','ab3_da_tobe','ab3_hari_tobe','ab3_pekan_tobe','sumber_tobe'];
- const source=rows(`${pwDetailSql('dbnaik')} ORDER BY customer_code`);
+ const sourceAll=rows(`${pwDetailSql('dbnaik')} ORDER BY customer_code`);
+ const source=pwExportWorkbookDepotScope?sourceAll.filter(x=>[
+  x.ab2_depo_asis,x.ab2_depo_tobe,x.ab3_depo_asis,x.ab3_depo_tobe
+ ].some(d=>pwExportDepotMatches(d))):sourceAll;
  const ws=wb.addWorksheet('Detail DB Naik Turun',{views:[{state:'frozen',ySplit:1,xSplit:2}]});
  ws.addRow(headers);
  source.forEach(x=>ws.addRow(keyMap.map(k=>x[k]??'')));
@@ -7551,8 +7630,8 @@ function pwAddDetailDbNaikSheet(wb){
 
 function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson,geoPlan=null){
  const slot=teamDef.slot;
- const maps=rows('SELECT * FROM pw_area_map WHERE active=1 ORDER BY source_order,id').filter(m=>pwAreaSlotMatches(m,slot));
- const details=rows(`SELECT assignment_id,customer_code,customer_label,status_customer,depo,divisi,team,kecamatan,da_asis,da_tobe,rute_tobe,pekan_tobe,area_map_id FROM pw_detail_cache WHERE upper(trim(divisi))=upper(?) ORDER BY depo,kecamatan,customer_code`,[slot.divisi]).filter(d=>pwAreaSlotMatches({divisi:d.divisi,team:d.team},slot));
+ const maps=rows(`SELECT * FROM pw_area_map WHERE active=1 AND (?='' OR upper(trim(depo))=upper(trim(?))) ORDER BY source_order,id`,[pwExportWorkbookDepotScope,pwExportWorkbookDepotScope]).filter(m=>pwAreaSlotMatches(m,slot));
+ const details=rows(`SELECT assignment_id,customer_code,customer_label,status_customer,depo,divisi,team,kecamatan,da_asis,da_tobe,rute_tobe,pekan_tobe,area_map_id FROM pw_detail_cache WHERE upper(trim(divisi))=upper(?) AND (?='' OR upper(trim(depo))=upper(trim(?))) ORDER BY depo,kecamatan,customer_code`,[slot.divisi,pwExportWorkbookDepotScope,pwExportWorkbookDepotScope]).filter(d=>pwAreaSlotMatches({divisi:d.divisi,team:d.team},slot));
  const districtOf=v=>pwExportDistrictKey(v);
  const rowGroups=new Map();const mapRowsByDist=new Map();
  for(const m of maps){const dist=districtOf(m.kec2||m.kec1),county=pwExportCountyKey(m.wil),key=[String(m.depo||'').toUpperCase(),county,dist].join('|');if(!mapRowsByDist.has(key))mapRowsByDist.set(key,[]);mapRowsByDist.get(key).push(m);}
@@ -7978,47 +8057,63 @@ async function pwWithWorkbookDetailCache(task,label='sheet export'){
  throw new Error(`Gagal menyiapkan cache Detail Pecah Wilayah untuk ${label}. ${lastError?.message||''}`.trim());
 }
 async function pwBuildSelectedWorkbook(selected,statusFn=pwExportStatus){
- await pwEnsureDetailCache();
- await pwEnsureRekapIndexes();
- const oldFilters=['pwRekapDepo','pwRekapDiv','pwRekapTeam'].map(id=>pw$(id)?.value||'');
- ['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach(id=>{if(pw$(id))pw$(id).value='';});
- try{await pwBuildRekap();}finally{['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach((id,i)=>{if(pw$(id))pw$(id).value=oldFilters[i];});}
- const teamDefs=pwExportTeamDefs.filter(x=>selected.includes(x.key));
- const includeMap=!!pw$('pwExportIncludeMaps')?.checked;
- // Baca daftar DA-KEC sekali, tetapi ambil geometri per sheet agar puncak memori
- // hanya menampung kabupaten/kota milik satu sheet pada satu waktu.
- const allMaps=includeMap&&teamDefs.length?rows('SELECT * FROM pw_area_map WHERE active=1'):[];
- const wb=new ExcelJS.Workbook();wb.creator='CustomerStudio V95';wb.subject='Output Simulasi Pecah Wilayah';wb.title='Simulasi Pecah Wilayah';wb.created=new Date();
- let totalRows=0;const mapPreviews={};
- for(const def of teamDefs){
-  let geojson=null,geoPlan=null;
-  if(includeMap){
-   const areaMaps=allMaps.filter(m=>pwAreaSlotMatches(m,def.slot));
-   geoPlan=await pwResolveJatengAreaCoverPlan(areaMaps,def,statusFn);
-   const countyNames=geoPlan.counties.map(x=>x.name);
-   geojson=await pwFetchBigAdminGeoJSON(countyNames,statusFn);
+ const depoScope=String(pw$('pwExportDepotScope')?.value||'').trim();
+ const previousScope=pwExportWorkbookDepotScope,previousRekapCache={...pwRekapCache};
+ pwExportWorkbookDepotScope=depoScope;
+ try{
+  await pwEnsureDetailCache();
+  await pwEnsureRekapIndexes();
+  const oldFilters=['pwRekapDepo','pwRekapDiv','pwRekapTeam'].map(id=>pw$(id)?.value||'');
+  if(pw$('pwRekapDepo'))pw$('pwRekapDepo').value=depoScope;
+  ['pwRekapDiv','pwRekapTeam'].forEach(id=>{if(pw$(id))pw$(id).value='';});
+  try{await pwBuildRekap();}finally{
+   ['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach((id,i)=>{if(pw$(id))pw$(id).value=oldFilters[i];});
   }
-  statusFn(`Menyusun ${def.sheet}…`);
-  // This is intentionally after the optional GeoJSON await. Revalidate the
-  // TEMP cache on the current db connection immediately before the sync SQL read.
-  const result=await pwWithWorkbookDetailCache(
-   ()=>pwAddRKPSummarySheet(wb,def,includeMap,geojson,geoPlan),`sheet ${def.sheet}`
-  );
-  totalRows+=result.rows;
-  if(result.mapPreview)mapPreviews[def.sheet]=result.mapPreview;
-  // Lepaskan referensi ke seluruh koordinat sheet ini sebelum memuat sheet berikutnya.
-  geojson=null;
+  const teamDefs=pwExportTeamDefs.filter(x=>selected.includes(x.key));
+  const includeMap=!!pw$('pwExportIncludeMaps')?.checked;
+  const allMaps=includeMap&&teamDefs.length?rows(`SELECT * FROM pw_area_map WHERE active=1 AND (?='' OR upper(trim(depo))=upper(trim(?)))`,[depoScope,depoScope]):[];
+  const wb=new ExcelJS.Workbook();wb.creator='CustomerStudio V95';wb.subject='Output Simulasi Pecah Wilayah';wb.title='Simulasi Pecah Wilayah';wb.created=new Date();
+  let totalRows=0;const mapPreviews={};
+  for(const def of teamDefs){
+   let geojson=null,geoPlan=null;
+   let sheetIncludeMap=includeMap;
+   if(includeMap){
+    const areaMaps=allMaps.filter(m=>pwAreaSlotMatches(m,def.slot));
+    if(!areaMaps.length){
+     // A depo can legitimately lack an active mapping for one RKP team.
+     // Keep the workbook usable and export its table rather than aborting all depots.
+     sheetIncludeMap=false;
+     statusFn(`${def.sheet}: tidak ada Area Cover aktif untuk depo ${depoScope||'terpilih'}; tabel tetap diekspor tanpa peta.`);
+    }else{
+     geoPlan=await pwResolveJatengAreaCoverPlan(areaMaps,def,statusFn);
+     const countyNames=geoPlan.counties.map(x=>x.name);
+     geojson=await pwFetchBigAdminGeoJSON(countyNames,statusFn);
+    }
+   }
+   statusFn(`Menyusun ${def.sheet}${depoScope?' · '+depoScope:''}…`);
+   const result=await pwWithWorkbookDetailCache(
+    ()=>pwAddRKPSummarySheet(wb,def,sheetIncludeMap,geojson,geoPlan),`sheet ${def.sheet}`
+   );
+   totalRows+=result.rows;
+   if(result.mapPreview)mapPreviews[def.sheet]=result.mapPreview;
+   geojson=null;
+  }
+  if(selected.includes('ll-rc')){statusFn('Menyusun detail LL RC…');await pwWithWorkbookDetailCache(()=>pwAddLLRCSheet(wb),'sheet LL RC');}
+  const jobs=[
+   ['usulan',pwAddUsulanSheet],['naikturun',pwAddNaikTurunSheet],['detail-dbnaik',pwAddDetailDbNaikSheet],['gabung',pwAddGabungSheet],['area',pwAddAreaSheet],['review',pwAddReviewSheet],['approval',pwAddApprovalSheet],['exclusion',pwAddExclusionSheet],['history',pwAddHistorySheet]
+  ];
+  for(const [key,fn] of jobs)if(selected.includes(key)){statusFn(`Menyusun sheet ${key.toUpperCase()}…`);fn(wb);}
+  if(selected.includes('rekap-rute'))pwExportRouteExcel(wb);
+  if(selected.includes('rekap-jtb'))pwExportJtbExcel(wb);
+  if(selected.includes('rekap-range'))pwExportRangeExcel(wb);
+  if(!wb.worksheets.length)throw new Error('Tidak ada sheet yang berhasil dibuat.');
+  const safeScope=depoScope?depoScope.replace(/[^A-Za-z0-9_-]+/g,'_'):'SEMUA_DEPO';
+  return {wb,totalRows,mapPreviews,selected:[...selected],includeMap,exportDepot:depoScope||'Semua Depo',builtAt:new Date(),filename:`Simulasi_Pecah_Wilayah_${safeScope}_${new Date().toISOString().slice(0,10)}.xlsx`};
+ }finally{
+  for(const key of Object.keys(pwRekapCache))delete pwRekapCache[key];
+  Object.assign(pwRekapCache,previousRekapCache);
+  pwExportWorkbookDepotScope=previousScope;
  }
- if(selected.includes('ll-rc')){statusFn('Menyusun detail LL RC…');await pwWithWorkbookDetailCache(()=>pwAddLLRCSheet(wb),'sheet LL RC');}
- const jobs=[
-  ['usulan',pwAddUsulanSheet],['naikturun',pwAddNaikTurunSheet],['detail-dbnaik',pwAddDetailDbNaikSheet],['gabung',pwAddGabungSheet],['area',pwAddAreaSheet],['review',pwAddReviewSheet],['approval',pwAddApprovalSheet],['exclusion',pwAddExclusionSheet],['history',pwAddHistorySheet]
- ];
- for(const [key,fn] of jobs)if(selected.includes(key)){statusFn(`Menyusun sheet ${key.toUpperCase()}…`);fn(wb);}
- if(selected.includes('rekap-rute'))pwExportRouteExcel(wb);
- if(selected.includes('rekap-jtb'))pwExportJtbExcel(wb);
- if(selected.includes('rekap-range'))pwExportRangeExcel(wb);
- if(!wb.worksheets.length)throw new Error('Tidak ada sheet yang berhasil dibuat.');
- return {wb,totalRows,mapPreviews,selected:[...selected],includeMap,builtAt:new Date(),filename:`Simulasi_Pecah_Wilayah_${new Date().toISOString().slice(0,10)}.xlsx`};
 }
 function pwPreviewEscapeHtml(value){
  return String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -8041,7 +8136,7 @@ function pwRenderSelectedExportPreview(state){
  const modal=pw$('pwExportPreviewModal'),select=pw$('pwExportPreviewSheet');
  if(!modal||!select||!state?.wb)return;
  select.innerHTML=state.wb.worksheets.map((ws,i)=>`<option value="${i}">${pwPreviewEscapeHtml(ws.name)}</option>`).join('');
- pw$('pwExportPreviewSubtitle').textContent=`${state.wb.worksheets.length} sheet · dibuat ${state.builtAt.toLocaleString('id-ID')} · data simulasi aktif`;
+ pw$('pwExportPreviewSubtitle').textContent=`${state.wb.worksheets.length} sheet · ${state.exportDepot||'Semua Depo'} · dibuat ${state.builtAt.toLocaleString('id-ID')} · data simulasi aktif`;
  pw$('pwExportPreviewFootnote').textContent='Pratinjau menampilkan 50 baris per halaman. Gunakan pilihan halaman untuk memeriksa seluruh isi setiap sheet sebelum export.';
  state.previewPages={};
  select.onchange=()=>pwRenderSelectedExportSheet(state,Number(select.value),0);
@@ -8101,6 +8196,7 @@ function pwCloseSelectedExportPreview(){
  pwSelectedExportPreviewState=null;
 }
 async function pwOpenSelectedExportPreview(){
+ pwPopulateExportDepotScope();
  const btn=pw$('pwExportSelectedExcel'),selected=pwExportSelectedKeys();
  if(!selected.length){alert('Pilih minimal satu sheet untuk diperiksa dan diekspor.');return;}
  if(!db){alert('Database CustomerStudio belum aktif. Login dan tunggu data selesai dimuat.');return;}
@@ -8825,10 +8921,7 @@ function customerClearRefresh(){
   $('customerClearDepoSelect').innerHTML='<option value="" disabled>Daftar depo akan muncul otomatis setelah login…</option>';
   $('customerClearSelectedBtn').disabled=true;$('customerClearAllBtn').disabled=true;
   $('customerClearStatus').textContent='Tidak perlu membuka file SQLite. Panel akan aktif otomatis setelah data Supabase selesai dimuat.';
-  // Recover gracefully if the cloud database becomes available shortly after the UI is drawn.
-  if(!customerClearWaitTimer&&customerClearWaitAttempts<180){
-   customerClearWaitTimer=setTimeout(()=>{customerClearWaitTimer=null;customerClearWaitAttempts++;customerClearRefresh();},1000);
-  }
+  // The admin panel is refreshed only when Import Data is opened.
   return;
  }
  if(customerClearWaitTimer){clearTimeout(customerClearWaitTimer);customerClearWaitTimer=null;}
@@ -8913,7 +9006,7 @@ function customerClearBind(){
  $('customerClearDepoSelect').addEventListener('change',()=>{
   $('customerClearSelectedBtn').disabled=!([...$('customerClearDepoSelect').selectedOptions].length&&db);
  });
- customerClearRefresh();
+ if(db&&$('importPage')?.classList.contains('active'))customerClearRefresh();
 }
 
 function lpdCount(){
@@ -9225,10 +9318,10 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261209-v20-9-survey-filter-export"></script>
+<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261209-v20-10-dashboard-survey-export"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
-<script src="v95-integration-multifilter-input-20261208.js?v=20261209-v20-9-survey-filter-index"></script>
-<script src="v95-integration-open-performance-20261208.js?v=20261209-v20-9-survey-filter-export"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-9-survey-filter-export"></script>
+<script src="v95-integration-multifilter-input-20261208.js?v=20261209-v20-10-dashboard-survey-export"></script>
+<script src="v95-integration-open-performance-20261208.js?v=20261209-v20-10-dashboard-survey-export"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-10-dashboard-survey-export"></script>
 </body></html>

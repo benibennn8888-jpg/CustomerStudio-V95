@@ -2773,7 +2773,79 @@ function v95FieldBuildUniqueCustomers(){
   coverage:x.coverage,lat:x.lat,lon:x.lon
  }));
 }
+let v95FieldCustomerRefreshSequence=0;
+function v95FieldCancelCustomerRefresh(){v95FieldCustomerRefreshSequence++;}
+async function v95FieldBuildUniqueCustomersChunked(runToken){
+ const map=new Map(),areaIndex=new Map();
+ const pageSize=4000;let cursor=0,total=0;
+ const normArea=v=>String(v??'').trim().replace(/\s+/g,' ').toLocaleUpperCase('id-ID');
+ const consume=r=>{
+  const code=String(r.customer_code||'').trim();if(!code)return;
+  let x=map.get(code);
+  if(!x){
+   let label=String(r.customer_label||code).trim();
+   label=label.replace(new RegExp('^'+code.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[-\\s]*','i'),'').trim()||code;
+   x={customer_code:code,customer_label:label,depos:new Set(),divisions:new Set(),kecamatans:new Set(),kelurahans:new Set(),coverage:[],_coverageKeys:new Set(),lat:null,lon:null};
+   map.set(code,x);
+  }
+  const depo=String(r.depo||'').trim(),kecamatan=String(r.kecamatan||'').trim(),kelurahan=String(r.kelurahan||'').trim();
+  if(depo)x.depos.add(depo);if(r.divisi)x.divisions.add(String(r.divisi).trim());
+  if(kecamatan)x.kecamatans.add(kecamatan);if(kelurahan)x.kelurahans.add(kelurahan);
+  const areaKey=JSON.stringify([normArea(depo),normArea(kecamatan),normArea(kelurahan)]);
+  if(!x._coverageKeys.has(areaKey)){
+   x._coverageKeys.add(areaKey);const coverageRow={depo,kecamatan,kelurahan};x.coverage.push(coverageRow);
+   if(depo&&!areaIndex.has(areaKey))areaIndex.set(areaKey,coverageRow);
+  }
+  if(x.lat===null||x.lon===null){const point=v95FieldParseCoordinates(r.gps_lat,r.gps_lon,r.gps);if(point){x.lat=point.lat;x.lon=point.lon;}}
+ };
+ const where=`upper(trim(COALESCE(c.status_customer,'')))='AKTIF'
+  AND COALESCE(NULLIF(upper(trim(s.status_da)),''),CASE WHEN upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
+  AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
+  AND (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB4','SPC BB')
+   OR (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))='AB23' AND upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,'')))='2443-PWK'))`;
+ while(true){
+  if(runToken!==v95FieldCustomerRefreshSequence)return null;
+  let batch;
+  try{
+   batch=rows(`SELECT a.rowid AS _cursor_id,c.customer_code,c.customer_label,
+    upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,''))) AS depo,
+    upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) AS divisi,
+    COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'') AS kecamatan,
+    COALESCE(NULLIF(trim(c.kelurahan),''),NULLIF(trim(a.kelurahan),''),'') AS kelurahan,
+    COALESCE(c.gps_lat,a.gps_lat) AS gps_lat,COALESCE(c.gps_lon,a.gps_lon) AS gps_lon,
+    COALESCE(NULLIF(trim(c.gps),''),NULLIF(trim(a.gps),''),'') AS gps
+    FROM assignments a JOIN customers c ON c.customer_code=a.customer_code
+    JOIN sales s ON s.da_code=a.da_code COLLATE NOCASE
+    WHERE a.rowid>? AND ${where} ORDER BY a.rowid LIMIT ?`,[cursor,pageSize]);
+  }catch(error){
+   // Fallback for unusual WITHOUT ROWID assignment tables.
+   console.warn('Input Survey memakai pembacaan kompatibilitas:',error.message||error);
+   if(runToken!==v95FieldCustomerRefreshSequence)return null;
+   return v95FieldBuildUniqueCustomers();
+  }
+  if(!batch.length)break;
+  for(const r of batch){cursor=Number(r._cursor_id)||cursor;consume(r);}
+  total+=batch.length;
+  const count=document.getElementById('v95FieldSurveyActiveCount');
+  if(count)count.textContent=`${v95FormatNumber(map.size)} · memuat ${v95FormatNumber(total)}…`;
+  // Let browser paint and process taps/scroll while SQLite result batches are folded.
+  await new Promise(resolve=>setTimeout(resolve,0));
+ }
+ if(runToken!==v95FieldCustomerRefreshSequence)return null;
+ v95FieldActiveAreas=[...areaIndex.values()].sort((a,b)=>(a.depo||'').localeCompare(b.depo||'','id')||(a.kecamatan||'').localeCompare(b.kecamatan||'','id')||(a.kelurahan||'').localeCompare(b.kelurahan||'','id'));
+ const output=[...map.values()].map(x=>({
+  customer_code:x.customer_code,customer_label:x.customer_label,depo:[...x.depos].join(', '),divisi:[...x.divisions].join(', '),
+  depos:[...x.depos].sort((a,b)=>a.localeCompare(b,'id')),divisions:[...x.divisions].sort((a,b)=>a.localeCompare(b,'id')),
+  kecamatan:[...x.kecamatans].join(', '),kelurahan:[...x.kelurahans].join(', '),
+  kecamatans:[...x.kecamatans].sort((a,b)=>a.localeCompare(b,'id')),kelurahans:[...x.kelurahans].sort((a,b)=>a.localeCompare(b,'id')),
+  coverage:x.coverage,lat:x.lat,lon:x.lon
+ }));
+ const collator=new Intl.Collator('id',{sensitivity:'base',numeric:true});
+ output.sort((a,b)=>collator.compare(a.customer_label,b.customer_label)||collator.compare(a.customer_code,b.customer_code));
+ return output;
+}
 async function v95FieldRefreshCustomers(){
+ const runToken=++v95FieldCustomerRefreshSequence;
  const count=document.getElementById('v95FieldSurveyActiveCount'),info=document.getElementById('v95FieldSurveySearchInfo');
  const results=document.getElementById('v95FieldSurveyCustomerResults');
  if(!db||!v95CloudReady){if(info)info.textContent='Menunggu database Supabase selesai dimuat.';if(results)results.innerHTML='<div class="notice">Database belum siap.</div>';return;}
@@ -2781,7 +2853,9 @@ async function v95FieldRefreshCustomers(){
  if(results)results.innerHTML='<div class="muted small">Mengambil customer aktif dari database…</div>';
  try{
   v95FieldRestoreSurveyStatusCache();
-  v95FieldActiveCustomers=v95FieldBuildUniqueCustomers();
+  const loaded=await v95FieldBuildUniqueCustomersChunked(runToken);
+  if(!loaded||runToken!==v95FieldCustomerRefreshSequence)return false;
+  v95FieldActiveCustomers=loaded;
   v95FieldPopulateFilters();
   if(count)count.textContent=v95FormatNumber(v95FieldActiveCustomers.length);
   if(info)info.textContent=`Daftar terbaru dari database: status customer Aktif · DA Aktif di Master Sales · HP/Rute 1–6 · ${v95FormatNumber(v95FieldActiveCustomers.length)} kode customer unik.`;
@@ -2789,10 +2863,12 @@ async function v95FieldRefreshCustomers(){
   v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
   // Avoid pulling both complete Supabase survey tables during normal page-open.
   // The full status map is fetched only when the user asks for a status filter.
+  return true;
  }catch(e){
   if(count)count.textContent='—';
   if(info)info.textContent='Gagal membaca daftar customer aktif: '+(e.message||e);
   if(results)results.innerHTML=`<div class="notice">Gagal mengambil customer: ${v95Esc(e.message||e)}</div>`;
+  return false;
  }
 }
 function v95FieldFillOneFilter(id,values,placeholder){
@@ -3225,7 +3301,7 @@ function v95FieldOpenPage(){
   const info=document.getElementById('v95FieldSurveySearchInfo');if(info)info.textContent='Menunggu database Supabase selesai dimuat.';
   return;
  }
- // Re-read the current SQLite cache each time this page opens; the list is never a hard-coded 6,149.
+ // Read the current SQLite cache in yielding batches; reuse the revision cache on subsequent visits.
  v95FieldRefreshCustomers().catch(e=>console.warn('Refresh customer survey:',e));
 }
 

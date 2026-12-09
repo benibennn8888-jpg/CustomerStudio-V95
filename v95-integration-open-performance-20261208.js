@@ -1,4 +1,4 @@
-/* CustomerStudio V95 — Open Performance Layer V20.2 (2026-12-09)
+/* CustomerStudio V95 — Open Performance Layer V20.10 (2026-12-09)
    Caches derived summaries per in-memory SQLite instance/revision and yields between batches.
    No data rows, schema, Supabase RPC, sync cursor, or IndexedDB contents are modified. */
 (function v95InstallOpenPerformanceLayer(){
@@ -11,6 +11,8 @@
   const values=id=>window.v95MultiFilterValues?window.v95MultiFilterValues(id):((($(id)?.value)||'')?[String($(id).value)]:[]);
   const yieldUI=()=>new Promise(resolve=>setTimeout(resolve,0));
   let dbRevision=0;
+  let customerPageCache=null;
+  let dashboardCache={db:null,rev:-1};
   window.__v95PerfRevision=0;
   if(typeof window.persist==='function'&&!window.__v95PerfPersistWrapped){
     window.__v95PerfPersistWrapped=true;
@@ -21,7 +23,7 @@
       dbRevision++;window.__v95PerfRevision=dbRevision;
       if(hint){for(const code of hint.v95SalesCountInvalidations)salesCountCache.delete(String(code));}
       else salesCountCache.clear();
-      routeCache.clear();surveyCache={db:null,rev:-1};return result;
+      routeCache.clear();surveyCache={db:null,rev:-1};customerPageCache=null;dashboardCache={db:null,rev:-1};return result;
     };
   }
   function selectedWhere(id,column,alias=''){
@@ -196,6 +198,59 @@
   window.rrBuild=loadRouteRecapFast;
   window.loadSales=loadSalesFast;
 
+  // Data Customer: retain the last rendered 50-row page for quick tab returns.
+  // Cache is keyed by DB revision plus every active filter/search/page dimension.
+  const originalLoadCustomers=window.loadCustomers;
+  function customerPageKey(){
+    const ids=['fDepo','fDiv','fTeam','fDA','fKecamatan','fHp','fMinggu','fStatus'];
+    return JSON.stringify([dbRevision,typeof page!=='undefined'?page:0,typeof pageSize!=='undefined'?pageSize:50,
+      $('q')?.value||'',...ids.map(id=>values(id))]);
+  }
+  if(typeof originalLoadCustomers==='function'){
+    window.loadCustomers=function(...args){
+      const host=$('customerRows'),info=$('customerInfo'),summary=$('filterSummary'),prev=$('prevPage'),next=$('nextPage');
+      const key=customerPageKey();
+      if(host&&customerPageCache&&customerPageCache.db===db&&customerPageCache.rev===dbRevision&&customerPageCache.key===key){
+        host.innerHTML=customerPageCache.html;
+        if(info)info.textContent=customerPageCache.info;
+        if(summary)summary.textContent=customerPageCache.summary;
+        if(prev)prev.disabled=customerPageCache.prevDisabled;
+        if(next)next.disabled=customerPageCache.nextDisabled;
+        window.__v95CustomerHasMore=customerPageCache.hasMore;
+        return;
+      }
+      const result=originalLoadCustomers.apply(this,args);
+      const token=window.__v95CustomerRenderToken;
+      setTimeout(()=>{
+        if(!host||key!==customerPageKey()||token!==window.__v95CustomerRenderToken)return;
+        const html=host.innerHTML;
+        if(!html||/Gagal memuat Data Customer/.test(html))return;
+        customerPageCache={db,rev:dbRevision,key,html,info:info?.textContent||'',summary:summary?.textContent||'',
+          prevDisabled:!!prev?.disabled,nextDisabled:!!next?.disabled,hasMore:!!window.__v95CustomerHasMore};
+      },100);
+      return result;
+    };
+  }
+
+  // Dashboard summary is reused until a save/import changes the local DB revision.
+  const originalDashboard=window.dashboard;
+  if(typeof originalDashboard==='function'){
+    window.dashboard=function(...args){
+      if(dashboardCache.db===db&&dashboardCache.rev===dbRevision&&$('metrics')?.innerHTML)return Promise.resolve(true);
+      const targetDb=db,targetRev=dbRevision;
+      const result=originalDashboard.apply(this,args);
+      if(result&&typeof result.then==='function'){
+        return result.then(done=>{
+          if(done!==false&&db===targetDb&&dbRevision===targetRev)dashboardCache={db,rev:dbRevision};
+          else dashboardCache={db:null,rev:-1};
+          return done;
+        }).catch(error=>{dashboardCache={db:null,rev:-1};throw error;});
+      }
+      dashboardCache={db,rev:dbRevision};
+      return result;
+    };
+  }
+
   // Input Survey: reuse the active-customer map while the same local DB revision is active.
   let surveyCache={db:null,rev:-1};
   if(typeof window.v95FieldRefreshCustomers==='function'){
@@ -203,7 +258,7 @@
     window.v95FieldRefreshCustomers=async function(force=false){
       force=!!force||!!window.__v95ForceSurveyRefresh;window.__v95ForceSurveyRefresh=false;
       const active=typeof v95FieldActiveCustomers!=='undefined'?v95FieldActiveCustomers:null;
-      if(!force&&surveyCache.db===db&&surveyCache.rev===dbRevision&&Array.isArray(active)&&active.length){
+      if(!force&&surveyCache.db===db&&surveyCache.rev===dbRevision&&Array.isArray(active)){
         const count=$('v95FieldSurveyActiveCount'),info=$('v95FieldSurveySearchInfo');
         if(count)count.textContent=fmt(active.length);
         if(info)info.textContent=`Daftar aktif dari cache lokal · ${fmt(active.length)} customer unik.`;
@@ -211,7 +266,8 @@
         if(typeof v95FieldRenderCustomerResults==='function')v95FieldRenderCustomerResults($('v95FieldSurveySearch')?.value||'');
         return;
       }
-      await originalRefresh.apply(this,[force]);surveyCache={db,rev:dbRevision};
+      const loaded=await originalRefresh.apply(this,[force]);
+      if(loaded!==false)surveyCache={db,rev:dbRevision};
     };
     $('v95FieldSurveyRefreshCustomers')?.addEventListener('click',()=>{window.__v95ForceSurveyRefresh=true;},true);
   }
@@ -236,6 +292,7 @@
   function renderPage(p,title,subtitle){activate(p,title,subtitle);}
   const oldSetPage=window.setPage;
   window.setPage=function(p,...args){
+    if(p!=='inputSurveyPage'&&typeof window.v95FieldCancelCustomerRefresh==='function')window.v95FieldCancelCustomerRefresh();
     if(!db)return oldSetPage.apply(this,[p,...args]);
     if(p==='sales'){
       renderPage('sales','Master Sales / DA','Master DA dan ringkasan customer per DA. Hitungan customer dimuat bertahap.');
