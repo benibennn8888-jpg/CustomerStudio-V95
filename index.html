@@ -1927,7 +1927,45 @@ body.v95-tools-modal-open{overflow:hidden}
   </div>
  </div>
  <div id="pwExportView" class="pw-view">
-  <div class="panel"><div class="pw-cardhead"><div><h3>Export Workbook Excel Acuan</h3><span class="pw-muted">Membuat salinan workbook awal dengan hanya sheet yang terlihat.</span></div></div>
+  <div class="panel" id="pwSelectedExcelExportPanel">
+   <div class="pw-cardhead"><div><h3>Export Workbook Simulasi Pecah Wilayah</h3><span class="pw-muted">Pilih sheet yang diperlukan. Angka dan detail diambil dari simulasi aktif, DA-KEC, dan hasil TOBE pada database.</span></div><span class="pw-pill ok">Excel multi-sheet</span></div>
+   <div class="pw-notice">Lima sheet RKP mengikuti struktur workbook acuan: jumlah LL TOBE per kecamatan, DA TOBE, dan LL per Rute 1–6 untuk Pekan 1–3 serta 2–4. Sheet <b>LL RC</b> memuat detail DA, Rute, dan Pekan TOBE. Peta di sisi kanan RKP memakai poligon administrasi kecamatan dari BIG dan diberi warna menurut DA TOBE.</div>
+   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:12px 0">
+    <div style="border:1px solid var(--line);border-radius:10px;padding:12px"><b style="display:block;margin-bottom:8px">Ringkasan Area / Tim</b>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="rkp-btg2" checked>RKP BTG2</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="rkp-btg3" checked>RKP BTG3</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="rkp-ot2" checked>RKP OT2</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="rkp-ot3" checked>RKP OT3</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="rkp-ab4" checked>RKP AB4</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0;font-weight:700"><input class="pw-export-sheet" type="checkbox" value="ll-rc" checked>LL RC · Detail DA/Rute/Pekan TOBE</label>
+    </div>
+    <div style="border:1px solid var(--line);border-radius:10px;padding:12px"><b style="display:block;margin-bottom:8px">Data Modul Pecah Wilayah</b>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="usulan" checked>Data Usulan</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="naikturun" checked>RKP Naik Turun</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="detail-dbnaik" checked>Detail DB Naik Turun · AB2 &amp; AB3</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="gabung" checked>Gabung Langganan</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="area" checked>DA-KEC &amp; Perubahan Area</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="review" checked>Review PW</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="approval" checked>ACC Pusat</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="exclusion" checked>Pengecualian Customer</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="history" checked>Riwayat Perubahan Area</label>
+    </div>
+    <div style="border:1px solid var(--line);border-radius:10px;padding:12px"><b style="display:block;margin-bottom:8px">Rekap LL</b>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="rekap-rute" checked>Rekap LL per Rute</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="rekap-jtb" checked>Rekap Form JTB</label>
+     <label style="display:flex;gap:8px;align-items:center;margin:7px 0"><input class="pw-export-sheet" type="checkbox" value="rekap-range" checked>Rekap Range LL</label>
+    </div>
+   </div>
+   <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px">
+    <label style="display:flex;gap:8px;align-items:center;font-weight:700"><input type="checkbox" id="pwExportIncludeMaps" checked>Tambahkan peta administrasi pada lima sheet RKP</label>
+    <span class="pw-muted" style="font-size:11px">Peta diambil dari BIG saat export, perlu koneksi internet. Jika layanan peta tidak tersedia, export dengan peta akan dihentikan agar tidak menghasilkan peta kosong/palsu.</span>
+   </div>
+   <div class="pw-actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">
+    <button type="button" id="pwExportSelectAll">Pilih Semua</button><button type="button" id="pwExportClearAll">Kosongkan Pilihan</button><button type="button" class="primary" id="pwExportSelectedExcel">Export Excel · Sheet Terpilih</button>
+   </div>
+   <div class="pw-filemeta" id="pwSelectedExportStatus" aria-live="polite">Semua sheet terpilih. Export akan mengambil data dari simulasi aktif.</div>
+  </div>
+  <div class="panel"><div class="pw-cardhead"><div><h3>Salin Workbook Acuan Manual (Opsional)</h3><span class="pw-muted">Fitur lama untuk menyalin file acuan, terpisah dari export hasil simulasi otomatis di atas.</span></div></div>
    <div class="pw-notice">Pilih workbook <b>(CLP-PWK) SIMULASI PW OKTOBER 26.xlsx</b> dari perangkat. File acuan disimpan lokal di browser untuk ekspor berikutnya. Sheet tersembunyi tidak disertakan. Rumus yang bergantung pada sheet tersembunyi diubah menjadi nilai hasil agar tidak menghasilkan referensi rusak; rumus antar-sheet yang terlihat tetap dipertahankan. Karena workbook acuan sangat besar, jalankan ekspor ini di Chrome/Edge pada PC. Workbook awal juga memiliki objek gambar/grup khusus; objek tersebut mungkin tidak seluruhnya terbawa saat penulisan ulang.</div>
    <div class="pw-uploadbox"><div class="pw-uploadgrid"><label>Workbook Excel acuan<input id="pwFullWorkbookFile" type="file" accept=".xlsx,.xlsm,.xls"></label><button type="button" id="pwSaveFullWorkbook" class="primary">Simpan Workbook Acuan</button><button type="button" id="pwExportFullWorkbook">Export Excel · Sheet Terlihat</button></div><div id="pwFullWorkbookStatus" class="pw-filemeta">Workbook acuan belum dipilih.</div></div>
    <div class="pw-notice" style="margin-top:10px">Catatan: fungsi ini menyalin struktur, isi, format, dan rumus dari workbook acuan. Pengisian ulang hasil simulasi terbaru dari database aplikasi ke masing-masing sheet Excel masih perlu tahap pemetaan sheet-output; data aplikasi tidak akan ditimpa diam-diam ke kolom yang belum diverifikasi.</div>
@@ -6989,6 +7027,240 @@ function pwExportRangeExcel(wb){
  for(let r=3;r<=ws.rowCount;r++){for(let c=1;c<=25;c++){const cell=ws.getCell(r,c);cell.alignment={vertical:'middle',horizontal:c===13?'left':'center'};cell.border={bottom:{style:'hair',color:{argb:'FFE2E8F0'}}};if(r%2===0)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFF8FAFC'}};if([4,6,8,10,12,16,18,20,22,24].includes(c)&&typeof cell.value==='number')cell.numFmt='0%';}}
  ws.autoFilter={from:{row:2,column:1},to:{row:2,column:25}};
 }
+/* V95 Pecah Wilayah — selective Excel export with RKP maps */
+const pwExportTeamDefs=[
+ {key:'rkp-btg2',sheet:'RKP BTG2',slot:pwAreaCoverSlots[0],title:'REKAP BINTANG',tag:'BTG2'},
+ {key:'rkp-btg3',sheet:'RKP BTG3',slot:pwAreaCoverSlots[1],title:'REKAP BINTANG',tag:'BTG3'},
+ {key:'rkp-ot2',sheet:'RKP OT2',slot:pwAreaCoverSlots[2],title:'TO BE',tag:'OT2'},
+ {key:'rkp-ot3',sheet:'RKP OT3',slot:pwAreaCoverSlots[3],title:'TO BE',tag:'OT3'},
+ {key:'rkp-ab4',sheet:'RKP AB4',slot:pwAreaCoverSlots[4],title:'TO BE',tag:'AB4'}
+];
+function pwExportSelectedKeys(){return Array.from(document.querySelectorAll('.pw-export-sheet:checked')).map(x=>x.value);}
+function pwExportSetChecks(checked){document.querySelectorAll('.pw-export-sheet').forEach(x=>{x.checked=!!checked});}
+function pwExportStatus(message,error=false){const el=pw$('pwSelectedExportStatus');if(el){el.textContent=message;el.style.color=error?'#b91c1c':'';}}
+function pwExportNormWeek(v){return String(v??'').trim().toUpperCase().replace(/^P/,'').replace(/[–—]/g,'-').replace(/\s/g,'');}
+function pwExportNormRoute(v){const n=Number(String(v??'').trim());return Number.isInteger(n)&&n>=1&&n<=6?n:0;}
+function pwExportIsLLStatus(v){const s=pwNorm(v).toUpperCase();if(!s)return true;if(/TIDAK AKTIF|NON ?AKTIF|INACTIVE|NONACTIVE|TUTUP|CLOSED/.test(s))return false;return true;}
+function pwExportCountyKey(v){return pwNorm(String(v??'').replace(/^\s*(?:kabupaten|kab\.?|kota(?:\s+administrasi)?)\s+/i,'').replace(/^\s*[\d.]+\s*-\s*/,'')).toUpperCase();}
+function pwExportDistrictKey(v){return pwDistrictKey(v).replace(/[^A-Z0-9]/g,'');}
+function pwExportTargetDepo(code){return String(pwRkpSalesLookup(code)?.depo||'').trim();}
+function pwExportProcessRow(d){
+ if(d.area_da_pending)return 'MENUNGGU ACC PUSAT';
+ if(d.area_da_rejected)return 'PENYESUAIAN AREA DITOLAK';
+ if(d.gabung_ke)return 'GB';
+ if(d.usulan)return /bangkrut|tutup permanen/i.test(d.usulan)?'Hapus R7':'Usulan';
+ if(String(d.da_tobe||'')!==String(d.da_asis||''))return 'PW';
+ if(String(d.rute_tobe||d.hp||'')!==String(d.rute_asis||d.hp||'')||String(d.pekan_tobe||d.minggu||'')!==String(d.pekan_asis||d.minggu||''))return 'PR';
+ return 'Tetap';
+}
+function pwExportOrderedTeams(rowsIn){
+ const order=new Map(pwExportTeamDefs.map((x,i)=>[x.slot.header,i]));
+ return rowsIn.sort((a,b)=>{
+  const depoOrder=x=>{const d=String(x.depo||'').toUpperCase();return d==='2612-CLC'?1:d==='2613-PWK'?2:d==='2443-PWK'?3:d==='2751-PWK'?4:5;};
+  return depoOrder(a)-depoOrder(b)||String(a.depo||'').localeCompare(String(b.depo||''))||((order.get(a.team)||9)-(order.get(b.team)||9))||String(a.kecamatan||'').localeCompare(String(b.kecamatan||''),'id')||String(a.customer_code||'').localeCompare(String(b.customer_code||''));
+ });
+}
+function pwAddUsulanSheet(wb){
+ const headers=['Kunci Lookup','Kd Customer','Kd DA','Divisi','KODE COST','NAMA COST','ALAMAT','KEC','KEL','DA','DA Tobe','Keterangan','ACC','Keterangan di simulasi','Keterangan data','Status Rute'];
+ const source=rows("SELECT customer_code,divisi,raw_json FROM pw_records WHERE module='usulan' ORDER BY id");
+ const ws=wb.addWorksheet('Usulan',{views:[{state:'frozen',ySplit:1,topLeftCell:'A2'}]});ws.addRow(headers);
+ source.forEach(rec=>{let raw={};try{raw=JSON.parse(rec.raw_json||'{}')}catch(_){}raw['J · DA']=pwLookupUsulanDaLabel(rec.customer_code,rec.divisi)||raw['J · DA']||'';ws.addRow(headers.map((_,i)=>raw[`${String.fromCharCode(65+i)} · ${headers[i]}`]??''));});
+ ws.columns=[15,16,10,10,14,24,34,22,22,32,18,28,14,32,24,22].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter=`A1:P${Math.max(1,ws.rowCount)}`;
+}
+function pwAddNaikTurunSheet(wb){
+ const headers=['No','Kd Customer','Nama Customer','Kecamatan','Keterangan','Divisi','Depo','Alasan','DA','RUTE','PEKAN','FLAG TIM','KODE DA','HARI KUNJUNG AB2','PEKAN KUNJUNG AB2','KETERANGAN'];
+ const source=rows("SELECT * FROM pw_records WHERE module='naikturun' ORDER BY id");
+ const ws=wb.addWorksheet('RKP naik turun',{views:[{state:'frozen',ySplit:1,topLeftCell:'A2'}]});ws.addRow(headers);
+ source.forEach(x=>{let raw={};try{raw=JSON.parse(pwRkpRecordFromStored(x).raw_json||x.raw_json||'{}')}catch(_){}ws.addRow(headers.map((label,i)=>raw[`${String.fromCharCode(65+i)} · ${label}`]??''));});
+ ws.columns=[8,16,24,22,22,12,14,42,14,10,12,14,36,22,24,24].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter=`A1:P${Math.max(1,ws.rowCount)}`;
+}
+function pwAddGabungSheet(wb){
+ const headers=['KODE SITE','CUSTOMER ASIS','DA ASIS','CUSTOMER TOBE','DA TOBE','NAMA TOBE','KETERANGAN','DETAIL'];
+ const source=rows("SELECT depo,customer_code,da_asis,customer_tobe_code,customer_tobe_label,da_tobe,reason FROM pw_records WHERE module='gabung' ORDER BY id");
+ const ws=wb.addWorksheet('gabung',{views:[{state:'frozen',ySplit:1,topLeftCell:'A2'}]});ws.addRow(headers);
+ source.forEach(x=>ws.addRow([x.depo||'',x.customer_code||'',x.da_asis||'',x.customer_tobe_code||'',x.da_tobe||'',String(x.customer_tobe_label||pwGabungCustomerName(x.customer_tobe_code)||'').trim(),x.reason||'','']));
+ ws.columns=[16,20,16,20,28,32,48,14].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter=`A1:H${Math.max(1,ws.rowCount)}`;
+}
+function pwAddAreaSheet(wb){
+ const groups=pwBuildAreaGroupedRows(''),cols=pwAreaCols(),ws=wb.addWorksheet('DA-KEC');
+ const baseHeaders=['Wil','Depo','Nama Kecamatan1','Nama Kecamatan2','KEMENDAGRI','PODES'];
+ baseHeaders.forEach((v,i)=>{ws.getCell(1,i+1).value=v;ws.mergeCells(1,i+1,2,i+1)});ws.mergeCells('G1:K1');ws.getCell('G1').value='COVER DA TOBE';ws.mergeCells('L1:L2');ws.getCell('L1').value='ASP Cover';cols.forEach((c,i)=>{ws.getCell(2,7+i).value=c.header});
+ const thin={style:'thin',color:{argb:'FF000000'}},border={top:thin,bottom:thin,left:thin,right:thin},yellow={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFC000'}};
+ for(let r=1;r<=2;r++)for(let c=1;c<=12;c++){const cell=ws.getCell(r,c);cell.fill=yellow;cell.font={name:'Aptos Narrow',size:11,bold:r===1&&c<=6};cell.alignment={vertical:'middle',horizontal:'center',wrapText:true};cell.border=border;}
+ ws.getRow(1).height=22;ws.getRow(2).height=21;
+ groups.forEach((g,i)=>{const b=g.base,row=i+3,mapFor=slot=>g.maps.find(m=>pwAreaSlotMatches(m,slot));const values=[b.wil||'',b.depo||'',b.kec1||'',b.kec2||'',b.kemendagri||'',b.podes||''];cols.forEach(slot=>{const m=mapFor(slot);values.push(m?pwAreaDaLabel(m.da_tobe||m.da_asis):'')});values.push(String(g.maps.find(m=>String(m.asp_cover||'').trim())?.asp_cover||''));values.forEach((v,j)=>{const cell=ws.getCell(row,j+1);cell.value=(j===5&&String(v).trim()!==''&&/^-?\d+(?:\.\d+)?$/.test(String(v)))?Number(v):v;cell.font={name:'Aptos Narrow',size:11,color:{argb:'FF000000'}};cell.alignment={vertical:'middle',horizontal:'general'};cell.border=border;});ws.getRow(row).height=19;});
+ [5,14,30,30,13,12,36,38,36,36,38,18].forEach((w,i)=>ws.getColumn(i+1).width=w);ws.views=[{state:'frozen',ySplit:2}];ws.autoFilter=`A2:L${Math.max(2,ws.rowCount)}`;
+}
+function pwAddReviewSheet(wb){
+ const headers=['ID Proses','Waktu Proses','ID DA-KEC','Kode Customer','Nama Customer','Divisi','Tim','Kecamatan','DA ASIS','DA TOBE','Rute ASIS','Pekan ASIS','Keputusan','Jenis Pengecualian','Catatan','Dibuat','Diperbarui'];
+ const source=rows(`SELECT r.run_id,run.created_at AS run_created_at,r.map_id,r.customer_code,r.customer_label,r.divisi,r.team,r.kecamatan,r.da_asis,r.da_tobe,r.route_asis,r.week_asis,r.decision,r.exception_scope,r.note,r.created_at,r.updated_at FROM pw_pw_review r LEFT JOIN pw_runs run ON run.id=r.run_id ORDER BY r.run_id DESC,r.divisi,r.team,r.kecamatan,r.customer_code`);
+ const ws=wb.addWorksheet('Review PW',{views:[{state:'frozen',ySplit:1} ]});ws.addRow(headers);source.forEach(x=>ws.addRow([x.run_id,x.run_created_at,x.map_id,x.customer_code,x.customer_label,x.divisi,x.team,x.kecamatan,x.da_asis,x.da_tobe,x.route_asis,x.week_asis,x.decision,x.exception_scope,x.note,x.created_at,x.updated_at]));
+ ws.columns=[10,22,12,18,26,12,24,24,12,12,12,12,16,20,36,22,22].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter=`A1:Q${Math.max(1,ws.rowCount)}`;
+}
+function pwAddApprovalSheet(wb){
+ const headers=['ID Approval','ID Assignment','ID DA-KEC','Kode Customer','Divisi','Depo','Tim','Kecamatan','DA ASIS','DA Rencana','Status ACC','No. / Referensi ACC','Diperbarui'];
+ const source=rows('SELECT id,assignment_id,map_id,customer_code,divisi,depo,team,kecamatan,da_asis,da_tobe,approval_status,approval_ref,updated_at FROM pw_area_adjustment_approval ORDER BY depo,divisi,team,kecamatan,customer_code');
+ const ws=wb.addWorksheet('ACC Pusat',{views:[{state:'frozen',ySplit:1}]});ws.addRow(headers);const keyMap={'ID Approval':'id','ID Assignment':'assignment_id','ID DA-KEC':'map_id','Kode Customer':'customer_code','Divisi':'divisi','Depo':'depo','Tim':'team','Kecamatan':'kecamatan','DA ASIS':'da_asis','DA Rencana':'da_tobe','Status ACC':'approval_status','No. / Referensi ACC':'approval_ref','Diperbarui':'updated_at'};source.forEach(x=>ws.addRow(headers.map(k=>x[keyMap[k]]??'')));
+ ws.columns=[12,14,12,18,12,14,24,24,12,12,18,28,22].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter=`A1:M${Math.max(1,ws.rowCount)}`;
+}
+function pwAddExclusionSheet(wb){
+ const headers=['ID','Kode Customer','Divisi','Aktif','Catatan','Dibuat','Diperbarui'];const source=rows('SELECT id,customer_code,divisi,active,note,created_at,updated_at FROM pw_exclusions ORDER BY divisi,customer_code');
+ const ws=wb.addWorksheet('Pengecualian',{views:[{state:'frozen',ySplit:1}]});ws.addRow(headers);source.forEach(x=>ws.addRow([x.id,x.customer_code,x.divisi,Number(x.active)===1?'YA':'TIDAK',x.note,x.created_at,x.updated_at]));ws.columns=[10,18,14,12,40,22,22].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.autoFilter=`A1:G${Math.max(1,ws.rowCount)}`;
+}
+function pwAddHistorySheet(wb){
+ const headers=['ID','Waktu','Aksi','ID DA-KEC','Wil','Depo','Kecamatan 1','Kecamatan 2','PODES','Divisi','Tim','DA ASIS','DA TOBE Sebelumnya','DA TOBE','BP'];const source=rows('SELECT * FROM pw_area_history ORDER BY id');
+ const ws=wb.addWorksheet('Riwayat Area',{views:[{state:'frozen',ySplit:1}]});ws.addRow(headers);source.forEach(x=>ws.addRow([x.id,x.applied_at,x.action,x.map_id,x.wil,x.depo,x.kec1,x.kec2,x.podes,x.divisi,x.team,x.da_asis,x.da_tobe_before,x.da_tobe,x.bp]));ws.columns=[10,22,16,12,16,14,24,24,16,12,24,12,16,12,16].map(width=>({width}));pwExcelStyleHeader(ws.getRow(1));pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);ws.autoFilter=`A1:O${Math.max(1,ws.rowCount)}`;
+}
+function pwExportDetailRecord(d){
+ const daAsis=pwAreaDaLabel(d.da_asis)||d.da_asis||'';const daTobe=pwAreaDaLabel(d.da_tobe)||d.da_tobe||'';
+ const tobeDepo=pwExportTargetDepo(d.da_tobe);const ket=tobeDepo&&d.depo&&tobeDepo.toUpperCase()!==String(d.depo).toUpperCase()?'PW antar depo':'LL Asis';
+ return [String(d.divisi||'')+String(d.customer_code||''),d.customer_code||'',d.customer_label||'',d.alamat||'',d.kecamatan||'',d.kelurahan||'',d.lk||'',d.nuk||'',d.rute_asis||d.hp||'',d.pekan_asis||d.minggu||'',daAsis,d.da_asis||'',d.depo||'',d.area||'',d.team||'',d.urut||'',d.gps||'',d.hb||'',d.no_identitas||'',d.status_customer||'',d.tipe_rute||'',d.divisi||'',ket,d.da_tobe||'',d.rute_tobe||d.hp||'',d.pekan_tobe||d.minggu||'',pwExportProcessRow(d)];
+}
+function pwAddLLRCSheet(wb){
+ const headers=['DIVCustomer','Customer','Nama Customer','Alamat','Kecamatan','Kelurahan','LK','NUK','HP','Minggu','DA','Kd DA','DEPO','AREA','TEAM','URUT','Titik GPS','HB','No. Identitas','Status Customer','Tipe Rute','DIV','KETERANGAN','DA TOBE','R TOBE','P TOBE','PROSES'];
+ const source=rows(`SELECT assignment_id,customer_code,customer_label,alamat,kecamatan,kelurahan,lk,nuk,hp,minggu,da_asis,nama_da,urut,gps,hb,no_identitas,status_customer,tipe_rute,depo,area,team,divisi,da_tobe,area_da_pending,area_da_rejected,area_da_approved,rute_asis,rute_tobe,pekan_asis,pekan_tobe,usulan,gabung_ke,area_map_id FROM pw_detail_cache ORDER BY depo_sort,div_sort,da_order,route_num,week_sort,kecamatan,customer_code,assignment_id`).filter(d=>pwExportTeamDefs.some(t=>pwAreaSlotMatches({divisi:d.divisi,team:d.team},t.slot)));
+ const ws=wb.addWorksheet('LL RC',{views:[{state:'frozen',ySplit:3,xSplit:2}]});ws.mergeCells('A1:AA1');ws.getCell('A1').value='DETAIL DA · RUTE · PEKAN TOBE — SIMULASI PECAH WILAYAH';ws.mergeCells('A2:AA2');ws.getCell('A2').value=`Snapshot ${new Date().toLocaleString('id-ID')} · ${source.length.toLocaleString('id-ID')} penugasan · Lima tim RKP`;ws.addRow(headers);source.forEach(d=>ws.addRow(pwExportDetailRecord(d)));
+ const widths=[18,15,27,38,22,24,14,12,9,12,36,12,14,24,28,10,20,10,22,18,16,10,20,14,10,12,26];ws.columns=widths.map(width=>({width}));pwExcelStyleHeader(ws.getRow(3),'#334155');pwExcelStyleBody(ws,4,ws.rowCount,1,headers.length);ws.getRow(1).font={bold:true,size:14,color:{argb:'FFFFFFFF'}};ws.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0F3B66'}};ws.getRow(1).height=27;ws.getRow(2).font={italic:true,color:{argb:'FF475569'}};ws.getRow(2).height=20;ws.autoFilter=`A3:AA${Math.max(3,ws.rowCount)}`;
+ for(let r=4;r<=ws.rowCount;r++){for(const c of [2,8,12,24,25])ws.getCell(r,c).numFmt='@';}
+}
+
+function pwAddDetailDbNaikSheet(wb){
+ const headers=['Kode Customer','Nama Customer','AB2 Depo ASIS','AB2 Flag ASIS','AB2 DA ASIS','AB2 Hari ASIS','AB2 Pekan ASIS','AB2 Depo TOBE','AB2 Flag TOBE','AB2 DA TOBE','AB2 Hari TOBE','AB2 Pekan TOBE','AB3 Depo ASIS','AB3 Flag ASIS','AB3 DA ASIS','AB3 Hari ASIS','AB3 Pekan ASIS','AB3 Depo TOBE','AB3 Flag TOBE','AB3 DA TOBE','AB3 Hari TOBE','AB3 Pekan TOBE','Sumber TOBE'];
+ const keyMap=['customer_code','customer_label','ab2_depo_asis','ab2_flag_asis','ab2_da_asis','ab2_hari_asis','ab2_pekan_asis','ab2_depo_tobe','ab2_flag_tobe','ab2_da_tobe','ab2_hari_tobe','ab2_pekan_tobe','ab3_depo_asis','ab3_flag_asis','ab3_da_asis','ab3_hari_asis','ab3_pekan_asis','ab3_depo_tobe','ab3_flag_tobe','ab3_da_tobe','ab3_hari_tobe','ab3_pekan_tobe','sumber_tobe'];
+ const source=rows(`${pwDetailSql('dbnaik')} ORDER BY customer_code`);
+ const ws=wb.addWorksheet('Detail DB Naik Turun',{views:[{state:'frozen',ySplit:1,xSplit:2}]});
+ ws.addRow(headers);
+ source.forEach(x=>ws.addRow(keyMap.map(k=>x[k]??'')));
+ const widths=[18,30,14,24,14,12,13,14,24,14,12,13,14,24,14,12,13,14,24,14,12,13,20];
+ ws.columns=widths.map(width=>({width}));
+ pwExcelStyleHeader(ws.getRow(1),'#334155');pwExcelStyleBody(ws,2,ws.rowCount,1,headers.length);
+ ws.views=[{state:'frozen',ySplit:1,xSplit:2}];ws.autoFilter=`A1:W${Math.max(1,ws.rowCount)}`;
+ for(let r=2;r<=ws.rowCount;r++){for(const c of [1,5,10,15,20])ws.getCell(r,c).numFmt='@';}
+ return source.length;
+}
+
+function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson){
+ const slot=teamDef.slot;
+ const maps=rows('SELECT * FROM pw_area_map WHERE active=1 ORDER BY source_order,id').filter(m=>pwAreaSlotMatches(m,slot));
+ const details=rows(`SELECT assignment_id,customer_code,customer_label,status_customer,depo,divisi,team,kecamatan,da_asis,da_tobe,rute_tobe,pekan_tobe,area_map_id FROM pw_detail_cache WHERE upper(trim(divisi))=upper(?) ORDER BY depo,kecamatan,customer_code`,[slot.divisi]).filter(d=>pwAreaSlotMatches({divisi:d.divisi,team:d.team},slot));
+ const districtOf=v=>pwExportDistrictKey(v);
+ const rowGroups=new Map();const mapRowsByDist=new Map();
+ for(const m of maps){const dist=districtOf(m.kec2||m.kec1),county=pwExportCountyKey(m.wil),key=[String(m.depo||'').toUpperCase(),county,dist].join('|');if(!mapRowsByDist.has(key))mapRowsByDist.set(key,[]);mapRowsByDist.get(key).push(m);}
+ const mapKeys=new Set();
+ for(const [key,list] of mapRowsByDist){const d=list[0],targetCodes=[...new Set(list.map(m=>pwDaCode(m.da_tobe||m.da_asis)).filter(Boolean))];for(const target of targetCodes){const rowKey=[String(d.depo||'').toUpperCase(),pwExportCountyKey(d.wil),districtOf(d.kec2||d.kec1),target].join('|');if(!rowGroups.has(rowKey))rowGroups.set(rowKey,{depo:d.depo||'',wil:d.wil||'',kecamatan:d.kec2||d.kec1||'',target,sourceMaps:list});mapKeys.add(rowKey);}}
+ // Keep RKP detail rows that are not yet connected to an active DA-KEC row, rather than silently dropping them.
+ for(const d of details){if(!pwExportIsLLStatus(d.status_customer))continue;const target=pwDaCode(d.da_tobe||d.da_asis);if(!target)continue;const countyMap=maps.find(m=>String(m.depo||'').toUpperCase()===String(d.depo||'').toUpperCase()&&districtOf(m.kec2||m.kec1)===districtOf(d.kecamatan));const county=pwExportCountyKey(countyMap?.wil||'');const district=districtOf(d.kecamatan);const rowKey=[String(d.depo||'').toUpperCase(),county,district,target].join('|');if(!rowGroups.has(rowKey))rowGroups.set(rowKey,{depo:d.depo||'',wil:countyMap?.wil||d.area||d.depo||'',kecamatan:countyMap?.kec2||d.kecamatan||'',target,sourceMaps:countyMap?[countyMap]:[]});}
+ const allRows=[];
+ for(const item of rowGroups.values()){
+  const regionDetails=details.filter(d=>String(d.depo||'').toUpperCase()===String(item.depo||'').toUpperCase()&&districtOf(d.kecamatan)===districtOf(item.kecamatan)&&pwExportIsLLStatus(d.status_customer));
+  const llTotal=new Set(regionDetails.map(d=>String(d.customer_code||'').trim()).filter(Boolean)).size;
+  const routes=Array(12).fill(0);const counted=new Set();
+  for(const d of regionDetails){if(pwDaCode(d.da_tobe||d.da_asis)!==item.target)continue;const route=pwExportNormRoute(d.rute_tobe),week=pwExportNormWeek(d.pekan_tobe);if(!route)continue;const code=String(d.customer_code||'').trim();if(!code)continue;
+   const slots=[];if(week==='1-3'||week==='1-2-3-4')slots.push((route-1));if(week==='2-4'||week==='1-2-3-4')slots.push(6+(route-1));
+   for(const idx of slots){const k=code+'|'+idx;if(counted.has(k))continue;counted.add(k);routes[idx]++;}
+  }
+  allRows.push({wil:item.wil,depo:item.depo,kecamatan:item.kecamatan,total:llTotal,target:item.target,routes});
+ }
+ const depoOrder=x=>{const d=String(x||'').toUpperCase();return d==='2612-CLC'?1:d==='2613-PWK'?2:d==='2443-PWK'?3:d==='2751-PWK'?4:5;};
+ allRows.sort((a,b)=>depoOrder(a.depo)-depoOrder(b.depo)||String(a.depo).localeCompare(String(b.depo))||String(a.wil).localeCompare(String(b.wil))||String(a.kecamatan).localeCompare(String(b.kecamatan),'id')||String(a.target).localeCompare(String(b.target)));
+ const ws=wb.addWorksheet(teamDef.sheet,{views:[{state:'frozen',ySplit:3,xSplit:3}]});
+ ws.getCell('C1').value=slot.header;if(teamDef.tag.startsWith('OT'))ws.getCell('D1').value=teamDef.tag;
+ ws.mergeCells('G1:L1');ws.getCell('G1').value='1-3';ws.mergeCells('M1:R1');ws.getCell('M1').value='2-4';
+ ws.getCell('B2').value=teamDef.title;ws.mergeCells('G2:L2');ws.getCell('G2').value='1-3';ws.mergeCells('M2:R2');ws.getCell('M2').value='2-4';
+ const headers=['DEPO','AREA','LL','DA TO BE','LL/RUTE','1','2','3','4','5','6','1','2','3','4','5','6'];headers.forEach((v,i)=>{ws.getCell(3,i+2).value=v});
+ allRows.forEach((x,i)=>{const row=i+4;const vals=[x.wil,x.kecamatan,x.total,x.target,'',...x.routes];vals.forEach((v,j)=>{const c=ws.getCell(row,j+2);c.value=v;if(j===2||j>=5)c.numFmt='#,##0';if(j===3)c.numFmt='@';c.alignment={vertical:'middle',horizontal:(j===1||j===3)?'left':'center'};c.border={bottom:{style:'hair',color:{argb:'FFE2E8F0'}}};if(row%2===0)c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFF8FAFC'}};});});
+ for(let c=2;c<=18;c++){const cell=ws.getCell(3,c);cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF334155'}};cell.font={bold:true,color:{argb:'FFFFFFFF'}};cell.alignment={horizontal:'center',vertical:'middle',wrapText:true};cell.border={top:{style:'thin',color:{argb:'FFCBD5E1'}},bottom:{style:'thin',color:{argb:'FFCBD5E1'}},left:{style:'thin',color:{argb:'FFCBD5E1'}},right:{style:'thin',color:{argb:'FFCBD5E1'}}};}ws.getRow(3).height=26;
+ ws.getCell('B1').value=slot.kind==='bintang'?'RKP BINTANG':slot.kind==='ot'?'RKP OPERASIONAL':'RKP AB4';ws.getCell('B1').font={bold:true,color:{argb:'FF0F3B66'}};ws.getCell('C1').font={bold:true,color:{argb:'FF0F3B66'}};
+ ws.getCell('G1').font={bold:true,color:{argb:'FF854D0E'}};ws.getCell('M1').font={bold:true,color:{argb:'FF0E7490'}};ws.getCell('B2').font={bold:true,color:{argb:'FFFFFFFF'}};ws.getCell('B2').fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF334155'}};ws.getRow(1).height=22;ws.getRow(2).height=22;
+ const widths={1:3,2:18,3:26,4:10,5:14,6:11};for(let c=1;c<=18;c++)ws.getColumn(c).width=widths[c]||7;
+ ws.getColumn(19).width=3;for(let c=20;c<=40;c++)ws.getColumn(c).width=8;
+ ws.autoFilter=`B3:R${Math.max(3,ws.rowCount)}`;
+ if(includeMap){
+  const mapInfo=pwRenderAreaCoverMapCanvas(slot,maps,geojson);
+  if(!mapInfo.matched)throw new Error(`Peta ${teamDef.sheet}: nama kecamatan dari DA-KEC tidak cocok dengan poligon BIG. Periksa penulisan Wil/Kecamatan.`);
+  ws.mergeCells('T1:AN1');ws.getCell('T1').value=`PETA ADMINISTRASI KECAMATAN · ${slot.header}`;ws.getCell('T1').font={bold:true,size:12,color:{argb:'FFFFFFFF'}};ws.getCell('T1').fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0F3B66'}};ws.getCell('T1').alignment={horizontal:'center',vertical:'middle'};
+  const img=wb.addImage({base64:mapInfo.base64,extension:'png'});ws.addImage(img,'T2:AN35');
+  ws.getCell('T36').value='Sumber batas administrasi: Badan Informasi Geospasial (BIG), Peta Wilayah Administrasi Kecamatan, geodatabase edisi 2022 (revisi 27 Desember 2022).';ws.mergeCells('T36:AN36');ws.getCell('T36').alignment={wrapText:true,vertical:'middle'};ws.getRow(36).height=30;
+  ws.getCell('T37').value='https://kspservices.big.go.id/satupeta/rest/services/PUBLIK/BATAS_WILAYAH/MapServer/3';ws.mergeCells('T37:AN37');ws.getCell('T37').font={size:9,color:{argb:'FF1D4ED8'},underline:true};
+  ws.getCell('T38').value=`Kecamatan terpetakan: ${mapInfo.matched.toLocaleString('id-ID')} · multi-DA: ${mapInfo.multi.toLocaleString('id-ID')}`;ws.mergeCells('T38:AN38');ws.getCell('T38').font={italic:true,size:9,color:{argb:'FF475569'}};
+ }
+ return {rows:allRows.length,mapCount:maps.length};
+}
+async function pwFetchBigAdminGeoJSON(countyNames){
+ const base='https://kspservices.big.go.id/satupeta/rest/services/PUBLIK/BATAS_WILAYAH/MapServer/3/query';const features=[];
+ for(const county of countyNames){
+  const safe=String(county).replace(/'/g,"''");let offset=0,more=true,guard=0;
+  while(more&&guard++<10){
+   const params=new URLSearchParams({where:`UPPER(wadmkk) LIKE '%${safe.toUpperCase()}%'`,'outFields':'wadmkc,wadmkk,wadmpr','returnGeometry':'true','outSR':'4326','geometryPrecision':'5','maxAllowableOffset':'0.00015','resultRecordCount':'1000','resultOffset':String(offset),'orderByFields':'wadmkc','f':'geojson'});
+   const response=await fetch(base+'?'+params.toString(),{mode:'cors',credentials:'omit',cache:'force-cache'});if(!response.ok)throw new Error(`Layanan peta BIG gagal (${response.status}) untuk ${county}.`);
+   const data=await response.json();if(data.error)throw new Error(`BIG: ${data.error.message||'query batas administrasi ditolak'}`);if(data.type!=='FeatureCollection'||!Array.isArray(data.features))throw new Error(`Respons peta BIG tidak valid untuk ${county}.`);
+   features.push(...data.features);more=!!data.exceededTransferLimit&&data.features.length>0;offset+=data.features.length;if(data.features.length===0)more=false;
+  }
+ }
+ if(!features.length)throw new Error('BIG tidak mengembalikan poligon kecamatan untuk Wil yang ada di DA-KEC.');
+ return {type:'FeatureCollection',features};
+}
+function pwRenderAreaCoverMapCanvas(slot,maps,geojson){
+ const mapped=new Map();const counties=new Set();
+ for(const m of maps){const county=pwExportCountyKey(m.wil),district=pwExportDistrictKey(m.kec2||m.kec1);if(!county||!district)continue;counties.add(county);const key=county+'|'+district;if(!mapped.has(key))mapped.set(key,new Set());const da=pwDaCode(m.da_tobe||m.da_asis);if(da)mapped.get(key).add(da);}
+ const features=(geojson.features||[]).filter(f=>counties.has(pwExportCountyKey(f.properties?.wadmkk||f.properties?.WADMKK)));
+ const matchFeatures=features.filter(f=>mapped.has(pwExportCountyKey(f.properties?.wadmkk||f.properties?.WADMKK)+'|'+pwExportDistrictKey(f.properties?.wadmkc||f.properties?.WADMKC)));
+ if(!matchFeatures.length)return {matched:0,multi:0,base64:''};
+ const daCodes=[...new Set([...mapped.values()].flatMap(s=>[...s]))].sort((a,b)=>a.localeCompare(b));
+ const palette=['#2563EB','#DC2626','#059669','#7C3AED','#D97706','#0891B2','#DB2777','#65A30D','#4F46E5','#EA580C','#0D9488','#9333EA','#C026D3','#CA8A04','#0284C7','#16A34A','#B91C1C','#475569'];
+ const color=new Map(daCodes.map((d,i)=>[d,palette[i%palette.length]]));
+ const paths=[];let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+ const projectRaw=(lon,lat)=>{const mid=0.5*((-8)+(-7));return [lon*Math.cos(mid*Math.PI/180),lat];};
+ const polygonsFor=geometry=>{if(!geometry)return[];if(geometry.type==='Polygon')return [geometry.coordinates||[]];if(geometry.type==='MultiPolygon')return geometry.coordinates||[];return[];};
+ for(const f of features){const county=pwExportCountyKey(f.properties?.wadmkk||f.properties?.WADMKK),district=pwExportDistrictKey(f.properties?.wadmkc||f.properties?.WADMKC),key=county+'|'+district,polys=polygonsFor(f.geometry);if(!polys.length)continue;const all=[];for(const poly of polys)for(const ring of poly)for(const pt of ring){const xy=projectRaw(Number(pt[0]),Number(pt[1]));all.push(xy);minX=Math.min(minX,xy[0]);maxX=Math.max(maxX,xy[0]);minY=Math.min(minY,xy[1]);maxY=Math.max(maxY,xy[1]);}paths.push({county,district,name:String(f.properties?.wadmkc||f.properties?.WADMKC||district),polys,key});}
+ if(!paths.length||!Number.isFinite(minX))return {matched:0,multi:0,base64:''};
+ const canvas=document.createElement('canvas');canvas.width=1400;canvas.height=860;const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Canvas browser tidak tersedia untuk menggambar peta Excel.');
+ ctx.fillStyle='#F8FAFC';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#0F172A';ctx.font='bold 27px Arial';ctx.fillText('PETA AREA COVER · '+slot.header,30,42);ctx.fillStyle='#475569';ctx.font='16px Arial';ctx.fillText('Batas administrasi kecamatan · pewarnaan berdasarkan DA TOBE',30,70);
+ const pad={l:35,r:380,t:95,b:170},w=canvas.width-pad.l-pad.r,h=canvas.height-pad.t-pad.b,rangeX=Math.max(0.0001,maxX-minX),rangeY=Math.max(0.0001,maxY-minY),scale=Math.min(w/rangeX,h/rangeY),offX=pad.l+(w-rangeX*scale)/2,offY=pad.t+(h-rangeY*scale)/2;
+ const project=pt=>[offX+(pt[0]-minX)*scale,offY+(maxY-pt[1])*scale];let multi=0;
+ for(const p of paths){const codes=[...(mapped.get(p.key)||[])];if(codes.length>1)multi++;const fill=codes.length===1?(color.get(codes[0])||'#CBD5E1'):codes.length>1?'#CBD5E1':'#E2E8F0';ctx.beginPath();
+  for(const poly of p.polys)for(const ring of poly){if(!ring?.length)continue;ring.forEach((pt,i)=>{const xy=project(projectRaw(Number(pt[0]),Number(pt[1])));if(i===0)ctx.moveTo(xy[0],xy[1]);else ctx.lineTo(xy[0],xy[1]);});ctx.closePath();}
+  ctx.fillStyle=fill;ctx.fill('evenodd');ctx.lineWidth=1.4;ctx.strokeStyle='#475569';ctx.stroke();
+  if(codes.length>0){const ring=p.polys?.[0]?.[0]||[];if(ring.length){let cx=0,cy=0,n=0;for(const pt of ring){const xy=project(projectRaw(Number(pt[0]),Number(pt[1])));cx+=xy[0];cy+=xy[1];n++;}if(n){cx/=n;cy/=n;ctx.textAlign='center';ctx.font='bold 14px Arial';ctx.lineWidth=4;ctx.strokeStyle='rgba(255,255,255,.92)';const label=p.name+(codes.length>1?' · MULTI': ' · '+codes[0]);ctx.strokeText(label,cx,cy);ctx.fillStyle='#0F172A';ctx.fillText(label,cx,cy);}}}
+ }
+ const legendX=canvas.width-350;ctx.textAlign='left';ctx.fillStyle='#0F172A';ctx.font='bold 20px Arial';ctx.fillText('LEGENDA DA TOBE',legendX,120);
+ const entries=daCodes.map(code=>({code,label:pwAreaDaLabel(code)}));const maxLegendRows=26;entries.slice(0,maxLegendRows).forEach((e,i)=>{const y=155+i*24;ctx.fillStyle=color.get(e.code);ctx.fillRect(legendX,y-13,18,18);ctx.fillStyle='#1E293B';ctx.font='14px Arial';ctx.fillText(`${e.code} · ${e.label||''}`.slice(0,36),legendX+28,y+1);});if(entries.length>maxLegendRows){ctx.fillStyle='#475569';ctx.font='13px Arial';ctx.fillText(`+ ${entries.length-maxLegendRows} DA lainnya`,legendX,155+maxLegendRows*24);}
+ ctx.fillStyle='#475569';ctx.font='13px Arial';ctx.fillText('Warna sama = DA sama; abu-abu bergaris/label MULTI = lebih dari satu DA pada kecamatan.',30,canvas.height-92);ctx.fillText('Sumber geometri: Badan Informasi Geospasial (BIG) · Peta Wilayah Administrasi Kecamatan · edisi 2022 revisi 27-12-2022.',30,canvas.height-62);ctx.fillText('Tidak semua batas administratif memiliki kesepakatan penuh; gunakan sebagai referensi area.',30,canvas.height-40);
+ return {matched:matchFeatures.length,multi,base64:canvas.toDataURL('image/png').split(',')[1]};
+}
+async function pwExportSelectedWorkbook(){
+ const btn=pw$('pwExportSelectedExcel');const selected=pwExportSelectedKeys();if(!selected.length){alert('Pilih minimal satu sheet untuk diekspor.');return;}
+ if(!db){alert('Database CustomerStudio belum aktif. Login dan tunggu data selesai dimuat.');return;}
+ if(!window.ExcelJS){alert('Library ExcelJS belum siap. Periksa koneksi internet.');return;}
+ btn.disabled=true;btn.textContent='Menyiapkan workbook…';pwExportStatus('Menyiapkan data Pecah Wilayah untuk export…');
+ try{
+  await pwEnsureDetailCache();
+  const oldFilters=['pwRekapDepo','pwRekapDiv','pwRekapTeam'].map(id=>pw$(id)?.value||'');
+  ['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach(id=>{if(pw$(id))pw$(id).value='';});
+  try{pwBuildRekap();}finally{['pwRekapDepo','pwRekapDiv','pwRekapTeam'].forEach((id,i)=>{if(pw$(id))pw$(id).value=oldFilters[i];});}
+  const teamDefs=pwExportTeamDefs.filter(x=>selected.includes(x.key));
+  let geojson=null;const includeMap=!!pw$('pwExportIncludeMaps')?.checked;
+  if(includeMap&&teamDefs.length){const allMaps=rows('SELECT * FROM pw_area_map WHERE active=1');const countyNames=[...new Set(allMaps.filter(m=>teamDefs.some(t=>pwAreaSlotMatches(m,t.slot))).map(m=>pwExportCountyKey(m.wil)).filter(Boolean))];if(!countyNames.length)throw new Error('Belum ada Wil/kecamatan pada DA-KEC untuk peta area cover.');pwExportStatus(`Memuat poligon administrasi BIG untuk ${countyNames.length} kabupaten/kota…`);geojson=await pwFetchBigAdminGeoJSON(countyNames);}
+  const wb=new ExcelJS.Workbook();wb.creator='CustomerStudio V95';wb.subject='Output Simulasi Pecah Wilayah';wb.title='Simulasi Pecah Wilayah';wb.created=new Date();
+  let totalRows=0;
+  for(const def of teamDefs){pwExportStatus(`Menyusun ${def.sheet}…`);const result=pwAddRKPSummarySheet(wb,def,includeMap,geojson);totalRows+=result.rows;}
+  if(selected.includes('ll-rc')){pwExportStatus('Menyusun detail LL RC…');pwAddLLRCSheet(wb);}
+  const jobs=[
+   ['usulan',pwAddUsulanSheet],['naikturun',pwAddNaikTurunSheet],['detail-dbnaik',pwAddDetailDbNaikSheet],['gabung',pwAddGabungSheet],['area',pwAddAreaSheet],['review',pwAddReviewSheet],['approval',pwAddApprovalSheet],['exclusion',pwAddExclusionSheet],['history',pwAddHistorySheet]
+  ];
+  for(const [key,fn] of jobs)if(selected.includes(key)){pwExportStatus(`Menyusun sheet ${key.toUpperCase()}…`);fn(wb);}
+  if(selected.includes('rekap-rute'))pwExportRouteExcel(wb);
+  if(selected.includes('rekap-jtb'))pwExportJtbExcel(wb);
+  if(selected.includes('rekap-range'))pwExportRangeExcel(wb);
+  if(!wb.worksheets.length)throw new Error('Tidak ada sheet yang berhasil dibuat.');
+  pwExportStatus(`Membuat file Excel · ${wb.worksheets.length} sheet…`);
+  const filename=`Simulasi_Pecah_Wilayah_${new Date().toISOString().slice(0,10)}.xlsx`;await pwExcelDownload(wb,filename);
+  pwExportStatus(`Berhasil: ${wb.worksheets.length} sheet diekspor. RKP detail ${totalRows.toLocaleString('id-ID')} baris mapping.`);toast(`Export Pecah Wilayah berhasil · ${wb.worksheets.length} sheet.`);
+ }catch(e){console.error('Export workbook Pecah Wilayah gagal:',e);pwExportStatus('Export gagal: '+(e.message||e),true);alert('Export Excel Pecah Wilayah gagal: '+(e.message||e));}
+ finally{btn.disabled=false;btn.textContent='Export Excel · Sheet Terpilih';}
+}
+
+
 async function pwExportRekap(which){
  try{
   if(!window.ExcelJS)throw new Error('Library ExcelJS belum termuat. Periksa koneksi internet lalu refresh halaman.');
@@ -8035,6 +8307,7 @@ function pwBind(){
  pw$('pwExclusionRows').addEventListener('click',e=>{const b=e.target.closest('.pw-toggle-exclusion');if(b)pwToggleExclusion(b.dataset.code,b.dataset.div,Number(b.dataset.active)!==1)});
  pw$('pwRekapRefresh').onclick=pwRenderRekapLL;pw$('pwRekapTabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{pwRekapTab=b.dataset.rekaptab;pwRenderRekapPane()});pw$('pwRekapRouteMode').querySelectorAll('button').forEach(b=>b.onclick=()=>{pw$('pwRekapRouteMode').querySelectorAll('button').forEach(x=>x.classList.toggle('active',x===b));pwRenderRekapPane()});['pwRekapDepo','pwRekapDiv','pwRekapTeam','pwJtbDepo','pwRangeDepo','pwRangeDiv'].forEach(id=>pw$(id).addEventListener('change',pwRenderRekapLL));pw$('pwSaveRangeSettings').onclick=()=>{try{pwSaveRangeSettings()}catch(e){alert(e.message)}};pw$('pwExportRekapRute').onclick=()=>pwExportRekap('rute');pw$('pwExportJTB').onclick=()=>pwExportRekap('jtb');pw$('pwExportRange').onclick=()=>pwExportRekap('range');pw$('pwSaveFullWorkbook').onclick=pwSaveFullWorkbookTemplate;pw$('pwExportFullWorkbook').onclick=pwExportFullWorkbook;pwUpdateTemplateStatus().catch(e=>console.warn('Status workbook acuan:',e.message));
  pw$('pwExportPW').onclick=pwExportReview;pw$('pwExportGB').onclick=pwExportGabung;pw$('pwExportReport').onclick=pwExportReport;
+ pw$('pwExportSelectAll').onclick=()=>pwExportSetChecks(true);pw$('pwExportClearAll').onclick=()=>pwExportSetChecks(false);pw$('pwExportSelectedExcel').onclick=pwExportSelectedWorkbook;
 }
 const pwOldAfterOpen=afterOpen;
 afterOpen=function(){pwOldAfterOpen();if(document.getElementById('pecahWilayah')?.classList.contains('active')){try{pwEnsureStore();pwRefreshAll()}catch(e){console.warn('Pecah Wilayah init:',e.message)}}};
@@ -8079,5 +8352,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v18-8-saved-simulation-management"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v18-9-selected-excel-export"></script>
 </body></html>
