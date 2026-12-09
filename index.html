@@ -7598,22 +7598,31 @@ function pwAddRKPSummarySheet(wb,teamDef,includeMap,geojson,geoPlan=null){
   if(!pwExportIsLLStatus(d.status_customer))continue;
   const dist=districtOf(d.kecamatan);
   if(!dist)continue;
-  const depo=String(d.depo||'').trim(),key=[depo.toUpperCase(),dist].join('|');
+  const depo=String(d.depo||'').trim(),areaGroup=[...rowGroups.values()].filter(item=>
+   item.depo.toUpperCase()===depo.toUpperCase()&&districtOf(item.area)===dist
+  );
+  const detailMapId=String(d.area_map_id||'').trim();
+  if(detailMapId&&areaGroup.some(item=>item.mapIds.has(detailMapId)))continue;
+  if(!detailMapId&&areaGroup.length===1)continue;
+  if(!detailMapId&&areaGroup.length>1){
+   throw new Error(`RKP ${teamDef.sheet}: kecamatan "${d.kecamatan}" di Depo ${depo} memiliki nama ganda pada beberapa kabupaten, tetapi detail tidak memiliki ID Area Cover untuk membedakannya.`);
+  }
+  const candidates=maps.filter(m=>String(m.depo||'').trim().toUpperCase()===depo.toUpperCase()&&districtOf(m.kec2||m.kec1)===dist);
+  const matchById=candidates.find(m=>detailMapId&&String(m.id)===detailMapId);
+  const candidateCounties=[...new Set(candidates.map(countyCodeOf).filter(Boolean))];
+  if(!matchById&&candidateCounties.length>1){
+   throw new Error(`RKP ${teamDef.sheet}: kecamatan "${d.kecamatan}" di Depo ${depo} memiliki nama ganda pada beberapa kabupaten, tetapi detail Area Cover tidak dapat dibedakan.`);
+  }
+  const cover=matchById||candidates[0]||null;
+  const countyCode=countyCodeOf(cover);
+  const key=[depo.toUpperCase(),countyCode||'NOCOUNTY',dist].join('|');
   if(!rowGroups.has(key)){
-   const candidates=maps.filter(m=>String(m.depo||'').trim().toUpperCase()===depo.toUpperCase()&&districtOf(m.kec2||m.kec1)===dist);
-   const matchById=candidates.find(m=>d.area_map_id&&String(m.id)===String(d.area_map_id));
-   const candidateCounties=[...new Set(candidates.map(countyCodeOf).filter(Boolean))];
-   if(!matchById&&candidateCounties.length>1&&!d.area_map_id){
-    throw new Error(`RKP ${teamDef.sheet}: kecamatan "${d.kecamatan}" di Depo ${depo} memiliki nama ganda pada beberapa kabupaten, tetapi detail tidak memiliki ID Area Cover untuk membedakannya.`);
-   }
-   const cover=matchById||candidates[0]||null;
-   const countyCode=countyCodeOf(cover);
-   const key=[depo.toUpperCase(),countyCode||'NOCOUNTY',dist].join('|');
    rowGroups.set(key,{
     depo,area:String(cover?.kec2||cover?.kec1||d.kecamatan||'').trim(),
     wil:String(cover?.wil||'').trim(),countyCode,
     sourceOrder:Number(cover?.source_order)||Number.MAX_SAFE_INTEGER,
-    maps:cover?[cover]:[],mapIds:new Set(cover?.id!==undefined&&cover?.id!==null?[String(cover.id)]:[])
+    maps:candidates.filter(m=>!countyCode||countyCodeOf(m)===countyCode),
+    mapIds:new Set(candidates.filter(m=>!countyCode||countyCodeOf(m)===countyCode).map(m=>String(m.id)))
    });
   }
  }
