@@ -168,21 +168,57 @@
     const changes=records.filter(r=>String(r.da_asis)!==String(r.da_tobe)||Number(r.route_asis)!==Number(r.route_tobe)||normalizeWeek(r.week_asis)!==normalizeWeek(r.week_tobe)).map(r=>({da_asis:r.da_asis,route_asis:r.route_asis,week_asis:r.week_asis,da_tobe:r.da_tobe,route_tobe:r.route_tobe,week_tobe:r.week_tobe,district_label:r.district_label,divisi:r.divisi,team:r.team,customer_count:1}));
     return {asis:grouped('ASIS'),tobe:grouped('TOBE'),changes,compareRows:records,bulk};
   }
-  async function ensureTrafficDetailCacheReady(){
+  function ensureTrafficTempLookupsReady(){
     ensurePecahStoreForTraffic();
-    const ensureDetailCache=window.v95EnsureDetailCache;
-    if(typeof ensureDetailCache!=='function')throw new Error('Jembatan cache Detail Pecah Wilayah V95 tidak ditemukan. Pastikan index.html V95 terbaru digunakan.');
-    await ensureDetailCache();
-    const requiredTemps=['pw_detail_cache','pw_d_rkp','pw_d_area'];
-    let missing=requiredTemps.filter(name=>!localRows("SELECT name FROM sqlite_temp_master WHERE type='table' AND name=?",[name]).length);
-    if(missing.length){
-      await ensureDetailCache();
-      missing=requiredTemps.filter(name=>!localRows("SELECT name FROM sqlite_temp_master WHERE type='table' AND name=?",[name]).length);
+    // Trafik hanya membutuhkan dua lookup dari sumber Pecah Wilayah.
+    // Jangan bergantung pada TEMP table cache tampilan Detail,
+    // karena cache tersebut dapat sedang dibangun ulang / belum pernah dibuka.
+    const requiredBase=['assignments','customers','sales','pw_records','pw_area_map','pw_area_adjustment_approval'];
+    const existing=new Set(localRows("SELECT name FROM sqlite_master WHERE type='table'").map(x=>String(x.name)));
+    const missing=requiredBase.filter(name=>!existing.has(name));
+    if(missing.length)throw new Error(`Tabel sumber untuk simulasi Trafik belum tersedia (${missing.join(', ')}). Muat ulang database V95 sebelum mencoba lagi.`);
+    db.run('BEGIN');
+    try{
+      db.exec(`
+      DROP TABLE IF EXISTS temp.v95_traffic_pw_rkp;
+      CREATE TEMP TABLE v95_traffic_pw_rkp AS
+        SELECT r.*,upper(trim(r.divisi)) AS divkey
+        FROM pw_records r
+        JOIN (
+          SELECT customer_code,upper(trim(divisi)) divkey,MAX(id) max_id
+          FROM pw_records WHERE module='naikturun'
+          GROUP BY customer_code,upper(trim(divisi))
+        ) x ON x.max_id=r.id;
+      CREATE INDEX idx_v95_traffic_pw_rkp_key
+        ON v95_traffic_pw_rkp(customer_code,divkey);
+
+      DROP TABLE IF EXISTS temp.v95_traffic_pw_area;
+      CREATE TEMP TABLE v95_traffic_pw_area AS
+        SELECT m.*,
+          upper(trim(m.divisi)) divkey,
+          upper(trim(m.team)) teamkey,
+          upper(trim(m.depo)) depokey,
+          upper(trim(substr(m.kec2,instr(m.kec2,'-')+1))) keckey
+        FROM pw_area_map m
+        JOIN (
+          SELECT MAX(id) max_id FROM pw_area_map WHERE active=1
+          GROUP BY upper(trim(divisi)),upper(trim(team)),upper(trim(depo)),
+            upper(trim(substr(kec2,instr(kec2,'-')+1)))
+        ) x ON x.max_id=m.id;
+      CREATE INDEX idx_v95_traffic_pw_area_key
+        ON v95_traffic_pw_area(divkey,teamkey,depokey,keckey);
+      `);
+      db.run('COMMIT');
+    }catch(error){
+      try{db.run('ROLLBACK')}catch(_){}
+      throw error;
     }
-    if(missing.length)throw new Error(`Cache/lookup Detail Pecah Wilayah belum tersedia (${missing.join(', ')}). Muat ulang Detail Pecah Wilayah lalu coba kembali.`);
+    const requiredTemps=['v95_traffic_pw_rkp','v95_traffic_pw_area'];
+    const missingTemps=requiredTemps.filter(name=>!localRows("SELECT name FROM sqlite_temp_master WHERE type='table' AND name=?",[name]).length);
+    if(missingTemps.length)throw new Error(`Lookup khusus Trafik gagal dibuat (${missingTemps.join(', ')}). Simulasi dibatalkan tanpa mengubah data kerja.`);
   }
   async function queryTrafficDbllRows(depo){
-    await ensureTrafficDetailCacheReady();
+    ensureTrafficTempLookupsReady();
     const areaLookupEnabled=!!(typeof pwAreaDaLookupEnabled!=='undefined'&&pwAreaDaLookupEnabled);
     const targetExpr=`CASE
       WHEN NULLIF(trim(COALESCE(rkp.da_tobe,'')),'') IS NOT NULL THEN trim(rkp.da_tobe)
@@ -213,8 +249,8 @@
              ELSE '' END sumber_proses
       FROM assignments a
       LEFT JOIN customers c ON c.customer_code=a.customer_code
-      LEFT JOIN temp.pw_d_rkp rkp ON rkp.customer_code=a.customer_code AND rkp.divkey=upper(trim(a.divisi))
-      LEFT JOIN temp.pw_d_area m ON m.divkey=upper(trim(a.divisi)) AND m.teamkey=upper(trim(a.team))
+      LEFT JOIN temp.v95_traffic_pw_rkp rkp ON rkp.customer_code=a.customer_code AND rkp.divkey=upper(trim(a.divisi))
+      LEFT JOIN temp.v95_traffic_pw_area m ON m.divkey=upper(trim(a.divisi)) AND m.teamkey=upper(trim(a.team))
         AND m.depokey=upper(trim(a.depo))
         AND m.keckey=upper(trim(substr(a.kecamatan,instr(a.kecamatan,'-')+1)))
       LEFT JOIN pw_area_adjustment_approval ap ON ap.assignment_id=a.assignment_id AND ap.map_id=m.id
@@ -606,7 +642,7 @@
     if(!currentRefs.areasTobe.length)throw new Error('Area ASP TOBE belum memiliki kecamatan cover. Tambahkan kecamatan untuk setiap ASP sebelum membangun simulasi.');
     const options={name:String($('v95TrafficPlanName').value||`Trafik ${periodDefault()}`).trim(),period:String($('v95TrafficPeriod').value||periodDefault()).trim(),min:Number($('v95TrafficTargetMin').value||3),max:Number($('v95TrafficTargetMax').value||4),sameKm:Number($('v95TrafficKmSame').value||5),diffKm:Number($('v95TrafficKmDifferent').value||10),sourceMode:'LIVE'};
     if(options.min<1||options.max<options.min)throw new Error('Target jumlah DA per ASP tidak valid.');
-    setBusy(true,'Menyiapkan Detail Pecah Wilayah V95…');await new Promise(r=>setTimeout(r,40));
+    setBusy(true,'Menyiapkan referensi Trafik dari Pecah Wilayah…');await new Promise(r=>setTimeout(r,40));
     try{
       const raw=await queryTrafficDetail(depo);
       currentDbllRows=raw.dbllRows||[];dbllPage=0;
