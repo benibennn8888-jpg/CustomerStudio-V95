@@ -2551,7 +2551,7 @@ function v95FieldSurveyStatusPaintState(message=''){
  if(select){select.disabled=false;select.setAttribute('aria-busy',v95FieldSurveyStatusLoaded?'false':'true');}
  if(hint)hint.textContent=message||(v95FieldSurveyStatusLoaded
   ?`Status berdasarkan tanggal terakhir survey · ${v95FormatNumber(v95FieldSurveyStatusByCustomer.size)} customer memiliki tanggal survey.`
-  :'Pilihan status tersedia. Sedang mengambil tanggal survey; hasil filter akan diterapkan setelah data siap.');
+  :'Status tanggal survey dimuat saat filter status dipakai atau daftar diperbarui agar halaman tetap ringan.');
 }
 function v95FieldRestoreSurveyStatusCache(){
  if(v95FieldSurveyStatusLoaded)return true;
@@ -2813,7 +2813,8 @@ async function v95FieldRefreshCustomers(force=false){
   if(info)info.textContent=`Daftar ${cacheValid?'dari cache lokal':'terbaru dari database'}: status customer Aktif · DA Aktif di Master Sales · HP/Rute 1–6 · ${v95FormatNumber(v95FieldActiveCustomers.length)} kode customer unik.`;
   v95FieldSurveyStatusPaintState();
   v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
-  v95FieldLoadSurveyStatusMap(false).catch(e=>console.warn('Status survey:',e.message||e));
+  // Avoid downloading both complete survey-history tables on every page open.
+  // Status data loads when the user selects a status filter or explicitly refreshes.
   return true;
  }catch(e){
   if(count)count.textContent='—';
@@ -2907,7 +2908,7 @@ function v95FieldRenderCustomerResults(searchText=''){
   <b>${v95Esc(x.customer_code)} · ${v95Esc(x.customer_label)}</b>
   <span>${v95Esc(depLabel)} · ${v95Esc(x.divisi||'-')}</span>
   <span class="v95-field-area">${v95Esc(areaLabel)}</span>
-  <span class="v95-field-distance">${!v95FieldSurveyStatusLoaded?'Memuat status survey…':v95FieldSurveyStatusByCustomer.get(String(x.customer_code))?`Sudah survey · terakhir ${v95Esc(v95DateDisplay(v95FieldSurveyStatusByCustomer.get(String(x.customer_code))))}`:'Belum survey'}</span>
+  <span class="v95-field-distance">${!v95FieldSurveyStatusLoaded?'Status survey belum dimuat':v95FieldSurveyStatusByCustomer.get(String(x.customer_code))?`Sudah survey · terakhir ${v95Esc(v95DateDisplay(v95FieldSurveyStatusByCustomer.get(String(x.customer_code))))}`:'Belum survey'}</span>
   ${x.distanceKm!==undefined&&x.distanceKm!==null?`<span class="v95-field-distance">${x.distanceKm.toFixed(2)} km dari GPS HP</span>`:''}
  </button>`;
  }).join(''):`<div class="notice">${String(searchText||'').trim()||Object.values(v95FieldSelectedFilterValues()).some(v=>Array.isArray(v)?v.length>0:!!v)?'Customer tidak ditemukan sesuai pencarian/filter.':'Tidak ada customer aktif.'}</div>`;
