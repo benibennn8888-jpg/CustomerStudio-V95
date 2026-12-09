@@ -1828,7 +1828,7 @@ body.v95-tools-modal-open{overflow:hidden}
 
  <div id="pwDetailView" class="pw-view">
   <div class="panel">
-   <div class="pw-cardhead"><div><h3>Detail Data Pecah Wilayah</h3><span class="pw-muted">Struktur mengikuti sheet detail Excel asli (113 kolom). LPD dan OMS disediakan pada posisi aslinya; nilai LPD menunggu sumber LPD dimuat dan kolom OMS sengaja dikosongkan sementara.</span></div><span class="pw-pill" id="pwDetailBadge">Belum ada data</span></div>
+   <div class="pw-cardhead"><div><h3>Detail Data Pecah Wilayah · Cache V20.5</h3><span class="pw-muted">Struktur mengikuti sheet detail Excel asli (113 kolom). LPD dan OMS disediakan pada posisi aslinya; nilai LPD menunggu sumber LPD dimuat dan kolom OMS sengaja dikosongkan sementara.</span></div><span class="pw-pill" id="pwDetailBadge">Belum ada data</span></div>
    <div class="pw-detail-tabs" id="pwDetailTabs">
     <button type="button" class="active" data-pwdetail="pecah">Detail Pecah Wilayah</button>
     <button type="button" data-pwdetail="dbnaik">Detail DB Naik Turun</button>
@@ -2672,7 +2672,7 @@ async function importSourceFiles(){
 }
 
 async function openFile(file){if(!SQL)throw Error('SQLite belum siap');$('dbStatus').textContent='Membaca database…';let bytes=new Uint8Array(await file.arrayBuffer());let next=new SQL.Database(bytes);let required=['customers','assignments','sales','area_cover'];let names=rowsFromDb(next,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name);for(let t of required)if(!names.includes(t))throw Error('Tabel '+t+' tidak ditemukan.');if(typeof v95EnsureLocalSchema==='function')v95EnsureLocalSchema(next);if(typeof v95InstallChangeQueue==='function')v95InstallChangeQueue(next);if(db)db.close();db=next;await persist();afterOpen()}
-function rowsFromDb(d,s){let st=d.prepare(s),a=[];while(st.step())a.push(st.getAsObject());st.free();return a}
+function rowsFromDb(d,s,p=[]){let st=d.prepare(s),a=[];try{if(p&&p.length)st.bind(p);while(st.step())a.push(st.getAsObject());}finally{st.free()}return a}
 function afterOpen(){
  const c=val('SELECT COUNT(*) n FROM customers').n,a=val('SELECT COUNT(*) n FROM assignments').n,s=val('SELECT COUNT(*) n FROM sales').n,v=val('SELECT COUNT(*) n FROM area_cover').n;
  $('backupBtn').disabled=false;$('exportCustomer').disabled=false;if($('exportAllExcel'))$('exportAllExcel').disabled=false;
@@ -6155,9 +6155,9 @@ function pwSetAreaLookupEnabled(enabled){
 }
 
 
-function pwPopulateDetailFilters(force=false){
- if(pwDetailType!=='pecah'||!db||!pwDetailCacheReady||pwDetailCacheDb!==db||!pwDetailCacheTableExists(db))return false;
- const stamp=pwDetailCacheChangeStamp(db);
+function pwPopulateDetailFilters(force=false,targetDb=db){
+ if(pwDetailType!=='pecah'||!targetDb||!pwDetailCacheReady||pwDetailCacheDb!==targetDb||!pwDetailCacheTableExists(targetDb))return false;
+ const stamp=pwDetailCacheChangeStamp(targetDb);
  if(!stamp||stamp!==pwDetailCacheStamp)return false;
  if(!force&&stamp&&stamp===pwDetailFilterCacheStamp)return;
  const proc="(CASE WHEN area_da_pending=1 THEN 'MENUNGGU ACC PUSAT' WHEN area_da_rejected=1 THEN 'PENYESUAIAN AREA DITOLAK' WHEN gabung_ke IS NOT NULL AND trim(gabung_ke)<>'' THEN 'GB' WHEN usulan IS NOT NULL AND trim(usulan)<>'' THEN CASE WHEN lower(usulan) LIKE '%bangkrut%' OR lower(usulan) LIKE '%tutup permanen%' THEN 'Hapus R7' ELSE 'Usulan' END WHEN da_tobe<>da_asis THEN 'PW' WHEN CAST(rute_tobe AS TEXT)<>CAST(rute_asis AS TEXT) OR CAST(pekan_tobe AS TEXT)<>CAST(pekan_asis AS TEXT) THEN 'PR' ELSE 'Tetap' END)";
@@ -6176,14 +6176,17 @@ function pwPopulateDetailFilters(force=false){
   try{
    if(id==='pwFilterLPD')vals=[];
    else if(id==='pwFilterDA'){
-    vals=rows(`SELECT COALESCE(NULLIF(trim(nama_da),''),'(Kosong)') v
+    vals=rowsFromDb(targetDb,`SELECT COALESCE(NULLIF(trim(nama_da),''),'(Kosong)') v
       FROM pw_detail_cache GROUP BY COALESCE(NULLIF(trim(nama_da),''),'(Kosong)')
       ORDER BY MIN(da_order),MIN(da_asis) LIMIT 300`).map(x=>x.v);
    }else{
-    vals=rows(`SELECT DISTINCT COALESCE(NULLIF(trim(CAST(${expr} AS TEXT)),''),'(Kosong)') v
+    vals=rowsFromDb(targetDb,`SELECT DISTINCT COALESCE(NULLIF(trim(CAST(${expr} AS TEXT)),''),'(Kosong)') v
       FROM pw_detail_cache ORDER BY v LIMIT 300`).map(x=>x.v);
    }
-  }catch(e){console.warn('Filter '+id,e)}
+  }catch(e){
+   console.warn('Filter '+id,e);
+   if(/no such table:\s*(?:temp\.)?pw_detail_cache/i.test(String(e?.message||e))){pwDetailFilterCacheStamp='';throw e;}
+  }
   el.innerHTML=`<option value="">${placeholder}</option>`+vals.map(v=>`<option value="${pwEscape(v==='(Kosong)'?'':v)}">${pwEscape(v)}</option>`).join('');
   if([...el.options].some(o=>o.value===prior))el.value=prior;
  });
@@ -6218,8 +6221,8 @@ async function pwBuildDetailCache(targetDb=db,lookupEnabled=!!pwAreaDaLookupEnab
       OR instr(' '||replace(upper(trim(a.team)),'-',' ')||' ',' OT ')>0))
      OR upper(trim(a.divisi)) IN ('AB4','SPC BB'))`).n||0);
  const maxRow=Number(detailVal('SELECT COALESCE(MAX(rowid),0) n FROM assignments').n||0);
- pw$('pwDetailBadge').textContent='Menyiapkan…';
- pw$('pwDetailSummary').textContent=`Menyiapkan cache Detail Pecah Wilayah · ${total.toLocaleString('id-ID')} data`;
+ pw$('pwDetailBadge').textContent='V20.5 · Menyiapkan…';
+ pw$('pwDetailSummary').textContent=`V20.5 · Menyiapkan cache Detail Pecah Wilayah · ${total.toLocaleString('id-ID')} data`;
  pw$('pwDetailPageInfo').textContent='Membangun ringkasan dan indeks…';
  pw$('pwDetailRows').innerHTML='<tr><td colspan="40" class="pw-empty">Menyiapkan data Detail Pecah Wilayah. Proses ini dilakukan bertahap agar browser tetap responsif…</td></tr>';
 
@@ -6397,7 +6400,9 @@ async function pwBuildDetailCache(targetDb=db,lookupEnabled=!!pwAreaDaLookupEnab
  };
 
  // The visible result cache stores only the source and calculated fields used by the 113-column layout.
- activeDb.exec(`
+ // Keep the schema in one reusable initializer: the TEMP cache may be cleared by a DB lifecycle
+ // transition while a long batched build is yielding to the browser.
+ const createDetailCacheTable=()=>activeDb.exec(`
   DROP TABLE IF EXISTS temp.pw_detail_cache;
   CREATE TEMP TABLE pw_detail_cache(
    assignment_id INTEGER PRIMARY KEY,
@@ -6412,6 +6417,11 @@ async function pwBuildDetailCache(targetDb=db,lookupEnabled=!!pwAreaDaLookupEnab
    nuk_rank INTEGER,nuk_num INTEGER,nuk_sort TEXT,kec_count INTEGER
   );
  `);
+ createDetailCacheTable();
+ const detailCacheTableExists=()=>{
+  const st=activeDb.prepare("SELECT 1 ok FROM sqlite_temp_master WHERE type='table' AND name='pw_detail_cache'");
+  try{return st.step();}finally{st.free();}
+ };
 
  const targetExpr=`CASE
   WHEN NULLIF(q.rkp_da_tobe,'') IS NOT NULL THEN q.rkp_da_tobe
@@ -6509,26 +6519,58 @@ async function pwBuildDetailCache(targetDb=db,lookupEnabled=!!pwAreaDaLookupEnab
  `;
  try{
   activeDb.run('BEGIN');activeDb.run('DELETE FROM pw_detail_cache');activeDb.run('COMMIT');
-  let lastRow=0,done=0,inserted=0;
+  let lastRow=0,done=0,inserted=0,cacheResets=0;
+  const resetMissingDetailCache=()=>{
+   cacheResets++;
+   if(cacheResets>3)throw new Error('Cache pw_detail_cache hilang berulang kali saat membangun Detail Pecah Wilayah (lebih dari 3 kali). Kemungkinan koneksi database sedang diganti proses lain. Selesaikan import/sinkronisasi terlebih dahulu, lalu Muat Ulang.');
+   pw$('pwDetailPageInfo').textContent=`Cache Detail hilang · pemulihan ${cacheResets}/3 · mengulang dari awal…`;
+   createDetailCacheTable();
+   activeDb.run('DELETE FROM pw_detail_cache');
+   ensureDetailLookupTables(detailLookupNames);
+   lastRow=0;done=0;inserted=0;
+  };
   while(lastRow<maxRow){
    assertActive();
+   // Detect a lost TEMP table before preparing the next batch.
+   if(!detailCacheTableExists()){
+    resetMissingDetailCache();
+    continue;
+   }
    const edge=Number(detailVal(`SELECT MAX(rowid) edge FROM (SELECT rowid FROM assignments WHERE rowid>? ORDER BY rowid LIMIT ?)`,[lastRow,batchSize]).edge||0);
    if(!edge||edge<=lastRow)break;
-   ensureDetailLookupTables();
-   activeDb.run('BEGIN');
-   try{
-    try{activeDb.run(insertSql,[lastRow,edge]);}
-    catch(batchError){
-     const missingLookup=String(batchError?.message||batchError).match(/no such table:\s*(?:temp\.)?(pw_d_[a-z0-9_]+)/i);
-     if(!missingLookup)throw batchError;
-     ensureDetailLookupTables(detailLookupNames);
+   let cached=0,batchFinished=false,restartFromZero=false;
+   for(let batchAttempt=0;batchAttempt<2&&!batchFinished;batchAttempt++){
+    ensureDetailLookupTables();
+    activeDb.run('BEGIN');
+    try{
      activeDb.run(insertSql,[lastRow,edge]);
+     done=Number(detailVal('SELECT changes() n').n||0);
+     activeDb.run('COMMIT');
+     lastRow=edge;
+     // COUNT is inside the guarded section too: this is the exact point that
+     // previously escaped recovery when the TEMP table disappeared after COMMIT.
+     if(!detailCacheTableExists())throw new Error('no such table: pw_detail_cache');
+     cached=Number(detailVal('SELECT COUNT(*) n FROM pw_detail_cache').n||0);
+     batchFinished=true;
+    }catch(batchError){
+     try{activeDb.run('ROLLBACK')}catch(_){}
+     const message=String(batchError?.message||batchError);
+     if(/no such table:\s*(?:temp\.)?pw_detail_cache/i.test(message)||!detailCacheTableExists()){
+      resetMissingDetailCache();
+      restartFromZero=true;
+      break;
+     }
+     const missingLookup=message.match(/no such table:\s*(?:temp\.)?(pw_d_[a-z0-9_]+)/i);
+     if(missingLookup&&batchAttempt===0){
+      // Recreate all lookup tables and retry this same uncommitted batch once.
+      ensureDetailLookupTables(detailLookupNames);
+      continue;
+     }
+     throw batchError;
     }
-    done=Number(detailVal('SELECT changes() n').n||0);
-    activeDb.run('COMMIT');
-   }catch(batchError){try{activeDb.run('ROLLBACK')}catch(_){}throw batchError}
-   lastRow=edge;
-   const cached=Number(detailVal('SELECT COUNT(*) n FROM pw_detail_cache').n||0);
+   }
+   if(restartFromZero)continue;
+   if(!batchFinished)throw new Error('Batch Detail Pecah Wilayah tidak selesai setelah pemulihan lookup.');
    pw$('pwDetailSummary').textContent=`Menyiapkan Detail Pecah Wilayah · ${cached.toLocaleString('id-ID')} / ${total.toLocaleString('id-ID')} baris`;
    pw$('pwDetailPageInfo').textContent=`Memproses assignment ${Math.min(lastRow,maxRow).toLocaleString('id-ID')} / ${maxRow.toLocaleString('id-ID')}`;
    await pwDetailYield();
@@ -6636,14 +6678,31 @@ async function pwEnsureDetailCache(){
   // Loop back to validate DB identity, TEMP table existence and cache stamp.
  }
 }
+// Validate and return the exact active SQLite connection for synchronous cache reads.
+// No await is allowed between this helper's final validation and the caller's SQL reads.
+async function pwPrepareDetailCacheForRead(){
+ let attempts=0;
+ while(attempts<4){
+  await pwEnsureDetailCache();
+  const targetDb=db;
+  if(targetDb&&pwDetailCacheReady&&pwDetailCacheDb===targetDb&&pwDetailCacheTableExists(targetDb)){
+   const stamp=pwDetailCacheChangeStamp(targetDb);
+   if(stamp===pwDetailCacheStamp&&db===targetDb)return targetDb;
+  }
+  attempts++;
+  pwDetailCacheReady=false;pwDetailCacheDb=null;pwDetailCacheStamp='';pwDetailFilterCacheStamp='';
+ }
+ throw new Error('Cache Detail Pecah Wilayah belum stabil pada koneksi database aktif. Coba Muat Ulang setelah import/sinkronisasi selesai.');
+}
 // Public bridge for sibling V95 modules (e.g. Trafik Kiriman). The cache
 // implementation remains private to this Pecah Wilayah module.
 window.v95EnsureDetailCache=()=>pwEnsureDetailCache();
 
-function pwDetailCount(type,base,filter){
+function pwDetailCount(type,base,filter,targetDb=db){
  if(type==='pecah'){
-  if(!pwDetailCacheReady||pwDetailCacheDb!==db||!pwDetailCacheTableExists(db)||pwDetailCacheChangeStamp(db)!==pwDetailCacheStamp)return 0;
-  return Number(val(`SELECT COUNT(*) n FROM pw_detail_cache d ${filter.sql}`,filter.params).n||0);
+  if(!targetDb||!pwDetailCacheTableExists(targetDb))throw new Error('no such table: pw_detail_cache');
+  if(!pwDetailCacheReady||pwDetailCacheDb!==targetDb||pwDetailCacheChangeStamp(targetDb)!==pwDetailCacheStamp)throw new Error('Cache Detail Pecah Wilayah berubah sebelum hitung data.');
+  return Number((rowsFromDb(targetDb,`SELECT COUNT(*) n FROM pw_detail_cache d ${filter.sql}`,filter.params)[0]||{}).n||0);
  }
  if(type==='usulan')return Number(val(`SELECT COUNT(*) n FROM pw_records WHERE module='usulan' AND (customer_code LIKE ? OR customer_label LIKE ? OR divisi LIKE ? OR reason LIKE ? OR raw_json LIKE ?)`,filter.params.length?filter.params:['%','','','','']).n||0);
  if(type==='gabung')return Number(val(`SELECT COUNT(*) n FROM pw_records WHERE module='gabung' AND (customer_code LIKE ? OR customer_label LIKE ? OR divisi LIKE ? OR reason LIKE ? OR raw_json LIKE ?)`,filter.params.length?filter.params:['%','','','','']).n||0);
@@ -6699,15 +6758,15 @@ async function pwRenderDetail(){
  if(!db){pw$('pwDetailRows').innerHTML='<tr><td class="pw-empty">Buka database SQLite terlebih dahulu.</td></tr>';return;}
  pwEnsureStore();
  const type=pwDetailType,size=Number(pw$('pwDetailPageSize').value||50);
- let base='',filter,total=0,data=[];
+ let base='',filter,total=0,data=[],detailReadDb=null;
  try{
   if(type==='pecah'){
-   await pwEnsureDetailCache();
+   detailReadDb=await pwPrepareDetailCacheForRead();
    if(renderToken!==pwDetailRenderToken||pwDetailType!=='pecah')return;
-   pwPopulateDetailFilters();
+   pwPopulateDetailFilters(false,detailReadDb);
    filter=pwDetailSearchWhere(type);
-   total=pwDetailCount(type,'',filter);
-   data=rows(`SELECT * FROM pw_detail_cache d ${filter.sql}
+   total=pwDetailCount(type,'',filter,detailReadDb);
+   data=rowsFromDb(detailReadDb,`SELECT * FROM pw_detail_cache d ${filter.sql}
     ORDER BY depo_sort,div_sort,da_order,route_num,week_sort,nuk_rank,nuk_num,nuk_sort,
      kec_count DESC,kecamatan,customer_code,assignment_id
     LIMIT ? OFFSET ?`,[...filter.params,size,pwDetailPage*size]);
@@ -6754,9 +6813,11 @@ async function pwRenderDetail(){
   }
  }catch(e){
   console.error('Detail Data gagal dimuat:',e);
-  if(type==='pecah'&&/no such table:\s*(?:temp\.)?pw_detail_cache/i.test(String(e?.message||e))&&db){
-   // A sibling module may replace the SQLite connection during a yielded render.
-   // Invalidate only this derived cache and rebuild once; source/ACC tables are untouched.
+  const detailCacheLifecycleError=/no such table:\s*(?:temp\.)?pw_detail_cache/i.test(String(e?.message||e))
+   ||/Cache Detail Pecah Wilayah berubah|Cache Detail Pecah Wilayah belum stabil/i.test(String(e?.message||e));
+  if(type==='pecah'&&detailCacheLifecycleError&&db){
+   // Any cache lifecycle failure invalidates only this derived TEMP cache.
+   // Rebuild once; source rows, approval decisions and sync queues are untouched.
    pwDetailCacheReady=false;pwDetailCacheDb=null;pwDetailCacheStamp='';pwDetailFilterCacheStamp='';
    try{await pwEnsureDetailCache();if(renderToken===pwDetailRenderToken)await pwRenderDetail();return;}
    catch(rebuildError){console.error('Pemulihan cache Detail gagal:',rebuildError);e=rebuildError;}
@@ -6766,7 +6827,7 @@ async function pwRenderDetail(){
  }
  if(renderToken!==pwDetailRenderToken)return;
  const pages=Math.max(1,Math.ceil(total/size));if(pwDetailPage>=pages){pwDetailPage=pages-1;
-  if(type==='pecah')data=rows(`SELECT * FROM pw_detail_cache d ${filter.sql}
+  if(type==='pecah')data=rowsFromDb(detailReadDb,`SELECT * FROM pw_detail_cache d ${filter.sql}
    ORDER BY depo_sort,div_sort,da_order,route_num,week_sort,nuk_rank,nuk_num,nuk_sort,kec_count DESC,kecamatan,customer_code,assignment_id LIMIT ? OFFSET ?`,[...filter.params,size,pwDetailPage*size]);
   else if(type==='usulan'||type==='gabung'||type==='rkp')data=rows(`SELECT * FROM pw_records WHERE module=? ORDER BY id DESC LIMIT ? OFFSET ?`,[type==='rkp'?'naikturun':type,size,pwDetailPage*size]);
   else if(type==='dbnaik')data=rows(`SELECT d.* FROM (${base}) d ORDER BY d.customer_code LIMIT ? OFFSET ?`,[size,pwDetailPage*size]);
@@ -6831,7 +6892,7 @@ async function pwRenderDetail(){
   [[63,x.customer_code],[64,x.da_asis],[65,1],[66,x.rute_asis],[67,0],[72,x.nama_da],[73,x.da_asis],[74,1],[75,x.rute_asis],[76,0],[82,x.urut],[83,x.da_asis],[84,x.rute_asis],[85,x.pekan_asis],[87,x.ll_asis_count],[89,1],[90,x.customer_code],[91,x.customer_label],[92,x.alamat],[93,x.kecamatan],[94,x.kelurahan],[95,x.lk],[96,x.tipe_rute],[97,x.rute_asis],[98,x.pekan_asis],[99,x.nama_da],[100,x.da_asis],[101,x.depo],[102,x.area],[103,x.team],[105,x.da_tobe],[106,x.da_tobe],[107,x.rute_tobe],[108,x.pekan_tobe],[109,x.depo],[110,x.area],[111,x.team],[112,x.usulan||''],[113,proc]].forEach(([n,v])=>put(n,v));
   return '<tr data-pw-compact-row="1">'+visibleCols.map(n=>{const v=c[n-1]??'';const s=String(v);return `<td title="${s.length>80?pwEscape(s):''}">${pwEscape(s)}</td>`}).join('')+'</tr>';
  }).join('');
- pw$('pwDetailBadge').textContent=total.toLocaleString('id-ID')+' baris';pw$('pwDetailSummary').textContent=`${total.toLocaleString('id-ID')} data · halaman ${pwDetailPage+1} dari ${pages}`;pw$('pwDetailPageInfo').textContent=`Menampilkan ${total?pwDetailPage*size+1:0}–${Math.min(total,(pwDetailPage+1)*size)} dari ${total.toLocaleString('id-ID')}`;pw$('pwDetailPrev').disabled=pwDetailPage<=0;pw$('pwDetailNext').disabled=pwDetailPage>=pages-1;
+ pw$('pwDetailBadge').textContent=total.toLocaleString('id-ID')+' baris · V20.5';pw$('pwDetailSummary').textContent=`${total.toLocaleString('id-ID')} data · halaman ${pwDetailPage+1} dari ${pages}`;pw$('pwDetailPageInfo').textContent=`Menampilkan ${total?pwDetailPage*size+1:0}–${Math.min(total,(pwDetailPage+1)*size)} dari ${total.toLocaleString('id-ID')}`;pw$('pwDetailPrev').disabled=pwDetailPage<=0;pw$('pwDetailNext').disabled=pwDetailPage>=pages-1;
  const foot={pecah:'Detail Pecah Wilayah merupakan tampilan gabungan assignment aktif dengan sumber Usulan, RKP Naik Turun, Gabung, dan pemetaan area yang telah diterapkan. Kolom Sumber Data dapat berisi lebih dari satu jenis data; ini belum merupakan klasifikasi final CR/PR/GB/PW.',dbnaik:'DB Naik Turun dihitung dari customer unik pada AB2 dan AB3. Setiap divisi memiliki lookup RKP sendiri; jika customer tidak ditemukan pada RKP divisi tersebut, TOBE mengikuti ASIS.',rkp:'Menampilkan 16 kolom RKP Naik Turun. A-K berasal dari input manual; L-P dihitung/lookup dari Master Sales dan konversi RUTE/PEKAN.',usulan:'Menampilkan baris Usulan yang diimport. Klik Detail untuk melihat seluruh kolom sumber asli.',gabung:'Menampilkan pasangan customer ASIS dan customer TOBE. Klik Detail untuk memeriksa seluruh kolom sumber.'};pw$('pwDetailFoot').textContent=foot[type];pwApplyDetailColumnVisibility();
 }
 function pwShowDetailRaw(type,id){
@@ -7636,18 +7697,15 @@ let pwSelectedExportPreviewState=null;
 // after the initial preparation. Retry once if a sibling lifecycle replaces it.
 async function pwWithWorkbookDetailCache(task,label='sheet export'){
  let lastError=null;
- for(let attempt=0;attempt<2;attempt++){
-  await pwEnsureDetailCache();
-  const activeDb=db;
-  if(!activeDb||pwDetailCacheDb!==activeDb||!pwDetailCacheTableExists(activeDb)){
-   pwDetailCacheReady=false;pwDetailCacheDb=null;pwDetailCacheStamp='';pwDetailFilterCacheStamp='';
-   lastError=new Error(`Cache Detail Pecah Wilayah belum tersedia pada koneksi database aktif saat menyusun ${label}.`);
-   continue;
-  }
-  try{return task();}
+ for(let attempt=0;attempt<3;attempt++){
+  const activeDb=await pwPrepareDetailCacheForRead();
+  // A DB import can swap the global connection between promise resolution and
+  // this continuation. Never run the sheet query against a different handle.
+  if(!activeDb||db!==activeDb)continue;
+  try{return task(activeDb);}
   catch(error){
    const missing=/no such table:\s*(?:temp\.)?pw_detail_cache/i.test(String(error?.message||error));
-   if(!missing||attempt===1)throw error;
+   if(!missing||attempt===2)throw error;
    lastError=error;
    pwDetailCacheReady=false;pwDetailCacheDb=null;pwDetailCacheStamp='';pwDetailFilterCacheStamp='';
   }
@@ -8906,6 +8964,6 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
-<script src="v95-integration-open-performance-20261208.js?v=20261209-v20-4-preview-detail-cache-lifecycle"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-4-preview-detail-cache-lifecycle"></script>
+<script src="v95-integration-open-performance-20261208.js?v=20261209-v20-5-detail-cache-batch-recovery"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v20-5-detail-cache-batch-recovery"></script>
 </body></html>
