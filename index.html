@@ -509,6 +509,8 @@ body.dark #lpdPage .lpd-table thead th{
 @media(max-width:760px){#customerClearPanel .customer-clear-depo-picker{grid-template-columns:1fr}#customerClearPanel #customerClearDepoSelect{min-height:126px}}
 #customerClearPanel .customer-clear-danger{background:#b42318!important;color:#fff!important;border:1px solid #b42318!important}
 #customerClearPanel .customer-clear-danger:disabled{opacity:.45;cursor:not-allowed}
+/* V95 online mode: the authoritative database is loaded from Supabase after login. */
+#openDbBtn,#restoreBtn{display:none!important}
 @media(max-width:760px){#salesAddDaPanel .sales-add-defaults{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #salesNamePreview table{min-width:1000px;width:100%;border-collapse:separate;border-spacing:0}
 #salesNamePreview th{position:sticky;top:0;background:#eef2f8!important;color:#25324a;z-index:2}
@@ -1523,16 +1525,16 @@ body.v95-tools-modal-open{overflow:hidden}
 <div class="card" id="customerClearPanel" style="margin:12px 0;border:2px solid #e5a5a5">
  <div class="sectiontitle"><div><h3>HAPUS SELURUH DATA CUSTOMER</h3><span class="hint">Mengosongkan data customer dan penugasan saja, tanpa menghapus Master Sales.</span></div><span class="status">Hapus Data Customer</span></div>
  <div class="notice"><b>Yang dihapus hanya data pada tabel <code>customers</code> dan <code>assignments</code>.</b> Pilih depo tertentu untuk membersihkan depo lain saja, atau gunakan Hapus Semua Data Customer untuk seluruh depo. Master Sales/DA, Area Cover, LPD, Trafik Kiriman, Pecah Wilayah, riwayat, pengaturan, serta tabel lain tidak dihapus. Foto/dokumen dan riwayat survei yang disimpan terpisah juga tidak disentuh.</div>
- <div id="customerClearSummary" class="small muted" style="margin-top:9px">Buka database untuk melihat jumlah data.</div>
+ <div id="customerClearSummary" class="small muted" style="margin-top:9px">Menunggu database utama Supabase selesai dimuat setelah login…</div>
  <div class="customer-clear-depo-picker">
   <label for="customerClearDepoSelect"><b>Hapus Customer berdasarkan Depo</b><span class="small muted">Pilih satu atau beberapa depo. Penugasan depo lain tidak dihapus; Customer induk yang masih dipakai depo lain tetap dipertahankan.</span></label>
-  <select id="customerClearDepoSelect" multiple size="5" aria-label="Pilih depo yang customer dan penugasannya akan dihapus"><option value="" disabled>Buka database untuk memuat daftar depo…</option></select>
+  <select id="customerClearDepoSelect" multiple size="5" aria-label="Pilih depo yang customer dan penugasannya akan dihapus"><option value="" disabled>Daftar depo dimuat otomatis setelah login…</option></select>
   <button type="button" class="customer-clear-danger" id="customerClearSelectedBtn" disabled>Hapus Customer Depo Terpilih</button>
  </div>
- <div class="customer-clear-actions"><button type="button" class="customer-clear-danger" id="customerClearAllBtn" disabled>Hapus Semua Data Customer</button><span id="customerClearStatus" class="small muted">Menunggu database dibuka.</span></div>
+ <div class="customer-clear-actions"><button type="button" class="customer-clear-danger" id="customerClearAllBtn" disabled>Hapus Semua Data Customer</button><span id="customerClearStatus" class="small muted">Menunggu database utama Supabase dimuat otomatis.</span></div>
 </div>
 
-<div class="card" style="margin-bottom:12px"><div class="sectiontitle"><h3>Kelola Database SQLite</h3><span class="hint">Buka, backup, atau pulihkan database</span></div><div class="actions" style="gap:9px;flex-wrap:wrap"><button id="openDbBtn" class="primary">Buka database</button><button id="backupBtn" disabled>Backup SQLite</button><button id="restoreBtn">Pulihkan backup</button><input id="dbFile" type="file" accept=".sqlite,.db,.sqlite3" hidden><input id="restoreFile" type="file" accept=".sqlite,.db,.sqlite3" hidden></div><p class="small muted" style="margin:10px 0 0">Gunakan Buka database untuk memilih file SQLite, Backup SQLite untuk menyimpan salinan database aktif, atau Pulihkan backup untuk memuat database dari file cadangan.</p></div><div class="card" id="mainSourceImportCard" style="margin-bottom:12px">
+<div class="card" style="margin-bottom:12px"><div class="sectiontitle"><h3>Cadangan Database</h3><span class="hint">Database utama dimuat otomatis dari Supabase</span></div><div class="actions" style="gap:9px;flex-wrap:wrap"><button id="openDbBtn" class="primary" style="display:none" tabindex="-1" aria-hidden="true">Buka database</button><button id="backupBtn" disabled>Backup SQLite</button><button id="restoreBtn" style="display:none" tabindex="-1" aria-hidden="true">Pulihkan backup</button><input id="dbFile" type="file" accept=".sqlite,.db,.sqlite3" hidden><input id="restoreFile" type="file" accept=".sqlite,.db,.sqlite3" hidden></div><p class="small muted" style="margin:10px 0 0">Data utama sudah dimuat dari Supabase setelah login. Tidak perlu membuka file database secara manual. Backup SQLite hanya untuk menyimpan salinan lokal dari database aktif.</p></div><div class="card" id="mainSourceImportCard" style="margin-bottom:12px">
  <div class="sectiontitle"><h3>Import / Update Data Utama</h3><span class="status">Bisa satu per satu atau sekaligus</span></div>
  <p class="muted">Pilih satu, dua, atau ketiga sumber. Sistem hanya memperbarui sumber yang dipilih. Sumber yang tidak dipilih tetap dipertahankan. Data Customer memakai TXT delimiter <b>|</b>; Master DA dan Area Cover memakai Excel (.xlsx/.xls).</p>
  <div class="main-import-grid">
@@ -6829,7 +6831,7 @@ function lpdParseRawText(rawText,fileName,salesMap){
 async function lpdParseSelectedFiles(){
  try{
   lpdEnsureStore();
-  if(!db)throw new Error('Buka database utama terlebih dahulu.');
+  if(!db)throw new Error('Database utama belum siap. Pastikan sudah login dan pemuatan data Supabase selesai. Tidak perlu membuka file SQLite.');
   const files=[...($('lpdRawFileInput')?.files||[])];
   if(!files.length)throw new Error('Pilih minimal satu file TXT AR025.');
   const salesMap=lpdReadSalesMap();
@@ -6969,7 +6971,7 @@ function salesNameParseDT037(text,fileName){
 }
 async function salesNameCheckFiles(){
  try{
-  if(!db)throw new Error('Buka database utama terlebih dahulu.');
+  if(!db)throw new Error('Database utama belum siap. Pastikan sudah login dan pemuatan data Supabase selesai. Tidak perlu membuka file SQLite.');
   const files=[...($('salesNameRawFile')?.files||[])];
   if(!files.length)throw new Error('Pilih minimal satu file TXT DT037.');
   const parsed=[];
@@ -7227,7 +7229,7 @@ function salesAddDaRenderPreview(){
 }
 async function salesAddDaCheckFiles(){
  try{
-  if(!db)throw new Error('Buka database utama terlebih dahulu.');
+  if(!db)throw new Error('Database utama belum siap. Pastikan sudah login dan pemuatan data Supabase selesai. Tidak perlu membuka file SQLite.');
   const files=[...($('salesAddDaRawFile')?.files||[])];
   if(!files.length)throw new Error('Pilih minimal satu TXT DT037.');
   $('salesAddDaStatus').textContent='Memeriksa file DT037…';
@@ -7337,10 +7339,23 @@ async function salesAddDaCommitRecords(){
 
 // This destructive action deliberately removes only the two core customer
 // tables. Triggers installed by V95 enqueue the corresponding cloud deletions.
+let customerClearWaitTimer=null,customerClearWaitAttempts=0;
 function customerClearRefresh(){
- if(!db)return;
+ if(!db){
+  $('customerClearSummary').textContent='Menunggu database utama Supabase selesai dimuat setelah login…';
+  $('customerClearDepoSelect').innerHTML='<option value="" disabled>Daftar depo akan muncul otomatis setelah login…</option>';
+  $('customerClearSelectedBtn').disabled=true;$('customerClearAllBtn').disabled=true;
+  $('customerClearStatus').textContent='Tidak perlu membuka file SQLite. Panel akan aktif otomatis setelah data Supabase selesai dimuat.';
+  // Recover gracefully if the cloud database becomes available shortly after the UI is drawn.
+  if(!customerClearWaitTimer&&customerClearWaitAttempts<180){
+   customerClearWaitTimer=setTimeout(()=>{customerClearWaitTimer=null;customerClearWaitAttempts++;customerClearRefresh();},1000);
+  }
+  return;
+ }
+ if(customerClearWaitTimer){clearTimeout(customerClearWaitTimer);customerClearWaitTimer=null;}
+ customerClearWaitAttempts=0;
  const c=Number(val('SELECT COUNT(*) n FROM customers').n||0),a=Number(val('SELECT COUNT(*) n FROM assignments').n||0),s=Number(val('SELECT COUNT(*) n FROM sales').n||0);
- $('customerClearSummary').textContent=`Saat ini: ${c.toLocaleString('id-ID')} customer · ${a.toLocaleString('id-ID')} penugasan · ${s.toLocaleString('id-ID')} Master Sales/DA (tetap dipertahankan).`;
+ $('customerClearSummary').textContent=`Database Supabase aktif · ${c.toLocaleString('id-ID')} customer · ${a.toLocaleString('id-ID')} penugasan · ${s.toLocaleString('id-ID')} Master Sales/DA (tetap dipertahankan).`;
  const select=$('customerClearDepoSelect'),previous=[...select.selectedOptions].map(o=>o.value);
  const depots=rows(`SELECT depo,COUNT(*) assignment_count,COUNT(DISTINCT customer_code) customer_count
   FROM assignments WHERE trim(COALESCE(depo,''))<>'' GROUP BY depo
@@ -7353,7 +7368,7 @@ function customerClearRefresh(){
 async function customerClearSelectedDepots(){
  const btn=$('customerClearSelectedBtn'),select=$('customerClearDepoSelect');
  try{
-  if(!db)throw new Error('Buka database utama terlebih dahulu.');
+  if(!db)throw new Error('Database utama belum siap. Pastikan sudah login dan pemuatan data Supabase selesai. Tidak perlu membuka file SQLite.');
   const depots=[...select.selectedOptions].map(o=>o.value).filter(Boolean);
   if(!depots.length)throw new Error('Pilih minimal satu depo pada daftar.');
   const marks=depots.map(()=>'?').join(',');
@@ -7390,7 +7405,7 @@ async function customerClearSelectedDepots(){
 async function customerClearAll(){
  const btn=$('customerClearAllBtn');
  try{
-  if(!db)throw new Error('Buka database utama terlebih dahulu.');
+  if(!db)throw new Error('Database utama belum siap. Pastikan sudah login dan pemuatan data Supabase selesai. Tidak perlu membuka file SQLite.');
   const c=Number(val('SELECT COUNT(*) n FROM customers').n||0),a=Number(val('SELECT COUNT(*) n FROM assignments').n||0);
   if(!c&&!a){toast('Data Customer dan penugasan sudah kosong.');customerClearRefresh();return;}
   const msg=`KONFIRMASI HAPUS DATA CUSTOMER\n\nAkan menghapus:\n• ${c.toLocaleString('id-ID')} baris Customer\n• ${a.toLocaleString('id-ID')} baris Penugasan DA\n\nTetap dipertahankan:\n• Master Sales/DA\n• Area Cover\n• Data LPD, Trafik Kiriman, Pecah Wilayah, riwayat dan pengaturan lainnya\n• Foto/dokumen serta riwayat survei pada penyimpanan terpisah\n\nTindakan ini tidak dapat dibatalkan dari aplikasi. Lanjutkan?`;
@@ -7581,7 +7596,7 @@ function lpdExcelValue(v,col){
 async function lpdExportExcel(){
  try{
   if(!window.ExcelJS)throw new Error('Library ExcelJS belum siap. Periksa koneksi internet.');
-  if(!db)throw new Error('Buka database utama terlebih dahulu.');
+  if(!db)throw new Error('Database utama belum siap. Pastikan sudah login dan pemuatan data Supabase selesai. Tidak perlu membuka file SQLite.');
   lpdEnsureStore();
   const data=rows(`SELECT * FROM lpd_records ORDER BY COALESCE(source_site,''),id`);
   const wb=new ExcelJS.Workbook();wb.creator='Customer Data Studio';wb.subject='LPD';wb.title='LPD';
@@ -7730,5 +7745,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261208-da-master-sales-ref-labels-2"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261208-open-performance-1"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v18-customer-clear-add-da"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261209-v18-customer-clear-add-da-autoload"></script>
 </body></html>
