@@ -42,18 +42,18 @@
   let lat=num(latValue),lon=num(lonValue);
   if(Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180)return {lat,lon};
   const s=String(value||'').toUpperCase();
-  const m=s.match(/([NS])\\s*(-?\\d+(?:[.,]\\d+)?)\\s*[,; ]*\\s*([EW])\\s*(-?\\d+(?:[.,]\\d+)?)/);
+  const m=s.match(/([NS])\s*(-?\d+(?:[.,]\d+)?)\s*[,; ]*\s*([EW])\s*(-?\d+(?:[.,]\d+)?)/);
   if(m){
    lat=num(m[2]);lon=num(m[4]);
    if(m[1]==='S')lat=-Math.abs(lat);else lat=Math.abs(lat);
    if(m[3]==='W')lon=-Math.abs(lon);else lon=Math.abs(lon);
    return Number.isFinite(lat)&&Number.isFinite(lon)?{lat,lon}:null;
   }
-  const parts=s.match(/-?\\d+(?:[.,]\\d+)?/g);
+  const parts=s.match(/-?\d+(?:[.,]\d+)?/g);
   if(parts&&parts.length>=2){lat=num(parts[0]);lon=num(parts[1]);if(Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180)return {lat,lon}}
   return null;
  }
- function weekNorm(v){return String(v||'').replace(/\\s/g,'').replace(/[–—−]/g,'-').replace(/^PEKAN/i,'');}
+ function weekNorm(v){return String(v||'').replace(/\s/g,'').replace(/[–—−]/g,'-').replace(/^PEKAN/i,'');}
  function expandWeeks(v){const w=weekNorm(v);return w==='1-2-3-4'?['1-3','2-4']:[w];}
  function uniqueCustomers(rows){
   const seen=new Map();
@@ -84,12 +84,12 @@
    let da,route,week;
    if(hasDbll&&scenario==='TOBE'){
     const label=clean(pick(r,hm,['DA TOBE']));
-    da=clean(pick(r,hm,['Kd DA TOBE','Kode DA TOBE']))||((label.match(/^\\s*(\\d{3,8})/)||[])[1]||'');
+    da=clean(pick(r,hm,['Kd DA TOBE','Kode DA TOBE']))||((label.match(/^\s*(\d{3,8})/)||[])[1]||'');
     route=clean(pick(r,hm,['R TOBE']));
     week=weekNorm(pick(r,hm,['P TOBE']));
    }else{
     da=clean(pick(r,hm,['Kd DA','DA Code']));
-    if(!da){const label=clean(pick(r,hm,['DA']));da=(label.match(/^\\s*(\\d{3,8})/)||[])[1]||label}
+    if(!da){const label=clean(pick(r,hm,['DA']));da=(label.match(/^\s*(\d{3,8})/)||[])[1]||label}
     route=clean(pick(r,hm,['R','HP','Rute']));
     week=weekNorm(pick(r,hm,['P','Minggu','Pekan']));
    }
@@ -111,13 +111,13 @@
   const entries=[];
   for(let i=0;i<aoa.length;i++){
    const title=clean(aoa[i]?.[0]).toUpperCase();
-   if(!/^PEKAN\\s*[12]/.test(title))continue;
+   if(!/^PEKAN\s*[12]/.test(title))continue;
    const week=title.includes('2')?'2-4':'1-3';
    let headerRow=-1;
    for(let j=i+1;j<Math.min(i+6,aoa.length);j++)if(clean(aoa[j]?.[0]).toUpperCase()==='NAMA ASP'){headerRow=j;break}
    if(headerRow<0)continue;
    let end=aoa.length;
-   for(let j=headerRow+1;j<aoa.length;j++)if(/^PEKAN\\s*[12]/i.test(clean(aoa[j]?.[0]))){end=j;break}
+   for(let j=headerRow+1;j<aoa.length;j++)if(/^PEKAN\s*[12]/i.test(clean(aoa[j]?.[0]))){end=j;break}
    let asp='',nopol='',vehicle='',team='';
    for(let r=headerRow+2;r<end;r++){
     const row=aoa[r]||[];
@@ -127,7 +127,7 @@
     const dayCols=[['SENIN',4],['SELASA',7],['RABU',10],['KAMIS',13],['JUMAT',16],['SABTU',19]];
     for(const [day,col] of dayCols){
      const da=clean(row[col]),routeText=clean(row[col+2]);
-     const mt=routeText.match(/^(\\d+)\\s*\\.\\s*(\\d+\\s*-\\s*\\d+)$/);
+     const mt=routeText.match(/^(\d+)\s*\.\s*(\d+\s*-\s*\d+)$/);
      if(!da||!mt)continue;
      entries.push({asp,nopol,vehicle,team,day,da,route:mt[1],week:weekNorm(mt[2])});
     }
@@ -161,7 +161,7 @@
   if(!data||!Array.isArray(data.customers)||!Array.isArray(data.trafficBlocks))throw new Error('Respons CustomerStudio tidak lengkap.');
   state.source='customerstudio';state.workbook=null;state.customerRows=data.customers;state.trafficBlocks=data.trafficBlocks;state.areaRows=data.areaAsp||[];state.aspRoster=data.aspRoster||[];
   state.dataInfo={depo:data.depo,plan:data.plan,scenario:data.scenario,summary:data.summary};
-  setDepot(data.depo,'Depo '+data.depo,'','');
+  const saved=state.depotList.find(d=>norm(d.code)===norm(data.depo));\n  setDepot(data.depo,saved?.name||('Depo '+data.depo),saved?.lat??'',saved?.lon??'');
   fillScheduleControls();
   setStatus('Sumber CustomerStudio berhasil dimuat · '+data.customers.length.toLocaleString('id-ID')+' customer ber-GPS · '+data.trafficEntries.length.toLocaleString('id-ID')+' jadwal DA/ASP · '+data.scenario+' · '+(data.plan?.name||'Simulasi'),'ok');
  }
@@ -347,10 +347,10 @@
   $('rpSourceHint').textContent=live?'Data diambil langsung dan read-only dari CustomerStudio V95. Excel asli tidak diperlukan.':'Import workbook asli yang memiliki DB LL/Customer Aktif, AREA ASP, TRAFIK, dan bila ada KM BBM.';
  }
  function renderUi(){
-  const nav=document.querySelector('.nav'),trafficNav=nav?.querySelector('[data-page="trafficPage"]');
+  const nav=document.querySelector('.nav'),trafficNav=nav?.querySelector('[data-page="trafficPage"]'),trafficPage=$('trafficPage');
   if(nav&&!nav.querySelector('[data-page="routePlannerPage"]')){
    const b=document.createElement('button');b.type='button';b.dataset.page='routePlannerPage';b.innerHTML='<span class="ico">🧭</span>Route Planner ASP/DA';
-   b.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();if(typeof window.setPage==='function')window.setPage('routePlannerPage');else openPage();document.getElementById('pageTitle').textContent='Route Planner ASP/DA';});
+   b.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();openPage();document.getElementById('pageTitle').textContent='Route Planner ASP/DA';});
    if(trafficNav)trafficNav.insertAdjacentElement('afterend',b);else nav.appendChild(b);
   }
   if(!document.getElementById('routePlannerPage')){
