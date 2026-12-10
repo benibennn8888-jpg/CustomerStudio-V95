@@ -160,7 +160,7 @@
  function applyLiveData(data){
   if(!data||!Array.isArray(data.customers)||!Array.isArray(data.trafficBlocks))throw new Error('Respons CustomerStudio tidak lengkap.');
   state.source='customerstudio';state.workbook=null;state.customerRows=data.customers;state.trafficBlocks=data.trafficBlocks;state.areaRows=data.areaAsp||[];state.aspRoster=data.aspRoster||[];
-  state.dataInfo={depo:data.depo,plan:data.plan,scenario:data.scenario,summary:data.summary};
+  state.dataInfo={depo:data.depo,plan:data.plan,scenario:data.scenario,summary:data.summary,dbllRows:data.dbllRows||[],areaAsp:data.areaAsp||[],aspRoster:data.aspRoster||[],trafficEntries:data.trafficEntries||[]};
   const saved=state.depotList.find(d=>norm(d.code)===norm(data.depo));
   setDepot(data.depo,saved?.name||('Depo '+data.depo),saved?.lat??'',saved?.lon??'');
   fillScheduleControls();
