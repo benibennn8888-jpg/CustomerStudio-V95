@@ -325,21 +325,144 @@
    setStatus('Selesai: '+state.allResults.length+' rute berhasil, '+state.skipped.length+' dilewati.','ok');
   }finally{$('rpOptimizeAsp').disabled=$('rpOptimizeDa').disabled=$('rpOptimizeAllDa').disabled=false;}
  }
+
+ const DEFAULT_FUEL=[
+  {type:'ENGKEL',ratio:7,fuel:'Solar',price:6800},
+  {type:'DOUBLE',ratio:6,fuel:'Solar',price:6800},
+  {type:'L300',ratio:8,fuel:'Solar',price:6800},
+  {type:'MOTOR',ratio:40,fuel:'Pertalite',price:6800}
+ ];
+ let fuelSettings=(()=>{try{const a=JSON.parse(localStorage.getItem('routePlannerVehicleSettings')||'null');return Array.isArray(a)&&a.length?a:DEFAULT_FUEL.map(x=>({...x}))}catch(_){return DEFAULT_FUEL.map(x=>({...x}))}})();
+ function renderFuelSettings(){
+  const host=$('rpFuelSettings');if(!host)return;
+  host.innerHTML=fuelSettings.map((v,i)=>'<div class="rp-fuel-row"><label>Kendaraan<input data-rpfuel="type" data-i="'+i+'" value="'+esc(v.type)+'" placeholder="ENGKEL"></label><label>Rasio km/l<input data-rpfuel="ratio" data-i="'+i+'" type="number" min="0.01" step="0.01" value="'+esc(v.ratio)+'"></label><label>Jenis BBM<input data-rpfuel="fuel" data-i="'+i+'" value="'+esc(v.fuel||'')+'" placeholder="Solar"></label><label>Harga/liter<input data-rpfuel="price" data-i="'+i+'" type="number" min="0" step="100" value="'+esc(v.price)+'"></label><button type="button" data-rpfuel-remove="'+i+'">Hapus</button></div>').join('');
+  host.querySelectorAll('[data-rpfuel-remove]').forEach(b=>b.addEventListener('click',()=>{fuelSettings.splice(Number(b.dataset.rpfuelRemove),1);renderFuelSettings()}));
+ }
+ function saveFuelSettings(){
+  const next=fuelSettings.map(v=>({...v}));
+  $('rpFuelSettings').querySelectorAll('[data-rpfuel]').forEach(el=>{
+   const i=Number(el.dataset.i),field=el.dataset.rpfuel;next[i][field]=field==='ratio'||field==='price'?Number(el.value):el.value.trim();
+  });
+  if(next.some(v=>!v.type||!Number.isFinite(v.ratio)||v.ratio<=0||!Number.isFinite(v.price)||v.price<0))throw new Error('Jenis kendaraan, rasio km/l, dan harga BBM harus diisi benar.');
+  if(new Set(next.map(v=>norm(v.type))).size!==next.length)throw new Error('Jenis kendaraan tidak boleh duplikat.');
+  fuelSettings=next;localStorage.setItem('routePlannerVehicleSettings',JSON.stringify(fuelSettings));
+  setStatus('Pengaturan kendaraan dan BBM tersimpan di browser.','ok');
+ }
+ function fuelRule(vehicle){
+  const item=fuelSettings.find(v=>norm(v.type)===norm(vehicle));
+  if(item)return {ratio:Number(item.ratio),price:Number(item.price)};
+  const d={ENGKEL:7,DOUBLE:6,L300:8,MOTOR:40},key=String(vehicle||'').toUpperCase();
+  return {ratio:d[key]||8,price:6800};
+ }
+ function kmBbmTemplate(data){
+  const roster=data?.aspRoster||[];
+  const names=new Map();
+  for(const a of roster)if(a.asp_code)names.set(norm(a.asp_code),a);
+  for(const e of (data?.trafficEntries||[]))if(e.aspCode&&!names.has(norm(e.aspCode)))names.set(norm(e.aspCode),{asp_code:e.aspCode,asp_name:e.asp,nopol:e.nopol,vehicle_type:e.vehicle,depo:data.depo});
+  const aoa=[['TOBE'],[],['DEPO','NOPOL','ASP','JENIS KENDARAAN','TIM','1-3','','','','','','','','','','','', '','2-4']];
+  const days=['SENIN','SELASA','RABU','KAMIS','JUMAT','SABTU'];
+  const dayRow=Array(31).fill('');dayRow[5]='SENIN';dayRow[7]='SELASA';dayRow[9]='RABU';dayRow[11]='KAMIS';dayRow[13]='JUMAT';dayRow[15]='SABTU';dayRow[17]='TOTAL';
+  dayRow[18]='SENIN';dayRow[20]='SELASA';dayRow[22]='RABU';dayRow[24]='KAMIS';dayRow[26]='JUMAT';dayRow[28]='SABTU';dayRow[30]='TOTAL';
+  const sub=Array(31).fill('');for(let c=5;c<17;c+=2){sub[c]='KM PP';sub[c+1]='BBM'}for(let c=18;c<30;c+=2){sub[c]='KM PP';sub[c+1]='BBM'}
+  aoa.push(dayRow,sub);
+  for(const a of names.values())aoa.push([data.depo||a.depo||'',a.nopol||'',a.asp_name||a.asp_code||'',a.vehicle_type||'',a.team||'']);
+  aoa.push(['','','','TOTAL','TOTAL']);
+  const ws=XLSX.utils.aoa_to_sheet(aoa);
+  ws['!merges']=[{s:{r:2,c:5},e:{r:2,c:16}},{s:{r:2,c:18},e:{r:2,c:29}}];
+  ws['!cols']=[{wch:14},{wch:20},{wch:14},{wch:16},{wch:8},...Array.from({length:26},()=>({wch:12}))];
+  return ws;
+ }
+ function buildLiveWorkbook(){
+  const data=state.dataInfo||{},wb=XLSX.utils.book_new();
+  const dbHeaders=['Customer','Nama Customer','Alamat','Kecamatan','Kelurahan','LK','NUK','R','P','DA','Kd DA','DEPO','AREA','TEAM','URUT','Titik GPS','HB','No. Identitas','Status Customer','Tipe Rute','DIV','DA TOBE','R TOBE','P TOBE','KETERANGAN'];
+  const dbRows=[dbHeaders];
+  for(const r of data.dbllRows||[])dbRows.push([
+   r.customer_code||'',r.customer_label||'',r.alamat||'',r.district_label||'',r.kelurahan||'',r.lk||'',r.nuk||'',
+   r.rute_asis||'',r.pekan_asis||'',r.da_asis_label||r.da_asis||'',r.da_asis||'',r.depo||'',r.area||'',r.team||'',r.urut||'',r.gps||'',r.hb||'',r.no_identitas||'',r.status_customer||'',r.tipe_rute||'',r.divisi||'',
+   r.da_tobe_label||r.da_tobe||'',r.rute_tobe||'',r.pekan_tobe||'',r.keterangan||'Tetap'
+  ]);
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(dbRows),'DB LL');
+  const area=[['ASP','NAMA ASP','NOPOL','JENIS KENDARAAN','DEPO','KECAMATAN','KODE KEC','PODES','KINE','KM']];
+  for(const a of data.areaAsp||[])area.push([a.asp_code||'',(data.aspRoster||[]).find(x=>norm(x.asp_code)===norm(a.asp_code))?.asp_name||'',(data.aspRoster||[]).find(x=>norm(x.asp_code)===norm(a.asp_code))?.nopol||'',(data.aspRoster||[]).find(x=>norm(x.asp_code)===norm(a.asp_code))?.vehicle_type||'',a.depo||'',a.district_label||'',a.district_key||'',a.podes||'',a.kine||'',a.distance_km||'']);
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(area),'AREA ASP');
+  const trafik=[['ASP','NOPOL','JENIS KENDARAAN','TIM','HARI','DA','RUTE','PEKAN']];
+  for(const e of data.trafficEntries||[])trafik.push([e.asp,e.nopol,e.vehicle,e.team,e.day,e.da,e.route,e.week]);
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(trafik),'TRAFIK');
+  XLSX.utils.book_append_sheet(wb,kmBbmTemplate(data),'KM BBM');
+  return wb;
+ }
+ function writeKmBbm(wb){
+  const ws=wb.Sheets['KM BBM'];if(!ws)return {updated:0,bbmUpdated:0,notMatched:[]};
+  const rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:true});
+  const tobe=rows.findIndex(r=>(r||[]).some(v=>clean(v).toUpperCase()==='TOBE'));
+  const headerRow=rows.findIndex((r,i)=>i>tobe&&(r||[]).some(v=>norm(v)==='depo')&&(r||[]).some(v=>norm(v)==='asp')&&(r||[]).some(v=>norm(v)==='nopol'));
+  if(headerRow<0)return {updated:0,bbmUpdated:0,notMatched:['Header KM BBM tidak dikenali']};
+  const header=rows[headerRow]||[],cAsp=header.findIndex(v=>norm(v)==='asp'),cVehicle=header.findIndex(v=>norm(v).includes('jeniskendaraan'));
+  const subRow=rows.findIndex((r,i)=>i>headerRow&&i<=headerRow+8&&(r||[]).some(v=>norm(v)==='kmpp'));
+  if(subRow<0)return {updated:0,bbmUpdated:0,notMatched:['Header KM PP/BBM tidak ditemukan']};
+  const dayRow=subRow-1,dayNames=DAY,weekNames=['1-3','2-4'],dayCols={};
+  let activeWeek='',activeDay='';
+  for(let c=5;c<(rows[subRow]||[]).length;c++){
+   const wk=clean((rows[headerRow]||[])[c]).replace(/\s/g,'').replace(/[–—−]/g,'-');if(weekNames.includes(wk))activeWeek=wk;
+   const dy=clean((rows[dayRow]||[])[c]).toUpperCase();if(dayNames.includes(dy))activeDay=dy;if(dy==='TOTAL')activeDay='';
+   if(norm((rows[subRow]||[])[c])==='kmpp'&&activeWeek&&activeDay)dayCols[activeWeek+'|'+activeDay]=c;
+  }
+  const totalRow=rows.findIndex((r,i)=>i>subRow&&(r||[]).some(v=>norm(v)==='total'));
+  const end=totalRow>=0?totalRow:rows.length,dataStart=subRow+1;
+  const key=v=>norm(v);let updated=0,bbmUpdated=0,notMatched=[];
+  for(let r=dataStart;r<end;r++)for(const [wk,day] of Object.entries(dayCols)){
+   const c=dayCols[wk+'|'+day];
+   const a=XLSX.utils.encode_cell({r,c}),b=XLSX.utils.encode_cell({r,c:c+1});
+   if(ws[a]){ws[a].v='';ws[a].t='s';delete ws[a].f}
+   if(ws[b]){ws[b].v='';ws[b].t='s';delete ws[b].f}
+  }
+  const dataResults=state.allResults.filter(x=>x.type==='ASP');
+  for(const result of dataResults){
+   const rowIndex=rows.findIndex((r,i)=>i>=dataStart&&i<end&&key(r[cAsp])===key(result.asp));
+   const col=dayCols[weekNorm(result.week)+'|'+String(result.day||'').toUpperCase()];
+   if(col===undefined){notMatched.push(result.asp+' '+result.day+' '+result.week+': header hari/pekan tidak ditemukan');continue}
+   if(rowIndex<0){notMatched.push(result.asp+': nama ASP belum ada di baris KM BBM');continue}
+   const km=Number(result.distance||0)/1000,{ratio,price}=fuelRule(rows[rowIndex][cVehicle]);
+   const kmCell=XLSX.utils.encode_cell({r:rowIndex,c:col}),bbmCell=XLSX.utils.encode_cell({r:rowIndex,c:col+1});
+   ws[kmCell]={...(ws[kmCell]||{}),t:'n',v:Math.round(km*100)/100,z:'#,##0.00'};
+   ws[bbmCell]={...(ws[bbmCell]||{}),t:'n',v:Math.round(km/ratio*price),z:'"Rp" #,##0'};
+   updated++;bbmUpdated++;
+  }
+  return {updated,bbmUpdated,notMatched};
+ }
+
  function exportResults(){
   if(!window.XLSX||!state.allResults.length)throw new Error('Belum ada hasil optimasi untuk diekspor.');
-  const wb=state.workbook||XLSX.utils.book_new();
-  ['ASP','DA','REKAP DA','LOG OPTIMASI'].forEach(n=>{if(wb.SheetNames.includes(n)){delete wb.Sheets[n];wb.SheetNames=wb.SheetNames.filter(x=>x!==n)}});
+  const wb=state.workbook||buildLiveWorkbook();
+  const km=writeKmBbm(wb);
+  ['ASP','DA','REKAP DA','NUK','LOG OPTIMASI','Visit Order','Route Summary'].forEach(n=>{if(wb.SheetNames.includes(n)){delete wb.Sheets[n];wb.SheetNames=wb.SheetNames.filter(x=>x!==n)}});
   const detail=[['Jenis','ASP','Hari','Pekan','DA','Rute','Urutan','Kode Customer','Nama Toko','Alamat','Kecamatan','Depo','Latitude','Longitude','KM Segmen','Menit Segmen','Total KM Rute']];
-  for(const r of state.allResults){
-   const stops=r.order.filter(x=>x.code!=='DEPO'&&x.code!=='KEMBALI');
-   stops.forEach((p,i)=>{const leg=r.legs[i]||{};detail.push([r.type,r.asp||'',r.day||'',r.week,r.da||'',r.route||'',i+1,p.code,p.name,p.address,p.kecamatan,p.depo,p.lat,p.lon,Number(leg.distance||0)/1000,Math.round(Number(leg.duration||0)/60),r.distance/1000]);});
+  const aspRows=[...detail],daRows=[...detail],summary=[['Jenis','ASP / DA','Hari','Rute','Pekan','Customer','Total KM','Menit']];
+  const nukMap=new Map();
+  for(const result of state.allResults){
+   const stops=result.order.filter(p=>p.code!=='DEPO'&&p.code!=='KEMBALI');
+   summary.push([result.type,result.asp||result.da||'',result.day||'',result.route||'',result.week,stops.length,result.distance/1000,Math.round(result.duration/60)]);
+   stops.forEach((p,i)=>{
+    const leg=result.legs[i]||{},row=[result.type,result.asp||'',result.day||'',result.week,result.da||'',result.route||'',i+1,p.code,p.name,p.address,p.kecamatan,p.depo,p.lat,p.lon,Number(leg.distance||0)/1000,Math.round(Number(leg.duration||0)/60),result.distance/1000];
+    (result.type==='ASP'?aspRows:daRows).push(row);
+    if(result.type==='DA'){
+     const site=/CLC|2612/i.test(String(result.depo||''))?'222612':/PWK|2613/i.test(String(result.depo||''))?'222613':'';
+     const key=[site,result.da,p.code,result.route].join('|');
+     const old=nukMap.get(key)||{site,da:result.da,code:p.code,hp:result.route,nuk:['','','','']};
+     const order=String(i+1);
+     if(result.week==='1-3'){old.nuk[0]=order;old.nuk[2]=order}else if(result.week==='2-4'){old.nuk[1]=order;old.nuk[3]=order}
+     nukMap.set(key,old);
+    }
+   });
   }
-  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(detail),'Visit Order');
-  const summary=[['Jenis','ASP / DA','Hari','Rute','Pekan','Customer','Total KM','Menit']];
-  for(const r of state.allResults)summary.push([r.type,r.asp||r.da||'',r.day||'',r.route||'',r.week,r.order.length-2,r.distance/1000,Math.round(r.duration/60)]);
-  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(summary),'Route Summary');
-  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Task','Alasan'],...state.skipped.map(x=>[x.task,x.reason])]),'LOG OPTIMASI');
-  XLSX.writeFile(wb,'CustomerStudio_RoutePlanner_'+(state.dataInfo?.depo||'Export')+'.xlsx');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aspRows),'ASP');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(daRows),'DA');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(summary),'REKAP DA');
+  const nuk=[['kode site','kode da','kode customer','HP','NUK1','NUK2','NUK3','NUK4'],...[...nukMap.values()].map(x=>[x.site,x.da,x.code,x.hp,...x.nuk])];
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(nuk),'NUK');
+  const log=[['Jenis','Keterangan'],['Sumber Data',state.source],['Depo',state.dataInfo?.depo||''],['Skenario',state.dataInfo?.scenario||''],['Rute berhasil',state.allResults.length],['KM PP terisi',km.updated],['BBM dihitung',km.bbmUpdated],['Rute dilewati',state.skipped.length],...km.notMatched.map(x=>['KM BBM tidak cocok',x]),...state.skipped.map(x=>['DILEWATI',x.task+' — '+x.reason])];
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(log),'LOG OPTIMASI');
+  XLSX.writeFile(wb,'CustomerStudio_RoutePlanner_'+(state.dataInfo?.depo||'Hasil')+'.xlsx');
  }
  function setSourceMode(){
   const live=$('rpSourceMode').value==='customerstudio';
@@ -357,12 +480,12 @@
    const section=document.createElement('section');section.id='routePlannerPage';section.className='page';
    section.innerHTML='<div class="sectiontitle"><div><h2>Route Planner ASP / DA</h2><span class="hint">Optimasi perjalanan harian dengan sumber Excel atau data CustomerStudio V95.</span></div></div>'+
     '<style id="v95RoutePlannerStyle">'+
-    '#routePlannerPage .rp-grid{display:grid;grid-template-columns:minmax(280px,350px) minmax(0,1fr);gap:12px;align-items:start}#routePlannerPage .rp-card{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:13px;margin-bottom:12px;min-width:0}#routePlannerPage .rp-card h3{font-size:13px;margin:0 0 9px}#routePlannerPage label{display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:700;color:var(--muted);min-width:0}#routePlannerPage input,#routePlannerPage select{width:100%;box-sizing:border-box;min-width:0;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}#routePlannerPage button{padding:8px 11px;border-radius:8px;font-size:11px}#routePlannerPage .rp-fields{display:grid;grid-template-columns:1fr 1fr;gap:8px}#routePlannerPage .rp-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}#routePlannerPage .rp-primary{background:var(--blue,#315efb);color:#fff}#routePlannerPage .rp-source-hint{font-size:11px;color:var(--muted);margin-top:6px;line-height:1.45}#routePlannerPage .rp-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}#routePlannerPage .rp-kpi{padding:11px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}#routePlannerPage .rp-kpi small{display:block;color:var(--muted);font-size:10px}#routePlannerPage .rp-kpi b{font-size:19px}#routePlannerPage #rpMap{height:510px;background:#e7eef2;border-radius:9px;z-index:1}#routePlannerPage .rp-tablewrap{max-height:340px;overflow:auto}#routePlannerPage table{width:100%;border-collapse:collapse;font-size:11px}#routePlannerPage th,#routePlannerPage td{padding:7px;border-bottom:1px solid var(--line);text-align:left}#routePlannerPage th{background:var(--head,#f2f5f9);position:sticky;top:0;z-index:2}@media(max-width:950px){#routePlannerPage .rp-grid{grid-template-columns:1fr}#routePlannerPage .rp-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}'+
+    '#routePlannerPage .rp-grid{display:grid;grid-template-columns:minmax(280px,350px) minmax(0,1fr);gap:12px;align-items:start}#routePlannerPage .rp-card{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:13px;margin-bottom:12px;min-width:0}#routePlannerPage .rp-card h3{font-size:13px;margin:0 0 9px}#routePlannerPage label{display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:700;color:var(--muted);min-width:0}#routePlannerPage input,#routePlannerPage select{width:100%;box-sizing:border-box;min-width:0;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}#routePlannerPage button{padding:8px 11px;border-radius:8px;font-size:11px}#routePlannerPage .rp-fields{display:grid;grid-template-columns:1fr 1fr;gap:8px}#routePlannerPage .rp-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}#routePlannerPage .rp-primary{background:var(--blue,#315efb);color:#fff}#routePlannerPage .rp-source-hint{font-size:11px;color:var(--muted);margin-top:6px;line-height:1.45}#routePlannerPage .rp-fuel-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}#routePlannerPage .rp-fuel-row label{font-size:10px}#routePlannerPage .rp-fuel-row button{align-self:end}@media(max-width:450px){#routePlannerPage .rp-fuel-row{grid-template-columns:1fr 1fr}}#routePlannerPage .rp-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}#routePlannerPage .rp-kpi{padding:11px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}#routePlannerPage .rp-kpi small{display:block;color:var(--muted);font-size:10px}#routePlannerPage .rp-kpi b{font-size:19px}#routePlannerPage #rpMap{height:510px;background:#e7eef2;border-radius:9px;z-index:1}#routePlannerPage .rp-tablewrap{max-height:340px;overflow:auto}#routePlannerPage table{width:100%;border-collapse:collapse;font-size:11px}#routePlannerPage th,#routePlannerPage td{padding:7px;border-bottom:1px solid var(--line);text-align:left}#routePlannerPage th{background:var(--head,#f2f5f9);position:sticky;top:0;z-index:2}@media(max-width:950px){#routePlannerPage .rp-grid{grid-template-columns:1fr}#routePlannerPage .rp-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}'+
     '</style><div class="rp-grid"><aside>'+
     '<div class="rp-card"><h3>1. Sumber Data</h3><label>Metode sumber<select id="rpSourceMode"><option value="excel">Import workbook Excel asli</option><option value="customerstudio">Ambil dari CustomerStudio</option></select></label><div id="rpSourceHint" class="rp-source-hint"></div><div id="rpExcelSource" style="margin-top:9px"><label>Workbook Excel<input type="file" id="rpExcelFile" accept=".xlsx,.xls"></label><label style="margin-top:8px">Skenario DB LL<select id="rpExcelScenario"><option value="TOBE">DA/R/P TOBE</option><option value="ASIS">DA/R/P ASIS</option></select></label></div><div id="rpLiveSource" hidden style="margin-top:9px"><div class="rp-fields"><label>Depo<select id="rpLiveDepo"></select></label><label>Simulasi Trafik<select id="rpLivePlan"></select></label><label>Skenario<select id="rpLiveScenario"><option value="TOBE">TOBE</option><option value="ASIS">ASIS</option></select></label></div><div class="rp-actions"><button class="rp-primary" type="button" id="rpLoadCustomerStudio">Ambil Data CustomerStudio</button><button type="button" id="rpRefreshPlans">Muat Simulasi</button></div></div></div>'+
     '<div class="rp-card"><h3>2. Master Koordinat Depo</h3><label>Depo tersimpan<select id="rpDepotSaved"></select></label><div class="rp-fields" style="margin-top:8px"><label>Kode Depo<input id="rpDepotCode" placeholder="2612-CLC"></label><label>Nama Depo<input id="rpDepotName" value="Depo"></label><label>Latitude<input id="rpDepotLat" placeholder="-7.51009"></label><label>Longitude<input id="rpDepotLon" placeholder="109.051955"></label></div><div class="rp-actions"><button type="button" id="rpSaveDepot">Simpan Koordinat Depo</button></div></div>'+
-    '<div class="rp-card"><h3>3. Optimasi ASP</h3><div class="rp-fields"><label>ASP<select id="rpAsp" disabled><option>Pilih ASP</option></select></label><label>Hari<select id="rpDay" disabled><option value="ALL">Semua Hari</option>'+DAY.map(d=>'<option value="'+d+'">'+DAY_LABEL[d]+'</option>').join('')+'</select></label><label>Pekan<select id="rpWeek" disabled><option value="ALL">Semua Pekan</option><option value="1-3">Pekan 1–3</option><option value="2-4">Pekan 2–4</option></select></label></div><div class="rp-actions"><button id="rpOptimizeAsp" class="rp-primary" disabled>Optimasi ASP Terpilih</button><button id="rpOptimizeAllAsp" disabled>Optimasi Semua ASP</button></div><div class="rp-source-hint" id="rpAspSummary">Belum ada jadwal.</div></div>'+
-    '<div class="rp-card"><h3>4. Optimasi DA</h3><div class="rp-fields"><label>DA<select id="rpDa" disabled><option>Pilih DA</option></select></label><label>Rute<select id="rpDaRoute" disabled><option value="ALL">Semua Rute</option>'+[1,2,3,4,5,6].map(n=>'<option value="'+n+'">Rute '+n+'</option>').join('')+'</select></label><label>Pekan<select id="rpDaWeek" disabled><option value="ALL">Semua Pekan</option><option value="1-3">Pekan 1–3</option><option value="2-4">Pekan 2–4</option></select></label></div><div class="rp-actions"><button id="rpOptimizeDa" class="rp-primary" disabled>Optimasi DA Terpilih</button><button id="rpOptimizeAllDa" disabled>Optimasi Semua DA</button></div></div>'+
+    '<div class="rp-card"><h3>3. Pengaturan Kendaraan & BBM</h3><div id="rpFuelSettings"></div><div class="rp-actions"><button id="rpAddVehicle" type="button">+ Tambah Kendaraan</button><button id="rpSaveFuel" type="button">Simpan Pengaturan</button></div><div class="rp-source-hint">BBM = KM PP ÷ rasio km/liter × harga/liter. Pengaturan tersimpan di browser ini.</div></div><div class="rp-card"><h3>3. Optimasi ASP</h3><div class="rp-fields"><label>ASP<select id="rpAsp" disabled><option>Pilih ASP</option></select></label><label>Hari<select id="rpDay" disabled><option value="ALL">Semua Hari</option>'+DAY.map(d=>'<option value="'+d+'">'+DAY_LABEL[d]+'</option>').join('')+'</select></label><label>Pekan<select id="rpWeek" disabled><option value="ALL">Semua Pekan</option><option value="1-3">Pekan 1–3</option><option value="2-4">Pekan 2–4</option></select></label></div><div class="rp-actions"><button id="rpOptimizeAsp" class="rp-primary" disabled>Optimasi ASP Terpilih</button><button id="rpOptimizeAllAsp" disabled>Optimasi Semua ASP</button></div><div class="rp-source-hint" id="rpAspSummary">Belum ada jadwal.</div></div>'+
+    '<div class="rp-card"><h3>4. Optimasi DA</h3><div class="rp-fields"><label>DA<select id="rpDa" disabled><option>Pilih DA</option></select></label><label>Rute<select id="rpDaRoute" disabled><option value="ALL">Semua Rute</option>'+[1,2,3,4,5,6].map(n=>'<option value="'+n+'">Rute '+n+'</option>').join('')+'</select></label><label>Pekan<select id="rpDaWeek" disabled><option value="ALL">Semua Pekan</option><option value="1-3">Pekan 1–3</option><option value="2-4">Pekan 2–4</option></select></label></div><div class="rp-actions"><button id="rpOptimizeDa" class="rp-primary" disabled>Optimasi DA Terpilih</button><button id="rpOptimizeAllDa" disabled>Optimasi Semua DA</button><button id="rpOptimizeAllCombined" disabled>Optimasi Semua DA + ASP</button></div></div>'+
     '<div class="rp-card"><div class="rp-actions"><button id="rpExport" disabled>Export Hasil Excel</button><button id="rpReset">Reset Hasil</button></div><div id="rpStatus" class="notice" style="margin-top:9px">Pilih sumber data terlebih dahulu.</div></div></aside>'+
     '<div><div class="rp-kpis"><div class="rp-kpi"><small>Total customer rute</small><b id="rpCustomerCount">0</b></div><div class="rp-kpi"><small>Total customer terjadwal</small><b id="rpScheduleCount">0</b></div><div class="rp-kpi"><small>Total jarak</small><b id="rpTotalKm">— km</b></div><div class="rp-kpi"><small>Estimasi berkendara</small><b id="rpDuration">—</b></div></div>'+
     '<div class="rp-card" style="margin-top:12px"><div class="rp-fields"><label>Pilih hasil optimasi untuk peta<select id="rpMapResultSelect" disabled></select></label><label>Jenis hasil<select id="rpMapType"><option value="ALL">Semua</option><option value="ASP">ASP</option><option value="DA">DA</option></select></label></div><div id="rpMap" style="margin-top:9px"></div></div>'+
@@ -425,7 +548,7 @@
   ['rpAsp','rpDay','rpWeek'].forEach(id=>$(id).addEventListener('change',updateCounters));
   $('rpOptimizeAsp').addEventListener('click',()=>runOptimization(scheduleFromAsp()).catch(e=>setStatus(e.message,'error')));
   $('rpOptimizeAllAsp').addEventListener('click',()=>runOptimization(scheduleForAllAsp()).catch(e=>setStatus(e.message,'error')));
-  $('rpOptimizeDa').addEventListener('click',()=>runOptimization(makeDaTasks().filter(x=>x.da===$('rpDa').value)).catch(e=>setStatus(e.message,'error')));
+  $('rpOptimizeDa').addEventListener('click',()=>runOptimization(makeDaTasks().filter(x=>x.da===$('rpDa').value)).catch(e=>setStatus(e.message,'error')));\n  $('rpOptimizeAllCombined').addEventListener('click',()=>runOptimization([...makeDaTasks(),...scheduleForAllAsp()]).catch(e=>setStatus(e.message,'error')));\n  $('rpAddVehicle').addEventListener('click',()=>{fuelSettings.push({type:'BARU',ratio:1,fuel:'',price:6800});renderFuelSettings()});\n  $('rpSaveFuel').addEventListener('click',()=>{try{saveFuelSettings()}catch(e){setStatus(e.message,'error')}});
   $('rpOptimizeAllDa').addEventListener('click',()=>runOptimization(makeDaTasks()).catch(e=>setStatus(e.message,'error')));
   $('rpDa').addEventListener('change',()=>{const d=$('rpDa').value;});
   $('rpMapResultSelect').addEventListener('change',()=>{const r=state.allResults[Number($('rpMapResultSelect').value)];if(r)renderResult(r)});
@@ -444,7 +567,7 @@
   });
  }
  function finishInit(){
-  renderUi();setSourceMode();loadDepots();
+  renderUi();setSourceMode();loadDepots();renderFuelSettings();
   const original=window.setPage;
   if(typeof original==='function'&&!original.__routePlannerWrapped){
    const wrapped=function(p){const r=original.apply(this,arguments);if(p==='routePlannerPage'){const title=$('pageTitle');if(title)title.textContent='Route Planner ASP/DA';setTimeout(()=>{if(!state.map)initMap();else state.map.invalidateSize({pan:false});},120);}return r;};
