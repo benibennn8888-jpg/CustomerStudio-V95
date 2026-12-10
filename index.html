@@ -1500,7 +1500,7 @@ body.v95-tools-modal-open{overflow:hidden}
   </div>
  </div>
 </section>
-<section id="customers" class="page"><div class="sectiontitle"><h2>Data Customer & Penugasan</h2><div class="actions"><button id="exportCustomer" disabled>Ekspor hasil ke CSV</button><button id="exportAllExcel" class="primary" disabled>⇩ Export semua data (.xlsx)</button></div></div><div id="exportAllProgress" class="card" style="display:none;margin-bottom:12px"><b id="exportAllLabel">Menyiapkan export…</b><div class="progress" style="margin-top:8px"><span id="exportAllBar" style="width:0%"></span></div><div id="exportAllInfo" class="hint" style="margin-top:6px">Semua penugasan akan diekspor tanpa mengikuti filter tabel.</div></div><div class="filters customer-filters"><input id="q" placeholder="⌕  Cari kode, nama toko, alamat, DA…"><select id="fDepo"><option value="">Semua Depo</option></select><select id="fDiv"><option value="">Semua Divisi</option></select><select id="fTeam"><option value="">Semua Tim</option></select><select id="fDA"><option value="">Semua DA</option></select><select id="fKecamatan"><option value="">Semua Kecamatan</option></select><select id="fKelurahan" aria-hidden="true" disabled style="display:none!important"><option value="">Semua Kelurahan</option></select><select id="fHp"><option value="">Semua Rute/HP</option></select><select id="fMinggu"><option value="">Semua Pekan/Minggu</option></select><select id="fStatus"><option value="">Semua Status</option><option value="aktif">Customer Aktif</option><option value="tidak_aktif">Customer Tidak Aktif (HP 7)</option><option value="tampungan">Customer Tampungan</option></select><button type="button" id="resetFilters">Reset filter</button></div><div class="toolbar"><span id="filterSummary" class="hint grow">Gunakan pencarian dan filter untuk menyaring data.</span><label class="hint">Baris <select id="pageSize" disabled title="Paging tetap 50 baris per halaman"><option selected>50</option></select></label><label class="hint">Urutkan ulang <select id="customerSortBy" title="Pilih urutan tampilan Data Customer"><option value="fast">Urutan cepat (saat dibuka)</option><option value="default">Prioritas utama (Depo → Divisi → DA…)</option><option value="depo">Depo</option><option value="divisi">Divisi</option><option value="da">Kode DA · Master Sales</option><option value="hp">HP</option><option value="minggu">Pekan</option><option value="nuk">NUK</option><option value="customer">Kode Customer</option><option value="nama">Nama Toko</option><option value="kecamatan">Kecamatan</option></select></label><label class="hint">Arah <select id="customerSortDir" title="Arah urutan pilihan" disabled><option value="ASC">Naik</option><option value="DESC">Turun</option></select></label></div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama Toko</th><th>Kecamatan</th><th>Kelurahan</th><th>Kode DA</th><th>Nama DA</th><th>Depo</th><th>Divisi</th><th>HP</th><th>Minggu</th><th>GPS</th></tr></thead><tbody id="customerRows"><tr><td colspan="11" class="muted">Database belum dibuka.</td></tr></tbody></table></div><div class="pager"><span id="customerInfo" class="muted">—</span><div class="actions"><button id="prevPage">Sebelumnya</button><button id="nextPage">Berikutnya</button></div></div></section>
+<section id="customers" class="page"><div class="sectiontitle"><h2>Data Customer & Penugasan</h2><div class="actions"><button id="exportCustomer" disabled>Ekspor hasil ke CSV</button><button id="exportAllExcel" class="primary" disabled>⇩ Export semua data (.xlsx)</button></div></div><div id="exportAllProgress" class="card" style="display:none;margin-bottom:12px"><b id="exportAllLabel">Menyiapkan export…</b><div class="progress" style="margin-top:8px"><span id="exportAllBar" style="width:0%"></span></div><div id="exportAllInfo" class="hint" style="margin-top:6px">Semua penugasan akan diekspor tanpa mengikuti filter tabel.</div></div><div class="filters customer-filters"><input id="q" placeholder="⌕  Cari kode, nama toko, alamat, DA…"><select id="fDepo"><option value="">Semua Depo</option></select><select id="fDiv"><option value="">Semua Divisi</option></select><select id="fTeam"><option value="">Semua Tim</option></select><select id="fDA"><option value="">Semua DA</option></select><select id="fKecamatan"><option value="">Semua Kecamatan</option></select><select id="fKelurahan" aria-hidden="true" disabled style="display:none!important"><option value="">Semua Kelurahan</option></select><select id="fHp"><option value="">Semua Rute/HP</option></select><select id="fMinggu"><option value="">Semua Pekan/Minggu</option></select><select id="fStatus"><option value="">Semua Status</option><option value="aktif">Customer Aktif</option><option value="tidak_aktif">Customer Tidak Aktif (HP 7)</option><option value="tampungan">Customer Tampungan</option></select><button type="button" id="resetFilters">Reset filter</button></div><div class="toolbar"><span id="filterSummary" class="hint grow">Gunakan pencarian dan filter untuk menyaring data.</span><label class="hint">Baris <select id="pageSize" disabled title="Paging tetap 50 baris per halaman"><option selected>50</option></select></label><label class="hint">Pola urutan <select id="customerSortBy" title="Pilih pola urutan yang akan dijalankan dengan tombol Urutkan Ulang"><option value="default" selected>Prioritas utama (Depo → Divisi → DA → HP → Pekan → NUK)</option><option value="fast">Urutan cepat (tanpa sortir)</option><option value="depo">Depo</option><option value="divisi">Divisi</option><option value="da">Kode DA · Master Sales</option><option value="hp">HP</option><option value="minggu">Pekan</option><option value="nuk">NUK</option><option value="customer">Kode Customer</option><option value="nama">Nama Toko</option><option value="kecamatan">Kecamatan</option></select></label><label class="hint">Arah <select id="customerSortDir" title="Arah untuk pola urutan terpilih" disabled><option value="ASC">Naik</option><option value="DESC">Turun</option></select></label><button type="button" id="customerSortApply" title="Jalankan urutan yang dipilih. Pembukaan modul tetap menggunakan mode cepat.">↕ Urutkan Ulang</button></div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama Toko</th><th>Kecamatan</th><th>Kelurahan</th><th>Kode DA</th><th>Nama DA</th><th>Depo</th><th>Divisi</th><th>HP</th><th>Minggu</th><th>GPS</th></tr></thead><tbody id="customerRows"><tr><td colspan="11" class="muted">Database belum dibuka.</td></tr></tbody></table></div><div class="pager"><span id="customerInfo" class="muted">—</span><div class="actions"><button id="prevPage">Sebelumnya</button><button id="nextPage">Berikutnya</button></div></div></section>
 <section id="importPage" class="page"><div class="sectiontitle"><h2>Import Data Mentah</h2><span class="hint">TXT + Excel → SQLite otomatis</span></div>
 <div class="card" id="lpdRawImportPanel" style="margin-top:12px">
  <div class="sectiontitle"><h3>IMPORT DATA LPD — TEXT FILE AR025</h3><span class="status">Tempat Import LPD</span></div>
@@ -9669,12 +9669,15 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-v20-11-performance.js?v=20261210-v20-11-rkp-depot-performance"></script>
 <script src="v95-integration-master-kecamatan-20261210.js?v=20261210-v20-12-3-team-da-active-filter"></script>
 \n<script>
-/* V20.12.9 — Fast first-page open + optional multi-key sorting. */
+/* V20.12.10 — Fast first-page open + explicit Urutkan Ulang button. */
 (function(){
   if(window.__v95CustomerImmediateV209) return;
   window.__v95CustomerImmediateV209 = true;
   const el=id=>document.getElementById(id);
   let searchTimer=null, requestSequence=0, lastFilterSignature='', hasNextPage=false;
+  // Applied sorting is separate from the UI selection: only the Urutkan Ulang
+  // button is allowed to run a global sort. The initial query remains fast.
+  let appliedSortKey='fast', appliedSortDir='ASC';
   const cursorByPage=[null];
   const loadedFilters=new Set();
   const defaultLabels={fDepo:'Semua Depo',fDiv:'Semua Divisi',fTeam:'Semua Tim',fDA:'Semua DA',fKecamatan:'Semua Kecamatan',fHp:'Semua Rute/HP',fMinggu:'Semua Pekan/Minggu'};
@@ -9682,8 +9685,9 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   const fromSql='FROM assignments a JOIN customers c USING(customer_code) LEFT JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE';
   const depoRank="CASE upper(trim(COALESCE(NULLIF(trim(a.depo),''),NULLIF(trim(s.depo),''),''))) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 WHEN '2751-PWK' THEN 4 ELSE 5 END";
   const depoName="upper(trim(COALESCE(NULLIF(trim(a.depo),''),NULLIF(trim(s.depo),''),'')))";
-  const divRank="CASE upper(trim(COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(s.divisi),''),''))) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB23' THEN 3 WHEN 'AB4' THEN 4 WHEN 'SPC BB' THEN 5 WHEN 'HGT' THEN 6 ELSE 7 END";
-  const divName="upper(trim(COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(s.divisi),''),'')))";
+  const divName="upper(trim(COALESCE(NULLIF(trim(s.divisi),''),NULLIF(trim(a.divisi),''),'')))";
+  const daActiveRank=`CASE WHEN COALESCE(NULLIF(upper(trim(s.status_da)),''),CASE WHEN ${divName} IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF' THEN 0 ELSE 1 END`;
+  const divRank=`CASE ${divName} WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB23' THEN 3 WHEN 'AB4' THEN 4 WHEN 'SPC BB' THEN 5 WHEN 'HGT' THEN 6 ELSE 7 END`;
   const daOrder='COALESCE(s.display_order,2147483647)';
   const daRowOrder='COALESCE(s.rowid,2147483647)';
   const daCode='upper(trim(COALESCE(a.da_code,\'\')))';
@@ -9696,12 +9700,17 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   const customerText="upper(trim(COALESCE(c.customer_code,'')))";
   const storeText="upper(trim(COALESCE(c.customer_label,'')))";
   const defaultOrder=[
+    // 1. Depo priority, then other depots alphabetically.
     {expr:depoRank,dir:'ASC'}, {expr:depoName,dir:'ASC'},
-    {expr:divRank,dir:'ASC'}, {expr:divName,dir:'ASC'},
+    // 2. Active Master Sales first, then the requested division sequence.
+    {expr:daActiveRank,dir:'ASC'}, {expr:divRank,dir:'ASC'}, {expr:divName,dir:'ASC'},
+    // 3. Exact Master Sales order (display_order, rowid fallback).
     {expr:daOrder,dir:'ASC'}, {expr:daRowOrder,dir:'ASC'}, {expr:daCode,dir:'ASC'},
+    // 4–6. HP, Pekan, then the explicit NUK priority.
     {expr:hpOrder,dir:'ASC'}, {expr:hpText,dir:'ASC'},
     {expr:weekText,dir:'ASC'},
     {expr:nukRank,dir:'ASC'}, {expr:nukText,dir:'ASC'},
+    // Stable tie-breakers after all requested sort levels.
     {expr:districtText,dir:'ASC'}, {expr:customerText,dir:'ASC'}
   ];
   const sortExpressions={
@@ -9716,8 +9725,8 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     kecamatan:[{expr:districtText}]
   };
   function activeSort(){
-    const key=el('customerSortBy')?.value||'fast';
-    const dir=el('customerSortDir')?.value==='DESC'?'DESC':'ASC';
+    const key=appliedSortKey;
+    const dir=appliedSortDir;
     if(key==='fast')return [];
     if(key==='default')return defaultOrder;
     const primary=(sortExpressions[key]||[]).map(x=>({expr:x.expr,dir}));
@@ -9725,6 +9734,28 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     return [...primary,...defaultOrder.filter(x=>!used.has(x.expr))];
   }
   function orderSignature(order){return order.map(x=>x.expr+':'+x.dir).join('|')}
+  function appliedSortLabel(){
+    const select=el('customerSortBy');
+    return select?.querySelector(`option[value="${appliedSortKey}"]`)?.textContent||'Urutan cepat';
+  }
+  function resetCustomerSortState(){
+    appliedSortKey='fast';appliedSortDir='ASC';
+    if(el('customerSortBy'))el('customerSortBy').value='default';
+    if(el('customerSortDir')){el('customerSortDir').value='ASC';el('customerSortDir').disabled=true}
+  }
+  function applyCustomerSort(){
+    const key=el('customerSortBy')?.value||'default';
+    // Older local databases may predate the Master Sales status/order columns.
+    // Reuse the app's existing schema guard only after the user requests sorting.
+    if(key!=='fast'&&typeof ensureSalesStatusColumn==='function'){
+      try{ensureSalesStatusColumn()}catch(e){setPrompt('Gagal menyiapkan kolom Master Sales untuk pengurutan: '+(e.message||e));return}
+    }
+    appliedSortKey=key;
+    appliedSortDir=el('customerSortDir')?.value==='DESC'?'DESC':'ASC';
+    if(key==='fast'||key==='default')appliedSortDir='ASC';
+    page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';
+    scheduleLoad(true);
+  }
   function customerPageActive(){return !!el('customers')?.classList.contains('active')}
   function setMulti(id,values){
     if(window.v95SetMultiFilterValues) window.v95SetMultiFilterValues(id,values);
@@ -9834,7 +9865,8 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     el('customerInfo').textContent=`Menampilkan ${start}–${end} · halaman ${Number(page||0)+1}${hasNext?' · halaman berikutnya tersedia':' · hasil yang cocok telah ditampilkan'}`;
     const activeFilters=Object.keys(fieldMap).map(id=>selectedValues(id).length?`${defaultLabels[id]}: ${selectedValues(id).join(', ')}`:null).filter(Boolean);
     if(el('fStatus')?.value)activeFilters.push(el('fStatus').selectedOptions[0]?.text||'Status');if(q)activeFilters.push(`Kata: ${q}`);
-    el('filterSummary').textContent=`${data.length} baris dimuat dari database${activeFilters.length?' · '+activeFilters.join(' · '):' · Tanpa filter'} · Urutan: ${el('customerSortBy')?.selectedOptions[0]?.text||'Urutan default'}`;
+    const pendingSort=(el('customerSortBy')?.value||'default')!==appliedSortKey||(!['fast','default'].includes(appliedSortKey)&&(el('customerSortDir')?.value==='DESC'?'DESC':'ASC')!==appliedSortDir);
+    el('filterSummary').textContent=`${data.length} baris dimuat dari database${activeFilters.length?' · '+activeFilters.join(' · '):' · Tanpa filter'} · Urutan aktif: ${appliedSortLabel()}${appliedSortKey!=='fast'&&appliedSortDir==='DESC'?' (turun)':''}${pendingSort?' · pilihan belum diterapkan':''}`;
     el('prevPage').disabled=Number(page||0)===0;el('nextPage').disabled=!hasNext;el('exportCustomer').disabled=!data.length;
     lastCustomerQuery=JSON.stringify({where:filter.where,params:filter.params,order:orderSignature(order)});
   }
@@ -9847,8 +9879,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     clearTimeout(searchTimer);requestSequence++;page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';
     // Every entry starts in fast mode. Priority/custom sorting remains available
     // as an explicit user action from the toolbar and never blocks module opening.
-    if(el('customerSortBy'))el('customerSortBy').value='fast';
-    if(el('customerSortDir')){el('customerSortDir').value='ASC';el('customerSortDir').disabled=true}
+    resetCustomerSortState();
     const saved={fill:window.fillFilters,scoped:window.refreshScopedFilters,linked:window.v95RefreshCustomerLinkedFilters,routes:window.refreshRouteWeekFilters,loader:window.loadCustomers,ready:window.__v95BaseFiltersReady};
     window.fillFilters=function(){};window.refreshScopedFilters=function(){};window.v95RefreshCustomerLinkedFilters=function(){};window.refreshRouteWeekFilters=function(){};window.loadCustomers=function(){};
     const result=baseSetPage.apply(this,arguments);
@@ -9857,7 +9888,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     return result;
   };
   const baseAfterOpen=window.afterOpen;
-  if(typeof baseAfterOpen==='function')window.afterOpen=function(){const r=baseAfterOpen.apply(this,arguments);if(customerPageActive()&&db){page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';if(el('customerSortBy'))el('customerSortBy').value='fast';if(el('customerSortDir')){el('customerSortDir').value='ASC';el('customerSortDir').disabled=true}runCustomerLoad()}return r};
+  if(typeof baseAfterOpen==='function')window.afterOpen=function(){const r=baseAfterOpen.apply(this,arguments);if(customerPageActive()&&db){page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';resetCustomerSortState();runCustomerLoad()}return r};
   const baseScoped=window.refreshScopedFilters,baseLinked=window.v95RefreshCustomerLinkedFilters,baseRoutes=window.refreshRouteWeekFilters;
   window.refreshScopedFilters=function(){if(customerPageActive())return;return baseScoped.apply(this,arguments)};
   window.v95RefreshCustomerLinkedFilters=function(){if(customerPageActive())return;return baseLinked.apply(this,arguments)};
@@ -9869,20 +9900,25 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   el('fStatus')?.addEventListener('change',()=>{page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';scheduleLoad(true)});
   const qInput=el('q');
   if(qInput){qInput.placeholder='Cari kode, nama toko, alamat, DA…';qInput.addEventListener('input',()=>{page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';scheduleLoad(false)})}
-  if(el('customerSortBy'))el('customerSortBy').addEventListener('change',()=>{const d=el('customerSortDir');if(d)d.disabled=['fast','default'].includes(el('customerSortBy').value);page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';scheduleLoad(true)});
-  if(el('customerSortDir'))el('customerSortDir').addEventListener('change',()=>{page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';scheduleLoad(true)});
+  if(el('customerSortBy'))el('customerSortBy').addEventListener('change',()=>{
+    const d=el('customerSortDir');if(d)d.disabled=['fast','default'].includes(el('customerSortBy').value);
+    if(el('filterSummary'))el('filterSummary').textContent=`Pilihan urutan: ${el('customerSortBy').selectedOptions[0]?.text||'Prioritas utama'}. Klik tombol Urutkan Ulang untuk menerapkan; data belum diurutkan ulang.`;
+  });
+  if(el('customerSortDir'))el('customerSortDir').addEventListener('change',()=>{
+    if(el('filterSummary'))el('filterSummary').textContent=`Arah ${el('customerSortDir').selectedOptions[0]?.text||'Naik'} dipilih. Klik tombol Urutkan Ulang untuk menerapkan.`;
+  });
+  if(el('customerSortApply'))el('customerSortApply').addEventListener('click',applyCustomerSort);
   if(el('prevPage'))el('prevPage').onclick=()=>{if(Number(page||0)>0){page--;scheduleLoad(true)}};
   if(el('nextPage'))el('nextPage').onclick=()=>{if(hasNextPage){page++;scheduleLoad(true)}};
   const reset=el('resetFilters');
   if(reset)reset.onclick=()=>{
     clearTimeout(searchTimer);requestSequence++;if(qInput)qInput.value='';
     Object.keys(fieldMap).forEach(id=>{if(el(id)){setMulti(id,[]);loadedFilters.delete(id);el(id).innerHTML=`<option value="">${defaultLabels[id]}</option>`}});
-    if(el('fStatus'))el('fStatus').value='';if(el('customerSortBy'))el('customerSortBy').value='fast';if(el('customerSortDir')){el('customerSortDir').value='ASC';el('customerSortDir').disabled=true}
+    if(el('fStatus'))el('fStatus').value='';resetCustomerSortState();
     page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';scheduleLoad(true);
     if(window.toast)window.toast('Filter dan urutan Data Customer direset');
   };
-  if(el('customerSortBy'))el('customerSortBy').value='fast';
-  if(el('customerSortDir'))el('customerSortDir').disabled=true;
+  resetCustomerSortState();
   setPrompt(db?'Menyiapkan data customer…':'Database belum dibuka.');
 })();
 </script>
