@@ -237,7 +237,7 @@
         COALESCE(NULLIF(trim(a.nuk),''),c.nuk,'') nuk,
         COALESCE(NULLIF(trim(a.hp),''),'') hp_original,COALESCE(NULLIF(trim(a.minggu),''),'') week_original,
         a.da_code da_original,COALESCE(NULLIF(trim(a.nama_da),''),'') da_name_original,
-        a.urut,a.gps,a.hb,c.no_identitas,COALESCE(NULLIF(trim(a.status_customer),''),c.status_customer,'') status_customer,
+        a.urut,a.gps,COALESCE(a.gps_lat,c.gps_lat) gps_lat,COALESCE(a.gps_lon,c.gps_lon) gps_lon,a.hb,c.no_identitas,COALESCE(NULLIF(trim(a.status_customer),''),c.status_customer,'') status_customer,
         COALESCE(NULLIF(trim(a.tipe_rute),''),c.tipe_rute,'') tipe_rute,
         a.depo,a.area,a.team,a.divisi,
         ${targetExpr} resolved_da_tobe,
@@ -266,7 +266,7 @@
       COALESCE(NULLIF(trim(sa.nama_da),''),CASE WHEN trim(r.resolved_da_tobe)=trim(r.da_original) THEN r.da_name_original ELSE '' END) da_name_asis,
       CASE WHEN COALESCE(trim(sa.nama_da),'')<>'' THEN trim(r.resolved_da_tobe)||'-'||trim(sa.nama_da)
            ELSE trim(COALESCE(r.resolved_da_tobe,'')) END da_tobe_label,
-      r.urut,r.gps,r.hb,r.no_identitas,r.status_customer,r.tipe_rute,r.depo,r.area,r.team,r.divisi,
+      r.urut,r.gps,r.gps_lat,r.gps_lon,r.hb,r.no_identitas,r.status_customer,r.tipe_rute,r.depo,r.area,r.team,r.divisi,
       r.resolved_da_tobe da_tobe,r.resolved_route_tobe rute_tobe,r.resolved_week_tobe pekan_tobe,
       r.asp_cover,r.sumber_proses,
       r.resolved_da_tobe||'-'||COALESCE(NULLIF(trim(sa.nama_da),''),CASE WHEN trim(r.resolved_da_tobe)=trim(r.da_original) THEN r.da_name_original ELSE '' END,'') da_asis_label
@@ -1385,6 +1385,129 @@
     if(!$('v95TrafficModule')?.dataset.ready){renderUi();$('v95TrafficModule').dataset.ready='1';}
     else{fillDepots();loadRefs();loadPlans();renderAllTabsAndSummary();restorePlanForCurrentDepot();}
   }
+
+  // Read-only adapter for the standalone Route Planner module. It reuses the
+  // exact resolved DB LL and saved Trafik plan rather than reimplementing
+  // assignments / Pecah Wilayah / Area ASP rules in another module.
+  function routePlannerSignatureForDepo(depo){
+    // Initialising the Traffic UI creates the depo selector and its local stores.
+    if(!$('v95TrafficDepot')&&typeof window.v95TrafficOpen==='function')window.v95TrafficOpen();
+    const select=$('v95TrafficDepot');
+    const previous=select?.value||'';
+    try{if(select)select.value=depo;return referenceSignature();}
+    finally{if(select)select.value=previous;}
+  }
+  window.v95RoutePlannerListPlans=function(depo){
+    if(!db)throw new Error('Database CustomerStudio belum siap. Login terlebih dahulu.');
+    ensureTrafficLocalTables();
+    const target=String(depo||'').trim();
+    if(!target)throw new Error('Pilih depo terlebih dahulu.');
+    const signature=routePlannerSignatureForDepo(target);
+    const dirty=refsAreDirty(target);
+    return localRows(`SELECT id,depo,plan_name,period_label,status,created_at,updated_at,reference_signature
+      FROM traffic_plans WHERE trim(depo)=? ORDER BY COALESCE(updated_at,created_at) DESC,created_at DESC`,[target])
+      .map(p=>({...p,reference_valid:!!(!dirty&&p.reference_signature&&p.reference_signature===signature)}));
+  };
+  window.v95RoutePlannerListDepots=function(){
+    if(!db)throw new Error('Database CustomerStudio belum siap. Login terlebih dahulu.');
+    ensureTrafficLocalTables();
+    return depotOptions();
+  };
+  window.v95RoutePlannerGetData=async function(options={}){
+    if(!db)throw new Error('Database CustomerStudio belum siap. Login terlebih dahulu.');
+    ensureTrafficLocalTables();
+    const depo=String(options.depo||'').trim();
+    const planId=String(options.planId||'').trim();
+    const scenario=String(options.scenario||'TOBE').toUpperCase()==='ASIS'?'ASIS':'TOBE';
+    if(!depo)throw new Error('Pilih depo untuk sumber CustomerStudio.');
+    if(!planId)throw new Error('Pilih simulasi Trafik tersimpan terlebih dahulu.');
+    const plan=localRows('SELECT * FROM traffic_plans WHERE id=? AND trim(depo)=? LIMIT 1',[planId,depo])[0];
+    if(!plan)throw new Error('Simulasi Trafik tidak ditemukan untuk depo terpilih.');
+    const signature=routePlannerSignatureForDepo(depo);
+    if(refsAreDirty(depo)||!plan.reference_signature||plan.reference_signature!==signature){
+      throw new Error('Referensi simulasi Trafik sudah berubah. Buka modul Trafik Kiriman, muat referensi terbaru, lalu Bangun Simulasi dan Simpan Perubahan sebelum mengambil data.');
+    }
+    const planItems=localRows('SELECT * FROM traffic_plan_items WHERE plan_id=? ORDER BY scenario,week_code,route_no,asp_code,sort_no',[planId]);
+    if(!planItems.length)throw new Error('Detail simulasi Trafik kosong.');
+    const baseRows=await queryTrafficDbllRows(depo);
+    const applied=scenario==='TOBE'?applyCurrentChangesToDbll(baseRows,planItems):{rows:baseRows,conflicts:0};
+    const resolvedRows=applied.rows||baseRows;
+    const aspTable=scenario==='ASIS'?'traffic_asp':'traffic_asp_tobe';
+    const areaTable=scenario==='ASIS'?'traffic_asp_area':'traffic_asp_area_tobe';
+    const aspRoster=localRows(`SELECT asp_code,asp_name,nopol,vehicle_type,depo,active,display_order
+      FROM ${aspTable} WHERE trim(depo)=? AND COALESCE(active,1)=1 ORDER BY display_order,asp_code`,[depo]);
+    const areaAsp=localRows(`SELECT asp_code,depo,district_label,district_key,podes,kine,distance_km,source_order
+      FROM ${areaTable} WHERE trim(depo)=? ORDER BY source_order,asp_code,district_key`,[depo]);
+    const rosterMap=new Map(aspRoster.map(a=>[norm(a.asp_code),a]));
+    const dayNames=['SENIN','SELASA','RABU','KAMIS','JUMAT','SABTU'];
+    const dayLabel={SENIN:'Senin',SELASA:'Selasa',RABU:'Rabu',KAMIS:'Kamis',JUMAT:'Jumat',SABTU:'Sabtu'};
+    const normalizeSlotWeek=v=>String(v||'').replace(/\s/g,'').replace(/[–—−]/g,'-');
+    const customers=[];
+    for(const row of resolvedRows){
+      const da=String(scenario==='ASIS'?row.da_asis:row.da_tobe||'').trim();
+      const route=String(scenario==='ASIS'?row.rute_asis:row.rute_tobe||'').trim();
+      const weekValue=normalizeSlotWeek(scenario==='ASIS'?row.pekan_asis:row.pekan_tobe);
+      const validRoute=Number(route);
+      if(!da||validRoute<1||validRoute>6)continue;
+      let lat=Number(row.gps_lat),lon=Number(row.gps_lon);
+      if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180){
+        const gps=String(row.gps||'').toUpperCase().match(/([NS])\s*(-?\d+(?:[.,]\d+)?)\s*[,; ]*\s*([EW])\s*(-?\d+(?:[.,]\d+)?)/);
+        if(gps){
+          lat=Number(gps[2].replace(',','.'))*(gps[1]==='S'?-1:1);
+          lon=Number(gps[4].replace(',','.'))*(gps[3]==='W'?-1:1);
+        }
+      }
+      if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)continue;
+      const weeks=weekValue==='1-2-3-4'?['1-3','2-4']:[weekValue];
+      for(const week of weeks){
+        customers.push({
+          code:String(row.customer_code||''),name:String(row.customer_label||''),
+          address:String(row.alamat||''),kecamatan:String(row.district_label||''),
+          kelurahan:String(row.kelurahan||''),route:String(validRoute),week,
+          sales:da,daName:String(scenario==='ASIS'?(row.da_name_asis||da):(row.da_tobe_label||da)),
+          depo:String(row.depo||depo),lat,lon,gps:String(row.gps||''),
+          divisi:String(row.divisi||''),team:String(row.team||'')
+        });
+      }
+    }
+    const items=planItems.filter(x=>x.scenario===scenario&&Number(x.route_no)>=1&&Number(x.route_no)<=6);
+    const trafficEntries=[];
+    for(const item of items){
+      const asp=rosterMap.get(norm(item.asp_code))||{};
+      const weekValues=normalizeSlotWeek(item.week_code)==='1-2-3-4'?['1-3','2-4']:[normalizeSlotWeek(item.week_code)];
+      for(const week of weekValues){
+        const route=Number(item.route_no),day=dayNames[route-1];
+        if(!day||!['1-3','2-4'].includes(week))continue;
+        trafficEntries.push({
+          asp:String(asp.asp_name||item.asp_code||'Belum ditentukan'),
+          aspCode:String(item.asp_code||''),nopol:String(asp.nopol||''),
+          vehicle:String(asp.vehicle_type||''),team:String(item.team_list||''),
+          day:dayLabel[day],dayCode:day,da:String(item.da_code||''),
+          route:String(route),week
+        });
+      }
+    }
+    const weeks=['1-3','2-4'];
+    const trafficBlocks=weeks.map(week=>({week,entries:trafficEntries.filter(x=>x.week===week)}));
+    return {
+      source:'CustomerStudio',depo,scenario,
+      plan:{id:String(plan.id),name:String(plan.plan_name||''),period:String(plan.period_label||''),updatedAt:String(plan.updated_at||plan.created_at||'')},
+      customers,trafficBlocks,trafficEntries,aspRoster,areaAsp,
+      dbllRows:resolvedRows.map(row=>({...row})),
+      summary:{dbllRows:resolvedRows.length,customersWithGPS:customers.length,trafficItems:items.length,routeEntries:trafficEntries.length,aspCount:aspRoster.length,areaRows:areaAsp.length,manualSwitchConflicts:applied.conflicts||0}
+    };
+  };
+
   window.v95TrafficOpen=open;
   window.v95TrafficRefresh=(depo)=>{markRefsDirty('Referensi DA/KEC atau ASP Cover dari Pecah Wilayah berubah. Bangun ulang simulasi Trafik TOBE sebelum menyimpan atau export.',depo||currentDepot()||'*');};
+})();
+
+/* Load the Route Planner V95 add-on after the Traffic data adapter is ready. */
+(function(){
+  if(window.__v95RoutePlannerScriptRequested)return;
+  window.__v95RoutePlannerScriptRequested=true;
+  const script=document.createElement('script');
+  script.src='v95-integration-route-planner-20261210.js?v=dual-source-v1';
+  script.onerror=()=>console.error('CustomerStudio Route Planner module failed to load.');
+  document.body.appendChild(script);
 })();
