@@ -70,7 +70,7 @@
  function headerMap(row){const m={};(row||[]).forEach((v,i)=>{const k=norm(v);if(k&&!Object.prototype.hasOwnProperty.call(m,k))m[k]=i});return m;}
  function pick(row,map,names){for(const n of names){const i=map[norm(n)];if(i!==undefined&&i>=0)return row[i]}return '';}
  function parseCustomerSheet(aoa,scenario){
-  const headerIndex=firstHeaderRow(aoa,['Customer']);
+  const headerIndex=firstHeaderRow(aoa,['Customer','Kd DA','R','P'])>=0?firstHeaderRow(aoa,['Customer','Kd DA','R','P']):firstHeaderRow(aoa,['Customer','DA TOBE','R TOBE','P TOBE']);
   if(headerIndex<0)throw new Error('Header DB LL / Customer Aktif tidak ditemukan.');
   const header=aoa[headerIndex]||[],hm=headerMap(header);
   const hasDbll=hm[norm('R TOBE')]!==undefined||hm[norm('DA TOBE')]!==undefined;
