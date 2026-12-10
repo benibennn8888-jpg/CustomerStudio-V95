@@ -1390,6 +1390,8 @@
   // exact resolved DB LL and saved Trafik plan rather than reimplementing
   // assignments / Pecah Wilayah / Area ASP rules in another module.
   function routePlannerSignatureForDepo(depo){
+    // Initialising the Traffic UI creates the depo selector and its local stores.
+    if(!$('v95TrafficDepot')&&typeof window.v95TrafficOpen==='function')window.v95TrafficOpen();
     const select=$('v95TrafficDepot');
     const previous=select?.value||'';
     try{if(select)select.value=depo;return referenceSignature();}
@@ -1421,10 +1423,7 @@
     if(!planId)throw new Error('Pilih simulasi Trafik tersimpan terlebih dahulu.');
     const plan=localRows('SELECT * FROM traffic_plans WHERE id=? AND trim(depo)=? LIMIT 1',[planId,depo])[0];
     if(!plan)throw new Error('Simulasi Trafik tidak ditemukan untuk depo terpilih.');
-    const select=$('v95TrafficDepot'),previous=select?.value||'';
-    let signature='';
-    try{if(select)select.value=depo;signature=referenceSignature();}
-    finally{if(select)select.value=previous;}
+    const signature=routePlannerSignatureForDepo(depo);
     if(refsAreDirty(depo)||!plan.reference_signature||plan.reference_signature!==signature){
       throw new Error('Referensi simulasi Trafik sudah berubah. Buka modul Trafik Kiriman, muat referensi terbaru, lalu Bangun Simulasi dan Simpan Perubahan sebelum mengambil data.');
     }
