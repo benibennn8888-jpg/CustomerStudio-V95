@@ -161,7 +161,8 @@
   if(!data||!Array.isArray(data.customers)||!Array.isArray(data.trafficBlocks))throw new Error('Respons CustomerStudio tidak lengkap.');
   state.source='customerstudio';state.workbook=null;state.customerRows=data.customers;state.trafficBlocks=data.trafficBlocks;state.areaRows=data.areaAsp||[];state.aspRoster=data.aspRoster||[];
   state.dataInfo={depo:data.depo,plan:data.plan,scenario:data.scenario,summary:data.summary};
-  const saved=state.depotList.find(d=>norm(d.code)===norm(data.depo));\n  setDepot(data.depo,saved?.name||('Depo '+data.depo),saved?.lat??'',saved?.lon??'');
+  const saved=state.depotList.find(d=>norm(d.code)===norm(data.depo));
+  setDepot(data.depo,saved?.name||('Depo '+data.depo),saved?.lat??'',saved?.lon??'');
   fillScheduleControls();
   setStatus('Sumber CustomerStudio berhasil dimuat · '+data.customers.length.toLocaleString('id-ID')+' customer ber-GPS · '+data.trafficEntries.length.toLocaleString('id-ID')+' jadwal DA/ASP · '+data.scenario+' · '+(data.plan?.name||'Simulasi'),'ok');
  }
@@ -548,7 +549,10 @@
   ['rpAsp','rpDay','rpWeek'].forEach(id=>$(id).addEventListener('change',updateCounters));
   $('rpOptimizeAsp').addEventListener('click',()=>runOptimization(scheduleFromAsp()).catch(e=>setStatus(e.message,'error')));
   $('rpOptimizeAllAsp').addEventListener('click',()=>runOptimization(scheduleForAllAsp()).catch(e=>setStatus(e.message,'error')));
-  $('rpOptimizeDa').addEventListener('click',()=>runOptimization(makeDaTasks().filter(x=>x.da===$('rpDa').value)).catch(e=>setStatus(e.message,'error')));\n  $('rpOptimizeAllCombined').addEventListener('click',()=>runOptimization([...makeDaTasks(),...scheduleForAllAsp()]).catch(e=>setStatus(e.message,'error')));\n  $('rpAddVehicle').addEventListener('click',()=>{fuelSettings.push({type:'BARU',ratio:1,fuel:'',price:6800});renderFuelSettings()});\n  $('rpSaveFuel').addEventListener('click',()=>{try{saveFuelSettings()}catch(e){setStatus(e.message,'error')}});
+  $('rpOptimizeDa').addEventListener('click',()=>runOptimization(makeDaTasks().filter(x=>x.da===$('rpDa').value)).catch(e=>setStatus(e.message,'error')));
+  $('rpOptimizeAllCombined').addEventListener('click',()=>runOptimization([...makeDaTasks(),...scheduleForAllAsp()]).catch(e=>setStatus(e.message,'error')));
+  $('rpAddVehicle').addEventListener('click',()=>{fuelSettings.push({type:'BARU',ratio:1,fuel:'',price:6800});renderFuelSettings()});
+  $('rpSaveFuel').addEventListener('click',()=>{try{saveFuelSettings()}catch(e){setStatus(e.message,'error')}});
   $('rpOptimizeAllDa').addEventListener('click',()=>runOptimization(makeDaTasks()).catch(e=>setStatus(e.message,'error')));
   $('rpDa').addEventListener('change',()=>{const d=$('rpDa').value;});
   $('rpMapResultSelect').addEventListener('change',()=>{const r=state.allResults[Number($('rpMapResultSelect').value)];if(r)renderResult(r)});
