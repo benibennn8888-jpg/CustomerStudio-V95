@@ -9669,16 +9669,18 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-v20-11-performance.js?v=20261210-v20-11-rkp-depot-performance"></script>
 <script src="v95-integration-master-kecamatan-20261210.js?v=20261210-v20-12-3-team-da-active-filter"></script>
 \n<script>
-/* V20.12.6 — Data Customer search-only, paged results, lazy filter options. */
+/* V20.12.7 — Data Customer immediate first page with bounded keyset paging. */
 (function(){
-  if(window.__v95CustomerSearchOnlyV206) return;
-  window.__v95CustomerSearchOnlyV206 = true;
+  if(window.__v95CustomerImmediateV207) return;
+  window.__v95CustomerImmediateV207 = true;
   const el=id=>document.getElementById(id);
-  let searchRequested=false, searchTimer=null;
+  let searchTimer=null, requestSequence=0, lastFilterSignature='', hasNextPage=false;
+  const cursorByPage=[null];
   const loadedFilters=new Set();
   const defaultLabels={fDepo:'Semua Depo',fDiv:'Semua Divisi',fTeam:'Semua Tim',fDA:'Semua DA',fKecamatan:'Semua Kecamatan',fHp:'Semua Rute/HP',fMinggu:'Semua Pekan/Minggu'};
   const fieldMap={fDepo:'a.depo',fDiv:'a.divisi',fTeam:'a.team',fDA:'a.da_code',fKecamatan:"COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''))",fHp:'a.hp',fMinggu:'a.minggu'};
-  const fromSql='FROM assignments a JOIN customers c USING(customer_code) LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))';
+  const fromSql='FROM assignments a JOIN customers c USING(customer_code) LEFT JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE';
+
   function customerPageActive(){return !!el('customers')?.classList.contains('active')}
   function setMulti(id,values){
     if(window.v95SetMultiFilterValues) window.v95SetMultiFilterValues(id,values);
@@ -9691,8 +9693,8 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   function setPrompt(message){
     const body=el('customerRows');
     if(body) body.innerHTML=`<tr><td colspan="11" class="muted">${message}</td></tr>`;
-    if(el('customerInfo')) el('customerInfo').textContent='Belum ada hasil pencarian.';
-    if(el('filterSummary')) el('filterSummary').textContent='Masukkan minimal 2 karakter pada kotak pencarian untuk memuat daftar customer.';
+    if(el('customerInfo')) el('customerInfo').textContent='';
+    if(el('filterSummary')) el('filterSummary').textContent=message;
     if(el('prevPage')) el('prevPage').disabled=true;
     if(el('nextPage')) el('nextPage').disabled=true;
     if(el('exportCustomer')) el('exportCustomer').disabled=true;
@@ -9721,7 +9723,8 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
       options=rows(`SELECT DISTINCT ${expr} v ${fromSql} ${scope.sql}${scope.sql?' AND':'WHERE'} ${expr} IS NOT NULL AND trim(${expr})<>'' ORDER BY ${expr} COLLATE NOCASE`,scope.params).map(x=>({v:x.v,label:x.v}));
     }
     const select=el(id); if(!select)return;
-    select.innerHTML=`<option value="">${defaultLabels[id]}</option>`+options.map(x=>`<option value="${String(x.v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}">${String(x.label??x.v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}</option>`).join('');
+    const escOpt=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+    select.innerHTML=`<option value="">${defaultLabels[id]}</option>`+options.map(x=>`<option value="${escOpt(x.v)}">${escOpt(x.label??x.v)}</option>`).join('');
     setMulti(id,old.filter(v=>options.some(x=>String(x.v)===String(v))));
     loadedFilters.add(id);
   }
@@ -9732,36 +9735,57 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
       const x=el(k); if(x){x.innerHTML=`<option value="">${defaultLabels[k]}</option>`;setMulti(k,[])}
     });
   }
-  function runCustomerSearch(){
-    if(!db){setPrompt('Database belum dibuka.');return}
+  function getFilter(){
     const q=String(el('q')?.value||'').trim();
-    if(!searchRequested || q.length<2){setPrompt('Ketik minimal 2 karakter pada kotak pencarian untuk menampilkan customer.');return}
-    const filter=customerWhere();
-    // Read only one visible page plus one look-ahead row. No whole-result COUNT,
-    // route-7 aggregate, or window-function pass is performed while searching.
-    const query=`WITH filtered AS (
-      SELECT c.customer_code,c.customer_label,c.kecamatan,c.kelurahan,a.da_code,
+    // A one-character fragment must not trigger a broad LIKE scan. Keep the
+    // immediately visible first page and apply text search from two characters.
+    if(q.length===1){const old=el('q').value;el('q').value='';try{return {filter:customerWhere(),q:'',shortQuery:true}}finally{el('q').value=old}}
+    return {filter:customerWhere(),q,shortQuery:false};
+  }
+  function signatureOf(filter,q){return JSON.stringify({where:filter.where,params:filter.params,q});}
+  function renderRows(data){
+    const escHtml=v=>esc(v);
+    el('customerRows').innerHTML=data.map(r=>`<tr><td><a class="link" onclick="showCustomer('${escHtml(r.customer_code)}')">${escHtml(r.customer_code)}</a></td><td>${escHtml(String(r.customer_label||'').replace(r.customer_code+'-',''))}</td><td>${escHtml(v95CustomerDistrictDisplay(r.kecamatan))}</td><td>${escHtml(r.kelurahan)}</td><td>${escHtml(r.da_code)}</td><td>${escHtml(r.nama_da)}</td><td>${escHtml(r.depo)}</td><td>${escHtml(r.divisi)}</td><td>${escHtml(r.hp)}</td><td>${escHtml(r.minggu)}</td><td>${r.gps?`<a class="link" target="_blank" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.gps)}">Buka peta</a>`:'-'}</td></tr>`).join('')||'<tr><td colspan="11">Tidak ada data.</td></tr>';
+  }
+  function runCustomerLoad(){
+    if(!db){setPrompt('Database belum dibuka.');return}
+    if(!customerPageActive())return;
+    const run=++requestSequence;
+    const {filter,q,shortQuery}=getFilter();
+    const sig=signatureOf(filter,q);
+    if(sig!==lastFilterSignature){page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature=sig}
+    const cursor=cursorByPage[Number(page)||0]??null;
+    const cursorClause=cursor===null?'':' AND a.rowid > ?';
+    const limit=Number(pageSize||50)+1;
+    const params=[...filter.params];
+    if(cursor!==null)params.push(cursor);
+    params.push(limit);
+    // Rowid keyset paging avoids aggregate scans, windowed paging and global
+    // result sorting. Only the visible batch plus one look-ahead row is read.
+    const query=`SELECT a.rowid AS _cursor_id,
+      c.customer_code,c.customer_label,
+      COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),'')) AS kecamatan,
+      c.kelurahan,a.da_code,
       COALESCE(NULLIF(trim(a.nama_da),''),s.nama_da) AS nama_da,
       COALESCE(NULLIF(trim(a.depo),''),s.depo) AS depo,
       COALESCE(NULLIF(trim(a.divisi),''),s.divisi) AS divisi,
-      a.hp,a.minggu,c.gps,COALESCE(s.rowid,2147483647) sales_order
-      ${fromSql} ${filter.where}
-      )
-      SELECT * FROM filtered
-      ORDER BY CASE upper(trim(COALESCE(depo,''))) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 ELSE 4 END,
-      depo COLLATE NOCASE,
-      CASE upper(trim(divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 WHEN 'HGT' THEN 5 ELSE 6 END,
-      sales_order,CAST(trim(hp) AS INTEGER),hp,
-      CASE WHEN minggu GLOB '[0-9]*' THEN CAST(minggu AS INTEGER) ELSE 999 END,minggu,
-      kecamatan COLLATE NOCASE,customer_code LIMIT ? OFFSET ?`;
-    const found=rows(query,[...filter.params,Number(pageSize||50)+1,Number(page||0)*Number(pageSize||50)]);
-    const hasNext=found.length>Number(pageSize||50), data=found.slice(0,Number(pageSize||50));
-    const escHtml=v=>esc(v);
-    el('customerRows').innerHTML=data.map(r=>`<tr><td><a class="link" onclick="showCustomer('${escHtml(r.customer_code)}')">${escHtml(r.customer_code)}</a></td><td>${escHtml(String(r.customer_label||'').replace(r.customer_code+'-',''))}</td><td>${escHtml(v95CustomerDistrictDisplay(r.kecamatan))}</td><td>${escHtml(r.kelurahan)}</td><td>${escHtml(r.da_code)}</td><td>${escHtml(r.nama_da)}</td><td>${escHtml(r.depo)}</td><td>${escHtml(r.divisi)}</td><td>${escHtml(r.hp)}</td><td>${escHtml(r.minggu)}</td><td>${r.gps?`<a class="link" target="_blank" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.gps)}">Buka peta</a>`:'-'}</td></tr>`).join('')||'<tr><td colspan="11">Tidak ada data untuk kata kunci tersebut.</td></tr>';
+      a.hp,a.minggu,c.gps
+      ${fromSql} ${filter.where}${filter.where?cursorClause:(cursorClause?'WHERE '+cursorClause.slice(5):'')}
+      ORDER BY a.rowid LIMIT ?`;
+    let found;
+    try{found=rows(query,params)}catch(e){console.error('Data Customer query:',e);setPrompt('Gagal memuat Data Customer: '+(e.message||e));return}
+    if(run!==requestSequence||!customerPageActive())return;
+    const hasNext=found.length>Number(pageSize||50),data=found.slice(0,Number(pageSize||50));
+    hasNextPage=hasNext;
+    renderRows(data);
+    if(hasNext&&data.length)cursorByPage[Number(page||0)+1]=data[data.length-1]._cursor_id;
     const start=data.length?(Number(page||0)*Number(pageSize||50)+1):0;
     const end=Number(page||0)*Number(pageSize||50)+data.length;
-    el('customerInfo').textContent=`Menampilkan ${start}–${end} · halaman ${Number(page||0)+1}${hasNext?' · hasil berikutnya tersedia':' · akhir hasil pencarian'}`;
-    el('filterSummary').textContent=`Pencarian: “${q}” · ${data.length} baris pada halaman ini${Object.entries(fieldMap).map(([id])=>selectedValues(id).length?`${defaultLabels[id]}: ${selectedValues(id).join(', ')}`:null).filter(Boolean).join(' · ')}`;
+    el('customerInfo').textContent=`Menampilkan ${start}–${end} · halaman ${Number(page||0)+1}${hasNext?' · halaman berikutnya tersedia':' · data yang cocok sudah ditampilkan'}`;
+    const activeFilters=Object.keys(fieldMap).map(id=>selectedValues(id).length?`${defaultLabels[id]}: ${selectedValues(id).join(', ')}`:null).filter(Boolean);
+    if(el('fStatus')?.value)activeFilters.push(el('fStatus').selectedOptions[0]?.text||'Status');
+    if(q)activeFilters.push(`Kata: ${q}`);
+    el('filterSummary').textContent=`${data.length} baris dimuat dari database${activeFilters.length?' · '+activeFilters.join(' · '):' · Tanpa filter'}${shortQuery?' · Ketik 2 karakter untuk pencarian teks' : ''}`;
     el('prevPage').disabled=Number(page||0)===0;
     el('nextPage').disabled=!hasNext;
     el('exportCustomer').disabled=!data.length;
@@ -9769,57 +9793,58 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   }
   function scheduleLoad(immediate=false){
     clearTimeout(searchTimer);
-    if(!searchRequested || String(el('q')?.value||'').trim().length<2){setPrompt('Ketik minimal 2 karakter pada kotak pencarian untuk menampilkan customer.');return}
-    if(immediate) runCustomerSearch(); else searchTimer=setTimeout(runCustomerSearch,160);
+    if(immediate)runCustomerLoad();
+    else searchTimer=setTimeout(runCustomerLoad,140);
   }
   function optimizedLoadCustomers(){scheduleLoad(false)}
   // Replace the base loader after all V95 integrations have initialized.
   window.loadCustomers=optimizedLoadCustomers;
-  // Avoid expensive global filter preparation on entry to Data Customer.
+  // The page entry performs no global filter preloading. Show the first 50 rows
+  // immediately from the active SQLite database using a rowid keyset query.
   const baseSetPage=window.setPage;
   window.setPage=function(p){
-    if(p!=='customers') return baseSetPage.apply(this,arguments);
-    searchRequested=false; clearTimeout(searchTimer);
+    if(p!=='customers') {requestSequence++;return baseSetPage.apply(this,arguments)}
+    clearTimeout(searchTimer);requestSequence++;page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';
     const saved={fill:window.fillFilters,scoped:window.refreshScopedFilters,linked:window.v95RefreshCustomerLinkedFilters,routes:window.refreshRouteWeekFilters,loader:window.loadCustomers,ready:window.__v95BaseFiltersReady};
     window.fillFilters=function(){};
-    window.refreshScopedFilters=function(){ };
-    window.v95RefreshCustomerLinkedFilters=function(){ };
-    window.refreshRouteWeekFilters=function(){ };
-    window.loadCustomers=function(){setPrompt('Ketik minimal 2 karakter pada kotak pencarian untuk menampilkan customer.');};
+    window.refreshScopedFilters=function(){};
+    window.v95RefreshCustomerLinkedFilters=function(){};
+    window.refreshRouteWeekFilters=function(){};
+    window.loadCustomers=function(){};
     const result=baseSetPage.apply(this,arguments);
     window.fillFilters=saved.fill;window.refreshScopedFilters=saved.scoped;window.v95RefreshCustomerLinkedFilters=saved.linked;window.refreshRouteWeekFilters=saved.routes;window.loadCustomers=optimizedLoadCustomers;window.__v95BaseFiltersReady=saved.ready;
-    setPrompt(db?'Ketik minimal 2 karakter pada kotak pencarian untuk menampilkan customer.':'Database belum dibuka.');
+    if(db){el('filterSummary').textContent='Memuat 50 data pertama…';runCustomerLoad()}else setPrompt('Database belum dibuka.');
     return result;
   };
-  // Do not run dependent filter SQL on every dropdown change; refresh options
-  // only when that particular dropdown is opened.
+  // When the local database finishes opening while the customer page is active,
+  // populate the same first page without requiring user interaction.
+  const baseAfterOpen=window.afterOpen;
+  if(typeof baseAfterOpen==='function')window.afterOpen=function(){const r=baseAfterOpen.apply(this,arguments);if(customerPageActive()&&db){page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';runCustomerLoad()}return r};
   const baseScoped=window.refreshScopedFilters,baseLinked=window.v95RefreshCustomerLinkedFilters,baseRoutes=window.refreshRouteWeekFilters;
   window.refreshScopedFilters=function(){if(customerPageActive())return;return baseScoped.apply(this,arguments)};
   window.v95RefreshCustomerLinkedFilters=function(){if(customerPageActive())return;return baseLinked.apply(this,arguments)};
   window.refreshRouteWeekFilters=function(){if(customerPageActive())return;return baseRoutes.apply(this,arguments)};
   Object.keys(fieldMap).forEach(id=>{
     ['focus','pointerdown','click'].forEach(evt=>el(id)?.addEventListener(evt,()=>{try{populateFilter(id)}catch(e){console.warn('Lazy customer filter '+id,e)}}));
-    el(id)?.addEventListener('change',()=>invalidateBelow(id));
+    el(id)?.addEventListener('change',()=>{invalidateBelow(id);page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature=''});
   });
+  el('fStatus')?.addEventListener('change',()=>{page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature=''});
   const qInput=el('q');
   if(qInput){
-    qInput.placeholder='Ketik minimal 2 karakter untuk mencari kode, nama toko, alamat, DA…';
-    qInput.addEventListener('input',()=>{
-      const q=String(qInput.value||'').trim();
-      if(q.length<2){searchRequested=false;clearTimeout(searchTimer);setPrompt('Ketik minimal 2 karakter pada kotak pencarian untuk menampilkan customer.')}
-      else searchRequested=true;
-    });
-    qInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();searchRequested=String(qInput.value||'').trim().length>=2;page=0;scheduleLoad(true)}});
+    qInput.placeholder='Cari kode, nama toko, alamat, DA… (data awal langsung tampil)';
+    qInput.addEventListener('input',()=>{page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature=''});
   }
+  if(el('prevPage'))el('prevPage').onclick=()=>{if(Number(page||0)>0){page--;scheduleLoad(true)}};
+  if(el('nextPage'))el('nextPage').onclick=()=>{if(hasNextPage){page++;scheduleLoad(true)}};
   const reset=el('resetFilters');
-  if(reset) reset.onclick=()=>{
-    searchRequested=false;clearTimeout(searchTimer);if(qInput)qInput.value='';
+  if(reset)reset.onclick=()=>{
+    clearTimeout(searchTimer);requestSequence++;if(qInput)qInput.value='';
     Object.keys(fieldMap).forEach(id=>{if(el(id)){setMulti(id,[]);loadedFilters.delete(id);el(id).innerHTML=`<option value="">${defaultLabels[id]}</option>`}});
-    if(el('fStatus'))el('fStatus').value='';page=0;
-    setPrompt('Filter direset. Ketik minimal 2 karakter untuk mencari customer.');
+    if(el('fStatus'))el('fStatus').value='';page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';
+    scheduleLoad(true);
     if(window.toast)window.toast('Filter Data Customer direset');
   };
-  setPrompt(db?'Ketik minimal 2 karakter pada kotak pencarian untuk menampilkan customer.':'Database belum dibuka.');
+  setPrompt(db?'Menyiapkan data customer…':'Database belum dibuka.');
 })();
 </script>
 
