@@ -198,9 +198,9 @@
     if(missing.length)throw new Error(`Tabel sumber untuk simulasi Trafik belum tersedia (${missing.join(', ')}). Muat ulang database V95 sebelum mencoba lagi.`);
     ensureTrafficQueryIndexes();
   }
-  async function queryTrafficDbllRows(depo,includeSpcBB=false){
+  async function queryTrafficDbllRows(depo,includeSpcBB=false,includeHGT=false){
     ensureTrafficTempLookupsReady();
-    const routePlannerDivisions=includeSpcBB?"'AB2','AB3','AB4','SPC BB'":"'AB2','AB3','AB4'";
+    const routePlannerDivisions=includeHGT?"'AB2','AB3','AB4','SPC BB','HGT'":(includeSpcBB?"'AB2','AB3','AB4','SPC BB'":"'AB2','AB3','AB4'");
     const areaLookupEnabled=!!(typeof pwAreaDaLookupEnabled!=='undefined'&&pwAreaDaLookupEnabled);
     const targetExpr=`CASE
       WHEN NULLIF(trim(COALESCE(rkp.da_tobe,'')),'') IS NOT NULL THEN trim(rkp.da_tobe)
@@ -240,7 +240,7 @@
         a.da_code da_original,COALESCE(NULLIF(trim(a.nama_da),''),'') da_name_original,
         a.urut,a.gps,a.hb,c.no_identitas,COALESCE(NULLIF(trim(a.status_customer),''),c.status_customer,'') status_customer,
         COALESCE(NULLIF(trim(a.tipe_rute),''),c.tipe_rute,'') tipe_rute,
-        a.depo,a.area,a.team,a.divisi,
+        a.depo,a.area,a.team,COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(sdiv.divisi),''),'') divisi,
         ${targetExpr} resolved_da_tobe,
         COALESCE(NULLIF(trim(rkp.rute_tobe),''),a.hp) resolved_route_tobe,
         COALESCE(NULLIF(trim(rkp.pekan_tobe),''),a.minggu) resolved_week_tobe,
@@ -251,15 +251,16 @@
              ELSE '' END sumber_proses
       FROM assignments a
       LEFT JOIN customers c ON c.customer_code=a.customer_code
-      LEFT JOIN rkp_latest rkp ON rkp.customer_code=a.customer_code AND rkp.divkey=upper(trim(a.divisi))
-      LEFT JOIN area_latest m ON m.divkey=upper(trim(a.divisi)) AND m.teamkey=upper(trim(a.team))
+      LEFT JOIN sales sdiv ON upper(trim(sdiv.da_code))=upper(trim(a.da_code))
+      LEFT JOIN rkp_latest rkp ON rkp.customer_code=a.customer_code AND rkp.divkey=upper(trim(COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(sdiv.divisi),''),'')))
+      LEFT JOIN area_latest m ON m.divkey=upper(trim(COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(sdiv.divisi),''),''))) AND m.teamkey=upper(trim(a.team))
         AND m.depokey=upper(trim(a.depo))
         AND m.keckey=upper(trim(substr(a.kecamatan,instr(a.kecamatan,'-')+1)))
       LEFT JOIN pw_area_adjustment_approval ap ON ap.assignment_id=a.assignment_id AND ap.map_id=m.id
-        AND ap.customer_code=a.customer_code AND upper(trim(ap.divisi))=upper(trim(a.divisi))
+        AND ap.customer_code=a.customer_code AND upper(trim(ap.divisi))=upper(trim(COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(sdiv.divisi),''),'')))
         AND trim(COALESCE(ap.da_tobe,''))=trim(COALESCE(m.da_tobe,''))
       WHERE trim(COALESCE(a.depo,''))=?
-        AND upper(trim(COALESCE(a.divisi,''))) IN (${routePlannerDivisions})
+        AND upper(trim(COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(sdiv.divisi),''),''))) IN (${routePlannerDivisions})
         AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
     )
     SELECT r.assignment_id,r.customer_code,r.customer_label,r.alamat,r.district_label,r.kelurahan,r.lk,r.nuk,
@@ -273,7 +274,7 @@
       r.resolved_da_tobe||'-'||COALESCE(NULLIF(trim(sa.nama_da),''),CASE WHEN trim(r.resolved_da_tobe)=trim(r.da_original) THEN r.da_name_original ELSE '' END,'') da_asis_label
     FROM resolved r
     LEFT JOIN sales sa ON upper(trim(sa.da_code))=upper(trim(r.resolved_da_tobe))
-    ORDER BY CASE upper(trim(r.divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 ELSE 9 END,
+    ORDER BY CASE upper(trim(r.divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 WHEN 'HGT' THEN 5 ELSE 9 END,
       r.team,r.resolved_da_tobe,CAST(trim(r.resolved_route_tobe) AS INTEGER),r.resolved_week_tobe,r.district_label,r.customer_code,r.assignment_id`,[depo]);
   }
   async function queryTrafficDetail(depo){
@@ -1329,6 +1330,7 @@
   }
   function routePlannerDbllAsis(depo){
     const required=['assignments','customers','sales'];
+    const divisionExpr="upper(trim(COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(s.divisi),''),'')))";
     const existing=new Set(localRows("SELECT name FROM sqlite_master WHERE type='table'").map(x=>String(x.name)));
     const missing=required.filter(x=>!existing.has(x));
     if(missing.length)throw new Error(`Tabel Customer Aktif belum tersedia (${missing.join(', ')}).`);
@@ -1347,14 +1349,14 @@
       COALESCE(a.gps_lat,c.gps_lat) gps_lat,COALESCE(a.gps_lon,c.gps_lon) gps_lon,a.hb,c.no_identitas,
       COALESCE(NULLIF(trim(a.status_customer),''),c.status_customer,'') status_customer,
       COALESCE(NULLIF(trim(a.tipe_rute),''),c.tipe_rute,'') tipe_rute,
-      a.depo,a.area,a.team,a.divisi
+      a.depo,a.area,a.team,COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(s.divisi),''),'') divisi
       FROM assignments a
       JOIN customers c ON c.customer_code=a.customer_code
       LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))
       WHERE upper(trim(COALESCE(a.depo,'')))=upper(trim(?))
-        AND upper(trim(COALESCE(a.divisi,''))) IN ('AB2','AB3','AB4','SPC BB')
+        AND ${divisionExpr} IN ('AB2','AB3','AB4','SPC BB','HGT')
         AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
-      ORDER BY CASE upper(trim(a.divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 ELSE 9 END,
+      ORDER BY CASE ${divisionExpr} WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 WHEN 'HGT' THEN 5 ELSE 9 END,
         COALESCE(s.display_order,2147483647),a.da_code,CAST(trim(a.hp) AS INTEGER),a.minggu,a.customer_code,a.assignment_id`,[depo]);
   }
   function routePlannerAspData(depo,scenario){
@@ -1389,13 +1391,14 @@
     // assigned to an ASP, day and week. Its route_no is intentionally ignored.
     let dbllRows;
     if(dbllSource==='TOBE'){
-      dbllRows=await queryTrafficDbllRows(depo,true);
+      dbllRows=await queryTrafficDbllRows(depo,true,true);
       const coordRows=localRows(`SELECT a.assignment_id,
         COALESCE(a.gps_lat,c.gps_lat) gps_lat,COALESCE(a.gps_lon,c.gps_lon) gps_lon,
         COALESCE(NULLIF(trim(a.gps),''),NULLIF(trim(c.gps),''),'') gps
         FROM assignments a LEFT JOIN customers c ON c.customer_code=a.customer_code
+        LEFT JOIN sales sdiv ON upper(trim(sdiv.da_code))=upper(trim(a.da_code))
         WHERE upper(trim(COALESCE(a.depo,'')))=upper(trim(?))
-          AND upper(trim(COALESCE(a.divisi,''))) IN ('AB2','AB3','AB4','SPC BB')
+          AND upper(trim(COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(sdiv.divisi),''),''))) IN ('AB2','AB3','AB4','SPC BB','HGT')
           AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6`,[depo]);
       const coordById=new Map(coordRows.map(x=>[Number(x.assignment_id),x]));
       dbllRows=dbllRows.map(x=>({...x,...(coordById.get(Number(x.assignment_id))||{})}));
@@ -1435,7 +1438,7 @@
         if(fallback)byCode.set(String(item.asp_code),fallback);
       }
     }
-    const dbllSourceLabel=dbllSource==='TOBE'?'Pecah Wilayah TOBE':'Customer Aktif · Data Customer';
+    const dbllSourceLabel=dbllSource==='TOBE'?'Pecah Wilayah TOBE':'Data Customer Aktif · AB2/AB3/AB4/SPC BB/HGT';
     return {
       depo,plan,dbllSource,dbllSourceLabel,trafficScenario,areaScenario,customerRows,
       trafficItems,areaAspMeta:areaData.aspMeta,areaRows:areaData.areaRows,
