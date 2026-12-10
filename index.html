@@ -5154,16 +5154,52 @@ function pwAreaDaLabel(code){
 let pwAreaRenderDataCache={db:null,revision:-1,data:null};
 function pwAreaRenderRevision(){return Number(window.__v95PerfRevision||0);}
 function pwAreaInvalidateRenderData(){pwAreaRenderDataCache={db:null,revision:-1,data:null};}
+function pwAreaBuildGroupIndex(areaRows){
+ const groupsByKey=new Map();
+ for(const m of areaRows){
+  const key=[m.wil,m.depo,m.kec1,m.kec2,m.kemendagri,m.podes].map(x=>String(x??'')).join('|');
+  let g=groupsByKey.get(key);
+  if(!g){
+   g={base:m,maps:[],depoKey:String(m.depo||'').trim().toUpperCase(),slotKeys:new Set(),divKeys:new Set(),searchText:'',teamDa:new Map()};
+   groupsByKey.set(key,g);
+  }
+  g.maps.push(m);
+  const div=String(m.divisi||'').trim();if(div)g.divKeys.add(div);
+  for(const slot of pwAreaCoverSlots){
+   if(pwAreaSlotMatches(m,slot)){
+    g.slotKeys.add(slot.key);
+    const da=String(pwDaCode(m.da_tobe||m.da_asis||''));
+    if(!g.teamDa.has(slot.key)||!g.teamDa.get(slot.key))g.teamDa.set(slot.key,da);
+   }
+  }
+ }
+ const groups=[...groupsByKey.values()],byDepo=new Map(),byTeam=new Map(),byDiv=new Map(),depoOrder=new Map();
+ for(const g of groups){
+  const dk=g.depoKey;
+  if(!depoOrder.has(dk))depoOrder.set(dk,depoOrder.size);
+  if(!byDepo.has(dk))byDepo.set(dk,[]);byDepo.get(dk).push(g);
+  for(const tk of g.slotKeys){if(!byTeam.has(tk))byTeam.set(tk,[]);byTeam.get(tk).push(g);}
+  for(const dv of g.divKeys){if(!byDiv.has(dv))byDiv.set(dv,[]);byDiv.get(dv).push(g);}
+  g.searchText=pwNorm([g.base.wil,g.base.depo,g.base.kec1,g.base.kec2,g.base.kemendagri,g.base.podes,...g.maps.flatMap(m=>[m.da_asis,m.da_tobe,m.team])].join(' '));
+ }
+ return {groups,byDepo,byTeam,byDiv,depoOrder};
+}
 function pwAreaGetRenderData(force=false){
- if(!db)return {areaRows:[],salesMap:new Map(),aspByDepo:new Map(),divs:[],depots:[],total:0};
+ if(!db)return {areaRows:[],salesMap:new Map(),aspByDepo:new Map(),divs:[],depots:[],total:0,groupIndex:pwAreaBuildGroupIndex([])};
  const revision=pwAreaRenderRevision();
  if(!force&&pwAreaRenderDataCache.db===db&&pwAreaRenderDataCache.revision===revision&&pwAreaRenderDataCache.data)return pwAreaRenderDataCache.data;
- const areaRows=rows(`SELECT id,wil,depo,kec1,kec2,kemendagri,podes,divisi,team,da_asis,da_tobe,asp_cover,active,source_order,updated_at
-  FROM pw_area_map WHERE active=1
-  ORDER BY
-   (SELECT MIN(COALESCE(NULLIF(p2.source_order,0),p2.id)) FROM pw_area_map p2
-     WHERE p2.active=1 AND upper(trim(COALESCE(p2.depo,'')))=upper(trim(COALESCE(pw_area_map.depo,'')))),
-   COALESCE(NULLIF(source_order,0),id),id`);
+ // Aggregate each depot's first sort key once. The old correlated subquery ran
+ // once per DA-KEC row and became increasingly expensive on larger mappings.
+ const areaRows=rows(`SELECT m.id,m.wil,m.depo,m.kec1,m.kec2,m.kemendagri,m.podes,m.divisi,m.team,m.da_asis,m.da_tobe,m.asp_cover,m.active,m.source_order,m.updated_at
+  FROM pw_area_map m
+  LEFT JOIN (
+   SELECT UPPER(TRIM(COALESCE(depo,''))) AS depo_key,
+    MIN(COALESCE(NULLIF(source_order,0),id)) AS depo_order
+   FROM pw_area_map WHERE active=1
+   GROUP BY UPPER(TRIM(COALESCE(depo,'')))
+  ) depot_order ON depot_order.depo_key=UPPER(TRIM(COALESCE(m.depo,'')))
+  WHERE m.active=1
+  ORDER BY COALESCE(depot_order.depo_order,999999),COALESCE(NULLIF(m.source_order,0),m.id),m.id`);
  const salesRows=rows('SELECT da_code,area,nama_da,team,divisi,depo,status_da,display_order,rowid FROM sales ORDER BY COALESCE(display_order,rowid),rowid');
  const salesMap=new Map(salesRows.map(x=>[String(x.da_code||'').trim().toUpperCase(),x]));
  const aspByDepo=new Map();let aspRows=[];
@@ -5173,14 +5209,23 @@ function pwAreaGetRenderData(force=false){
  const uniqueSorted=(values,rank)=>[...new Set(values.map(x=>String(x||'').trim()).filter(Boolean))].sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b,'id'));
  const depoRank=d=>{const x=String(d||'').toUpperCase();return x==='2612-CLC'?1:x==='2613-PWK'?2:x==='2443-PWK'?3:x==='2751-PWK'?4:5;};
  const divRank=d=>{const x=String(d||'').toUpperCase();return x==='AB2'?1:x==='AB3'?2:x==='AB4'?3:x==='SPC BB'?4:9;};
- const data={areaRows,salesMap,aspByDepo,divs:uniqueSorted(areaRows.map(x=>x.divisi),divRank),depots:uniqueSorted(areaRows.map(x=>x.depo),depoRank),total:areaRows.length};
+ const data={areaRows,salesMap,aspByDepo,divs:uniqueSorted(areaRows.map(x=>x.divisi),divRank),depots:uniqueSorted(areaRows.map(x=>x.depo),depoRank),total:areaRows.length,groupIndex:pwAreaBuildGroupIndex(areaRows)};
  pwAreaRenderDataCache={db,revision,data};
  return data;
 }
+function pwAreaSetOptionsOnce(el,values,placeholder,selected){
+ if(!el)return;
+ const html=`<option value="">${pwEscape(placeholder)}</option>`+values.map(v=>`<option value="${pwEscape(v)}">${pwEscape(v)}</option>`).join('');
+ if(el.dataset.pwOptionsHtml!==html){el.innerHTML=html;el.dataset.pwOptionsHtml=html;}
+ const valid=values.some(v=>String(v)===String(selected||''));
+ el.value=valid?String(selected):'';
+}
+
 function pwAreaRefreshExportDepo(depotsOverride=null){
  const el=pw$('pwAreaExportDepo');if(!el||!db)return;
  const prior=el.value,depots=depotsOverride||pwAreaGetRenderData().depots;
- el.innerHTML='<option value="">Semua Depo</option>'+depots.map(d=>`<option value="${pwEscape(d)}">${pwEscape(d)}</option>`).join('');
+ const html='<option value="">Semua Depo</option>'+depots.map(d=>`<option value="${pwEscape(d)}">${pwEscape(d)}</option>`).join('');
+ if(el.dataset.pwOptionsHtml!==html){el.innerHTML=html;el.dataset.pwOptionsHtml=html;}
  if(depots.includes(prior))el.value=prior;
 }
 
@@ -5215,7 +5260,7 @@ function pwAreaSalesLabelFromMap(code,salesMap){
  return pwRkpDaLabel(sales,da)||da;
 }
 function pwAreaBuildSalesLabelMap(){return pwAreaGetRenderData().salesMap;}
-let pwAreaPage=0,pwAreaPageSize=100,pwAreaRenderToken=0,pwAreaSearchTimer=null;
+let pwAreaPage=0,pwAreaPageSize=50,pwAreaRenderToken=0,pwAreaSearchTimer=null;
 function pwAreaFillCoverEditor(groupMaps,depo){
  const bySlot=new Map(),activeSales=pwAreaActiveSalesRows(depo),salesMap=new Map(activeSales.map(x=>[String(x.da_code||'').trim().toUpperCase(),x]));
  for(const slot of pwAreaCoverSlots){
@@ -5352,9 +5397,12 @@ function pwAreaSyncNames(){
 }
 
 
-function pwAreaBuildStickyHeader(){
+let pwAreaStickyHeaderSignature='';
+function pwAreaBuildStickyHeader(force=false){
  const table=pw$('pwAreaTable'),wrap=pw$('pwAreaTableWrap');
  if(!table||!wrap||!table.tHead)return;
+ const signature=table.tHead.innerHTML+'|'+(table.tBodies[0]?.rows[0]?.cells.length||0);
+ if(!force&&signature===pwAreaStickyHeaderSignature&&wrap.querySelector('.pw-area-sticky-clone'))return;
  const old=wrap.querySelector('.pw-area-sticky-clone');
  if(old)old.remove();
  const originalHead=table.tHead;
@@ -5402,6 +5450,7 @@ function pwAreaBuildStickyHeader(){
  cloneWrap.appendChild(cloneTable);
  wrap.insertBefore(cloneWrap,table);
  originalHead.style.display='none';
+ pwAreaStickyHeaderSignature=signature;
 }
 
 function pwAreaAspCoverOptions(selected,depo,prefetched=null){
@@ -5414,6 +5463,18 @@ function pwAreaAspCoverOptions(selected,depo,prefetched=null){
  if(current&&!list.some(x=>String(x.asp_code)===current))opts.push(`<option value="${pwEscape(current)}" selected>${pwEscape(current)} · belum ada di referensi ASP TOBE</option>`);
  list.forEach(x=>opts.push(`<option value="${pwEscape(x.asp_code)}" ${String(x.asp_code)===current?'selected':''}>${pwEscape(x.asp_code)} · ${pwEscape(x.asp_name||'')}</option>`));
  return opts.join('');
+}
+function pwAreaAspCoverPlaceholder(selected){
+ const current=String(selected||'').trim();
+ return '<option value="">— Otomatis / belum ditetapkan —</option>'+(current?`<option value="${pwEscape(current)}" selected>${pwEscape(current)}</option>`:'');
+}
+function pwAreaMaterializeAspCoverSelect(el){
+ if(!el||el.dataset.pwOptionsReady==='1')return;
+ const data=pwAreaGetRenderData(),depo=String(el.dataset.depo||'').trim(),current=String(el.dataset.current||'').trim();
+ const options=data.aspByDepo.get(depo.toUpperCase())||[];
+ el.innerHTML=pwAreaAspCoverOptions(current,depo,options);
+ el.value=current;
+ el.dataset.pwOptionsReady='1';
 }
 async function pwSetAreaAspCover(ids,value){
  const list=String(ids||'').split(',').map(Number).filter(x=>Number.isInteger(x)&&x>0);
@@ -5432,51 +5493,47 @@ function pwRenderArea(){
  pw$('pwAreaBadge').textContent=total?`${total.toLocaleString('id-ID')} cover`:'Belum diimport';
  pw$('pwAreaBadge').className='pw-pill '+(total?'ok':'');
  pw$('pwAreaDirtyInfo').textContent='Perubahan Area dilakukan melalui Edit Kecamatan pada masing-masing baris. Kolom DA COVER mengikuti Master Sales.';
- const divSel=pw$('pwAreaDivFilter'),old=divSel.value,divs=renderData.divs;
- divSel.innerHTML='<option value="">Semua Divisi</option>'+divs.map(v=>`<option value="${pwEscape(v)}">${pwEscape(v)}</option>`).join('');
- if(divs.includes(old))divSel.value=old;
+ const divSel=pw$('pwAreaDivFilter'),oldDiv=divSel.value,divs=renderData.divs;
+ pwAreaSetOptionsOnce(divSel,divs,'Semua Divisi',oldDiv);
  const depoSel=pw$('pwAreaDepoFilter'),oldDepo=String(depoSel?.value||'');
- if(depoSel){depoSel.innerHTML='<option value="">Semua Depo</option>'+renderData.depots.map(v=>`<option value="${pwEscape(v)}">${pwEscape(v)}</option>`).join('');if(renderData.depots.includes(oldDepo))depoSel.value=oldDepo;}
+ pwAreaSetOptionsOnce(depoSel,renderData.depots,'Semua Depo',oldDepo);
  const teamSel=pw$('pwAreaTeamFilter'),teamFilter=String(teamSel?.value||'');
  const sortSel=pw$('pwAreaSort');
  if(sortSel){const teamSort=sortSel.querySelector('option[value="team"]');if(teamSort)teamSort.disabled=!teamFilter;if(sortSel.value==='team'&&!teamFilter)sortSel.value='depo';}
  const sortMode=String(sortSel?.value||'depo');
  const cols=pwAreaCols(),q=pwNorm(pw$('pwAreaSearch').value),filterDivs=window.v95MultiFilterValues?window.v95MultiFilterValues('pwAreaDivFilter'):[];
- const areaRows=renderData.areaRows;
- const groups=new Map();
- for(const m of areaRows){
-  const key=[m.wil,m.depo,m.kec1,m.kec2,m.kemendagri,m.podes].join('|');
-  if(!groups.has(key))groups.set(key,{base:m,maps:[]});
-  groups.get(key).maps.push(m);
- }
- // Preserve the first-seen order of each depot as the group order. New mappings
- // (source_order=999999) are sorted to the end of their own depot, not the end of all depots.
- const depoOrder=new Map();
- for(const g of groups.values()){
-  const k=String(g.base.depo||'').trim().toUpperCase();
-  if(!depoOrder.has(k))depoOrder.set(k,depoOrder.size);
- }
+ const index=renderData.groupIndex||pwAreaBuildGroupIndex(renderData.areaRows);
  const selectedSlot=pwAreaCoverSlots.find(slot=>slot.key===teamFilter)||null;
- const out=[...groups.values()].filter(g=>{
-  const txt=pwNorm([g.base.wil,g.base.depo,g.base.kec1,g.base.kec2,g.base.kemendagri,g.base.podes,...g.maps.flatMap(m=>[m.da_asis,m.da_tobe,m.team])].join(' '));
-  const depoOK=!oldDepo||String(g.base.depo||'').trim().toUpperCase()===oldDepo.trim().toUpperCase();
-  const teamOK=!selectedSlot||g.maps.some(m=>pwAreaSlotMatches(m,selectedSlot));
-  return depoOK&&teamOK&&(!q||txt.includes(q))&&(!filterDivs.length||g.maps.some(m=>filterDivs.includes(m.divisi)));
- });
+ const pools=[];
+ if(oldDepo)pools.push(index.byDepo.get(oldDepo.trim().toUpperCase())||[]);
+ if(selectedSlot)pools.push(index.byTeam.get(selectedSlot.key)||[]);
+ if(filterDivs.length){
+  if(filterDivs.length===1)pools.push(index.byDiv.get(filterDivs[0])||[]);
+  else {const union=new Map();for(const d of filterDivs)for(const g of (index.byDiv.get(d)||[]))union.set(g,g);pools.push([...union.keys()]);}
+ }
+ // Start with the smallest indexed candidate set rather than scanning every
+ // kecamatan for each filter interaction.
+ let candidates=index.groups;
+ if(pools.length)candidates=pools.reduce((best,pool)=>pool.length<best.length?pool:best,pools[0]);
+ const out=candidates.filter(g=>
+  (!oldDepo||g.depoKey===oldDepo.trim().toUpperCase())&&
+  (!selectedSlot||g.slotKeys.has(selectedSlot.key))&&
+  (!filterDivs.length||filterDivs.some(d=>g.divKeys.has(d)))&&
+  (!q||g.searchText.includes(q))
+ );
  if(sortMode==='district'){
-  out.sort((a,b)=>(depoOrder.get(String(a.base.depo||'').trim().toUpperCase())??999)-(depoOrder.get(String(b.base.depo||'').trim().toUpperCase())??999)||
+  out.sort((a,b)=>(index.depoOrder.get(a.depoKey)??999)-(index.depoOrder.get(b.depoKey)??999)||
    String(a.base.kec2||a.base.kec1||'').localeCompare(String(b.base.kec2||b.base.kec1||''),'id',{numeric:true,sensitivity:'base'})||Number(a.base.id||0)-Number(b.base.id||0));
  }else if(sortMode==='team'&&selectedSlot){
-  const daFor=g=>{const m=g.maps.find(x=>pwAreaSlotMatches(x,selectedSlot));return String(pwDaCode(m?.da_tobe||m?.da_asis||''));};
-  out.sort((a,b)=>(depoOrder.get(String(a.base.depo||'').trim().toUpperCase())??999)-(depoOrder.get(String(b.base.depo||'').trim().toUpperCase())??999)||
-   daFor(a).localeCompare(daFor(b),'id',{numeric:true,sensitivity:'base'})||
+  out.sort((a,b)=>(index.depoOrder.get(a.depoKey)??999)-(index.depoOrder.get(b.depoKey)??999)||
+   String(a.teamDa.get(selectedSlot.key)||'').localeCompare(String(b.teamDa.get(selectedSlot.key)||''),'id',{numeric:true})||
    String(a.base.kec2||a.base.kec1||'').localeCompare(String(b.base.kec2||b.base.kec1||''),'id',{numeric:true,sensitivity:'base'}));
  }
  const pageCount=Math.max(1,Math.ceil(out.length/pwAreaPageSize));
  if(pwAreaPage>=pageCount)pwAreaPage=pageCount-1;
  if(pwAreaPage<0)pwAreaPage=0;
  const start=pwAreaPage*pwAreaPageSize,visible=out.slice(start,start+pwAreaPageSize);
- const salesMap=renderData.salesMap,aspByDepo=renderData.aspByDepo;
+ const salesMap=renderData.salesMap;
  const baseHeads=['Wil','Depo','Nama Kecamatan1','Nama Kecamatan2','KEMENDAGRI','PODES'].map(v=>`<th rowspan="2">${pwEscape(v)}</th>`).join('');
  const coverHeads=cols.map(c=>`<th>${pwEscape(c.header)}</th>`).join('');
  pw$('pwAreaHead').innerHTML=`<tr class="pw-area-group-head">${baseHeads}<th colspan="5">COVER DA TOBE</th><th rowspan="2">ASP Cover</th><th rowspan="2">Edit Kecamatan / Hapus</th></tr><tr class="pw-area-cover-head">${coverHeads}</tr>`;
@@ -5484,8 +5541,8 @@ function pwRenderArea(){
   pw$('pwAreaRows').innerHTML='<tr><td colspan="13" class="pw-empty">Belum ada baris yang cocok. Import DA-KEC atau ubah filter.</td></tr>';
  }else{
   pw$('pwAreaRows').innerHTML=visible.map(g=>{
-   const b=g.base;
-   const mapBySlot=new Map();for(const m of g.maps){const slot=pwAreaCoverSlots.find(x=>pwAreaSlotMatches(m,x));if(slot&&!mapBySlot.has(slot.key))mapBySlot.set(slot.key,m);}
+   const b=g.base,mapBySlot=new Map();
+   for(const m of g.maps){const slot=pwAreaCoverSlots.find(x=>pwAreaSlotMatches(m,x));if(slot&&!mapBySlot.has(slot.key))mapBySlot.set(slot.key,m);}
    const cells=cols.map(slot=>{
     const m=mapBySlot.get(slot.key);if(!m)return '<td></td>';
     const label=pwAreaSalesLabelFromMap(m.da_tobe,salesMap)||pwDaCode(m.da_tobe);
@@ -5495,10 +5552,10 @@ function pwRenderArea(){
     const content=`<span class="pw-pill ${status}" title="ASIS: ${pwEscape(asisLabel)}${missing?' · Kode belum ditemukan di Master Sales':''}">${pwEscape(label)}</span>`;
     return `<td>${content}</td>`;
    }).join('');
-   const ids=g.maps.map(x=>x.id).join(',');
-   const aspCover=String(g.maps.find(x=>String(x.asp_cover||'').trim())?.asp_cover||'').trim();
-   const aspOpts=aspByDepo.get(String(b.depo||'').trim().toUpperCase())||[];
-   return `<tr><td>${pwEscape(b.wil)}</td><td>${pwEscape(b.depo)}</td><td>${pwEscape(b.kec1)}</td><td>${pwEscape(b.kec2)}</td><td>${pwEscape(b.kemendagri||'')}</td><td>${pwEscape(b.podes||'')}</td>${cells}<td><select data-pw-asp-cover="${pwEscape(ids)}" title="ASP Cover TOBE untuk kecamatan ini">${pwAreaAspCoverOptions(aspCover,b.depo,aspOpts)}</select></td><td class="pw-area-actions"><button type="button" class="pw-edit-area-kec" data-ids="${pwEscape(ids)}" data-kec1="${pwEscape(b.kec1)}" data-kec2="${pwEscape(b.kec2)}">Edit Kecamatan</button><button type="button" class="pw-delete-area" data-ids="${pwEscape(ids)}">Hapus area</button></td></tr>`;
+   const ids=g.maps.map(x=>x.id).join(','),aspCover=String(g.maps.find(x=>String(x.asp_cover||'').trim())?.asp_cover||'').trim();
+   // Keep each row's ASP selector lightweight; populate its options only when
+   // the user actually focuses/opens that selector.
+   return `<tr><td>${pwEscape(b.wil)}</td><td>${pwEscape(b.depo)}</td><td>${pwEscape(b.kec1)}</td><td>${pwEscape(b.kec2)}</td><td>${pwEscape(b.kemendagri||'')}</td><td>${pwEscape(b.podes||'')}</td>${cells}<td><select data-pw-asp-cover="${pwEscape(ids)}" data-depo="${pwEscape(b.depo||'')}" data-current="${pwEscape(aspCover)}" data-pw-options-ready="0" title="ASP Cover TOBE untuk kecamatan ini">${pwAreaAspCoverPlaceholder(aspCover)}</select></td><td class="pw-area-actions"><button type="button" class="pw-edit-area-kec" data-ids="${pwEscape(ids)}" data-kec1="${pwEscape(b.kec1)}" data-kec2="${pwEscape(b.kec2)}">Edit Kecamatan</button><button type="button" class="pw-delete-area" data-ids="${pwEscape(ids)}">Hapus area</button></td></tr>`;
   }).join('');
  }
  pwAreaRefreshExportDepo(renderData.depots);
@@ -5508,6 +5565,7 @@ function pwRenderArea(){
  pwAreaBuildStickyHeader();
  if(renderToken!==pwAreaRenderToken)return;
 }
+
 function pwRenderHistory(){
  if(!db)return;const h=rows('SELECT applied_at,wil,depo,kec2,kec1,divisi,team,da_asis,da_tobe_before,da_tobe FROM pw_area_history ORDER BY id DESC LIMIT 100');
  pw$('pwAreaHistoryCount').textContent=`${Number(val('SELECT COUNT(*) n FROM pw_area_history').n||0).toLocaleString('id-ID')} catatan`;
@@ -5676,7 +5734,7 @@ function pwRefreshAll(){
 function pwSetTab(tab){
  const ids={home:'pwHomeView',usulan:'pwUsulanView',naikturun:'pwNaikView',gabung:'pwGabungView',area:'pwAreaView',detail:'pwDetailView',review:'pwReviewView',export:'pwExportView',rekapll:'pwRekapLLView'};
  Object.entries(ids).forEach(([k,id])=>pw$(id).classList.toggle('active',k===tab));pw$('pwSubnav').querySelectorAll('button').forEach(b=>b.classList.toggle('active',b.dataset.pwtab===tab));
- if(db){try{pwEnsureStore();if(tab==='area'){pwAreaInvalidateRenderData();pwRenderArea();pwRenderHistory()}if(tab==='rekapll'){pwLoadRangeSettings();pwRenderRekapLL()}if(tab==='detail')pwRenderDetail();if(tab==='review')pwRenderReview();if(tab==='export'){pwPopulateExportDepotScope();pwRefreshAll()}}catch(e){console.error('Gagal membuka tab '+tab,e);alert('Tab '+tab+' gagal dibuka: '+(e.message||e))}}
+ if(db){try{pwEnsureStore();if(tab==='area'){pwRenderArea();pwRenderHistory()}if(tab==='rekapll'){pwLoadRangeSettings();pwRenderRekapLL()}if(tab==='detail')pwRenderDetail();if(tab==='review')pwRenderReview();if(tab==='export'){pwPopulateExportDepotScope();pwRefreshAll()}}catch(e){console.error('Gagal membuka tab '+tab,e);alert('Tab '+tab+' gagal dibuka: '+(e.message||e))}}
 }
 function pwDownloadCsv(headers,records,filename,appendBlankRow=false){
  const quote=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
@@ -9513,6 +9571,9 @@ function pwBind(){
  pw$('pwAreaFilterReset').onclick=()=>{pw$('pwAreaSearch').value='';pw$('pwAreaDepoFilter').value='';pw$('pwAreaTeamFilter').value='';pw$('pwAreaSort').value='depo';pw$('pwAreaDivFilter').value='';pwAreaPage=0;pwRenderArea();};
  pw$('pwAreaPrev').onclick=()=>{if(pwAreaPage>0){pwAreaPage--;pwRenderArea();}};
  pw$('pwAreaNext').onclick=()=>{pwAreaPage++;pwRenderArea();};
+ const pwLazyAreaAspOptions=e=>{const asp=e.target.closest?.('select[data-pw-asp-cover]');if(asp)pwAreaMaterializeAspCoverSelect(asp);};
+ pw$('pwAreaTable').addEventListener('pointerdown',pwLazyAreaAspOptions,true);
+ pw$('pwAreaTable').addEventListener('focusin',pwLazyAreaAspOptions);
  pw$('pwAreaTable').addEventListener('change',e=>{const asp=e.target.closest('[data-pw-asp-cover]');if(asp){pwSetAreaAspCover(asp.dataset.pwAspCover,asp.value).catch(err=>alert('ASP Cover gagal disimpan: '+(err.message||err)));return;}const el=e.target.closest('[data-pw-map]');if(el)pwSetAreaDA(Number(el.dataset.pwMap),el.value)});
  pw$('pwAreaTable').addEventListener('click',e=>{
   const edit=e.target.closest('.pw-edit-area-kec'),del=e.target.closest('.pw-delete-area');
