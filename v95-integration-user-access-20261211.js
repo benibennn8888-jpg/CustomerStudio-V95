@@ -16,6 +16,7 @@
     ['pecahWilayah','Pecah Wilayah'],
     ['trafficPage','Trafik Kiriman'],
     ['masterAspPage','Master ASP'],
+    ['masterKecamatanPage','Master Kecamatan'],
     ['routePlannerPage','Route Planner ASP'],
     ['lpdPage','LPD'],
     ['inputSurveyPage','Input Survey'],

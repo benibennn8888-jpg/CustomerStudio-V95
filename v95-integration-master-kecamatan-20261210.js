@@ -1,10 +1,11 @@
-/* CustomerStudio V95 — Master Kecamatan
+/* CustomerStudio V95 V20.12.26 — Master Kecamatan lookup API and ASP integration
    Loads a compact district master on demand and creates optional mapping scaffolds.
    Existing DA-KEC / Area Cover / ASP mappings are never mass-overwritten.
 */
 (function(){
  'use strict';
  const PAGE='masterKecamatanPage';
+ window.__v95MasterKecamatanVersion='20.12.26';
  const PAGE_SIZE=50;
  const state={page:0,pageSize:PAGE_SIZE,selected:new Set(),searchTimer:null,loaded:false,opening:null,seedPromise:null,rows:[],districts:[],datalistReady:false,tableDb:null};
  const $mk=id=>document.getElementById(id);
@@ -227,9 +228,17 @@
   });
   observer.observe($mk('v95TrafficModule')||document.body,{childList:true,subtree:true});window.__v95MasterKecamatanObserver=observer;
  }
+ async function mkEnsureReady(){
+  if(!db)throw new Error('Database CustomerStudio belum aktif.');
+  mkEnsureLocalTable();
+  const result=await mkLoadBundledSeed();
+  mkRefreshDatalist();mkBindAutocompleteObserver();
+  const districts=mkRows("SELECT province,county,district,kemendagri,COALESCE(NULLIF(TRIM(podes),''),'0') podes,depo_cover FROM master_kecamatan ORDER BY province,county,district");
+  return {result,districts};
+ }
  async function mkPrepareAutocomplete(){
   if(!db)return;
-  try{mkEnsureLocalTable();await mkLoadBundledSeed();mkRefreshDatalist();mkBindAutocompleteObserver();}
+  try{await mkEnsureReady();}
   catch(error){console.warn('[Master Kecamatan] Autocomplete referensi belum tersedia:',error.message||error);}
  }
  async function mkOpen(){
@@ -237,8 +246,8 @@
   if(state.opening)return state.opening;
   state.opening=(async()=>{
    mkEnsureLocalTable();mkStatus('Memeriksa referensi kecamatan…');
-   const result=await mkLoadBundledSeed();
-   mkRefreshFilterOptions();mkBuildDepotOptions();mkRender();mkRefreshDatalist();mkBindAutocompleteObserver();
+   const ready=await mkEnsureReady(),result=ready.result;
+   mkRefreshFilterOptions();mkBuildDepotOptions();mkRender();
    if(result.inserted)mkStatus(`Referensi bawaan dimuat: ${result.inserted.toLocaleString('id-ID')} kecamatan. Pemetaan operasional belum diubah.`);
    else mkStatus(`${Number(mkRows('SELECT COUNT(*) n FROM master_kecamatan')[0]?.n||0).toLocaleString('id-ID')} kecamatan siap digunakan.`);
    return result;
@@ -257,7 +266,7 @@
    const result=mkUpsertRecords(parsed.records,parsed.sourceName);
    await persist();state.selected.clear();state.page=0;mkRefreshFilterOptions();mkBuildDepotOptions();mkRefreshDatalist();mkRender();
    mkStatus(`Impor selesai: ${result.inserted.toLocaleString('id-ID')} kecamatan baru, ${result.updated.toLocaleString('id-ID')} diperbarui, ${result.skipped.toLocaleString('id-ID')} baris dilewati.`);
-   mkNotify('Master Kecamatan berhasil diperbarui. Pemetaan aktif tidak ditimpa.');input.value='';
+   window.v95MasterAspMasterKecamatanUpdated?.();mkNotify('Master Kecamatan berhasil diperbarui. Dropdown Kecamatan Cover pada Master ASP ikut diperbarui; pemetaan aktif tidak ditimpa.');input.value='';
   }catch(error){mkStatus(error.message||String(error),true);}
   finally{btn.disabled=false;btn.textContent='Impor / Perbarui Master';}
  }
@@ -442,7 +451,13 @@
   document.head.append(style);
   mkBind();
  }
- const previousSetPage=window.setPage;
+ window.v95MasterKecamatanEnsureReady=mkEnsureReady;
+window.v95MasterKecamatanGetDistricts=()=>{
+ if(!db)return [];
+ mkEnsureLocalTable();
+ return mkRows("SELECT province,county,district,kemendagri,COALESCE(NULLIF(TRIM(podes),''),'0') podes,depo_cover FROM master_kecamatan ORDER BY province,county,district");
+};
+const previousSetPage=window.setPage;
  if(typeof previousSetPage==='function'&&!window.__v95MasterKecamatanSetPageWrapped){
   window.setPage=function(page){previousSetPage(page);if(page===PAGE){const title=$mk('pageTitle');if(title){title.textContent='Master Kecamatan';if(title.nextElementSibling)title.nextElementSibling.textContent='Referensi kecamatan untuk DA-KEC, Perubahan Area, Area Cover, dan Area ASP.';}mkOpen().catch(error=>mkStatus(error.message||String(error),true));}else if(page==='pecahWilayah'||page==='trafficPage'){mkPrepareAutocomplete();}};
   window.__v95MasterKecamatanSetPageWrapped=true;
