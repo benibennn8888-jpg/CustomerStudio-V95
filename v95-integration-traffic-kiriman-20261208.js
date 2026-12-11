@@ -472,7 +472,8 @@
           currentDbllRows=pendingExcelDbllRows.filter(x=>norm(x.depo)===norm(currentDepot()));
         }else currentDbllRows=await queryTrafficDbllRows(currentDepot());
       }
-      const sourceLabel=currentPlan?.source_mode==='EXCEL_DBLL'?'Import Excel · sheet DB LL':'Database CustomerStudio';
+      const useExcelSource=currentPlan?.source_mode==='EXCEL_DBLL'||(!currentPlan&&$('v95TrafficDbllSource')?.value==='EXCEL_DBLL');
+      const sourceLabel=useExcelSource?'Import Excel · sheet DB LL':'Database CustomerStudio';
       const applied=applyCurrentChangesToDbll(currentDbllRows,currentItems);
       const list=applied.rows;
       const changed=list.filter(x=>x.keterangan!=='Tetap');
@@ -1471,7 +1472,7 @@
       <button id="v95TrafficReloadRefs" type="button">Muat Referensi</button>
     </div>
     <div class="card" style="margin-bottom:12px"><div id="v95TrafficSummary" class="v95-traffic-kpi"><div><b>0</b><small>ASP</small></div></div></div>
-    <div id="v95TrafficStatus" class="notice">Sumber live Detail Pecah Wilayah V95 siap digunakan. Tambahkan Area ASP TOBE sebelum membangun simulasi.</div>
+    <div id="v95TrafficStatus" class="notice">Pilih metode sumber customer, siapkan Area ASP TOBE, lalu klik Bangun Simulasi.</div>
     <div class="v95-traffic-tabs">
       <button type="button" data-v95-traffic-tab="areaTobe" class="active">Area ASP TOBE</button><button type="button" data-v95-traffic-tab="detail">Detail Rute DA</button><button type="button" data-v95-traffic-tab="dbll">DB LL</button><button type="button" data-v95-traffic-tab="asis">Trafik ASIS</button><button type="button" data-v95-traffic-tab="tobe">Trafik TOBE</button><button type="button" data-v95-traffic-tab="changes">Perubahan</button>
       <label style="margin-left:auto">Pekan jadwal<select id="v95TrafficWeekView"><option value="1-3">Pekan 1-3</option><option value="2-4">Pekan 2-4</option></select></label>
