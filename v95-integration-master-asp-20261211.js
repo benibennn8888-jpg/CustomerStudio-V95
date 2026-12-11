@@ -53,6 +53,7 @@
     if(!areaCols.includes('kemendagri'))db.run('ALTER TABLE traffic_asp_area_tobe ADD COLUMN kemendagri TEXT');
   }
   async function saveAndNotify(depo,message){
+    try{window.v95SyncTrafficAspCoverToDaKec?.(depo);}catch(error){console.warn('Sinkron ASP Cover ke DA-KEC:',error.message||error);}
     if(typeof persist==='function')await persist();
     const label=message||`Master ASP ${depo} disimpan.`;
     if(typeof toast==='function')toast(label);
