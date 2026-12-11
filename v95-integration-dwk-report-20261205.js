@@ -7,6 +7,7 @@
 
   const MODULE_ID = 'v95-dwk-module';
   const STORAGE_KEY = 'v95_dwk_reason_overrides_v1';
+  const LL_STORAGE_KEY = 'v95_dwk_ll_overrides_v1';
   const MONTHS = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
   const DIVISIONS_OT = ['AB2', 'AB3'];
   const DIVISION_AB4 = ['AB4'];
@@ -24,6 +25,7 @@
     reports: {},
     canvases: {},
     reasons: {},
+    llOverrides: {},
     ready: false,
     thresholds: { departure: '08:00', firstCall: '09:15', suggestionLate: '08:20' },
   };
@@ -83,6 +85,16 @@
         #dwkPage .dwk-preview-wrap{overflow-x:auto;max-width:100%;background:#f4f6fa;border-radius:7px;padding:7px}
         #dwkPage .dwk-muted{color:var(--muted);font-size:11px}
         #dwkPage .dwk-alert{border-left:4px solid #d97706;padding:9px 11px;background:#fffbeb;color:#854d0e;border-radius:7px;font-size:12px;margin-top:9px}
+        #dwkPage .dwk-ll-check-intro{margin:0 0 10px;color:var(--muted);font-size:11px;line-height:1.5}
+        #dwkPage .dwk-ll-table{min-width:980px}
+        #dwkPage .dwk-ll-table td,#dwkPage .dwk-ll-table th{text-align:center;vertical-align:middle}
+        #dwkPage .dwk-ll-table td:nth-child(3){text-align:left;min-width:220px}
+        #dwkPage .dwk-ll-table .dwk-ll-input{width:76px;min-width:76px;padding:6px 7px;text-align:center;font-weight:750}
+        #dwkPage .dwk-ll-delta{font-weight:750}
+        #dwkPage .dwk-ll-match{color:#15803d}
+        #dwkPage .dwk-ll-diff{color:#b45309}
+        #dwkPage .dwk-ll-no-file{color:var(--muted);font-size:10px}
+        #dwkPage .dwk-ll-reset{padding:5px 8px;font-size:10px}
         #dwkPage .dwk-section-title{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
         #dwkPage .dwk-section-title h3{margin:0;font-size:14px}
         #dwkPage .dwk-badge{display:inline-flex;padding:3px 7px;border-radius:999px;font-size:10px;font-weight:700;background:#e8f5e9;color:#166534}
@@ -121,8 +133,17 @@
             <div id="dwkSummary" class="dwk-kpi-grid dwk-hidden"></div>
           </div>
 
+          <div class="card dwk-card" id="dwkLlCheckCard">
+            <div class="dwk-section-title">
+              <div><h3>2. Crosscheck LL Database vs File DWK</h3><div class="hint" style="margin-top:4px">LL TXT dihitung dari customer unik yang tercatat pada daftar kunjungan per DA. Selisih positif berarti LL pada TXT lebih banyak daripada database.</div></div>
+              <span id="dwkLlCheckCount" class="hint">Belum ada data.</span>
+            </div>
+            <div class="dwk-ll-check-intro">LL Database = jumlah customer aktif pada penugasan sesuai depo, rute, pekan, dan DA. LL TXT = jumlah customer unik dari file DWK yang diunggah. Kolom LL Dipakai dapat diedit; nilai manual akan masuk ke perhitungan % CALL, LB, total LL, dan gambar laporan.</div>
+            <div class="dwk-table-wrap"><table class="dwk-table dwk-ll-table"><thead><tr><th>Depo</th><th>Kode DA</th><th>Nama DA</th><th>Divisi</th><th>LL Database</th><th>LL pada TXT</th><th>Selisih TXT - DB</th><th>LL Dipakai (edit)</th><th>Sumber</th><th>Reset</th></tr></thead><tbody id="dwkLlCheckRows"><tr><td colspan="10" class="dwk-muted">Proses file TXT untuk membandingkan LL.</td></tr></tbody></table></div>
+          </div>
+
           <div class="card dwk-card" id="dwkReasonCard">
-            <div class="dwk-section-title"><div><h3>2. RKP Alasan — cek standar SOP dan ubah alasan manual</h3><div class="hint" style="margin-top:4px">Kolom Keterangan dapat diedit. Perubahan tersimpan di browser dan ikut masuk ke gambar laporan.</div></div><span id="dwkReasonCount" class="hint">Belum ada data.</span></div>
+            <div class="dwk-section-title"><div><h3>3. RKP Alasan — cek standar SOP dan ubah alasan manual</h3><div class="hint" style="margin-top:4px">Kolom Keterangan dapat diedit. Koreksi LL dilakukan pada tabel Crosscheck LL di atas dan ikut masuk ke gambar laporan.</div></div><span id="dwkReasonCount" class="hint">Belum ada data.</span></div>
             <details style="margin-bottom:10px"><summary class="small" style="cursor:pointer;font-weight:650">Pengaturan batas waktu standar</summary>
               <div class="dwk-thresholds" style="margin-top:10px">
                 <label>Jam berangkat standar<input id="dwkThresholdDeparture" type="time" value="08:00"></label>
@@ -134,7 +155,7 @@
           </div>
 
           <div class="card dwk-card" id="dwkOutputCard">
-            <div class="dwk-section-title"><div><h3>3. Output laporan untuk WhatsApp</h3><div class="hint" style="margin-top:4px">Empat gambar mengikuti sheet <b>ot clp</b>, <b>ot pwk</b>, <b>ab4 clp</b>, dan <b>ab4 pwk</b>.</div></div><span id="dwkOutputDate" class="hint">Belum diproses.</span></div>
+            <div class="dwk-section-title"><div><h3>4. Output laporan untuk WhatsApp</h3><div class="hint" style="margin-top:4px">Empat gambar mengikuti sheet <b>ot clp</b>, <b>ot pwk</b>, <b>ab4 clp</b>, dan <b>ab4 pwk</b>.</div></div><span id="dwkOutputDate" class="hint">Belum diproses.</span></div>
             <div class="dwk-output-grid" id="dwkOutputGrid">
               <div class="dwk-status">Output akan muncul setelah TXT diproses.</div>
             </div>
@@ -399,6 +420,29 @@
   function storageSave() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.reasons)); } catch (e) { console.warn('DWK reason storage:', e); }
   }
+  function storageLoadLL() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LL_STORAGE_KEY) || '{}') || {};
+      const out = {};
+      Object.entries(raw).forEach(([key, item]) => {
+        const value = Number(item?.value);
+        if (item?.manual === true && Number.isInteger(value) && value >= 0) out[key] = { value, manual: true };
+      });
+      return out;
+    } catch (_) { return {}; }
+  }
+  function storageSaveLL() {
+    try { localStorage.setItem(LL_STORAGE_KEY, JSON.stringify(state.llOverrides)); }
+    catch (e) { console.warn('DWK LL override storage:', e); }
+  }
+  function llOverrideKey(date, depo, daCode) { return `${date}|${depo}|${daCode}`; }
+  function setMetricLL(metric, value, manual = false) {
+    const n = Number(value);
+    metric.ll = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+    metric.llManual = !!manual;
+    metric.callRatio = metric.ll > 0 ? metric.calls / metric.ll : null;
+    metric.lb = Math.max(0, metric.calls - metric.ll);
+  }
   function reasonKey(date, depo, daCode) { return `${date}|${depo}|${daCode}`; }
   function ensureReasonValue(date, depo, daCode, suggestion) {
     const key = reasonKey(date, depo, daCode);
@@ -436,7 +480,17 @@
       for (const sale of sales) {
         const code = String(sale.da_code || '').trim();
         const parsed = reportMap.get(code) || { code, fullName: '', divCode: '', departure: '', returnTime: '', records: [] };
-        const metric = computeDAMetrics(parsed, llMaps[depo].get(upper(code)) || 0);
+        const databaseLL = Number(llMaps[depo].get(upper(code)) || 0);
+        const metric = computeDAMetrics(parsed, databaseLL);
+        metric.llDatabase = databaseLL;
+        metric.llDwk = reportMap.has(code) ? parsed.records.filter(record => record.isFirst).length : null;
+        const llKey = llOverrideKey(combined.date, depo, code);
+        const llSaved = state.llOverrides[llKey];
+        if (llSaved?.manual === true && Number.isInteger(Number(llSaved.value)) && Number(llSaved.value) >= 0) {
+          setMetricLL(metric, Number(llSaved.value), true);
+        } else {
+          setMetricLL(metric, databaseLL, false);
+        }
         const suggestion = suggestionFor(metric);
         const saved = ensureReasonValue(combined.date, depo, code, suggestion);
         const div = upper(sale.divisi);
@@ -456,6 +510,7 @@
     state.dayName = derived.dayName;
     state.sourceInfo = combined.sourceInfo;
     state.recordsByDepot = combined.depots;
+    renderLLCrosscheck();
     state.salesByDepot = salesByDepot;
     state.reports = reports;
     state.ready = true;
@@ -474,9 +529,42 @@
     const totalUnique = depots.reduce((n, depo) => n + [...state.recordsByDepot[depo].values()].reduce((s, da) => s + da.records.filter(x => x.isFirst).length, 0), 0);
     $('dwkSummary').classList.remove('dwk-hidden');
     $('dwkSummary').innerHTML = [
-      ['Tanggal DWK', dateDisplay(combined.date)], ['Rute / Pekan', `${derived.route} / ${derived.week}`], ['DA Aktif ditampilkan', totalDAs.toLocaleString('id-ID')], ['Total LL / CALL', `${totalLL.toLocaleString('id-ID')} / ${totalCalls.toLocaleString('id-ID')}`],
+      ['Tanggal DWK', dateDisplay(combined.date)], ['Rute / Pekan', `${derived.route} / ${derived.week}`], ['DA Aktif ditampilkan', totalDAs.toLocaleString('id-ID')], ['Total LL Database / CALL', `${totalLL.toLocaleString('id-ID')} / ${totalCalls.toLocaleString('id-ID')}`],
     ].map(x => `<div class="dwk-kpi"><small>${esc(x[0])}</small><b>${esc(x[1])}</b></div>`).join('');
     $('dwkOutputDate').textContent = `${dateDisplay(combined.date)} · Rute ${derived.route} · Pekan ${derived.week}`;
+  }
+
+  function renderLLCrosscheck() {
+    const entries = Object.values(state.reports).flatMap(report => report.rows);
+    const host = $('dwkLlCheckRows');
+    if (!host) return;
+    $('dwkLlCheckCount').textContent = entries.length ? `${entries.length} DA · ${dateDisplay(state.date)}` : 'Belum ada data.';
+    if (!entries.length) {
+      host.innerHTML = '<tr><td colspan="10" class="dwk-muted">Proses file TXT untuk membandingkan LL.</td></tr>';
+      return;
+    }
+    const orderDepo = { '2612-CLC': 1, '2613-PWK': 2 };
+    entries.sort((a, b) => (orderDepo[a.depo] || 9) - (orderDepo[b.depo] || 9) || a.displayOrder - b.displayOrder);
+    host.innerHTML = entries.map(row => {
+      const m = row.metric;
+      const hasTxt = Number.isInteger(m.llDwk);
+      const delta = hasTxt ? m.llDwk - m.llDatabase : null;
+      const compare = !hasTxt
+        ? '<span class="dwk-ll-no-file">DA tidak ditemukan di TXT</span>'
+        : delta === 0
+          ? '<span class="dwk-ll-delta dwk-ll-match">Cocok</span>'
+          : `<span class="dwk-ll-delta dwk-ll-diff">${delta > 0 ? '+' : ''}${delta}</span>`;
+      const key = llOverrideKey(state.date, row.depo, row.code);
+      return `<tr>
+        <td>${esc(row.depo)}</td><td><b>${esc(row.code)}</b></td><td>${esc(row.name)}</td><td>${esc(row.divisi)}</td>
+        <td>${m.llDatabase.toLocaleString('id-ID')}</td>
+        <td>${hasTxt ? m.llDwk.toLocaleString('id-ID') : '—'}</td>
+        <td>${compare}</td>
+        <td><input class="dwk-ll-input" type="number" min="0" step="1" inputmode="numeric" data-dwk-ll="${esc(key)}" value="${m.ll}" aria-label="LL dipakai untuk ${esc(row.code)}"></td>
+        <td>${m.llManual ? '<span class="dwk-badge warn">Manual</span>' : '<span class="dwk-badge">Database</span>'}</td>
+        <td><button type="button" class="dwk-ll-reset" data-dwk-ll-reset="${esc(key)}" ${m.llManual ? '' : 'disabled'}>Gunakan DB</button></td>
+      </tr>`;
+    }).join('');
   }
 
   function renderReasonTable() {
@@ -862,6 +950,7 @@
       const combined = mergeParsedFiles(parsedFiles);
       const derived = deriveRouteWeek(combined.date);
       state.reasons = storageLoad();
+      state.llOverrides = storageLoadLL();
       buildState(combined);
       storageSave();
       const missingMaster = [];
@@ -885,6 +974,45 @@
     } finally {
       $('dwkProcess').disabled = false; $('dwkProcess').textContent = 'Proses DWK';
     }
+  }
+
+  function refreshSummaryLL() {
+    const totalLL = Object.values(state.reports).flatMap(report => report.rows).reduce((sum, row) => sum + Number(row.metric.ll || 0), 0);
+    const cards = $('dwkSummary')?.querySelectorAll('.dwk-kpi b');
+    if (cards && cards.length >= 4) {
+      const callTotal = Object.values(state.reports).flatMap(report => report.rows).reduce((sum, row) => sum + Number(row.metric.calls || 0), 0);
+      cards[3].textContent = `${totalLL.toLocaleString('id-ID')} / ${callTotal.toLocaleString('id-ID')}`;
+    }
+  }
+
+  function onLLChange(event) {
+    const reset = event.target.closest('[data-dwk-ll-reset]');
+    const input = event.target.closest('[data-dwk-ll]');
+    const key = reset?.dataset.dwkLlReset || input?.dataset.dwkLl;
+    if (!key) return;
+    const row = Object.values(state.reports).flatMap(report => report.rows).find(item => llOverrideKey(state.date, item.depo, item.code) === key);
+    if (!row) return;
+    if (reset) {
+      delete state.llOverrides[key];
+      setMetricLL(row.metric, row.metric.llDatabase, false);
+      storageSaveLL();
+    } else {
+      const raw = String(input.value ?? '').trim();
+      const value = Number(raw);
+      if (raw === '' || !Number.isInteger(value) || value < 0) {
+        input.value = String(row.metric.ll);
+        notify('LL harus berupa bilangan bulat nol atau lebih.', 'error');
+        return;
+      }
+      state.llOverrides[key] = { value, manual: true };
+      setMetricLL(row.metric, value, true);
+      storageSaveLL();
+    }
+    row.keterangan = finalKeterangan(row.metric, row.manualReason);
+    renderLLCrosscheck();
+    renderReasonTable();
+    refreshSummaryLL();
+    renderOutputs();
   }
 
   function onReasonInput(event) {
@@ -931,6 +1059,8 @@
     $('dwkStatus').textContent = 'Data DWK dikosongkan. Pilih TXT untuk memproses ulang.';
     $('dwkOutputDate').textContent = 'Belum diproses.';
     $('dwkReasonCount').textContent = 'Belum ada data.';
+    $('dwkLlCheckCount').textContent = 'Belum ada data.';
+    $('dwkLlCheckRows').innerHTML = '<tr><td colspan="10" class="dwk-muted">Proses file TXT untuk membandingkan LL.</td></tr>';
     $('dwkReasonRows').innerHTML = '<tr><td colspan="9" class="dwk-muted">Belum ada rekap DWK.</td></tr>';
     $('dwkOutputGrid').innerHTML = '<div class="dwk-status">Output akan muncul setelah TXT diproses.</div>';
   }
@@ -944,6 +1074,8 @@
     $('dwkProcess').addEventListener('click', processFiles);
     $('dwkClear').addEventListener('click', clearModule);
     $('dwkReasonRows').addEventListener('input', onReasonInput);
+    $('dwkLlCheckRows').addEventListener('change', onLLChange);
+    $('dwkLlCheckRows').addEventListener('click', onLLChange);
     ['dwkThresholdDeparture', 'dwkThresholdFirstCall', 'dwkThresholdLate'].forEach(id => $(id).addEventListener('change', onThresholdChange));
     const prevSetPage = setPage;
     setPage = function (p) {
