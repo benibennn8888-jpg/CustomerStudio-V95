@@ -1,4 +1,4 @@
-/* CustomerStudio V95 — Trafik Kiriman V20.12.28
+/* CustomerStudio V95 — Trafik Kiriman V20.12.29
    DB LL includes all active AB2/AB3/AB4 assignments, starts ASIS from resolved
    Pecah Wilayah TOBE coordinates, and derives DB LL TOBE from Traffic TOBE switches.
    DB LL view pages 50 rows at a time; export and schedule aggregation retain all rows. */
@@ -6,7 +6,7 @@
   'use strict';
   if(window.__v95TrafficModuleInstalled)return;
   window.__v95TrafficModuleInstalled=true;
-  window.__v95TrafficModuleVersion='20.12.28';
+  window.__v95TrafficModuleVersion='20.12.29';
   const $=id=>document.getElementById(id);
   const esc=s=>typeof window.v95Esc==='function'?window.v95Esc(s):String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const norm=s=>String(s??'').trim().toUpperCase().replace(/\s+/g,' ');
@@ -101,7 +101,7 @@
     const planCols=localRows('PRAGMA table_info(traffic_plans)').map(x=>x.name);
     if(!planCols.includes('reference_signature'))db.run('ALTER TABLE traffic_plans ADD COLUMN reference_signature TEXT');
   }
-  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.12.28 · ${msg||''}`;n.dataset.moduleVersion='20.12.28';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
+  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.12.29 · ${msg||''}`;n.dataset.moduleVersion='20.12.29';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
   function setBusy(flag,label){isBusy=!!flag;['v95TrafficBuild','v95TrafficExport','v95TrafficSave','v95TrafficDeletePlan','v95TrafficAutoShift','v95TrafficUndoShift','v95TrafficClearShifts'].forEach(id=>{const b=$(id);if(b)b.disabled=isBusy;});if(!isBusy){const hasShifts=currentItems.some(isManualRouteSwitchChange),hasHistory=currentItems.some(x=>x.scenario==='SHIFT_HISTORY');const undo=$('v95TrafficUndoShift'),clear=$('v95TrafficClearShifts'),auto=$('v95TrafficAutoShift');if(undo)undo.disabled=!(hasShifts||hasHistory);if(clear)clear.disabled=!(hasShifts||hasHistory);if(auto)auto.disabled=!(currentPlanId&&currentItems.some(x=>x.scenario==='TOBE'));const del=$('v95TrafficDeletePlan');if(del)del.disabled=!currentPlanId;}if(label)setStatus(label);}
   function setTab(name){
     activeTab=name;
@@ -642,6 +642,248 @@
     set('v95TrafficCoverCount',0);
   }
   function kineForPlate(nopol){return String(nopol||'').toUpperCase().replace(/[^A-Z0-9]/g,'')+'KINE';}
+  // Administrative district map for the selected depot. Geometry is loaded only
+  // from the existing local Central Java GeoJSON assets and only for covered districts.
+  let areaTobeAdminMap=null;
+  let areaTobeAdminMapToken=0;
+  const areaTobeGeoFileCache=new Map();
+  const areaTobeMapPalette=['#2563eb','#16a34a','#e59a15','#9333ea','#0891b2','#e11d48','#0f766e','#7c3aed','#c2410c','#4f46e5'];
+
+  function areaMapDistrictToken(value){
+    return keyDistrict(value).replace(/[^A-Z0-9]/g,'');
+  }
+  function areaMapDigits(value){
+    return String(value??'').replace(/\D/g,'');
+  }
+  function areaMapCountyCodeFromMaster(row){
+    const raw=String(row?.county||'').trim();
+    const pref=raw.match(/^(\d{2})\s*[-.]/);
+    if(pref)return '33.'+pref[1];
+    const code=areaMapDigits(row?.kemendagri);
+    if(code.length>=6&&code.slice(0,2)==='33')return '33.'+code.slice(2,4);
+    return '';
+  }
+  function areaMapMasterRows(){
+    try{
+      return localRows("SELECT province,county,district,kemendagri,podes FROM master_kecamatan WHERE COALESCE(TRIM(district),'')<>''");
+    }catch(_){return [];}
+  }
+  function areaMapResolveDistrict(area,indexDistricts,masterByCode,masterByName){
+    const token=areaMapDistrictToken(area.district_label||area.district_key);
+    if(!token)return {error:'Nama kecamatan kosong'};
+    const storedCode=areaMapDigits(area.kemendagri);
+    let master=storedCode?masterByCode.get(storedCode):null;
+    if(!master){
+      let masterMatches=(masterByName.get(token)||[]).slice();
+      const podes=areaMapDigits(area.podes);
+      if(podes){
+        const byPodes=masterMatches.filter(x=>areaMapDigits(x.podes)===podes);
+        if(byPodes.length===1)masterMatches=byPodes;
+      }
+      if(masterMatches.length===1)master=masterMatches[0];
+    }
+    const districtCode=storedCode||areaMapDigits(master?.kemendagri);
+    let candidates=indexDistricts.filter(x=>areaMapDistrictToken(x.key||x.name)===token);
+    if(districtCode){
+      const exact=candidates.filter(x=>areaMapDigits(x.district_code)===districtCode);
+      if(exact.length===1)return {item:exact[0],master,token};
+      const globalExact=indexDistricts.filter(x=>areaMapDigits(x.district_code)===districtCode);
+      if(globalExact.length===1)return {item:globalExact[0],master,token};
+    }
+    const countyCode=areaMapCountyCodeFromMaster(master);
+    if(countyCode){
+      const inCounty=candidates.filter(x=>String(x.county_code||'').trim()===countyCode);
+      if(inCounty.length===1)return {item:inCounty[0],master,token};
+    }
+    if(candidates.length===1)return {item:candidates[0],master,token};
+    if(candidates.length>1)return {error:'Nama kecamatan memiliki lebih dari satu kandidat GeoJSON; kode Kemendagri belum cukup untuk memastikan lokasi.'};
+    return {error:'Kecamatan tidak ditemukan pada indeks GeoJSON Jawa Tengah.'};
+  }
+  async function areaMapLoadGeoFile(fileName){
+    if(areaTobeGeoFileCache.has(fileName))return areaTobeGeoFileCache.get(fileName);
+    const promise=(async()=>{
+      if(typeof pwJatengReadJsonFromBases!=='function'||typeof pwJatengAdminBaseCandidates!=='function')
+        throw new Error('GeoJSON loader V95 belum tersedia.');
+      const bases=[pwJatengAdminResolvedBaseUrl,...pwJatengAdminBaseCandidates()].filter(Boolean);
+      const result=await pwJatengReadJsonFromBases(fileName,bases);
+      const data=result.data;
+      if(data?.type!=='FeatureCollection'||!Array.isArray(data.features))
+        throw new Error('File bukan GeoJSON FeatureCollection yang valid.');
+      return data;
+    })().catch(error=>{
+      areaTobeGeoFileCache.delete(fileName);
+      throw error;
+    });
+    areaTobeGeoFileCache.set(fileName,promise);
+    return promise;
+  }
+  async function renderAreaTobeAdminMap(areas,metas){
+    const host=$('v95TrafficAreaAdminMap');
+    const info=$('v95TrafficAreaAdminMapInfo');
+    const token=++areaTobeAdminMapToken;
+    if(areaTobeAdminMap){try{areaTobeAdminMap.remove();}catch(_){}areaTobeAdminMap=null;}
+    if(!host)return;
+    if(!areas.length){
+      host.innerHTML='<div class="v95-traffic-admin-map-empty">Belum ada kecamatan cover untuk Depo ini.</div>';
+      if(info)info.textContent='Tambahkan kecamatan cover melalui Master ASP untuk menampilkan peta.';
+      return;
+    }
+    if(typeof L==='undefined'||typeof L.map!=='function'){
+      host.innerHTML='<div class="v95-traffic-admin-map-empty">Library peta Leaflet belum berhasil dimuat.</div>';
+      if(info)info.textContent='Periksa pemuatan Leaflet, lalu muat ulang halaman.';
+      return;
+    }
+    host.innerHTML='<div class="v95-traffic-admin-map-loading">Memuat batas administrasi kecamatan garapan Depo…</div>';
+    if(info)info.textContent='Membaca indeks kecamatan dan GeoJSON lokal.';
+    try{
+      if(typeof pwLoadJatengAdminManifest!=='function'||typeof pwLoadJatengDistrictIndex!=='function')
+        throw new Error('Indeks GeoJSON Jawa Tengah tidak tersedia pada aplikasi.');
+      await pwLoadJatengAdminManifest();
+      const loadedIndex=await pwLoadJatengDistrictIndex();
+      const indexDistricts=loadedIndex?.index?.districts||[];
+      if(!indexDistricts.length)throw new Error('Indeks kecamatan GeoJSON kosong atau tidak valid.');
+
+      const masters=areaMapMasterRows();
+      const masterByCode=new Map(),masterByName=new Map();
+      for(const m of masters){
+        const code=areaMapDigits(m.kemendagri),name=areaMapDistrictToken(m.district);
+        if(code)masterByCode.set(code,m);
+        if(name){if(!masterByName.has(name))masterByName.set(name,[]);masterByName.get(name).push(m);}
+      }
+      const mapAspRows=metas.slice();
+      for(const area of areas){
+        if(!mapAspRows.some(x=>x.asp_code===area.asp_code))
+          mapAspRows.push({asp_code:area.asp_code,asp_name:area.asp_name||area.asp_code});
+      }
+      const aspMeta=new Map(mapAspRows.map((m,i)=>[m.asp_code,{...m,color:areaTobeMapPalette[i%areaTobeMapPalette.length]}]));
+      const resolved=[],unmatched=[];
+      for(const area of areas){
+        const match=areaMapResolveDistrict(area,indexDistricts,masterByCode,masterByName);
+        if(!match.item){unmatched.push({name:area.district_label||area.district_key,reason:match.error||'Tidak dapat dipastikan'});continue;}
+        resolved.push({area,item:match.item,token:match.token});
+      }
+      if(!resolved.length){
+        if(token!==areaTobeAdminMapToken)return;
+        host.innerHTML='<div class="v95-traffic-admin-map-empty">Tidak ada kecamatan yang dapat dicocokkan dengan GeoJSON.</div>';
+        if(info)info.textContent=unmatched.slice(0,8).map(x=>x.name+': '+x.reason).join(' · ');
+        return;
+      }
+
+      const files=[...new Set(resolved.map(x=>String(x.item.file||'')).filter(Boolean))];
+      const fileData=new Map(),fileErrors=[];
+      let cursor=0;
+      const worker=async()=>{
+        while(cursor<files.length){
+          const fileName=files[cursor++];
+          try{fileData.set(fileName,await areaMapLoadGeoFile(fileName));}
+          catch(error){fileErrors.push(fileName+': '+String(error?.message||error));}
+        }
+      };
+      await Promise.all(Array.from({length:Math.min(3,files.length)},()=>worker()));
+      if(token!==areaTobeAdminMapToken||$('v95TrafficAreaAdminMap')!==host)return;
+
+      const features=[];
+      for(const record of resolved){
+        const geo=fileData.get(record.item.file);
+        if(!geo)continue;
+        const wantedCode=areaMapDigits(record.item.district_code);
+        const found=(geo.features||[]).find(feature=>{
+          const props=feature.properties||{};
+          const featureCode=areaMapDigits(props.kode_kec||props.KODE_KEC);
+          if(wantedCode&&featureCode)return featureCode===wantedCode;
+          const sameName=areaMapDistrictToken(props.wadmkc||props.WADMKC)===record.token;
+          const sameCounty=String(props.kode_kk||props.KODE_KK||'').trim()===String(record.item.county_code||'').trim();
+          return sameName&&sameCounty;
+        });
+        if(!found?.geometry){unmatched.push({name:record.area.district_label||record.item.name,reason:'Batas poligon tidak ditemukan pada file '+record.item.file});continue;}
+        const asp=aspMeta.get(record.area.asp_code)||{asp_name:record.area.asp_code,color:'#64748b'};
+        features.push({
+          type:'Feature',
+          geometry:found.geometry,
+          properties:{
+            ...(found.properties||{}),
+            _trafficDistrict:String(record.item.name||record.area.district_label||''),
+            _trafficPodes:String(record.area.podes||'0'),
+            _trafficAspCode:String(record.area.asp_code||''),
+            _trafficAspName:String(asp.asp_name||record.area.asp_code||''),
+            _trafficColor:asp.color,
+            _trafficKm:Number(record.area.distance_km||0)
+          }
+        });
+      }
+      if(token!==areaTobeAdminMapToken||$('v95TrafficAreaAdminMap')!==host)return;
+      if(!features.length){
+        host.innerHTML='<div class="v95-traffic-admin-map-empty">GeoJSON berhasil dicari, tetapi tidak ada poligon kecamatan yang cocok.</div>';
+        if(info)info.textContent=[...unmatched.slice(0,5).map(x=>x.name+': '+x.reason),...fileErrors.slice(0,2)].join(' · ');
+        return;
+      }
+
+      host.innerHTML='';
+      const map=L.map(host,{preferCanvas:true,scrollWheelZoom:false,zoomControl:true});
+      areaTobeAdminMap=map;
+      L.tileLayer('https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',{
+        maxZoom:19,attribution:'&copy; OpenStreetMap contributors · Style OSM France'
+      }).addTo(map);
+      const featureCollection={type:'FeatureCollection',features};
+      const layer=L.geoJSON(featureCollection,{
+        style:feature=>({
+          color:'#ffffff',weight:1.6,opacity:1,
+          fillColor:feature.properties?._trafficColor||'#64748b',
+          fillOpacity:.58
+        }),
+        onEachFeature:(feature,polygon)=>{
+          const p=feature.properties||{};
+          const district=p._trafficDistrict||p.wadmkc||'Kecamatan';
+          polygon.bindTooltip(esc(district),{
+            permanent:true,direction:'center',className:'v95-traffic-admin-label',opacity:.96
+          });
+          polygon.bindPopup(
+            '<b>'+esc(district)+'</b>'+
+            '<br>ASP Cover: '+esc(p._trafficAspName||p._trafficAspCode||'—')+
+            '<br>PODES: '+esc(p._trafficPodes||'0')+
+            '<br>KM: '+fmt(p._trafficKm)
+          );
+          polygon.on('mouseover',()=>polygon.setStyle({weight:2.7,fillOpacity:.82}));
+          polygon.on('mouseout',()=>layer.resetStyle(polygon));
+        }
+      }).addTo(map);
+      const bounds=layer.getBounds();
+      if(bounds.isValid())map.fitBounds(bounds,{padding:[24,24],maxZoom:11});
+      const usedCodes=[...new Set(features.map(x=>x.properties._trafficAspCode))];
+      const usedMetas=mapAspRows.filter(x=>usedCodes.includes(x.asp_code));
+      const Legend=L.control({position:'topright'});
+      Legend.onAdd=()=>{
+        const box=L.DomUtil.create('div','v95-traffic-admin-legend');
+        box.innerHTML='<b>ASP Cover</b>'+usedMetas.map(m=>{
+          const asp=aspMeta.get(m.asp_code);
+          return '<div><i style="background:'+asp.color+'"></i><span>'+esc(m.asp_name||m.asp_code)+'</span></div>';
+        }).join('');
+        L.DomEvent.disableClickPropagation(box);
+        return box;
+      };
+      Legend.addTo(map);
+      const depot=currentDepot();
+      if(info){
+        const warning=unmatched.length?' · '+unmatched.length+' tidak termuat':'';
+        const fileWarning=fileErrors.length?' · '+fileErrors.length+' file GeoJSON gagal dibaca':'';
+        info.textContent='Depo '+depot+': '+features.length+' dari '+areas.length+' kecamatan ditampilkan · '+usedMetas.length+' ASP Cover'+warning+fileWarning+'. Hanya kecamatan garapan Depo ini yang ditampilkan.';
+      }
+      const boundsToFit=bounds;
+      setTimeout(()=>{
+        if(token!==areaTobeAdminMapToken||areaTobeAdminMap!==map)return;
+        map.invalidateSize(true);
+        if(boundsToFit.isValid())map.fitBounds(boundsToFit,{padding:[24,24],maxZoom:11});
+      },180);
+      if(unmatched.length)console.warn('[Trafik Kiriman] Kecamatan Area ASP tanpa poligon GeoJSON:',unmatched);
+      if(fileErrors.length)console.warn('[Trafik Kiriman] File GeoJSON gagal dimuat:',fileErrors);
+    }catch(error){
+      if(token!==areaTobeAdminMapToken)return;
+      host.innerHTML='<div class="v95-traffic-admin-map-empty">Peta administrasi belum dapat dimuat: '+esc(error?.message||error)+'</div>';
+      if(info)info.textContent='Daftar ASP dan Kecamatan Cover tetap tersedia di bawah peta.';
+      console.warn('[Trafik Kiriman] Peta Area ASP TOBE:',error);
+    }
+  }
+
   function renderAreaTobe(){
     const host=$('v95TrafficAreaTobeTable');if(!host)return;
     const metas=currentRefs.aspTobe,areas=currentRefs.areasTobe;
@@ -649,6 +891,12 @@
     const rosterTable=metas.length?`<table><thead><tr><th>ASP TOBE</th><th>Nama ASP</th><th>Depo</th><th>Nopol</th><th>Kendaraan</th><th>KINE</th><th>Jumlah Kecamatan</th><th>Status</th></tr></thead><tbody>${metas.map(a=>`<tr><td><b>${esc(a.asp_code)}</b></td><td>${esc(a.asp_name||'')}</td><td>${esc(a.depo||'')}</td><td>${esc(a.nopol||'')}</td><td>${esc(a.vehicle_type||'')}</td><td><code>${esc(kineForPlate(a.nopol))}</code></td><td>${fmt(areas.filter(x=>x.asp_code===a.asp_code).length)}</td><td>TOBE</td></tr>`).join('')}</tbody></table>`:'<div class="empty">Belum ada roster ASP TOBE. Buka menu Master ASP untuk memulihkan atau mengimpor roster.</div>';
     const areaTable=areas.length?`<table><thead><tr><th>ASP Cover</th><th>Kecamatan</th><th>PODES</th><th>KINE otomatis</th><th>KM</th></tr></thead><tbody>${areas.map(a=>{const meta=metas.find(m=>m.asp_code===a.asp_code)||{};return `<tr><td><select data-v95-traffic-move-area="${esc(a.id)}">${metas.map(m=>`<option value="${esc(m.asp_code)}" ${m.asp_code===a.asp_code?'selected':''}>${esc(m.asp_name||m.asp_code)}</option>`).join('')}</select></td><td>${esc(a.district_label)}</td><td>${esc(a.podes||'')}</td><td><code>${esc(kineForPlate(meta.nopol||''))}</code></td><td>${fmt(a.distance_km)}</td></tr>`;}).join('')}</tbody></table>`:'<div class="empty">Belum ada kecamatan pada Area ASP TOBE. Kelola dan impor melalui menu Master ASP.</div>';
     host.innerHTML=`${intro}<div class="hint" style="margin:10px 0">Daftar ASP TOBE</div>${rosterTable}<hr><div class="hint" style="margin:10px 0">Kecamatan Cover / Area ASP TOBE</div>${areaTable}`;
+    if(!$('v95TrafficAreaAdminMapCard')){
+      host.insertAdjacentHTML('beforebegin','<div id="v95TrafficAreaAdminMapCard" class="v95-traffic-admin-map-card"><div class="v95-traffic-admin-map-head"><div><b>Peta Administrasi Kecamatan</b><span id="v95TrafficAreaAdminMapDepot"></span></div><span class="pill">GeoJSON Jawa Tengah</span></div><div id="v95TrafficAreaAdminMap" class="v95-traffic-admin-map"><div class="v95-traffic-admin-map-loading">Menyiapkan peta administrasi…</div></div><div id="v95TrafficAreaAdminMapInfo" class="v95-traffic-admin-map-info">Peta mengikuti daftar Kecamatan Cover pada Depo terpilih.</div></div>');
+    }
+    const mapDepot=$('v95TrafficAreaAdminMapDepot');
+    if(mapDepot)mapDepot.textContent='Depo '+currentDepot()+' · hanya kecamatan yang digarap Depo ini · warna berdasarkan ASP Cover';
+    renderAreaTobeAdminMap(areas,metas);
   }
   function renderDetail(){
     const host=$('v95TrafficDetailTable');if(!host)return;
@@ -1453,6 +1701,20 @@
       #v95TrafficModule .v95-traffic-dayitem .v95-traffic-item-note{color:#8a5a12;background:#fff7e6;padding:3px 5px;border-radius:5px;white-space:normal}
       #v95TrafficModule .v95-traffic-dayitem select{width:100%;min-width:130px;margin-top:3px}
       #v95TrafficModule .v95-traffic-note{font-size:11px;color:var(--muted);line-height:1.45;margin-top:8px}
+      #v95TrafficModule .v95-traffic-admin-map-card{margin:12px 0 16px;padding:12px;border:1px solid var(--line);border-radius:11px;background:#fff;min-width:0}
+      #v95TrafficModule .v95-traffic-admin-map-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:9px}
+      #v95TrafficModule .v95-traffic-admin-map-head>div{display:flex;flex-direction:column;gap:2px}
+      #v95TrafficModule .v95-traffic-admin-map-head span{font-size:11px;color:var(--muted)}
+      #v95TrafficModule .v95-traffic-admin-map{height:510px;min-height:350px;width:100%;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#f8fafc}
+      #v95TrafficModule .v95-traffic-admin-map-loading,#v95TrafficModule .v95-traffic-admin-map-empty{height:100%;min-height:150px;display:flex;align-items:center;justify-content:center;padding:18px;text-align:center;color:var(--muted);font-size:12px}
+      #v95TrafficModule .v95-traffic-admin-map-info{font-size:11px;color:var(--muted);margin-top:8px;line-height:1.4}
+      #v95TrafficModule .v95-traffic-admin-label{background:rgba(255,255,255,.9)!important;border:1px solid rgba(255,255,255,.95)!important;border-radius:4px!important;box-shadow:0 1px 3px rgba(15,23,42,.3)!important;color:#111827!important;font-size:10px!important;font-weight:750!important;padding:2px 4px!important;white-space:nowrap}
+      #v95TrafficModule .v95-traffic-admin-label:before{display:none!important}
+      #v95TrafficModule .v95-traffic-admin-legend{background:rgba(255,255,255,.96);border:1px solid #cbd5e1;border-radius:8px;padding:8px 10px;box-shadow:0 2px 8px rgba(15,23,42,.14);color:#172033;max-height:220px;overflow:auto;font-size:11px;line-height:1.55}
+      #v95TrafficModule .v95-traffic-admin-legend>b{display:block;margin-bottom:4px}
+      #v95TrafficModule .v95-traffic-admin-legend>div{display:flex;align-items:center;gap:6px;white-space:nowrap}
+      #v95TrafficModule .v95-traffic-admin-legend i{display:inline-block;width:11px;height:11px;border:1px solid #64748b;border-radius:2px;flex:0 0 11px}
+      @media(max-width:620px){#v95TrafficModule .v95-traffic-admin-map{height:390px;min-height:320px}#v95TrafficModule .v95-traffic-admin-map-card{padding:8px}#v95TrafficModule .v95-traffic-admin-label{font-size:9px!important}}
       #v95TrafficModule .v95-traffic-dbll-pager{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:11px;color:var(--muted)}
       #v95TrafficModule .v95-traffic-dbll-pager>div{display:flex;gap:6px}
       #v95TrafficModule .v95-traffic-actions{display:flex;gap:7px;flex-wrap:wrap;align-items:end}
