@@ -5569,12 +5569,16 @@ function pwAreaAspCoverOptions(selected,depo,prefetched=null){
  }
  const opts=['<option value="">— Otomatis / belum ditetapkan —</option>'];
  if(current&&!list.some(x=>String(x.asp_code)===current))opts.push(`<option value="${pwEscape(current)}" selected>${pwEscape(current)} · belum ada di referensi ASP TOBE</option>`);
- list.forEach(x=>opts.push(`<option value="${pwEscape(x.asp_code)}" ${String(x.asp_code)===current?'selected':''}>${pwEscape(x.asp_code)} · ${pwEscape(x.asp_name||'')}</option>`));
+ list.forEach(x=>{const label=String(x.asp_name||'').trim()||String(x.asp_code||'');opts.push('<option value="'+pwEscape(x.asp_code)+'" '+(String(x.asp_code)===current?'selected':'')+'>'+pwEscape(label)+'</option>');});
  return opts.join('');
 }
-function pwAreaAspCoverPlaceholder(selected){
+function pwAreaAspCoverPlaceholder(selected,prefetched=[]){
  const current=String(selected||'').trim();
- return '<option value="">— Otomatis / belum ditetapkan —</option>'+(current?`<option value="${pwEscape(current)}" selected>${pwEscape(current)}</option>`:'');
+ const list=Array.isArray(prefetched)?prefetched:[];
+ const found=list.find(x=>String(x.asp_code||'').trim()===current);
+ const label=found?(String(found.asp_name||'').trim()||current):current;
+ const missing=current&&!found?' · belum ada di referensi ASP TOBE':'';
+ return '<option value="">— Otomatis / belum ditetapkan —</option>'+(current?'<option value="'+pwEscape(current)+'" selected>'+pwEscape(label+missing)+'</option>':'');
 }
 function pwAreaMaterializeAspCoverSelect(el){
  if(!el||el.dataset.pwOptionsReady==='1')return;
@@ -5663,7 +5667,7 @@ function pwRenderArea(){
    const ids=g.maps.map(x=>x.id).join(','),aspCover=String(g.maps.find(x=>String(x.asp_cover||'').trim())?.asp_cover||'').trim();
    // Keep each row's ASP selector lightweight; populate its options only when
    // the user actually focuses/opens that selector.
-   return `<tr><td>${pwEscape(b.wil)}</td><td>${pwEscape(b.depo)}</td><td>${pwEscape(b.kec1)}</td><td>${pwEscape(b.kec2)}</td><td>${pwEscape(b.kemendagri||'')}</td><td>${pwEscape(b.podes||'')}</td>${cells}<td><select data-pw-asp-cover="${pwEscape(ids)}" data-depo="${pwEscape(b.depo||'')}" data-current="${pwEscape(aspCover)}" data-pw-options-ready="0" title="ASP Cover TOBE untuk kecamatan ini">${pwAreaAspCoverPlaceholder(aspCover)}</select></td><td class="pw-area-actions"><button type="button" class="pw-edit-area-kec" data-ids="${pwEscape(ids)}" data-kec1="${pwEscape(b.kec1)}" data-kec2="${pwEscape(b.kec2)}">Edit Kecamatan</button><button type="button" class="pw-delete-area" data-ids="${pwEscape(ids)}">Hapus area</button></td></tr>`;
+   return `<tr><td>${pwEscape(b.wil)}</td><td>${pwEscape(b.depo)}</td><td>${pwEscape(b.kec1)}</td><td>${pwEscape(b.kec2)}</td><td>${pwEscape(b.kemendagri||'')}</td><td>${pwEscape(b.podes||'')}</td>${cells}<td><select data-pw-asp-cover="${pwEscape(ids)}" data-depo="${pwEscape(b.depo||'')}" data-current="${pwEscape(aspCover)}" data-pw-options-ready="0" title="ASP Cover TOBE untuk kecamatan ini">${pwAreaAspCoverPlaceholder(aspCover,renderData.aspByDepo.get(String(b.depo||'').trim().toUpperCase())||[])}</select></td><td class="pw-area-actions"><button type="button" class="pw-edit-area-kec" data-ids="${pwEscape(ids)}" data-kec1="${pwEscape(b.kec1)}" data-kec2="${pwEscape(b.kec2)}">Edit Kecamatan</button><button type="button" class="pw-delete-area" data-ids="${pwEscape(ids)}">Hapus area</button></td></tr>`;
   }).join('');
  }
  pwAreaRefreshExportDepo(renderData.depots);
