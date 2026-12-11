@@ -750,7 +750,12 @@
         if(code)masterByCode.set(code,m);
         if(name){if(!masterByName.has(name))masterByName.set(name,[]);masterByName.get(name).push(m);}
       }
-      const aspMeta=new Map(metas.map((m,i)=>[m.asp_code,{...m,color:areaTobeMapPalette[i%areaTobeMapPalette.length]}]));
+      const mapAspRows=metas.slice();
+      for(const area of areas){
+        if(!mapAspRows.some(x=>x.asp_code===area.asp_code))
+          mapAspRows.push({asp_code:area.asp_code,asp_name:area.asp_name||area.asp_code});
+      }
+      const aspMeta=new Map(mapAspRows.map((m,i)=>[m.asp_code,{...m,color:areaTobeMapPalette[i%areaTobeMapPalette.length]}]));
       const resolved=[],unmatched=[];
       for(const area of areas){
         const match=areaMapResolveDistrict(area,indexDistricts,masterByCode,masterByName);
@@ -797,7 +802,7 @@
           geometry:found.geometry,
           properties:{
             ...(found.properties||{}),
-            _trafficDistrict:String(record.area.district_label||record.item.name||''),
+            _trafficDistrict:String(record.item.name||record.area.district_label||''),
             _trafficPodes:String(record.area.podes||'0'),
             _trafficAspCode:String(record.area.asp_code||''),
             _trafficAspName:String(asp.asp_name||record.area.asp_code||''),
@@ -845,7 +850,7 @@
       const bounds=layer.getBounds();
       if(bounds.isValid())map.fitBounds(bounds,{padding:[24,24],maxZoom:11});
       const usedCodes=[...new Set(features.map(x=>x.properties._trafficAspCode))];
-      const usedMetas=metas.filter(x=>usedCodes.includes(x.asp_code));
+      const usedMetas=mapAspRows.filter(x=>usedCodes.includes(x.asp_code));
       const Legend=L.control({position:'topright'});
       Legend.onAdd=()=>{
         const box=L.DomUtil.create('div','v95-traffic-admin-legend');
