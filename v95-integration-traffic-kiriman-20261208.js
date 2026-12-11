@@ -1,4 +1,4 @@
-/* CustomerStudio V95 — Trafik Kiriman V20.12.29
+/* CustomerStudio V95 — Trafik Kiriman V20.12.30
    DB LL includes all active AB2/AB3/AB4 assignments, starts ASIS from resolved
    Pecah Wilayah TOBE coordinates, and derives DB LL TOBE from Traffic TOBE switches.
    DB LL view pages 50 rows at a time; export and schedule aggregation retain all rows. */
@@ -6,7 +6,7 @@
   'use strict';
   if(window.__v95TrafficModuleInstalled)return;
   window.__v95TrafficModuleInstalled=true;
-  window.__v95TrafficModuleVersion='20.12.29';
+  window.__v95TrafficModuleVersion='20.12.30';
   const $=id=>document.getElementById(id);
   const esc=s=>typeof window.v95Esc==='function'?window.v95Esc(s):String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const norm=s=>String(s??'').trim().toUpperCase().replace(/\s+/g,' ');
@@ -101,7 +101,7 @@
     const planCols=localRows('PRAGMA table_info(traffic_plans)').map(x=>x.name);
     if(!planCols.includes('reference_signature'))db.run('ALTER TABLE traffic_plans ADD COLUMN reference_signature TEXT');
   }
-  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.12.29 · ${msg||''}`;n.dataset.moduleVersion='20.12.29';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
+  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.12.30 · ${msg||''}`;n.dataset.moduleVersion='20.12.30';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
   function setBusy(flag,label){isBusy=!!flag;['v95TrafficBuild','v95TrafficExport','v95TrafficSave','v95TrafficDeletePlan','v95TrafficAutoShift','v95TrafficUndoShift','v95TrafficClearShifts'].forEach(id=>{const b=$(id);if(b)b.disabled=isBusy;});if(!isBusy){const hasShifts=currentItems.some(isManualRouteSwitchChange),hasHistory=currentItems.some(x=>x.scenario==='SHIFT_HISTORY');const undo=$('v95TrafficUndoShift'),clear=$('v95TrafficClearShifts'),auto=$('v95TrafficAutoShift');if(undo)undo.disabled=!(hasShifts||hasHistory);if(clear)clear.disabled=!(hasShifts||hasHistory);if(auto)auto.disabled=!(currentPlanId&&currentItems.some(x=>x.scenario==='TOBE'));const del=$('v95TrafficDeletePlan');if(del)del.disabled=!currentPlanId;}if(label)setStatus(label);}
   function setTab(name){
     activeTab=name;
