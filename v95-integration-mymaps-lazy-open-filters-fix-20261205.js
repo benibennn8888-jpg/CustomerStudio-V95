@@ -61,7 +61,8 @@ function v95SetCloudStatus(message, good=true){
 }
 function v95SetLoadProgress(percent, text){
   const box=document.getElementById('v95LoadProgress');
-  if(box)box.style.display='block';
+  // Background cache maintenance must never reopen the blocking startup overlay.
+  if(box&&!v95CloudReady)box.style.display='block';
   const bar=document.getElementById('v95LoadBar');
   if(bar)bar.style.width=Math.max(0,Math.min(100,percent))+'%';
   const label=document.getElementById('v95LoadText');
@@ -427,6 +428,7 @@ let v95ApplyingCloud=false;
 let v95RealtimeChannel=null;
 let v95BackgroundSyncTimer=null;
 let v95BackgroundPollTimer=null;
+let v95CachedBootWarmupPromise=null;
 let v95CloudDeltaAvailable=null;
 let v95CacheRestoreReason='';
 // A legacy Android cache can have a large one-time changelog backlog. Keep the
@@ -733,6 +735,9 @@ async function v95PullCloudChanges(afterId=null, options={}){
 }
 async function v95RunBackgroundSync(reason='startup'){
   if(!v95CloudReady||!v95Session||!v95Client||!db)return {available:false,applied:0};
+  // Avoid racing background delta pulls with startup-only cache/schema warmup.
+  // The warmup schedules a normal sync pass when it has finished.
+  if(v95CachedBootWarmupPromise)return Promise.resolve({available:true,applied:0,deferred:true});
   if(v95DeltaSyncPromise)return v95DeltaSyncPromise;
   v95DeltaSyncPromise=(async()=>{
     try{
@@ -928,6 +933,54 @@ async function v95FetchFullRemoteDatabase(){
     return {database:nextDb,total};
   }catch(e){try{nextDb.close()}catch(_){}throw e;}
 }
+async function v95FinishCachedBootWarmup(session,options={}){
+  if(v95CachedBootWarmupPromise)return v95CachedBootWarmupPromise;
+  const ownerId=String(session?.user?.id||'');
+  v95CachedBootWarmupPromise=(async()=>{
+    // Let the dashboard paint before doing any optional startup maintenance.
+    await new Promise(resolve=>setTimeout(resolve,250));
+    if(!db||!v95CloudReady||String(v95Session?.user?.id||'')!==ownerId)return;
+    try{
+      if(options.persistNeeded){
+        // Persist local schema/queue upgrades after the UI is usable. If Android
+        // closes during this step, the untouched IndexedDB snapshot is still safe
+        // and the same idempotent upgrade will run on the next cold start.
+        await v95OriginalPersist();
+      }
+      if(options.loadMaster&&V95_TABLES.master_kecamatan){
+        const masterCount=Number(rows('SELECT COUNT(*) AS n FROM master_kecamatan')[0]?.n||0);
+        if(!masterCount){
+          v95SetCloudStatus('Cache lokal aktif · melengkapi Master Kecamatan di latar belakang…',true);
+          await v95LoadRemoteTable(db,'master_kecamatan',0,1);
+          await v95OriginalPersist();
+        }
+      }
+      // Large/old cloud catch-up used to run before hiding the loading overlay.
+      // It now runs after the local app has opened, preserving the offline cache
+      // while never delaying access to the modules.
+      const localCursor=v95GetLocalCloudCursor();
+      const highWater=await v95ReadCloudHighWater();
+      const backlog=highWater===null?0:highWater-(localCursor===null?0:localCursor);
+      if(highWater!==null&&(localCursor===null||backlog>50000)){
+        v95SetCloudStatus('Cache lokal aktif · penyelarasan cloud bertahap berjalan…',true);
+        const baseline=await v95RefreshExistingCacheFromCloud(highWater);
+        const runtime=document.getElementById('runtimeStatus');
+        if(runtime)runtime.textContent=`Cache lokal aktif · ${baseline.fetched.toLocaleString('id-ID')} baris diperiksa di latar belakang.`;
+      }
+    }catch(error){
+      // Local database stays open and editable. A failed optional cloud warmup
+      // leaves the durable cloud cursor unchanged so the next sync can retry.
+      v95SetCloudStatus('Cache lokal siap · penyelarasan cloud tertunda: '+(error.message||error),false);
+      console.warn('V95 cached startup warmup:',error);
+    }
+  })();
+  try{return await v95CachedBootWarmupPromise;}
+  finally{
+    v95CachedBootWarmupPromise=null;
+    if(v95CloudReady&&db)v95ScheduleBackgroundSync(500,'cache-open-after-warmup');
+  }
+}
+
 async function v95BootSession(session){
   const requestedUserId=String(session?.user?.id||'');
   const activeUserId=String(v95Session?.user?.id||'');
@@ -959,48 +1012,31 @@ async function v95BootSession(session){
     const cached=await v95TryRestoreLocalCache(session);
     if(cached){
       db=cached.database;
+      // Install the local change queue while the auth wall is still active.
       const queueUpgraded=v95InstallChangeQueue(db);
-      v95SetLoadProgress(65,`Membuka cache lokal: ${cached.assignmentCount.toLocaleString('id-ID')} penugasan…`);
+      const masterCount=V95_TABLES.master_kecamatan
+        ?Number(rowsFromDb(db,'SELECT COUNT(*) AS n FROM master_kecamatan')[0]?.n||0):1;
+      // The local SQLite snapshot is already valid. Do not wait for optional
+      // cloud lookups, full snapshot maintenance, or a large changelog catch-up
+      // before showing the dashboard.
       afterOpen();
-      // V20.12.16 adds master_kecamatan to the shared cloud-sync table registry.
-      // Older browser caches may gain the schema but have no rows yet, so fetch
-      // this small reference table once instead of requiring a full database refresh.
-      if(V95_TABLES.master_kecamatan){
-        const masterCount=Number(rowsFromDb(db,'SELECT COUNT(*) AS n FROM master_kecamatan')[0]?.n||0);
-        if(!masterCount){
-          const loadedMaster=await v95LoadRemoteTable(db,'master_kecamatan',0,1);
-          if(loadedMaster)console.info('Master Kecamatan cloud snapshot loaded:',loadedMaster);
-        }
-      }
-      if(cached.schemaUpgraded||queueUpgraded){
-        v95SetLoadProgress(82,'Menyimpan peningkatan cache lokal…');
-        await v95OriginalPersist();
-      }
-      // Older Android caches may have no durable delta cursor, or may be so far
-      // behind that replaying hundreds of thousands of individual log entries is
-      // wasteful. Build one paginated current snapshot instead, then catch up only
-      // changes written after its high-water mark.
-      try{
-        const localCursor=v95GetLocalCloudCursor();
-        const highWater=await v95ReadCloudHighWater();
-        const backlog=highWater===null?0:highWater-(localCursor===null?0:localCursor);
-        if(highWater!==null&&(localCursor===null||backlog>50000)){
-          v95SetLoadProgress(67,'Cache Android tertinggal jauh · menyelaraskan tabel secara bertahap…');
-          const baseline=await v95RefreshExistingCacheFromCloud(highWater);
-          v95SetLoadProgress(92,`Cache Android selesai diselaraskan · ${baseline.fetched.toLocaleString('id-ID')} baris diperiksa. Menyiapkan aplikasi…`);
-        }
-      }catch(snapshotError){
-        // If snapshot bootstrap is unavailable, do not discard the local cache.
-        // Leave its durable cursor unchanged and fall back to safe delta catch-up.
-        console.warn('Baseline cache Android dilewati; lanjut delta:',snapshotError.message||snapshotError);
-        v95SetCloudStatus('Cache lokal aktif · baseline cepat tertunda: '+(snapshotError.message||snapshotError),false);
-      }
       v95Hydrating=false;
       v95CloudReady=true;
       v95SetOnlineReady(session,cached.assignmentCount,true);
-      // Do not make the login wait for the cloud round trip. The local DB is
-      // already usable; pending edits are pushed and cloud deltas pulled lazily.
-      v95ScheduleBackgroundSync(700,'cache-open');
+      const runtime=document.getElementById('runtimeStatus');
+      if(runtime)runtime.textContent='Cache lokal siap · aplikasi dibuka dari IndexedDB. Penyelarasan cloud dilanjutkan di latar belakang.';
+      const warmupOptions={
+        persistNeeded:!!(cached.schemaUpgraded||queueUpgraded),
+        loadMaster:!!(V95_TABLES.master_kecamatan&&!masterCount)
+      };
+      // Give Android a frame to paint the application before any further SQLite
+      // write, network request, or legacy cloud catch-up starts.
+      setTimeout(()=>{
+        v95FinishCachedBootWarmup(session,warmupOptions).catch(e=>{
+          console.warn('Cache lokal sudah siap; warmup cloud ditunda:',e.message||e);
+          v95ScheduleBackgroundSync(1200,'cache-warmup-retry');
+        });
+      },250);
       return;
     }
 
