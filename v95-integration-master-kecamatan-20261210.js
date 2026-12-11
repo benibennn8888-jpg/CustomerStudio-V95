@@ -1,10 +1,11 @@
-/* CustomerStudio V95 — Master Kecamatan
+/* CustomerStudio V95 V20.12.26 — Master Kecamatan lookup API and ASP integration
    Loads a compact district master on demand and creates optional mapping scaffolds.
    Existing DA-KEC / Area Cover / ASP mappings are never mass-overwritten.
 */
 (function(){
  'use strict';
  const PAGE='masterKecamatanPage';
+ window.__v95MasterKecamatanVersion='20.12.26';
  const PAGE_SIZE=50;
  const state={page:0,pageSize:PAGE_SIZE,selected:new Set(),searchTimer:null,loaded:false,opening:null,seedPromise:null,rows:[],districts:[],datalistReady:false,tableDb:null};
  const $mk=id=>document.getElementById(id);
