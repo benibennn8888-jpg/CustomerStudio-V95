@@ -138,8 +138,8 @@
               <div><h3>2. Crosscheck LL Database vs File DWK</h3><div class="hint" style="margin-top:4px">LL TXT dihitung dari customer unik yang tercatat pada daftar kunjungan per DA. Selisih positif berarti LL pada TXT lebih banyak daripada database.</div></div>
               <span id="dwkLlCheckCount" class="hint">Belum ada data.</span>
             </div>
-            <div class="dwk-ll-check-intro">LL Database = jumlah customer aktif pada penugasan sesuai depo, rute, pekan, dan DA. LL TXT (unik) = jumlah customer unik yang tercatat pada file DWK untuk DA tersebut. Kolom LL Dipakai dapat diedit; koreksi tersimpan otomatis di browser ini dan akan masuk ke perhitungan % CALL, LB, total LL, serta gambar laporan.</div>
-            <div class="dwk-table-wrap"><table class="dwk-table dwk-ll-table"><thead><tr><th>Depo</th><th>Kode DA</th><th>Nama DA</th><th>Divisi</th><th>LL Database</th><th>LL pada TXT (unik)</th><th>Selisih TXT - DB</th><th>LL Dipakai (edit)</th><th>Sumber</th><th>Reset</th></tr></thead><tbody id="dwkLlCheckRows"><tr><td colspan="10" class="dwk-muted">Proses file TXT untuk membandingkan LL.</td></tr></tbody></table></div>
+            <div class="dwk-ll-check-intro">LL Database = jumlah customer aktif pada penugasan sesuai depo, rute, pekan, dan DA. LL TXT (Normal saja) = jumlah customer unik pada baris DWK yang keterangan rutenya Normal. Baris Acak rute dan keterangan rute lainnya tidak dihitung. Kolom LL Dipakai dapat diedit; koreksi tersimpan otomatis di browser ini dan akan masuk ke perhitungan % CALL, LB, total LL, serta gambar laporan.</div>
+            <div class="dwk-table-wrap"><table class="dwk-table dwk-ll-table"><thead><tr><th>Depo</th><th>Kode DA</th><th>Nama DA</th><th>Divisi</th><th>LL Database</th><th>LL pada TXT (Normal saja)</th><th>Selisih TXT - DB</th><th>LL Dipakai (edit)</th><th>Sumber</th><th>Reset</th></tr></thead><tbody id="dwkLlCheckRows"><tr><td colspan="10" class="dwk-muted">Proses file TXT untuk membandingkan LL.</td></tr></tbody></table></div>
           </div>
 
           <div class="card dwk-card" id="dwkReasonCard">
@@ -316,11 +316,20 @@
     // Mark the first appearance globally within each depot (not per DA).
     for (const depo of Object.keys(combined.depots)) {
       const seen = new Set();
+      const seenNormal = new Set();
       for (const da of combined.depots[depo].values()) {
         for (const record of da.records) {
           const key = `${upper(da.divCode)}|${upper(record.customerLabel)}`;
           record.isFirst = !seen.has(key);
           if (!seen.has(key)) seen.add(key);
+
+          // DWK LL crosscheck counts unique customer rows only when route detail is
+          // "Normal". "Acak rute" and other route labels are deliberately excluded.
+          record.isFirstNormal = false;
+          if (record.routeShort === 'nor' && !seenNormal.has(key)) {
+            record.isFirstNormal = true;
+            seenNormal.add(key);
+          }
         }
       }
     }
@@ -483,7 +492,7 @@
         const databaseLL = Number(llMaps[depo].get(upper(code)) || 0);
         const metric = computeDAMetrics(parsed, databaseLL);
         metric.llDatabase = databaseLL;
-        metric.llDwk = reportMap.has(code) ? parsed.records.filter(record => record.isFirst).length : null;
+        metric.llDwk = reportMap.has(code) ? parsed.records.filter(record => record.isFirstNormal).length : null;
         const llKey = llOverrideKey(combined.date, depo, code);
         const llSaved = state.llOverrides[llKey];
         if (llSaved?.manual === true && Number.isInteger(Number(llSaved.value)) && Number(llSaved.value) >= 0) {
