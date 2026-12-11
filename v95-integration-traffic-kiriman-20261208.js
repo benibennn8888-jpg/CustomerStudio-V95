@@ -6,7 +6,7 @@
   'use strict';
   if(window.__v95TrafficModuleInstalled)return;
   window.__v95TrafficModuleInstalled=true;
-  window.__v95TrafficModuleVersion='20.9';
+  window.__v95TrafficModuleVersion='20.10';
   const $=id=>document.getElementById(id);
   const esc=s=>typeof window.v95Esc==='function'?window.v95Esc(s):String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const norm=s=>String(s??'').trim().toUpperCase().replace(/\s+/g,' ');
@@ -99,7 +99,7 @@
     const planCols=localRows('PRAGMA table_info(traffic_plans)').map(x=>x.name);
     if(!planCols.includes('reference_signature'))db.run('ALTER TABLE traffic_plans ADD COLUMN reference_signature TEXT');
   }
-  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.9 · ${msg||''}`;n.dataset.moduleVersion='20.9';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
+  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.10 · ${msg||''}`;n.dataset.moduleVersion='20.10';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
   function setBusy(flag,label){isBusy=!!flag;['v95TrafficBuild','v95TrafficExport','v95TrafficSave','v95TrafficDeletePlan','v95TrafficAutoShift','v95TrafficUndoShift','v95TrafficClearShifts'].forEach(id=>{const b=$(id);if(b)b.disabled=isBusy;});if(!isBusy){const hasShifts=currentItems.some(isManualRouteSwitchChange),hasHistory=currentItems.some(x=>x.scenario==='SHIFT_HISTORY');const undo=$('v95TrafficUndoShift'),clear=$('v95TrafficClearShifts'),auto=$('v95TrafficAutoShift');if(undo)undo.disabled=!(hasShifts||hasHistory);if(clear)clear.disabled=!(hasShifts||hasHistory);if(auto)auto.disabled=!(currentPlanId&&currentItems.some(x=>x.scenario==='TOBE'));const del=$('v95TrafficDeletePlan');if(del)del.disabled=!currentPlanId;}if(label)setStatus(label);}
   function setTab(name){
     activeTab=name;
@@ -381,16 +381,11 @@
     }));
     return {...aggregateCustomerRows(records,!!(typeof pwAreaDaLookupEnabled!=='undefined'&&pwAreaDaLookupEnabled)),dbllRows};
   }
-  function dbllHasTobeChange(row){
-    return String(row?.da_asis||'').trim()!==String(row?.da_tobe||'').trim()||
-      Number(row?.rute_asis||0)!==Number(row?.rute_tobe||0)||
-      normalizeWeek(row?.pekan_asis)!==normalizeWeek(row?.pekan_tobe);
-  }
   function dbllTobeDisplay(row,key){
-    if(!dbllHasTobeChange(row))return '';
-    if(key==='da')return row.da_tobe_label||row.da_tobe||'';
-    if(key==='route')return row.rute_tobe||'';
-    if(key==='week')return row.pekan_tobe||'';
+    // TOBE is a complete coordinate set: unchanged fields inherit their ASIS values.
+    if(key==='da')return row?.da_tobe_label||row?.da_tobe||row?.da_asis_label||row?.da_asis||'';
+    if(key==='route')return row?.rute_tobe||row?.rute_asis||'';
+    if(key==='week')return row?.pekan_tobe||row?.pekan_asis||'';
     return '';
   }
   function dbllStatus(row){
@@ -494,7 +489,7 @@
       dbllPage=Math.max(0,Math.min(dbllPage,pageCount-1));
       const start=dbllPage*dbllPageSize,shown=list.slice(start,start+dbllPageSize);
       const from=list.length?start+1:0,to=Math.min(start+dbllPageSize,list.length);
-      host.innerHTML=`<div class="v95-traffic-workload"><span class="pill">${fmt(list.length)} customer DB LL · ${esc(sourceLabel)}</span><span class="pill">${fmt(changed.length)} berubah karena switch manual</span><span class="pill">${fmt(routeChanged.length)} berbeda rute/pekan dari baseline</span></div>${applied.conflicts?`<div class="notice">Ada ${fmt(applied.conflicts)} baris dengan mapping perubahan ganda yang belum dapat dipastikan. Baris tersebut mempertahankan nilai TOBE sumber.</div>`:''}<div class="v95-traffic-note">Kolom ASIS memakai Kd DA/R/P dari sumber yang dipilih. Kolom TOBE memakai DA TOBE/R TOBE/P TOBE pada DB LL; switch manual berikutnya hanya mengubah skenario Trafik TOBE. Ditampilkan ${fmt(from)}–${fmt(to)} dari ${fmt(list.length)} customer; 50 baris per halaman. Export Excel tetap memuat seluruh customer.</div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama</th><th>Kecamatan</th><th>DA ASIS</th><th>R ASIS</th><th>P ASIS</th><th>DA TOBE</th><th>R TOBE</th><th>P TOBE</th><th>Keterangan</th></tr></thead><tbody>${shown.map(x=>`<tr><td>${esc(x.customer_code)}</td><td>${esc(x.customer_label)}</td><td>${esc(x.district_label)}</td><td>${esc(x.da_asis)}</td><td>${esc(x.rute_asis)}</td><td>${esc(x.pekan_asis)}</td><td>${esc(dbllTobeDisplay(x,'da'))}</td><td><b>${esc(dbllTobeDisplay(x,'route'))}</b></td><td>${esc(dbllTobeDisplay(x,'week'))}</td><td>${esc(x.keterangan)}</td></tr>`).join('')||'<tr><td colspan="10" class="empty">Tidak ada customer aktif AB2/AB3/AB4 pada depo ini.</td></tr>'}</tbody></table></div><div class="v95-traffic-dbll-pager"><span>Halaman ${fmt(dbllPage+1)} dari ${fmt(pageCount)} · ${fmt(from)}–${fmt(to)} / ${fmt(list.length)}</span><div><button type="button" data-v95-traffic-dbll-page="prev" ${dbllPage===0?'disabled':''}>‹ Sebelumnya</button><button type="button" data-v95-traffic-dbll-page="next" ${dbllPage>=pageCount-1?'disabled':''}>Berikutnya ›</button></div></div>`;
+      host.innerHTML=`<div class="v95-traffic-workload"><span class="pill">${fmt(list.length)} customer DB LL · ${esc(sourceLabel)}</span><span class="pill">${fmt(changed.length)} berubah karena switch manual</span><span class="pill">${fmt(routeChanged.length)} berbeda rute/pekan dari baseline</span></div>${applied.conflicts?`<div class="notice">Ada ${fmt(applied.conflicts)} baris dengan mapping perubahan ganda yang belum dapat dipastikan. Baris tersebut mempertahankan nilai TOBE sumber.</div>`:''}<div class="v95-traffic-note">Kolom ASIS memakai Kd DA/R/P dari sumber yang dipilih. Kolom TOBE selalu menampilkan hasil TOBE; bagian yang tidak berubah mengikuti nilai ASIS. Switch manual berikutnya hanya mengubah skenario Trafik TOBE. Ditampilkan ${fmt(from)}–${fmt(to)} dari ${fmt(list.length)} customer; 50 baris per halaman. Export Excel tetap memuat seluruh customer.</div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama</th><th>Kecamatan</th><th>DA ASIS</th><th>R ASIS</th><th>P ASIS</th><th>DA TOBE</th><th>R TOBE</th><th>P TOBE</th><th>Keterangan</th></tr></thead><tbody>${shown.map(x=>`<tr><td>${esc(x.customer_code)}</td><td>${esc(x.customer_label)}</td><td>${esc(x.district_label)}</td><td>${esc(x.da_asis)}</td><td>${esc(x.rute_asis)}</td><td>${esc(x.pekan_asis)}</td><td>${esc(dbllTobeDisplay(x,'da'))}</td><td><b>${esc(dbllTobeDisplay(x,'route'))}</b></td><td>${esc(dbllTobeDisplay(x,'week'))}</td><td>${esc(x.keterangan)}</td></tr>`).join('')||'<tr><td colspan="10" class="empty">Tidak ada customer aktif AB2/AB3/AB4 pada depo ini.</td></tr>'}</tbody></table></div><div class="v95-traffic-dbll-pager"><span>Halaman ${fmt(dbllPage+1)} dari ${fmt(pageCount)} · ${fmt(from)}–${fmt(to)} / ${fmt(list.length)}</span><div><button type="button" data-v95-traffic-dbll-page="prev" ${dbllPage===0?'disabled':''}>‹ Sebelumnya</button><button type="button" data-v95-traffic-dbll-page="next" ${dbllPage>=pageCount-1?'disabled':''}>Berikutnya ›</button></div></div>`;
     }catch(e){host.innerHTML=`<div class="empty">DB LL gagal dimuat: ${esc(e.message||e)}</div>`;}
   }
   function scheduleDistrictsForDisplay(group){
