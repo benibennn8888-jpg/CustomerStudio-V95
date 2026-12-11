@@ -5,7 +5,7 @@
   'use strict';
   if(window.__v95MasterAspInstalled)return;
   window.__v95MasterAspInstalled=true;
-  window.__v95MasterAspVersion='20.12.26';
+  window.__v95MasterAspVersion='20.12.27';
   const $=id=>document.getElementById(id);
   const esc=s=>typeof window.v95Esc==='function'?window.v95Esc(s):String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const clean=s=>String(s??'').trim();
@@ -83,30 +83,72 @@
   function masterKecamatanRows(){
     return localRows("SELECT province,county,district,kemendagri,COALESCE(NULLIF(TRIM(podes),''),'0') podes,depo_cover FROM master_kecamatan WHERE COALESCE(TRIM(district),'')<>'' ORDER BY province,county,district");
   }
+  let selectedMasterDistrictState=null;
+  function masterDistrictLabel(row){
+    return [clean(row.district),clean(row.county),clean(row.province)].filter(Boolean).join(' · ');
+  }
   function selectedMasterDistrict(){
-    const el=$('masterAspDistrict'),option=el?.selectedOptions?.[0];
-    if(!el?.value||!option)return null;
-    return {kemendagri:clean(option.dataset.kemendagri),district:clean(option.dataset.district),county:clean(option.dataset.county),podes:clean(option.dataset.podes)||'0',fromMaster:el.value!=='__LEGACY__'};
+    const input=$('masterAspDistrictSearch'),hidden=$('masterAspDistrict');
+    const state=selectedMasterDistrictState;
+    if(!input||!hidden||!state||clean(input.value)!==clean(state.display)||clean(hidden.value)!==clean(state.kemendagri||'__LEGACY__'))return null;
+    return {...state};
   }
   function updateMasterDistrictPodes(){
     const selected=selectedMasterDistrict();
-    if($('masterAspPodes'))$('masterAspPodes').value=selected?(selected.podes||'0'):'';
+    if($('masterAspPodes'))$('masterAspPodes').value=selected?(clean(selected.podes)||'0'):'';
+  }
+  let masterDistrictSuggestionRows=[];
+  let masterDistrictActiveIndex=-1;
+  function renderMasterDistrictSuggestions(query=''){
+    const host=$('masterAspDistrictSuggestions');if(!host)return;
+    const q=norm(query);
+    let list=masterKecamatanRows();
+    if(q)list=list.filter(x=>norm([x.district,x.county,x.province,x.kemendagri,x.podes].join(' ')).includes(q));
+    masterDistrictSuggestionRows=list.slice(0,50);masterDistrictActiveIndex=-1;
+    if(!masterDistrictSuggestionRows.length){host.innerHTML='<div class="masp-district-empty">Kecamatan tidak ditemukan pada Master Kecamatan.</div>';host.hidden=false;return;}
+    host.innerHTML=masterDistrictSuggestionRows.map((x,i)=>`<button type="button" role="option" aria-selected="false" class="masp-district-option" data-masterasp-district-index="${i}"><b>${esc(x.district)}</b><small>${esc([x.county,x.province].filter(Boolean).join(' · '))} · PODES ${esc(clean(x.podes)||'0')}</small></button>`).join('');
+    host.hidden=false;
+  }
+  function closeMasterDistrictSuggestions(){const host=$('masterAspDistrictSuggestions');if(host)host.hidden=true;masterDistrictActiveIndex=-1;}
+  function chooseMasterDistrict(index){
+    const row=masterDistrictSuggestionRows[Number(index)];if(!row)return;
+    const input=$('masterAspDistrictSearch'),hidden=$('masterAspDistrict');
+    const display=masterDistrictLabel(row);
+    selectedMasterDistrictState={kemendagri:clean(row.kemendagri),district:clean(row.district),county:clean(row.county),province:clean(row.province),podes:clean(row.podes)||'0',display,fromMaster:true};
+    if(input)input.value=display;
+    if(hidden)hidden.value=selectedMasterDistrictState.kemendagri||'__LEGACY__';
+    updateMasterDistrictPodes();closeMasterDistrictSuggestions();
+  }
+  function syncMasterDistrictSearch(){
+    const input=$('masterAspDistrictSearch'),hidden=$('masterAspDistrict');if(!input||!hidden)return;
+    const typed=clean(input.value),selected=selectedMasterDistrictState;
+    if(selected&&typed===selected.display){renderMasterDistrictSuggestions(typed);return;}
+    selectedMasterDistrictState=null;hidden.value='';if($('masterAspPodes'))$('masterAspPodes').value='';
+    renderMasterDistrictSuggestions(typed);
   }
   function renderMasterDistrictSelect(selection={}){
-    const el=$('masterAspDistrict');if(!el)return;
+    const input=$('masterAspDistrictSearch'),hidden=$('masterAspDistrict');if(!input||!hidden)return;
     const list=masterKecamatanRows();
     const code=clean(selection.kemendagri),district=clean(selection.district||selection.district_label),podes=clean(selection.podes);
     let selected=list.find(x=>code&&clean(x.kemendagri)===code)||null;
     if(!selected&&district){
-      const matches=list.filter(x=>keyDistrict(x.district)===keyDistrict(district));
+      let matches=list.filter(x=>keyDistrict(x.district)===keyDistrict(district));
+      const county=clean(selection.county),province=clean(selection.province);
+      if(county)matches=matches.filter(x=>norm(x.county)===norm(county));
+      if(province)matches=matches.filter(x=>norm(x.province)===norm(province));
       if(podes&&podes!=='0'){const byPodes=matches.filter(x=>clean(x.podes)===podes);if(byPodes.length===1)selected=byPodes[0];}
       if(!selected&&matches.length===1)selected=matches[0];
     }
-    el.innerHTML='<option value="">Pilih kecamatan dari Master Kecamatan</option>'+list.map((x,i)=>{const value=clean(x.kemendagri)||`MK${i+1}`;return `<option value="${esc(value)}" data-kemendagri="${esc(x.kemendagri||'')}" data-district="${esc(x.district)}" data-county="${esc(x.county||'')}" data-podes="${esc(clean(x.podes)||'0')}">${esc(x.district)} · ${esc(x.county||'')}</option>`;}).join('');
-    if(selected)el.value=clean(selected.kemendagri);
-    else if(district){
-      const option=document.createElement('option');option.value='__LEGACY__';option.dataset.kemendagri=code;option.dataset.district=district;option.dataset.county='';option.dataset.podes=podes||'0';option.textContent=`${district} · (belum ada di Master Kecamatan)`;el.insertBefore(option,el.options[1]||null);el.value='__LEGACY__';
-    }else el.value='';
+    selectedMasterDistrictState=null;hidden.value='';input.value='';closeMasterDistrictSuggestions();
+    if(selected){
+      const display=masterDistrictLabel(selected);
+      selectedMasterDistrictState={kemendagri:clean(selected.kemendagri),district:clean(selected.district),county:clean(selected.county),province:clean(selected.province),podes:clean(selected.podes)||'0',display,fromMaster:true};
+      input.value=display;hidden.value=selectedMasterDistrictState.kemendagri||'__LEGACY__';
+    }else if(district){
+      const display=`${district} · (belum ada di Master Kecamatan)`;
+      selectedMasterDistrictState={kemendagri:code,district,county:clean(selection.county),province:clean(selection.province),podes:podes||'0',display,fromMaster:false};
+      input.value=display;hidden.value=code||'__LEGACY__';
+    }
     updateMasterDistrictPodes();
   }
   function resolveMasterDistrict(district,podes=''){
@@ -353,6 +395,12 @@
       #v95MasterAspModule code{font-size:11px;background:var(--soft,var(--bg));padding:3px 5px;border-radius:5px}
       #v95MasterAspModule .masp-delete{background:#fee2e2;color:#991b1b;border:1px solid #fecaca}
       #v95MasterAspModule .masp-delete:hover{background:#fecaca}
+      #v95MasterAspModule .masp-district-picker{position:relative;min-width:0}
+      #v95MasterAspModule .masp-district-suggestions{position:absolute;z-index:1000;top:calc(100% + 3px);left:0;right:0;max-height:260px;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:9px;box-shadow:0 8px 24px rgba(0,0,0,.16);padding:4px}
+      #v95MasterAspModule .masp-district-option{display:flex;width:100%;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:var(--text);text-align:left;cursor:pointer}
+      #v95MasterAspModule .masp-district-option:hover,#v95MasterAspModule .masp-district-option[aria-selected="true"]{background:var(--soft,var(--bg))}
+      #v95MasterAspModule .masp-district-option small{font-size:10px;color:var(--muted)}
+      #v95MasterAspModule .masp-district-empty{padding:10px;color:var(--muted);font-size:12px}
       @media(max-width:900px){#v95MasterAspModule .masp-grid{grid-template-columns:1fr}#v95MasterAspModule .masp-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
       @media(max-width:520px){#v95MasterAspModule .masp-fields{grid-template-columns:1fr}}
     </style>
@@ -380,7 +428,7 @@
       <h3 id="masterAspAreaFormTitle">Tambah Kecamatan Cover</h3>
       <form id="masterAspAreaForm" class="masp-fields">
         <div><label>DEPO</label><select id="masterAspAreaDepo"></select></div>
-        <div><label>Kecamatan (Master Kecamatan)</label><select id="masterAspDistrict" required><option value="">Pilih kecamatan dari Master Kecamatan</option></select></div>
+        <div class="masp-district-picker"><label for="masterAspDistrictSearch">Kecamatan (ketik untuk mencari)</label><input id="masterAspDistrictSearch" type="text" placeholder="Ketik nama kecamatan…" autocomplete="off" aria-autocomplete="list" aria-controls="masterAspDistrictSuggestions" aria-expanded="false" required><div id="masterAspDistrictSuggestions" class="masp-district-suggestions" role="listbox" hidden></div><input id="masterAspDistrict" type="hidden"></div>
         <div><label>PODES (otomatis)</label><input id="masterAspPodes" value="" readonly placeholder="Otomatis dari Master Kecamatan; tidak ditemukan = 0"></div>
         <div><label>KM</label><input id="masterAspKm" type="number" min="0" step="0.1" value="0"></div>
         <div><label>ASP Cover (nama)</label><select id="masterAspAreaCover" required></select></div>
@@ -391,7 +439,17 @@
     <div class="masp-card"><div class="masp-top"><h3>Daftar Kecamatan / ASP Cover</h3><span class="hint">Pilihan ASP ditampilkan memakai Nama ASP, bukan kode ASP.</span></div><div id="masterAspAreaTable" class="masp-table"></div></div>`;
     $('masterAspDepoFilter').addEventListener('change',()=>{renderDepoOptions();clearAspForm();clearAreaForm();render();});
     $('masterAspAreaDepo').addEventListener('change',()=>renderAspCoverSelect(''));
-    $('masterAspDistrict').addEventListener('change',updateMasterDistrictPodes);
+    $('masterAspDistrictSearch').addEventListener('input',syncMasterDistrictSearch);
+    $('masterAspDistrictSearch').addEventListener('focus',()=>renderMasterDistrictSuggestions($('masterAspDistrictSearch').value));
+    $('masterAspDistrictSearch').addEventListener('keydown',e=>{
+      if(e.key==='ArrowDown'){e.preventDefault();if(!masterDistrictSuggestionRows.length)renderMasterDistrictSuggestions($('masterAspDistrictSearch').value);masterDistrictActiveIndex=Math.min(masterDistrictSuggestionRows.length-1,masterDistrictActiveIndex+1);$('masterAspDistrictSuggestions')?.querySelectorAll('.masp-district-option').forEach((x,i)=>{x.setAttribute('aria-selected',String(i===masterDistrictActiveIndex));if(i===masterDistrictActiveIndex)x.scrollIntoView({block:'nearest'});});}
+      else if(e.key==='ArrowUp'){e.preventDefault();masterDistrictActiveIndex=Math.max(0,masterDistrictActiveIndex-1);$('masterAspDistrictSuggestions')?.querySelectorAll('.masp-district-option').forEach((x,i)=>x.setAttribute('aria-selected',String(i===masterDistrictActiveIndex)));}
+      else if(e.key==='Enter'&&masterDistrictActiveIndex>=0){e.preventDefault();chooseMasterDistrict(masterDistrictActiveIndex);}
+      else if(e.key==='Escape')closeMasterDistrictSuggestions();
+    });
+    $('masterAspDistrictSuggestions').addEventListener('mousedown',e=>e.preventDefault());
+    $('masterAspDistrictSuggestions').addEventListener('click',e=>{const option=e.target.closest('[data-masterasp-district-index]');if(option)chooseMasterDistrict(option.dataset.masteraspDistrictIndex);});
+    document.addEventListener('click',e=>{if(!e.target.closest('.masp-district-picker'))closeMasterDistrictSuggestions();});
     $('masterAspAreaCover').addEventListener('change',updateKinePreview);
     $('masterAspNopol').addEventListener('input',()=>{$('masterAspKine').value=kineFromNopol($('masterAspNopol').value);});
     $('masterAspForm').addEventListener('submit',e=>{e.preventDefault();saveAsp().catch(err=>showStatus(err.message,true));});
