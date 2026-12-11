@@ -6,7 +6,7 @@
   'use strict';
   if(window.__v95TrafficModuleInstalled)return;
   window.__v95TrafficModuleInstalled=true;
-  window.__v95TrafficModuleVersion='20.7';
+  window.__v95TrafficModuleVersion='20.8';
   const $=id=>document.getElementById(id);
   const esc=s=>typeof window.v95Esc==='function'?window.v95Esc(s):String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const norm=s=>String(s??'').trim().toUpperCase().replace(/\s+/g,' ');
@@ -52,7 +52,10 @@
   let currentPlanId='';
   let currentPlan=null;
   let currentItems=[];
-  let currentDbllRows=[]; // Raw customer-level rows from live Detail Pecah Wilayah; plan overrides are applied on read/export.
+  let currentDbllRows=[]; // Normalized customer-level source rows for the selected simulation.
+  let currentDbllSourceFile='';
+  let pendingExcelDbllRows=null;
+  let pendingExcelDbllInfo=null;
   let currentRefs={aspTobe:[],areasTobe:[]};
   let isBusy=false;
   let activeTab='areaTobe';
@@ -80,6 +83,7 @@
       CREATE TABLE IF NOT EXISTS traffic_asp_tobe(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT);
       CREATE TABLE IF NOT EXISTS traffic_asp_area_tobe(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT);
       CREATE TABLE IF NOT EXISTS traffic_dbll_sample(id TEXT PRIMARY KEY,depo TEXT,customer_code TEXT,customer_label TEXT,district_label TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe TEXT,route_asis TEXT,route_tobe TEXT,week_asis TEXT,week_tobe TEXT);
+      CREATE TABLE IF NOT EXISTS traffic_plan_dbll_source(plan_id TEXT PRIMARY KEY,source_file TEXT,rows_json TEXT NOT NULL,row_count INTEGER DEFAULT 0,imported_at TEXT);
       CREATE TABLE IF NOT EXISTS traffic_da_cover(id TEXT PRIMARY KEY,depo TEXT,divisi TEXT,da_label TEXT,da_code TEXT,district_label TEXT,district_key TEXT,source_order INTEGER,updated_at TEXT);
       CREATE TABLE IF NOT EXISTS traffic_plans(id TEXT PRIMARY KEY,depo TEXT,plan_name TEXT,period_label TEXT,source_mode TEXT DEFAULT 'DUAL',target_min_da INTEGER DEFAULT 3,target_max_da INTEGER DEFAULT 4,km_same_district REAL DEFAULT 5,km_different_district REAL DEFAULT 10,status TEXT DEFAULT 'DRAFT',created_at TEXT,updated_at TEXT,reference_signature TEXT);
       CREATE TABLE IF NOT EXISTS traffic_plan_items(id TEXT PRIMARY KEY,plan_id TEXT NOT NULL,scenario TEXT NOT NULL,week_code TEXT NOT NULL,route_no INTEGER NOT NULL,asp_code TEXT,da_code TEXT NOT NULL,da_name TEXT,district_list TEXT,customer_count INTEGER DEFAULT 0,division_list TEXT,team_list TEXT,asp_candidates TEXT,asis_da TEXT,asis_route TEXT,asis_week TEXT,tobe_da TEXT,tobe_route TEXT,tobe_week TEXT,tobe_asp_code TEXT,locked INTEGER DEFAULT 0,sort_no INTEGER DEFAULT 0,notes TEXT,updated_at TEXT);
@@ -95,7 +99,7 @@
     const planCols=localRows('PRAGMA table_info(traffic_plans)').map(x=>x.name);
     if(!planCols.includes('reference_signature'))db.run('ALTER TABLE traffic_plans ADD COLUMN reference_signature TEXT');
   }
-  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.7 · ${msg||''}`;n.dataset.moduleVersion='20.7';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
+  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.8 · ${msg||''}`;n.dataset.moduleVersion='20.8';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
   function setBusy(flag,label){isBusy=!!flag;['v95TrafficBuild','v95TrafficExport','v95TrafficSave','v95TrafficDeletePlan','v95TrafficAutoShift','v95TrafficUndoShift','v95TrafficClearShifts'].forEach(id=>{const b=$(id);if(b)b.disabled=isBusy;});if(!isBusy){const hasShifts=currentItems.some(isManualRouteSwitchChange),hasHistory=currentItems.some(x=>x.scenario==='SHIFT_HISTORY');const undo=$('v95TrafficUndoShift'),clear=$('v95TrafficClearShifts'),auto=$('v95TrafficAutoShift');if(undo)undo.disabled=!(hasShifts||hasHistory);if(clear)clear.disabled=!(hasShifts||hasHistory);if(auto)auto.disabled=!(currentPlanId&&currentItems.some(x=>x.scenario==='TOBE'));const del=$('v95TrafficDeletePlan');if(del)del.disabled=!currentPlanId;}if(label)setStatus(label);}
   function setTab(name){
     activeTab=name;
@@ -141,7 +145,7 @@
   function markRefsDirty(message='Referensi DA/ASP TOBE berubah. Bangun ulang simulasi sebelum menyimpan atau export.',depo=currentDepot()){
     const scope=String(depo||'*').trim();try{localStorage.setItem(refDirtyKey(scope),'1');}catch(_){}
     if(db&&$('v95TrafficModule')?.dataset.ready&&(!scope||scope==='*'||scope===currentDepot())){
-      loadRefs();currentPlanId='';currentPlan=null;currentItems=[];currentDbllRows=[];dbllPage=0;loadPlans();renderAllTabsAndSummary();setStatus(message);
+      loadRefs();currentPlanId='';currentPlan=null;currentItems=[];currentDbllRows=[];currentDbllSourceFile='';dbllPage=0;loadPlans();renderAllTabsAndSummary();updateDbllSourceUi();setStatus(message);
     }
   }
   function planReferencesCurrent(plan){return !!(plan&&plan.reference_signature&&!refsAreDirty()&&plan.reference_signature===referenceSignature());}
@@ -277,14 +281,103 @@
     ORDER BY CASE upper(trim(r.divisi)) WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB4' THEN 3 WHEN 'SPC BB' THEN 4 WHEN 'HGT' THEN 5 ELSE 9 END,
       r.team,r.resolved_da_tobe,CAST(trim(r.resolved_route_tobe) AS INTEGER),r.resolved_week_tobe,r.district_label,r.customer_code,r.assignment_id`,[depo]);
   }
-  async function queryTrafficDetail(depo){
-    const dbllRows=await queryTrafficDbllRows(depo);
-    if(!dbllRows.length)throw new Error(`Detail Pecah Wilayah V95 tidak menghasilkan data untuk ${depo} pada Rute 1–6.`);
+  function excelHeaderKey(value){
+    return String(value??'').replace(/^\uFEFF/,'').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Z0-9]/g,'');
+  }
+  function excelCellText(value){
+    if(value===null||value===undefined)return '';
+    if(typeof value==='number'&&Number.isFinite(value))return String(value).replace(/\.0+$/,'');
+    return String(value).trim().replace(/\.0$/,'');
+  }
+  function excelDaCode(value,fallback=''){
+    const raw=excelCellText(value);
+    const match=raw.match(/^(\d{3,})/);
+    if(!match)return raw||fallback;
+    return match[1].length===3?'221'+match[1]:match[1];
+  }
+  function excelRouteNo(value){
+    const match=excelCellText(value).match(/\d+/);
+    return match?Number(match[0]):0;
+  }
+  function excelWeekCode(value){
+    let raw=excelCellText(value).toUpperCase().replace(/^PEKAN\s*/,'').replace(/^P\s*/,'');
+    raw=raw.replace(/[–—−]/g,'-').replace(/\s+/g,'');
+    const match=raw.match(/1-2-3-4|1-3|2-4/);
+    return match?normalizeWeek(match[0]):normalizeWeek(raw);
+  }
+  function excelDaName(label,code){
+    let value=excelCellText(label);
+    if(code&&value.toUpperCase().startsWith(String(code).toUpperCase()))value=value.slice(String(code).length).replace(/^\s*[-–—·:]\s*/,'').trim();
+    return value;
+  }
+  async function readExcelDbllSource(file){
+    if(!file)throw new Error('Pilih workbook Excel terlebih dahulu.');
+    if(!window.XLSX?.read||!window.XLSX?.utils?.sheet_to_json)throw new Error('Library Excel belum siap. Muat ulang halaman dan coba kembali.');
+    const workbook=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:false});
+    const sheetName=(workbook.SheetNames||[]).find(name=>excelHeaderKey(name)==='DBLL');
+    if(!sheetName)throw new Error('Sheet DB LL tidak ditemukan. Aplikasi hanya membaca sheet bernama DB LL; sheet lainnya tidak digunakan.');
+    const matrix=XLSX.utils.sheet_to_json(workbook.Sheets[sheetName],{header:1,defval:'',raw:false});
+    const required=['CUSTOMER','NAMACUSTOMER','KECAMATAN','R','P','KDDA','DEPO','DIV','DATOBE','RTOBE','PTOBE'];
+    let headerRow=-1,headerMap=null;
+    for(let i=0;i<matrix.length;i++){
+      const map=new Map();(matrix[i]||[]).forEach((value,index)=>{const key=excelHeaderKey(value);if(key&&!map.has(key))map.set(key,index);});
+      if(required.every(key=>map.has(key))){headerRow=i;headerMap=map;break;}
+    }
+    if(headerRow<0)throw new Error('Header sheet DB LL tidak dikenali. Dibutuhkan kolom Customer, Nama Customer, Kecamatan, R, P, Kd DA, Depo, DIV, DA TOBE, R TOBE, dan P TOBE.');
+    const at=key=>headerMap.has(key)?headerMap.get(key):-1;
+    const cell=(row,key)=>{const index=at(key);return index>=0?excelCellText(row?.[index]):'';};
+    const salesMap=new Map();
+    try{for(const x of localRows('SELECT da_code,nama_da FROM sales'))salesMap.set(String(x.da_code||'').trim().toUpperCase(),String(x.nama_da||'').trim());}catch(_){}
+    const aspCoverMap=new Map();
+    try{
+      const refs=localRows('SELECT depo,divisi,team,kec1,kec2,asp_cover,id FROM pw_area_map WHERE active=1 ORDER BY id');
+      for(const x of refs){
+        const district=keyDistrict(x.kec2||x.kec1);
+        if(!district||!String(x.asp_cover||'').trim())continue;
+        const key=[norm(x.depo),norm(x.divisi),norm(x.team),district].join('|');
+        aspCoverMap.set(key,String(x.asp_cover).trim());
+      }
+    }catch(_){}
+    const rows=[],depots=new Set(),divisions=new Set();let skippedDivision=0,skippedInvalid=0,sourceDataRows=0;
+    for(let i=headerRow+1;i<matrix.length;i++){
+      const row=matrix[i]||[];
+      const code=cell(row,'CUSTOMER');
+      if(!code)continue;
+      sourceDataRows++;
+      const divisi=cell(row,'DIV').toUpperCase();
+      if(!['AB2','AB3','AB4'].includes(divisi)){skippedDivision++;continue;}
+      const depo=cell(row,'DEPO'),district=cell(row,'KECAMATAN');
+      const daLabel=cell(row,'DA'),daAsis=excelDaCode(cell(row,'KDDA'),excelDaCode(daLabel));
+      const daTobe=excelDaCode(cell(row,'DATOBE'),daAsis);
+      const routeAsis=excelRouteNo(cell(row,'R')),routeTobe=excelRouteNo(cell(row,'RTOBE'))||routeAsis;
+      const weekAsis=excelWeekCode(cell(row,'P')),weekTobe=excelWeekCode(cell(row,'PTOBE'))||weekAsis;
+      if(!depo||!district||!daAsis||routeAsis<1||routeAsis>6||routeTobe<1||routeTobe>6||!weekSlots(weekAsis).length||!weekSlots(weekTobe).length){skippedInvalid++;continue;}
+      const daNameAsis=salesMap.get(daAsis.toUpperCase())||excelDaName(daLabel,daAsis)||daAsis;
+      const tobeLabel=cell(row,'DATOBE');
+      const daNameTobe=salesMap.get(daTobe.toUpperCase())||excelDaName(tobeLabel,daTobe)||(daTobe===daAsis?daNameAsis:daTobe);
+      const aspCover=aspCoverMap.get([norm(depo),norm(divisi),norm(cell(row,'TEAM')),keyDistrict(district)].join('|'))||'';
+      rows.push({
+        assignment_id:null,customer_code:code,customer_label:cell(row,'NAMACUSTOMER')||code,
+        alamat:cell(row,'ALAMAT'),district_label:district,kelurahan:cell(row,'KELURAHAN'),lk:cell(row,'LK'),nuk:cell(row,'NUK'),
+        rute_asis:String(routeAsis),pekan_asis:weekAsis,da_asis:daAsis,da_name_asis:daNameAsis,da_asis_label:daAsis+(daNameAsis?'-'+daNameAsis:''),
+        da_tobe:daTobe,rute_tobe:String(routeTobe),pekan_tobe:weekTobe,da_name_tobe:daNameTobe,da_tobe_label:daTobe+(daNameTobe?'-'+daNameTobe:''),
+        urut:cell(row,'URUT'),gps:cell(row,'TITIKGPS'),gps_lat:null,gps_lon:null,hb:cell(row,'HB'),
+        no_identitas:cell(row,'NOIDENTITAS'),status_customer:cell(row,'STATUSCUSTOMER'),tipe_rute:cell(row,'TIPERUTE'),
+        depo,area:cell(row,'AREA'),team:cell(row,'TEAM'),divisi,asp_cover,sumber_proses:''
+      });
+      depots.add(depo);divisions.add(divisi);
+    }
+    if(!rows.length)throw new Error('Sheet DB LL ditemukan, tetapi tidak ada baris customer valid untuk Divisi AB2/AB3/AB4 dan Rute 1–6. Periksa kolom DA/R/P dan Depo.');
+    return {rows,fileName:file.name||'DB LL Excel',headerRow:headerRow+1,depots:[...depots].sort(),divisions:[...divisions].sort(),sourceDataRows,skippedDivision,skippedInvalid};
+  }
+  async function queryTrafficDetail(depo,excelRows=null){
+    const dbllRows=excelRows?excelRows.filter(x=>norm(x.depo)===norm(depo)):await queryTrafficDbllRows(depo);
+    if(!dbllRows.length)throw new Error(`Sumber DB LL tidak menghasilkan customer untuk ${depo} pada Rute 1–6.`);
     const records=dbllRows.map(d=>({
       customer_code:d.customer_code,customer_label:d.customer_label,district_label:d.district_label,
       divisi:d.divisi,team:d.team,da_asis:d.da_asis,da_tobe:d.da_tobe,
       route_asis:d.rute_asis,route_tobe:d.rute_tobe,week_asis:d.pekan_asis,week_tobe:d.pekan_tobe,
-      asp_cover:d.asp_cover,da_name_asis:d.da_name_asis,da_name_tobe:d.da_tobe
+      asp_cover:d.asp_cover,da_name_asis:d.da_name_asis,da_name_tobe:d.da_name_tobe||d.da_tobe
     }));
     return {...aggregateCustomerRows(records,!!(typeof pwAreaDaLookupEnabled!=='undefined'&&pwAreaDaLookupEnabled)),dbllRows};
   }
@@ -371,8 +464,16 @@
   async function renderDbll(){
     const host=$('v95TrafficDbllTable');if(!host)return;
     try{
-      host.innerHTML='<div class="empty">Memuat DB LL customer-level dari semua customer aktif AB2, AB3, dan AB4…</div>';
-      if(!currentDbllRows.length)currentDbllRows=await queryTrafficDbllRows(currentDepot());
+      host.innerHTML='<div class="empty">Memuat rincian customer dari sumber DB LL terpilih…</div>';
+      if(!currentDbllRows.length){
+        if(currentPlan?.source_mode==='EXCEL_DBLL')throw new Error('Data Excel DB LL untuk simulasi tersimpan tidak ditemukan. Bangun ulang simulasi dengan file Excel DB LL.');
+        if($('v95TrafficDbllSource')?.value==='EXCEL_DBLL'){
+          if(!pendingExcelDbllRows?.length)throw new Error('Import file Excel yang memiliki sheet DB LL terlebih dahulu.');
+          currentDbllRows=pendingExcelDbllRows.filter(x=>norm(x.depo)===norm(currentDepot()));
+        }else currentDbllRows=await queryTrafficDbllRows(currentDepot());
+      }
+      const useExcelSource=currentPlan?.source_mode==='EXCEL_DBLL'||(!currentPlan&&$('v95TrafficDbllSource')?.value==='EXCEL_DBLL');
+      const sourceLabel=useExcelSource?'Import Excel · sheet DB LL':'Database CustomerStudio';
       const applied=applyCurrentChangesToDbll(currentDbllRows,currentItems);
       const list=applied.rows;
       const changed=list.filter(x=>x.keterangan!=='Tetap');
@@ -381,7 +482,7 @@
       dbllPage=Math.max(0,Math.min(dbllPage,pageCount-1));
       const start=dbllPage*dbllPageSize,shown=list.slice(start,start+dbllPageSize);
       const from=list.length?start+1:0,to=Math.min(start+dbllPageSize,list.length);
-      host.innerHTML=`<div class="v95-traffic-workload"><span class="pill">${fmt(list.length)} customer DB LL · AB2/AB3/AB4</span><span class="pill">${fmt(changed.length)} berubah karena switch manual</span><span class="pill">${fmt(routeChanged.length)} berbeda rute/pekan dari baseline</span></div>${applied.conflicts?`<div class="notice">Ada ${fmt(applied.conflicts)} baris dengan mapping perubahan ganda yang belum dapat dipastikan. Baris tersebut mempertahankan nilai TOBE sumber.</div>`:''}<div class="v95-traffic-note">DB LL memuat seluruh assignment aktif (HP 1–6) divisi AB2, AB3, dan AB4 untuk depo terpilih, tanpa membatasi tim BINTANG/OT. Kolom ASIS mengambil DA TOBE, RUTE TOBE, dan PEKAN TOBE hasil Pecah Wilayah sebagai baseline. Kolom TOBE memakai rute/pekan jadwal Trafik TOBE; awalnya sama dengan baseline dan berubah hanya setelah switch pada Trafik TOBE. Ditampilkan ${fmt(from)}–${fmt(to)} dari ${fmt(list.length)} customer; 50 baris per halaman. Export Excel tetap memuat seluruh customer.</div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama</th><th>Kecamatan</th><th>DA ASIS</th><th>R ASIS</th><th>P ASIS</th><th>DA TOBE</th><th>R TOBE</th><th>P TOBE</th><th>Keterangan</th></tr></thead><tbody>${shown.map(x=>`<tr><td>${esc(x.customer_code)}</td><td>${esc(x.customer_label)}</td><td>${esc(x.district_label)}</td><td>${esc(x.da_asis)}</td><td>${esc(x.rute_asis)}</td><td>${esc(x.pekan_asis)}</td><td>${esc(x.da_tobe)}</td><td><b>${esc(x.rute_tobe)}</b></td><td>${esc(x.pekan_tobe)}</td><td>${esc(x.keterangan)}</td></tr>`).join('')||'<tr><td colspan="10" class="empty">Tidak ada customer aktif AB2/AB3/AB4 pada depo ini.</td></tr>'}</tbody></table></div><div class="v95-traffic-dbll-pager"><span>Halaman ${fmt(dbllPage+1)} dari ${fmt(pageCount)} · ${fmt(from)}–${fmt(to)} / ${fmt(list.length)}</span><div><button type="button" data-v95-traffic-dbll-page="prev" ${dbllPage===0?'disabled':''}>‹ Sebelumnya</button><button type="button" data-v95-traffic-dbll-page="next" ${dbllPage>=pageCount-1?'disabled':''}>Berikutnya ›</button></div></div>`;
+      host.innerHTML=`<div class="v95-traffic-workload"><span class="pill">${fmt(list.length)} customer DB LL · ${esc(sourceLabel)}</span><span class="pill">${fmt(changed.length)} berubah karena switch manual</span><span class="pill">${fmt(routeChanged.length)} berbeda rute/pekan dari baseline</span></div>${applied.conflicts?`<div class="notice">Ada ${fmt(applied.conflicts)} baris dengan mapping perubahan ganda yang belum dapat dipastikan. Baris tersebut mempertahankan nilai TOBE sumber.</div>`:''}<div class="v95-traffic-note">Kolom ASIS memakai Kd DA/R/P dari sumber yang dipilih. Kolom TOBE memakai DA TOBE/R TOBE/P TOBE pada DB LL; switch manual berikutnya hanya mengubah skenario Trafik TOBE. Ditampilkan ${fmt(from)}–${fmt(to)} dari ${fmt(list.length)} customer; 50 baris per halaman. Export Excel tetap memuat seluruh customer.</div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama</th><th>Kecamatan</th><th>DA ASIS</th><th>R ASIS</th><th>P ASIS</th><th>DA TOBE</th><th>R TOBE</th><th>P TOBE</th><th>Keterangan</th></tr></thead><tbody>${shown.map(x=>`<tr><td>${esc(x.customer_code)}</td><td>${esc(x.customer_label)}</td><td>${esc(x.district_label)}</td><td>${esc(x.da_asis)}</td><td>${esc(x.rute_asis)}</td><td>${esc(x.pekan_asis)}</td><td>${esc(x.da_tobe)}</td><td><b>${esc(x.rute_tobe)}</b></td><td>${esc(x.pekan_tobe)}</td><td>${esc(x.keterangan)}</td></tr>`).join('')||'<tr><td colspan="10" class="empty">Tidak ada customer aktif AB2/AB3/AB4 pada depo ini.</td></tr>'}</tbody></table></div><div class="v95-traffic-dbll-pager"><span>Halaman ${fmt(dbllPage+1)} dari ${fmt(pageCount)} · ${fmt(from)}–${fmt(to)} / ${fmt(list.length)}</span><div><button type="button" data-v95-traffic-dbll-page="prev" ${dbllPage===0?'disabled':''}>‹ Sebelumnya</button><button type="button" data-v95-traffic-dbll-page="next" ${dbllPage>=pageCount-1?'disabled':''}>Berikutnya ›</button></div></div>`;
     }catch(e){host.innerHTML=`<div class="empty">DB LL gagal dimuat: ${esc(e.message||e)}</div>`;}
   }
   function scheduleDistrictsForDisplay(group){
@@ -579,14 +680,20 @@
     const candidates=saved?[saved,...list.filter(x=>x.id!==saved.id)]:list;
     const fresh=candidates.find(x=>planReferencesCurrent(x));
     if(fresh){loadPlan(fresh.id);return true;}
-    if(candidates.length){currentPlanId='';currentPlan=null;currentItems=[];currentDbllRows=[];renderAllTabsAndSummary();setStatus('Simulasi tersimpan memakai referensi DA/ASP yang berbeda atau versi lama. Bangun ulang simulasi agar mengikuti kondisi DA-KEC dan Area ASP TOBE terbaru.');}
+    if(candidates.length){currentPlanId='';currentPlan=null;currentItems=[];currentDbllRows=[];currentDbllSourceFile='';renderAllTabsAndSummary();updateDbllSourceUi();setStatus('Simulasi tersimpan memakai referensi DA/ASP yang berbeda atau versi lama. Bangun ulang simulasi agar mengikuti kondisi DA-KEC dan Area ASP TOBE terbaru.');}
     return false;
   }
 
   function loadPlan(id){
     const p=localRows('SELECT * FROM traffic_plans WHERE id=?',[id])[0];if(!p)throw new Error('Simulasi tidak ditemukan.');
-    currentPlan=p;currentPlanId=id;const deletePlanButton=$('v95TrafficDeletePlan');if(deletePlanButton)deletePlanButton.disabled=false;currentItems=localRows('SELECT * FROM traffic_plan_items WHERE plan_id=? ORDER BY scenario,week_code,route_no,asp_code,sort_no',[id]);currentDbllRows=[];dbllPage=0;
+    currentPlan=p;currentPlanId=id;const deletePlanButton=$('v95TrafficDeletePlan');if(deletePlanButton)deletePlanButton.disabled=false;currentItems=localRows('SELECT * FROM traffic_plan_items WHERE plan_id=? ORDER BY scenario,week_code,route_no,asp_code,sort_no',[id]);currentDbllRows=[];currentDbllSourceFile='';
+    if(p.source_mode==='EXCEL_DBLL'){
+      const savedSource=localRows('SELECT source_file,rows_json FROM traffic_plan_dbll_source WHERE plan_id=? LIMIT 1',[id])[0];
+      if(savedSource){try{currentDbllRows=JSON.parse(savedSource.rows_json||'[]');currentDbllSourceFile=String(savedSource.source_file||'');}catch(e){currentDbllRows=[];console.warn('Data DB LL Excel tersimpan tidak dapat dibaca:',e.message||e);}}
+    }
+    dbllPage=0;
     $('v95TrafficPlanName').value=p.plan_name||'';$('v95TrafficPeriod').value=p.period_label||'';$('v95TrafficTargetMin').value=p.target_min_da||3;$('v95TrafficTargetMax').value=p.target_max_da||4;$('v95TrafficKmSame').value=p.km_same_district||5;$('v95TrafficKmDifferent').value=p.km_different_district||10;
+    if($('v95TrafficDbllSource'))$('v95TrafficDbllSource').value=p.source_mode==='EXCEL_DBLL'?'EXCEL_DBLL':'LIVE';updateDbllSourceUi();
     renderAllTabs();if(activeTab==='dbll')renderDbll();setStatus(planReferencesCurrent(p)?`Simulasi ${p.plan_name} berhasil dimuat · ${fmt(currentItems.length)} baris detail.`:`Simulasi ${p.plan_name} adalah arsip dengan referensi lama. Untuk jadwal terbaru, bangun ulang simulasi sebelum simpan/export.`);
   }
   async function deleteCurrentPlan(){
@@ -600,13 +707,14 @@
     db.run('BEGIN');
     try{
       db.run('DELETE FROM traffic_plan_items WHERE plan_id=?',[selected]);
+      db.run('DELETE FROM traffic_plan_dbll_source WHERE plan_id=?',[selected]);
       db.run('DELETE FROM traffic_plans WHERE id=? AND depo=?',[selected,currentDepot()]);
       const left=Number(localRows('SELECT COUNT(*) n FROM traffic_plans WHERE id=? AND depo=?',[selected,currentDepot()])[0]?.n||0);
       if(left)throw new Error('Simulasi gagal dihapus dari database aktif.');
       db.run('COMMIT');
     }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
     await persist();
-    if(String(currentPlanId)===selected){currentPlanId='';currentPlan=null;currentItems=[];currentDbllRows=[];dbllPage=0;}
+    if(String(currentPlanId)===selected){currentPlanId='';currentPlan=null;currentItems=[];currentDbllRows=[];currentDbllSourceFile='';dbllPage=0;}
     if($('v95TrafficPlanSelect'))$('v95TrafficPlanSelect').value='';
     loadPlans();renderAllTabsAndSummary();
     setStatus(`Simulasi ${plan.plan_name||'Trafik'} pada ${plan.depo} berhasil dihapus. Simulasi lain dan referensi tetap tersimpan.`);
@@ -631,6 +739,11 @@
       for(const x of all)db.run(`INSERT INTO traffic_plan_items(id,plan_id,scenario,week_code,route_no,asp_code,da_code,da_name,district_list,customer_count,division_list,team_list,asp_candidates,asis_da,asis_route,asis_week,tobe_da,tobe_route,tobe_week,tobe_asp_code,locked,sort_no,notes,updated_at)
         VALUES(${Array(24).fill('?').join(',')})`,[
           x.id,x.plan_id,x.scenario,x.week_code,x.route_no,x.asp_code,x.da_code,x.da_name,x.district_list,x.customer_count,x.division_list,x.team_list,x.asp_candidates,x.asis_da,x.asis_route,x.asis_week,x.tobe_da,x.tobe_route,x.tobe_week,x.tobe_asp_code,x.locked,x.sort_no,x.notes,x.updated_at]);
+      if(options.sourceMode==='EXCEL_DBLL'){
+        const sourceRows=Array.isArray(options.dbllRows)?options.dbllRows:[];
+        if(!sourceRows.length)throw new Error('Sumber Excel DB LL kosong. Tidak ada data customer yang dapat disimpan bersama simulasi.');
+        db.run('INSERT OR REPLACE INTO traffic_plan_dbll_source(plan_id,source_file,rows_json,row_count,imported_at) VALUES(?,?,?,?,?)',[planId,String(options.sourceFile||'DB LL Excel'),JSON.stringify(sourceRows),sourceRows.length,stamp]);
+      }else db.run('DELETE FROM traffic_plan_dbll_source WHERE plan_id=?',[planId]);
       db.run('COMMIT');
     }catch(e){db.run('ROLLBACK');throw e;}
     return all;
@@ -673,12 +786,21 @@
     loadRefs();
     if(!currentRefs.aspTobe.length)throw new Error('Area ASP TOBE belum diisi. Tambahkan minimal satu ASP beserta nama supirnya.');
     if(!currentRefs.areasTobe.length)throw new Error('Area ASP TOBE belum memiliki kecamatan cover. Tambahkan kecamatan untuk setiap ASP sebelum membangun simulasi.');
-    const options={name:String($('v95TrafficPlanName').value||`Trafik ${periodDefault()}`).trim(),period:String($('v95TrafficPeriod').value||periodDefault()).trim(),min:Number($('v95TrafficTargetMin').value||3),max:Number($('v95TrafficTargetMax').value||4),sameKm:Number($('v95TrafficKmSame').value||5),diffKm:Number($('v95TrafficKmDifferent').value||10),sourceMode:'LIVE'};
+    const sourceMode=$('v95TrafficDbllSource')?.value==='EXCEL_DBLL'?'EXCEL_DBLL':'LIVE';
+    let excelRows=null,sourceFile='';
+    if(sourceMode==='EXCEL_DBLL'){
+      const available=pendingExcelDbllRows?.length?pendingExcelDbllRows:(currentPlan?.source_mode==='EXCEL_DBLL'&&currentDbllRows.length?currentDbllRows:null);
+      if(!available)throw new Error('Pilih file Excel yang memiliki sheet DB LL terlebih dahulu.');
+      excelRows=available.filter(x=>norm(x.depo)===norm(depo));
+      if(!excelRows.length)throw new Error(`File DB LL tidak memiliki baris customer untuk Depo ${depo}. Pilih Depo yang tersedia pada file atau import workbook yang sesuai.`);
+      sourceFile=pendingExcelDbllInfo?.fileName||currentDbllSourceFile||'DB LL Excel';
+    }
+    const options={name:String($('v95TrafficPlanName').value||`Trafik ${periodDefault()}`).trim(),period:String($('v95TrafficPeriod').value||periodDefault()).trim(),min:Number($('v95TrafficTargetMin').value||3),max:Number($('v95TrafficTargetMax').value||4),sameKm:Number($('v95TrafficKmSame').value||5),diffKm:Number($('v95TrafficKmDifferent').value||10),sourceMode,sourceFile};
     if(options.min<1||options.max<options.min)throw new Error('Target jumlah DA per ASP tidak valid.');
-    setBusy(true,'Menyiapkan referensi Trafik dari Pecah Wilayah…');await new Promise(r=>setTimeout(r,40));
+    setBusy(true,sourceMode==='EXCEL_DBLL'?'Membaca customer dari sheet DB LL Excel…':'Menyiapkan referensi Trafik dari CustomerStudio…');await new Promise(r=>setTimeout(r,40));
     try{
-      const raw=await queryTrafficDetail(depo);
-      currentDbllRows=raw.dbllRows||[];dbllPage=0;
+      const raw=await queryTrafficDetail(depo,excelRows);
+      currentDbllRows=raw.dbllRows||[];currentDbllSourceFile=sourceMode==='EXCEL_DBLL'?sourceFile:'';dbllPage=0;
       if(!raw.asis.length)throw new Error(`Tidak ditemukan customer pada ${depo} dengan aturan Detail Pecah Wilayah (Rute 1–6).`);
       const areasTobe=currentRefs.areasTobe;
       setStatus(`Menyusun rute ASIS… ${fmt(raw.asis.length)} kombinasi DA/rute/kecamatan.`);await new Promise(r=>setTimeout(r,40));
@@ -691,15 +813,16 @@
       // PERUBAHAN rows are created only by an explicit same-DA drag/drop switch on TRAFIK TOBE.
       const changes=[];
       const planId=mkId();
+      options.dbllRows=raw.dbllRows||[];
       const stored=storePlanRows(planId,{asis,tobe},changes,currentRefs.aspTobe,options);
       await persist();clearRefsDirty();currentPlanId=planId;currentPlan=localRows('SELECT * FROM traffic_plans WHERE id=?',[planId])[0];currentItems=stored;
       renderAllTabsAndSummary();loadPlans();$('v95TrafficPlanSelect').value=planId;
       const routeChangedRows=(raw.dbllRows||[]).filter(r=>String(r.rute_asis)!==String(r.rute_tobe)||normalizeWeek(r.pekan_asis)!==normalizeWeek(r.pekan_tobe)).length;
       const daChangedRows=(raw.dbllRows||[]).filter(r=>String(r.da_asis)!==String(r.da_tobe)).length;
       const routeHint=routeChangedRows
-        ?`${fmt(routeChangedRows)} customer memiliki R TOBE/P TOBE berbeda pada sumber Detail Pecah Wilayah. Ini ditampilkan di DB LL dan membentuk TRAFIK TOBE, tetapi belum menjadi catatan switch manual.`
-        :'Belum ada perbedaan R/P pada sumber Detail Pecah Wilayah. Tab PERUBAHAN akan terisi hanya setelah kamu melakukan switch rute manual di TRAFIK TOBE.';
-      setStatus(`Simulasi selesai: ${fmt(asis.length)} kelompok TRAFIK, ${fmt(tobe.length)} kelompok TRAFIK TOBE. DB LL: ${fmt(routeChangedRows)} customer memiliki R/P berbeda (PR), ${fmt(daChangedRows)} berubah DA (PW). PERUBAHAN manual: 0. ${routeHint}`);
+        ?`${fmt(routeChangedRows)} customer memiliki R TOBE/P TOBE berbeda pada sumber ${sourceMode==='EXCEL_DBLL'?'Excel DB LL':'CustomerStudio'}. Ini ditampilkan di DB LL dan membentuk TRAFIK TOBE, tetapi belum menjadi catatan switch manual.`
+        :'Belum ada perbedaan R/P pada sumber DB LL. Tab PERUBAHAN akan terisi hanya setelah kamu melakukan switch rute manual di TRAFIK TOBE.';
+      setStatus(`Simulasi selesai dari ${sourceMode==='EXCEL_DBLL'?'Import Excel · sheet DB LL':'CustomerStudio'}: ${fmt(asis.length)} kelompok TRAFIK, ${fmt(tobe.length)} kelompok TRAFIK TOBE. DB LL: ${fmt(routeChangedRows)} customer memiliki R/P berbeda (PR), ${fmt(daChangedRows)} berubah DA (PW). PERUBAHAN manual: 0. ${routeHint}`);
       if(activeTab==='dbll')renderDbll();
       try{if(typeof v95ScheduleBackgroundSync==='function')v95ScheduleBackgroundSync(100,'traffic-plan-build');}catch(_){}
     }finally{setBusy(false);}
@@ -1114,7 +1237,14 @@
     if(!currentPlanId||!currentItems.length)throw new Error('Belum ada simulasi tersimpan untuk diekspor.');
     if(!planReferencesCurrent(currentPlan))throw new Error('Referensi DA-KEC atau Area ASP telah berubah. Bangun ulang simulasi sebelum export.');
     const wb=XLSX.utils.book_new();
-    const sourceDbll=currentDbllRows.length?currentDbllRows:await queryTrafficDbllRows(currentDepot());
+    let sourceDbll=currentDbllRows;
+    if(!sourceDbll.length){
+      if(currentPlan?.source_mode==='EXCEL_DBLL'){
+        const savedSource=localRows('SELECT rows_json FROM traffic_plan_dbll_source WHERE plan_id=? LIMIT 1',[currentPlanId])[0];
+        try{sourceDbll=savedSource?JSON.parse(savedSource.rows_json||'[]'):[];}catch(_){sourceDbll=[];}
+        if(!sourceDbll.length)throw new Error('Data Excel DB LL yang digunakan simulasi ini tidak ditemukan. Export dibatalkan agar tidak mengganti sumber dengan database CustomerStudio.');
+      }else sourceDbll=await queryTrafficDbllRows(currentDepot());
+    }
     const dbll=dbllToAoa(sourceDbll,currentItems);
     const wsDbll=XLSX.utils.aoa_to_sheet(dbll.aoa);
     wsDbll['!cols']=[{wch:13},{wch:28},{wch:38},{wch:22},{wch:24},{wch:13},{wch:12},{wch:8},{wch:12},{wch:34},{wch:13},{wch:13},{wch:24},{wch:22},{wch:9},{wch:22},{wch:8},{wch:20},{wch:14},{wch:12},{wch:10},{wch:13},{wch:10},{wch:12},{wch:13}];
@@ -1137,8 +1267,48 @@
     XLSX.utils.book_append_sheet(wb,wsArea,'AREA ASP TOBE');
     XLSX.writeFile(wb,`Trafik_Kiriman_${currentDepot()}_${String(currentPlan.period_label||'').replace(/\s+/g,'_')}.xlsx`,{compression:true});
   }
+  function updateDbllSourceUi(){
+    const excel=$('v95TrafficDbllSource')?.value==='EXCEL_DBLL';
+    const fileWrap=$('v95TrafficDbllFileWrap');if(fileWrap)fileWrap.style.display=excel?'flex':'none';
+    const info=$('v95TrafficDbllFileStatus');if(!info)return;
+    if(excel&&pendingExcelDbllInfo){
+      const p=pendingExcelDbllInfo;info.textContent=`DB LL siap · ${fmt(p.rows)} customer valid · Depo: ${p.depots.join(', ')} · ${p.fileName}. Sheet Excel lainnya diabaikan.`;
+    }else if(excel&&currentPlan?.source_mode==='EXCEL_DBLL'&&currentDbllRows.length){
+      info.textContent=`Memakai DB LL yang disimpan bersama simulasi ${currentDbllSourceFile||currentPlan.plan_name||''} · ${fmt(currentDbllRows.length)} customer. Pilih file baru untuk mengganti sumber.`;
+    }else if(excel){
+      info.textContent='Pilih workbook Excel. Aplikasi hanya membaca sheet DB LL, tidak mengambil AREA TRAFIK, TRAFIK, atau sheet lainnya.';
+    }else{
+      info.textContent='CustomerStudio: mengambil data customer dari database aplikasi dan aturan Pecah Wilayah yang sudah diterapkan.';
+    }
+  }
+  function appendExcelDepots(depots){
+    const select=$('v95TrafficDepot');if(!select)return;
+    const existing=new Set([...select.options].map(x=>norm(x.value)));
+    for(const depo of depots||[])if(depo&&!existing.has(norm(depo))){const option=document.createElement('option');option.value=depo;option.textContent=depo;select.appendChild(option);existing.add(norm(depo));}
+    if((depots||[]).length===1)select.value=depots[0];
+  }
+  async function importExcelDbllFile(file){
+    setBusy(true,'Memeriksa workbook dan membaca sheet DB LL saja…');
+    try{
+      const parsed=await readExcelDbllSource(file);
+      if($('v95TrafficDbllSource'))$('v95TrafficDbllSource').value='EXCEL_DBLL';
+      if(!currentPlan)currentDbllRows=[];
+      pendingExcelDbllRows=parsed.rows;
+      pendingExcelDbllInfo={fileName:parsed.fileName,rows:parsed.rows.length,depots:parsed.depots,divisions:parsed.divisions,skippedDivision:parsed.skippedDivision,skippedInvalid:parsed.skippedInvalid};
+      appendExcelDepots(parsed.depots);updateDbllSourceUi();
+      setStatus(`Sheet DB LL berhasil dibaca: ${fmt(parsed.rows.length)} customer valid · ${parsed.depots.length} Depo · ${parsed.divisions.join(', ')}. ${fmt(parsed.skippedDivision)} baris divisi lain dan ${fmt(parsed.skippedInvalid)} baris tidak lengkap dilewati. Sheet lain tidak digunakan.`);
+    }catch(e){
+      pendingExcelDbllRows=null;pendingExcelDbllInfo=null;updateDbllSourceUi();
+      const info=$('v95TrafficDbllFileStatus');if(info)info.textContent='Gagal membaca DB LL: '+(e.message||e);
+      throw e;
+    }finally{setBusy(false);}
+  }
+
   function bind(){
     const host=$('v95TrafficModule');if(!host||host.dataset.bound)return;host.dataset.bound='1';
+    $('v95TrafficDbllSource')?.addEventListener('change',()=>{if(!currentPlan)currentDbllRows=[];updateDbllSourceUi();if(activeTab==='dbll')renderDbll();});
+    $('v95TrafficDbllFile')?.addEventListener('change',e=>{const f=e.target.files?.[0];if(f)importExcelDbllFile(f).catch(err=>setStatus(err.message||String(err),true));});
+    updateDbllSourceUi();
     let pointerDrag=null;
     const dropColumnFromPoint=(x,y)=>{
       const el=document.elementFromPoint(x,y);
@@ -1227,7 +1397,7 @@
       }
       const del=e.target.closest('[data-v95-traffic-del-area]');if(del){deleteAreaTobe(del.dataset.v95TrafficDelArea).catch(err=>setStatus(err.message,true));return;}
     });
-    $('v95TrafficDepot')?.addEventListener('change',()=>{currentPlanId='';currentPlan=null;currentItems=[];currentDbllRows=[];dbllPage=0;loadRefs();loadPlans();renderAllTabsAndSummary();restorePlanForCurrentDepot();});
+    $('v95TrafficDepot')?.addEventListener('change',()=>{currentPlanId='';currentPlan=null;currentItems=[];currentDbllRows=[];currentDbllSourceFile='';dbllPage=0;loadRefs();loadPlans();renderAllTabsAndSummary();restorePlanForCurrentDepot();updateDbllSourceUi();});
     $('v95TrafficPlanSelect')?.addEventListener('change',e=>{if(e.target.value)try{loadPlan(e.target.value)}catch(err){setStatus(err.message,true)}});
     $('v95TrafficDeletePlan')?.addEventListener('click',async()=>{if(isBusy)return;setBusy(true,'Menghapus simulasi Trafik terpilih…');try{await deleteCurrentPlan();}catch(err){setStatus('Gagal menghapus simulasi: '+(err.message||String(err)),true);}finally{setBusy(false);}});
     $('v95TrafficWeekView')?.addEventListener('change',()=>{renderSchedule('ASIS');renderSchedule('TOBE')});
@@ -1283,10 +1453,13 @@
       #v95TrafficModule .v95-traffic-formrow label{min-width:115px;flex:1}
       @media(max-width:850px){#v95TrafficModule .v95-traffic-kpi{grid-template-columns:repeat(2,minmax(0,1fr))}#v95TrafficModule .v95-traffic-toolbar{align-items:stretch}#v95TrafficModule .v95-traffic-toolbar>*{flex:1 1 130px}}
     </style>
-    <div class="sectiontitle"><div><h2>Trafik Kiriman</h2><span class="hint">Susunan kiriman otomatis dari Detail Pecah Wilayah V95 dengan Area ASP TOBE sebagai referensi tujuan.</span></div><span class="pill">CustomerStudio V95</span></div>
-    <div class="notice"><b>Prinsip simulasi:</b> DB LL memuat seluruh customer aktif divisi AB2, AB3, dan AB4. ASIS Trafik memakai DA TOBE, Rute TOBE, dan Pekan TOBE dari Pecah Wilayah sebagai baseline. Area ASP TOBE diisi di modul ini dan digunakan untuk memetakan ASP pada jadwal awal maupun tujuan. TOBE Trafik memakai rute dan pekan hasil jadwal Trafik TOBE, tidak mengambil ulang Rute/Pekan TOBE Pecah Wilayah setelah baseline ASIS dibentuk; ASP Cover di DA-KEC menjadi prioritas penempatan ASP tujuan. Simulasi dan switch rute hanya mengubah skenario Trafik, bukan assignment customer.</div>
+    <div class="sectiontitle"><div><h2>Trafik Kiriman</h2><span class="hint">Susunan kiriman otomatis dengan sumber customer dari CustomerStudio atau import Excel sheet DB LL.</span></div><span class="pill">CustomerStudio V95</span></div>
+    <div class="notice"><b>Prinsip simulasi:</b> Pilih salah satu sumber customer: (1) Data aplikasi CustomerStudio, memakai aturan Pecah Wilayah yang sudah diterapkan; atau (2) Import Excel, yang hanya membaca sheet DB LL. Pada sumber Excel, ASIS memakai Kd DA/R/P dan TOBE memakai DA TOBE/R TOBE/P. Master ASP dan Area ASP TOBE tetap diambil dari referensi CustomerStudio. Simulasi dan switch rute hanya mengubah skenario Trafik, bukan assignment customer.</div>
     <div class="v95-traffic-toolbar">
       <label>Depo<select id="v95TrafficDepot"></select></label>
+      <label>Metode sumber customer<select id="v95TrafficDbllSource"><option value="LIVE">Data aplikasi CustomerStudio</option><option value="EXCEL_DBLL">Import Excel · sheet DB LL</option></select></label>
+      <label id="v95TrafficDbllFileWrap" style="display:none">Workbook Excel (hanya sheet DB LL)<input id="v95TrafficDbllFile" type="file" accept=".xlsx,.xls"></label>
+      <span id="v95TrafficDbllFileStatus" class="hint" style="max-width:260px">CustomerStudio: mengambil data customer dari database aplikasi dan aturan Pecah Wilayah yang sudah diterapkan.</span>
       <label>Nama simulasi<input id="v95TrafficPlanName" value="Trafik ${esc(periodDefault())}" style="min-width:190px"></label>
       <label>Periode<input id="v95TrafficPeriod" value="${esc(periodDefault())}" style="min-width:130px"></label>
       <label>Target DA/ASP/hari<input id="v95TrafficTargetMin" type="number" min="1" max="20" value="3" style="width:64px"><small>Minimal</small></label>
@@ -1299,7 +1472,7 @@
       <button id="v95TrafficReloadRefs" type="button">Muat Referensi</button>
     </div>
     <div class="card" style="margin-bottom:12px"><div id="v95TrafficSummary" class="v95-traffic-kpi"><div><b>0</b><small>ASP</small></div></div></div>
-    <div id="v95TrafficStatus" class="notice">Sumber live Detail Pecah Wilayah V95 siap digunakan. Tambahkan Area ASP TOBE sebelum membangun simulasi.</div>
+    <div id="v95TrafficStatus" class="notice">Pilih metode sumber customer, siapkan Area ASP TOBE, lalu klik Bangun Simulasi.</div>
     <div class="v95-traffic-tabs">
       <button type="button" data-v95-traffic-tab="areaTobe" class="active">Area ASP TOBE</button><button type="button" data-v95-traffic-tab="detail">Detail Rute DA</button><button type="button" data-v95-traffic-tab="dbll">DB LL</button><button type="button" data-v95-traffic-tab="asis">Trafik ASIS</button><button type="button" data-v95-traffic-tab="tobe">Trafik TOBE</button><button type="button" data-v95-traffic-tab="changes">Perubahan</button>
       <label style="margin-left:auto">Pekan jadwal<select id="v95TrafficWeekView"><option value="1-3">Pekan 1-3</option><option value="2-4">Pekan 2-4</option></select></label>
