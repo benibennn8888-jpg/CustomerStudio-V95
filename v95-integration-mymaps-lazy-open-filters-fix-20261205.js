@@ -10,10 +10,22 @@ const v95SurveyEditPhotoThumbUrls = [];
 let v95GoogleIdentityLoadPromise = null;
 let v95GoogleTokenRequestPromise = null;
 let v95GoogleDriveReadTokenRequestPromise = null;
-const V95_TABLES = {"master_kecamatan":{"pk":"id","order":["id"]},"area_cover":{"pk":"id","order":["id"]},"assignments":{"pk":"assignment_id","order":["assignment_id"]},"customers":{"pk":"customer_code","order":["customer_code"]},"lpd_records":{"pk":"id","order":["id"]},"move_route_history":{"pk":"id","order":["id"]},"pw_area_adjustment_approval":{"pk":"id","order":["id"]},"pw_area_history":{"pk":"id","order":["id"]},"pw_area_map":{"pk":"id","order":["id"]},"pw_exclusions":{"pk":"id","order":["id"]},"pw_pw_review":{"pk":"id","order":["id"]},"pw_range_settings":{"pk":"setting_key","order":["setting_key"]},"pw_records":{"pk":"id","order":["id"]},"pw_runs":{"pk":"id","order":["id"]},"pw_uploads":{"pk":"id","order":["id"]},"sales":{"pk":"da_code","order":["display_order","da_code"]},"sales_name_update_log":{"pk":"id","order":["id"]},"traffic_asp":{"pk":"id","order":["id"]},"traffic_asp_area":{"pk":"id","order":["id"]},"traffic_asp_tobe":{"pk":"id","order":["id"]},"traffic_asp_area_tobe":{"pk":"id","order":["id"]},"traffic_da_cover":{"pk":"id","order":["id"]},"traffic_plans":{"pk":"id","order":["id"]},"traffic_plan_items":{"pk":"id","order":["id"]}};
-const V95_SQLITE_SCHEMA = "CREATE TABLE area_cover(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kecamatan1 TEXT,kecamatan2 TEXT,kode_kec TEXT,podes TEXT,cover_ab2 TEXT,cover_ab3 TEXT,team_ot_ab2 TEXT,team_ot_ab3 TEXT,pilot_ab4 TEXT);\nCREATE TABLE assignments(assignment_id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,customer_label TEXT NOT NULL,da_code TEXT NOT NULL,hp TEXT,hb TEXT,minggu TEXT,depo TEXT,area TEXT,team TEXT,divisi TEXT,nama_da TEXT,urut TEXT,status_customer TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);\nCREATE TABLE customers(customer_code TEXT PRIMARY KEY,customer_label TEXT NOT NULL,status_customer TEXT,no_identitas TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);\nCREATE TABLE lpd_records(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  divkd_customer TEXT,kd_customer TEXT,nama_customer TEXT,tgl_faktur TEXT,\n  nomor_faktur TEXT,nama_da TEXT,kd_da TEXT,divisi TEXT,da_asal TEXT,\n  nama_employee TEXT,tgl_jt TEXT,nilai_faktur TEXT,tgl_bayar TEXT,\n  nilai_pembayaran TEXT,saldo TEXT,intagih TEXT,incancelbayar TEXT,\n  source_file TEXT,imported_at TEXT\n , source_site TEXT, source_depot TEXT, report_date TEXT);\nCREATE TABLE move_route_history(\n  id INTEGER PRIMARY KEY AUTOINCREMENT, process_date TEXT NOT NULL, created_at TEXT NOT NULL,\n  customer_code TEXT NOT NULL, target_da TEXT NOT NULL, target_route TEXT NOT NULL, target_week TEXT NOT NULL,\n  result_json TEXT NOT NULL\n );\nCREATE TABLE pw_area_adjustment_approval(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  assignment_id INTEGER NOT NULL,\n  map_id INTEGER NOT NULL,\n  customer_code TEXT NOT NULL,\n  divisi TEXT NOT NULL,\n  depo TEXT,\n  team TEXT,\n  kecamatan TEXT,\n  da_asis TEXT,\n  da_tobe TEXT,\n  approval_status TEXT NOT NULL DEFAULT 'PENDING',\n  approval_ref TEXT,\n  updated_at TEXT\n );\nCREATE TABLE pw_area_history(id INTEGER PRIMARY KEY AUTOINCREMENT,applied_at TEXT,action TEXT,map_id INTEGER,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe_before TEXT,da_tobe TEXT,bp TEXT);\nCREATE TABLE pw_area_map(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe TEXT,applied_da_tobe TEXT,bp TEXT,ll_value TEXT,active INTEGER DEFAULT 1,source_order INTEGER,updated_at TEXT, kemendagri TEXT,asp_cover TEXT);\nCREATE TABLE pw_exclusions(id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,divisi TEXT NOT NULL,active INTEGER DEFAULT 1,note TEXT,created_at TEXT,updated_at TEXT);\nCREATE TABLE pw_pw_review(id INTEGER PRIMARY KEY AUTOINCREMENT,run_id INTEGER,map_id INTEGER,customer_code TEXT,customer_label TEXT,divisi TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,route_asis TEXT,week_asis TEXT,decision TEXT DEFAULT 'PW',exception_scope TEXT DEFAULT 'SEMENTARA',note TEXT,created_at TEXT,updated_at TEXT);\nCREATE TABLE pw_range_settings(setting_key TEXT PRIMARY KEY,b1 INTEGER,b2 INTEGER,b3 INTEGER,updated_at TEXT);\nCREATE TABLE pw_records(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,upload_id INTEGER,source_row INTEGER,customer_code TEXT,customer_label TEXT,customer_tobe_code TEXT,customer_tobe_label TEXT,divisi TEXT,depo TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,rute_tobe TEXT,pekan_tobe TEXT,reason TEXT,status TEXT,raw_json TEXT);\nCREATE TABLE pw_runs(id INTEGER PRIMARY KEY AUTOINCREMENT,created_at TEXT,run_type TEXT,total_candidates INTEGER DEFAULT 0,summary TEXT);\nCREATE TABLE pw_uploads(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,source_name TEXT,sheet_name TEXT,imported_at TEXT,row_count INTEGER DEFAULT 0);\nCREATE TABLE sales(da_code TEXT PRIMARY KEY,depo TEXT,area TEXT,team TEXT,urut TEXT,divisi TEXT,nama_da TEXT,display_order INTEGER, status_da TEXT DEFAULT '');\nCREATE TABLE sales_name_update_log(\n   id INTEGER PRIMARY KEY AUTOINCREMENT,da_code TEXT,old_name TEXT,new_name TEXT,\n   employee_code TEXT,source_file TEXT,report_date TEXT,updated_at TEXT\n  );\nCREATE INDEX idx_assign_customer ON assignments(customer_code);\nCREATE INDEX idx_assign_da ON assignments(da_code);\nCREATE INDEX idx_assign_depo_div ON assignments(depo,divisi);\nCREATE INDEX idx_assignments_pw_customer_div ON assignments(customer_code,divisi);\nCREATE INDEX idx_assignments_pw_route_summary ON assignments(depo,divisi,team,da_code,hp,minggu,kecamatan,customer_code);\nCREATE INDEX idx_assignments_pw_scope ON assignments(depo,divisi,team,hp,da_code,kecamatan,minggu);\nCREATE INDEX idx_customer_kec ON customers(kecamatan);\nCREATE INDEX idx_lpd_customer ON lpd_records(kd_customer);\nCREATE INDEX idx_lpd_customer_div_invoice ON lpd_records(kd_customer,divisi,tgl_faktur,nomor_faktur);\nCREATE INDEX idx_lpd_da ON lpd_records(kd_da);\nCREATE INDEX idx_lpd_da_asal ON lpd_records(da_asal);\nCREATE INDEX idx_lpd_depo_date ON lpd_records(source_depot,tgl_faktur);\nCREATE INDEX idx_lpd_division ON lpd_records(divisi);\nCREATE INDEX idx_lpd_invoice ON lpd_records(nomor_faktur);\nCREATE INDEX idx_lpd_site_invoice ON lpd_records(source_site,nomor_faktur);\nCREATE INDEX idx_pw_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id,customer_code,divisi,da_tobe,approval_status);\nCREATE INDEX idx_pw_area_active_scope ON pw_area_map(active,depo,divisi,team,kec2,id);\nCREATE UNIQUE INDEX idx_pw_area_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id);\nCREATE INDEX idx_pw_area_approval_status ON pw_area_adjustment_approval(approval_status,customer_code,divisi);\nCREATE INDEX idx_pw_area_key ON pw_area_map(divisi,team,kec2);\nCREATE UNIQUE INDEX idx_pw_exclusions_key ON pw_exclusions(customer_code,divisi);\nCREATE INDEX idx_pw_records_customer ON pw_records(customer_code,divisi);\nCREATE INDEX idx_pw_records_lookup_customer_latest ON pw_records(module,customer_code,id DESC);\nCREATE INDEX idx_pw_records_lookup_latest ON pw_records(module,customer_code,divisi,id DESC);\nCREATE INDEX idx_pw_records_module ON pw_records(module);\nCREATE INDEX idx_pw_review_run ON pw_pw_review(run_id,decision);\nCREATE TABLE traffic_asp(\n id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT\n);\nCREATE TABLE traffic_asp_area(\n id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT\n);\nCREATE TABLE traffic_asp_tobe(\n id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT\n);\nCREATE TABLE traffic_asp_area_tobe(\n id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT\n);\nCREATE TABLE traffic_da_cover(\n id TEXT PRIMARY KEY,depo TEXT,divisi TEXT,da_label TEXT,da_code TEXT,district_label TEXT,district_key TEXT,source_order INTEGER,updated_at TEXT\n);\nCREATE TABLE traffic_plans(\n id TEXT PRIMARY KEY,depo TEXT,plan_name TEXT,period_label TEXT,source_mode TEXT DEFAULT 'DUAL',target_min_da INTEGER DEFAULT 3,target_max_da INTEGER DEFAULT 4,km_same_district REAL DEFAULT 5,km_different_district REAL DEFAULT 10,status TEXT DEFAULT 'DRAFT',created_at TEXT,updated_at TEXT,reference_signature TEXT\n);\nCREATE TABLE traffic_plan_items(\n id TEXT PRIMARY KEY,plan_id TEXT NOT NULL,scenario TEXT NOT NULL,week_code TEXT NOT NULL,route_no INTEGER NOT NULL,asp_code TEXT,da_code TEXT NOT NULL,da_name TEXT,district_list TEXT,customer_count INTEGER DEFAULT 0,division_list TEXT,team_list TEXT,asp_candidates TEXT,asis_da TEXT,asis_route TEXT,asis_week TEXT,tobe_da TEXT,tobe_route TEXT,tobe_week TEXT,tobe_asp_code TEXT,locked INTEGER DEFAULT 0,sort_no INTEGER DEFAULT 0,notes TEXT,updated_at TEXT\n);\nCREATE INDEX idx_traffic_asp_depo ON traffic_asp(depo,active,display_order);\nCREATE INDEX idx_traffic_area_lookup ON traffic_asp_area(depo,district_key,asp_code);\nCREATE INDEX idx_traffic_asp_tobe_depo ON traffic_asp_tobe(depo,active,display_order);\nCREATE INDEX idx_traffic_area_tobe_lookup ON traffic_asp_area_tobe(depo,district_key,asp_code);\nCREATE INDEX idx_traffic_da_cover_lookup ON traffic_da_cover(depo,divisi,da_code,district_key);\nCREATE INDEX idx_traffic_plan_depo ON traffic_plans(depo,updated_at);\nCREATE INDEX idx_traffic_items_plan ON traffic_plan_items(plan_id,scenario,week_code,route_no,asp_code,sort_no);\nCREATE INDEX idx_traffic_items_da ON traffic_plan_items(plan_id,da_code,week_code,route_no);\nCREATE TABLE master_kecamatan(id TEXT PRIMARY KEY,province TEXT,county TEXT,district TEXT NOT NULL,kemendagri TEXT,podes TEXT,depo_cover TEXT,village_count INTEGER DEFAULT 0,village_list TEXT,source_file TEXT,source_rows INTEGER DEFAULT 0,updated_at TEXT);\nCREATE INDEX idx_master_kecamatan_district ON master_kecamatan(district,county);\nCREATE INDEX idx_master_kecamatan_depo ON master_kecamatan(depo_cover,county,district);\nCREATE UNIQUE INDEX idx_master_kecamatan_kemendagri ON master_kecamatan(kemendagri) WHERE COALESCE(TRIM(kemendagri),'')<>'';\nCREATE INDEX idx_sales_pw_da_order ON sales(da_code,display_order);";
+const V95_TABLES = {"area_cover":{"pk":"id","order":["id"]},"master_kecamatan":{"pk":"id","order":["id"]},"assignments":{"pk":"assignment_id","order":["assignment_id"]},"customers":{"pk":"customer_code","order":["customer_code"]},"lpd_records":{"pk":"id","order":["id"]},"move_route_history":{"pk":"id","order":["id"]},"pw_area_adjustment_approval":{"pk":"id","order":["id"]},"pw_area_history":{"pk":"id","order":["id"]},"pw_area_map":{"pk":"id","order":["id"]},"pw_exclusions":{"pk":"id","order":["id"]},"pw_pw_review":{"pk":"id","order":["id"]},"pw_range_settings":{"pk":"setting_key","order":["setting_key"]},"pw_records":{"pk":"id","order":["id"]},"pw_runs":{"pk":"id","order":["id"]},"pw_uploads":{"pk":"id","order":["id"]},"sales":{"pk":"da_code","order":["display_order","da_code"]},"sales_name_update_log":{"pk":"id","order":["id"]},"traffic_asp":{"pk":"id","order":["id"]},"traffic_asp_area":{"pk":"id","order":["id"]},"traffic_asp_tobe":{"pk":"id","order":["id"]},"traffic_asp_area_tobe":{"pk":"id","order":["id"]},"traffic_da_cover":{"pk":"id","order":["id"]},"traffic_plans":{"pk":"id","order":["id"]},"traffic_plan_items":{"pk":"id","order":["id"]}};
+const V95_SQLITE_SCHEMA = "CREATE TABLE area_cover(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kecamatan1 TEXT,kecamatan2 TEXT,kode_kec TEXT,podes TEXT,cover_ab2 TEXT,cover_ab3 TEXT,team_ot_ab2 TEXT,team_ot_ab3 TEXT,pilot_ab4 TEXT);\nCREATE TABLE master_kecamatan(id TEXT PRIMARY KEY,province TEXT,county TEXT,district TEXT NOT NULL,kemendagri TEXT,podes TEXT,depo_cover TEXT,village_count INTEGER NOT NULL DEFAULT 0,village_list TEXT,source_file TEXT,source_rows INTEGER NOT NULL DEFAULT 0,updated_at TEXT);\nCREATE INDEX idx_v95_master_kecamatan_district ON master_kecamatan(county,district);\nCREATE INDEX idx_v95_master_kecamatan_depo ON master_kecamatan(depo_cover,county,district);\nCREATE INDEX idx_v95_master_kecamatan_kemendagri ON master_kecamatan(kemendagri);\nCREATE TABLE assignments(assignment_id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,customer_label TEXT NOT NULL,da_code TEXT NOT NULL,hp TEXT,hb TEXT,minggu TEXT,depo TEXT,area TEXT,team TEXT,divisi TEXT,nama_da TEXT,urut TEXT,status_customer TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);\nCREATE TABLE customers(customer_code TEXT PRIMARY KEY,customer_label TEXT NOT NULL,status_customer TEXT,no_identitas TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);\nCREATE TABLE lpd_records(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  divkd_customer TEXT,kd_customer TEXT,nama_customer TEXT,tgl_faktur TEXT,\n  nomor_faktur TEXT,nama_da TEXT,kd_da TEXT,divisi TEXT,da_asal TEXT,\n  nama_employee TEXT,tgl_jt TEXT,nilai_faktur TEXT,tgl_bayar TEXT,\n  nilai_pembayaran TEXT,saldo TEXT,intagih TEXT,incancelbayar TEXT,\n  source_file TEXT,imported_at TEXT\n , source_site TEXT, source_depot TEXT, report_date TEXT);\nCREATE TABLE move_route_history(\n  id INTEGER PRIMARY KEY AUTOINCREMENT, process_date TEXT NOT NULL, created_at TEXT NOT NULL,\n  customer_code TEXT NOT NULL, target_da TEXT NOT NULL, target_route TEXT NOT NULL, target_week TEXT NOT NULL,\n  result_json TEXT NOT NULL\n );\nCREATE TABLE pw_area_adjustment_approval(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  assignment_id INTEGER NOT NULL,\n  map_id INTEGER NOT NULL,\n  customer_code TEXT NOT NULL,\n  divisi TEXT NOT NULL,\n  depo TEXT,\n  team TEXT,\n  kecamatan TEXT,\n  da_asis TEXT,\n  da_tobe TEXT,\n  approval_status TEXT NOT NULL DEFAULT 'PENDING',\n  approval_ref TEXT,\n  updated_at TEXT\n );\nCREATE TABLE pw_area_history(id INTEGER PRIMARY KEY AUTOINCREMENT,applied_at TEXT,action TEXT,map_id INTEGER,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe_before TEXT,da_tobe TEXT,bp TEXT);\nCREATE TABLE pw_area_map(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe TEXT,applied_da_tobe TEXT,bp TEXT,ll_value TEXT,active INTEGER DEFAULT 1,source_order INTEGER,updated_at TEXT, kemendagri TEXT,asp_cover TEXT);\nCREATE TABLE pw_exclusions(id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,divisi TEXT NOT NULL,active INTEGER DEFAULT 1,note TEXT,created_at TEXT,updated_at TEXT);\nCREATE TABLE pw_pw_review(id INTEGER PRIMARY KEY AUTOINCREMENT,run_id INTEGER,map_id INTEGER,customer_code TEXT,customer_label TEXT,divisi TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,route_asis TEXT,week_asis TEXT,decision TEXT DEFAULT 'PW',exception_scope TEXT DEFAULT 'SEMENTARA',note TEXT,created_at TEXT,updated_at TEXT);\nCREATE TABLE pw_range_settings(setting_key TEXT PRIMARY KEY,b1 INTEGER,b2 INTEGER,b3 INTEGER,updated_at TEXT);\nCREATE TABLE pw_records(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,upload_id INTEGER,source_row INTEGER,customer_code TEXT,customer_label TEXT,customer_tobe_code TEXT,customer_tobe_label TEXT,divisi TEXT,depo TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,rute_tobe TEXT,pekan_tobe TEXT,reason TEXT,status TEXT,raw_json TEXT);\nCREATE TABLE pw_runs(id INTEGER PRIMARY KEY AUTOINCREMENT,created_at TEXT,run_type TEXT,total_candidates INTEGER DEFAULT 0,summary TEXT);\nCREATE TABLE pw_uploads(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,source_name TEXT,sheet_name TEXT,imported_at TEXT,row_count INTEGER DEFAULT 0);\nCREATE TABLE sales(da_code TEXT PRIMARY KEY,depo TEXT,area TEXT,team TEXT,urut TEXT,divisi TEXT,nama_da TEXT,display_order INTEGER, status_da TEXT DEFAULT '');\nCREATE TABLE sales_name_update_log(\n   id INTEGER PRIMARY KEY AUTOINCREMENT,da_code TEXT,old_name TEXT,new_name TEXT,\n   employee_code TEXT,source_file TEXT,report_date TEXT,updated_at TEXT\n  );\nCREATE INDEX idx_assign_customer ON assignments(customer_code);\nCREATE INDEX idx_assign_da ON assignments(da_code);\nCREATE INDEX idx_assign_depo_div ON assignments(depo,divisi);\nCREATE INDEX idx_assignments_pw_customer_div ON assignments(customer_code,divisi);\nCREATE INDEX idx_assignments_pw_route_summary ON assignments(depo,divisi,team,da_code,hp,minggu,kecamatan,customer_code);\nCREATE INDEX idx_assignments_pw_scope ON assignments(depo,divisi,team,hp,da_code,kecamatan,minggu);\nCREATE INDEX idx_customer_kec ON customers(kecamatan);\nCREATE INDEX idx_lpd_customer ON lpd_records(kd_customer);\nCREATE INDEX idx_lpd_customer_div_invoice ON lpd_records(kd_customer,divisi,tgl_faktur,nomor_faktur);\nCREATE INDEX idx_lpd_da ON lpd_records(kd_da);\nCREATE INDEX idx_lpd_da_asal ON lpd_records(da_asal);\nCREATE INDEX idx_lpd_depo_date ON lpd_records(source_depot,tgl_faktur);\nCREATE INDEX idx_lpd_division ON lpd_records(divisi);\nCREATE INDEX idx_lpd_invoice ON lpd_records(nomor_faktur);\nCREATE INDEX idx_lpd_site_invoice ON lpd_records(source_site,nomor_faktur);\nCREATE INDEX idx_pw_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id,customer_code,divisi,da_tobe,approval_status);\nCREATE INDEX idx_pw_area_active_scope ON pw_area_map(active,depo,divisi,team,kec2,id);\nCREATE UNIQUE INDEX idx_pw_area_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id);\nCREATE INDEX idx_pw_area_approval_status ON pw_area_adjustment_approval(approval_status,customer_code,divisi);\nCREATE INDEX idx_pw_area_key ON pw_area_map(divisi,team,kec2);\nCREATE UNIQUE INDEX idx_pw_exclusions_key ON pw_exclusions(customer_code,divisi);\nCREATE INDEX idx_pw_records_customer ON pw_records(customer_code,divisi);\nCREATE INDEX idx_pw_records_lookup_customer_latest ON pw_records(module,customer_code,id DESC);\nCREATE INDEX idx_pw_records_lookup_latest ON pw_records(module,customer_code,divisi,id DESC);\nCREATE INDEX idx_pw_records_module ON pw_records(module);\nCREATE INDEX idx_pw_review_run ON pw_pw_review(run_id,decision);\nCREATE TABLE traffic_asp(\n id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT\n);\nCREATE TABLE traffic_asp_area(\n id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT\n);\nCREATE TABLE traffic_asp_tobe(\n id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT\n);\nCREATE TABLE traffic_asp_area_tobe(\n id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT\n);\nCREATE TABLE traffic_da_cover(\n id TEXT PRIMARY KEY,depo TEXT,divisi TEXT,da_label TEXT,da_code TEXT,district_label TEXT,district_key TEXT,source_order INTEGER,updated_at TEXT\n);\nCREATE TABLE traffic_plans(\n id TEXT PRIMARY KEY,depo TEXT,plan_name TEXT,period_label TEXT,source_mode TEXT DEFAULT 'DUAL',target_min_da INTEGER DEFAULT 3,target_max_da INTEGER DEFAULT 4,km_same_district REAL DEFAULT 5,km_different_district REAL DEFAULT 10,status TEXT DEFAULT 'DRAFT',created_at TEXT,updated_at TEXT,reference_signature TEXT\n);\nCREATE TABLE traffic_plan_items(\n id TEXT PRIMARY KEY,plan_id TEXT NOT NULL,scenario TEXT NOT NULL,week_code TEXT NOT NULL,route_no INTEGER NOT NULL,asp_code TEXT,da_code TEXT NOT NULL,da_name TEXT,district_list TEXT,customer_count INTEGER DEFAULT 0,division_list TEXT,team_list TEXT,asp_candidates TEXT,asis_da TEXT,asis_route TEXT,asis_week TEXT,tobe_da TEXT,tobe_route TEXT,tobe_week TEXT,tobe_asp_code TEXT,locked INTEGER DEFAULT 0,sort_no INTEGER DEFAULT 0,notes TEXT,updated_at TEXT\n);\nCREATE INDEX idx_traffic_asp_depo ON traffic_asp(depo,active,display_order);\nCREATE INDEX idx_traffic_area_lookup ON traffic_asp_area(depo,district_key,asp_code);\nCREATE INDEX idx_traffic_asp_tobe_depo ON traffic_asp_tobe(depo,active,display_order);\nCREATE INDEX idx_traffic_area_tobe_lookup ON traffic_asp_area_tobe(depo,district_key,asp_code);\nCREATE INDEX idx_traffic_da_cover_lookup ON traffic_da_cover(depo,divisi,da_code,district_key);\nCREATE INDEX idx_traffic_plan_depo ON traffic_plans(depo,updated_at);\nCREATE INDEX idx_traffic_items_plan ON traffic_plan_items(plan_id,scenario,week_code,route_no,asp_code,sort_no);\nCREATE INDEX idx_traffic_items_da ON traffic_plan_items(plan_id,da_code,week_code,route_no);\nCREATE INDEX idx_sales_pw_da_order ON sales(da_code,display_order);";
 let v95Client = null;
 let v95Session = null;
+// Tenant scope: staff sessions resolve to the database owner's ID.
+let v95ActiveOwnerId = '';
+let v95ActiveAccess = null;
+function v95DataOwnerId(){ return String(v95ActiveOwnerId || v95Session?.user?.id || ''); }
+function v95AccessSignature(){
+  const p=v95ActiveAccess||{};
+  const modules=Array.isArray(p.allowed_modules)?p.allowed_modules.map(String).sort():[];
+  return JSON.stringify({owner_id:String(p.owner_id||''),role:String(p.role||''),modules});
+}
+function v95AccessSignatureKey(userId){return 'cdsV95AccessSignature:'+String(userId||'');}
+window.v95GetAccessContext = () => ({session:v95Session, owner_id:v95DataOwnerId(), access:v95ActiveAccess, client:v95Client});
+window.v95GetSupabaseClient = () => v95Client;
 let v95CloudReady = false;
 let v95Hydrating = false;
 let v95SyncPromise = null;
@@ -58,6 +70,20 @@ function v95ShowAuthWall(show){
   const wall=document.getElementById('v95AuthWall');
   if(wall)wall.classList.toggle('show',!!show);
 }
+async function v95LoadCurrentUserAccess(session){
+  if(!v95Client||!session?.user?.id)throw new Error('Sesi pengguna belum tersedia.');
+  const {data,error}=await v95Client.rpc('v95_get_my_access');
+  if(error)throw new Error('Hak akses pengguna belum siap. Jalankan V95_User_Access_Migration.sql di Supabase. Detail: '+error.message);
+  const profile=Array.isArray(data)?data[0]:data;
+  if(!profile||!profile.owner_id||!profile.is_active){
+    try{await v95Client.auth.signOut()}catch(_){}
+    throw new Error('Akun belum diaktifkan oleh Owner/Admin CustomerStudio. Hubungi administrator.');
+  }
+  v95ActiveAccess={user_id:String(profile.user_id||session.user.id),owner_id:String(profile.owner_id),email:String(profile.email||session.user.email||''),display_name:String(profile.display_name||''),role:String(profile.role||'USER').toUpperCase(),allowed_modules:Array.isArray(profile.allowed_modules)?profile.allowed_modules.map(String):[],is_active:profile.is_active===true};
+  v95ActiveOwnerId=v95ActiveAccess.owner_id;
+  window.v95ApplyUserAccessUi?.(v95ActiveAccess);
+  return v95ActiveAccess;
+}
 function v95ConfigCheck(){
   const missing=[];
   if(!/^https:\/\//.test(V95_CFG.SUPABASE_URL||''))missing.push('SUPABASE_URL');
@@ -75,6 +101,7 @@ async function v95LoadRemoteTable(nextDb, table, index, total){
   try{
     for(;;){
       let query=v95Client.from(table).select(cols.join(','));
+      if(cols.includes('owner_id'))query=query.eq('owner_id',v95DataOwnerId());
       for(const col of meta.order)query=query.order(col,{ascending:true,nullsFirst:false});
       const {data,error}=await query.range(offset,offset+999);
       if(error)throw new Error(`${table}: ${error.message}`);
@@ -236,7 +263,7 @@ async function v95SyncChanges(){
           const found=new Set(records.map(r=>String(r[meta.pk])));
           const vanished=group.filter(k=>!found.has(String(k)));
           if(vanished.length){const {error}=await v95Client.from(table).delete().in(meta.pk,vanished);if(error)throw new Error(`${table} cleanup: ${error.message}`);}
-          const payload=records.map(r=>({...r,owner_id:v95Session.user.id}));
+          const payload=records.map(r=>({...r,owner_id:v95DataOwnerId()}));
           for(const batch of v95Chunks(payload,100)){
             const {error}=await v95Client.from(table).upsert(batch,{onConflict:meta.pk});
             if(error)throw new Error(`${table} upsert: ${error.message}`);
@@ -289,8 +316,10 @@ persist=async function(){
 };
 function v95SetOnlineReady(session, assignmentCount, fromCache){
   v95Hydrating=false;
+  window.v95ApplyUserAccessUi?.(v95ActiveAccess);
   v95CloudReady=true;
   try{localStorage.setItem('cdsV95CacheOwner',String(session?.user?.id||''));}catch(e){console.warn('Cache owner marker:',e.message||e);}
+  try{localStorage.setItem(v95AccessSignatureKey(session?.user?.id),v95AccessSignature());}catch(e){console.warn('Access signature marker:',e.message||e);}
   try{localStorage.setItem('cdsV95CacheUpdatedAt',new Date().toISOString());}catch(e){}
   v95ShowAuthWall(false);
   const signOut=document.getElementById('v95SignOut');if(signOut)signOut.disabled=false;
@@ -342,6 +371,12 @@ async function v95TryRestoreLocalCache(session){
   const currentUser=String(session?.user?.id||'');
   const owner=String(localStorage.getItem('cdsV95CacheOwner')||'');
   if(owner&&owner!==currentUser){v95CacheRestoreReason='cache lokal terakhir dipakai akun Supabase yang berbeda';return null;}
+  const savedAccessSignature=String(localStorage.getItem(v95AccessSignatureKey(currentUser))||'');
+  const currentAccessSignature=v95AccessSignature();
+  if(savedAccessSignature&&savedAccessSignature!==currentAccessSignature){v95CacheRestoreReason='hak akses akun berubah; cache lokal perlu disegarkan';return null;}
+  if(!savedAccessSignature&&v95ActiveAccess?.role!=='OWNER'){
+    v95CacheRestoreReason='cache akun staf belum memiliki sidik hak akses; data perlu disegarkan';return null;
+  }
   if(typeof idbGet!=='function'){v95CacheRestoreReason='fungsi IndexedDB tidak tersedia';return null;}
   let saved;
   try{saved=await idbGet();}catch(e){v95CacheRestoreReason='IndexedDB tidak dapat dibaca: '+(e.message||String(e));return null;}
@@ -452,7 +487,7 @@ function v95IsMissingSyncTable(error){
 }
 async function v95ReadCloudHighWater(){
   if(!v95Client||!v95Session)return null;
-  const {data,error}=await v95Client.from('v95_sync_changes').select('id').eq('owner_id',v95Session.user.id).order('id',{ascending:false}).limit(1);
+  const {data,error}=await v95Client.from('v95_sync_changes').select('id').eq('owner_id',v95DataOwnerId()).order('id',{ascending:false}).limit(1);
   if(error){if(v95IsMissingSyncTable(error)){v95CloudDeltaAvailable=false;return null;}throw new Error('Membaca penanda sinkronisasi: '+error.message);}
   v95CloudDeltaAvailable=true;
   return Number(data?.[0]?.id||0);
@@ -486,6 +521,7 @@ async function v95RefreshExistingCacheFromCloud(snapshotCursor){
       try{
         for(;;){
           let query=v95Client.from(table).select(cols.join(','));
+          if(cols.includes('owner_id'))query=query.eq('owner_id',v95DataOwnerId());
           for(const col of meta.order)query=query.order(col,{ascending:true,nullsFirst:false});
           const {data,error}=await query.range(offset,offset+999);
           if(error)throw new Error(`Baseline ${table}: ${error.message}`);
@@ -566,7 +602,7 @@ async function v95PullCloudChanges(afterId=null, options={}){
   const cursor=Math.max(0,Number(afterId)||0);
   const query=v95Client.from('v95_sync_changes')
     .select('id,table_name,pk_value,operation')
-    .eq('owner_id',v95Session.user.id)
+    .eq('owner_id',v95DataOwnerId())
     .gt('id',cursor)
     .order('id',{ascending:true})
     .limit(BATCH_SIZE+1);
@@ -775,11 +811,11 @@ function v95StartRealtimeSync(){
       }
       v95ScheduleBackgroundSync(500,'realtime');
     };
-    v95RealtimeChannel=v95Client.channel('v95-sync-'+v95Session.user.id)
-      .on('postgres_changes',{event:'INSERT',schema:'public',table:'v95_sync_changes',filter:'owner_id=eq.'+v95Session.user.id},onLogChange)
+    v95RealtimeChannel=v95Client.channel('v95-sync-'+v95DataOwnerId()+'-'+v95Session.user.id)
+      .on('postgres_changes',{event:'INSERT',schema:'public',table:'v95_sync_changes',filter:'owner_id=eq.'+v95DataOwnerId()},onLogChange)
       // The bounded changelog reuses one row per owner/table/key. Existing keys
       // therefore emit UPDATE rather than INSERT when their latest event moves.
-      .on('postgres_changes',{event:'UPDATE',schema:'public',table:'v95_sync_changes',filter:'owner_id=eq.'+v95Session.user.id},onLogChange)
+      .on('postgres_changes',{event:'UPDATE',schema:'public',table:'v95_sync_changes',filter:'owner_id=eq.'+v95DataOwnerId()},onLogChange)
       .subscribe(status=>{if(status==='CHANNEL_ERROR'||status==='TIMED_OUT')console.warn('Realtime V95 tidak tersedia; sinkronisasi tetap berjalan saat aplikasi dibuka/aktif.');});
   }catch(e){console.warn('Realtime V95:',e.message||e);}
 }
@@ -812,6 +848,8 @@ async function v95FetchFullRemoteDatabase(){
 }
 async function v95BootSession(session){
   v95Session=session;
+  v95ActiveAccess=null;v95ActiveOwnerId='';
+  await v95LoadCurrentUserAccess(session);
   const nextOwner=String(session?.user?.id||'');
   if(nextOwner!==v95WorkingCloudCursorOwner){
     v95WorkingCloudCursorOwner=nextOwner;
@@ -832,6 +870,16 @@ async function v95BootSession(session){
       const queueUpgraded=v95InstallChangeQueue(db);
       v95SetLoadProgress(65,`Membuka cache lokal: ${cached.assignmentCount.toLocaleString('id-ID')} penugasan…`);
       afterOpen();
+      // V20.12.16 adds master_kecamatan to the shared cloud-sync table registry.
+      // Older browser caches may gain the schema but have no rows yet, so fetch
+      // this small reference table once instead of requiring a full database refresh.
+      if(V95_TABLES.master_kecamatan){
+        const masterCount=Number(rowsFromDb(db,'SELECT COUNT(*) AS n FROM master_kecamatan')[0]?.n||0);
+        if(!masterCount){
+          const loadedMaster=await v95LoadRemoteTable(db,'master_kecamatan',0,1);
+          if(loadedMaster)console.info('Master Kecamatan cloud snapshot loaded:',loadedMaster);
+        }
+      }
       if(cached.schemaUpgraded||queueUpgraded){
         v95SetLoadProgress(82,'Menyimpan peningkatan cache lokal…');
         await v95OriginalPersist();
@@ -1004,7 +1052,7 @@ function v95BindSupabaseAuthLifecycle(){
         if(event==='TOKEN_REFRESHED'&&v95Client?.realtime?.setAuth){
           Promise.resolve().then(()=>v95Client.realtime.setAuth(session.access_token)).catch(e=>console.warn('Realtime auth update:',e.message||e));
         }
-      }else if(event==='SIGNED_OUT')v95Session=null;
+      }else if(event==='SIGNED_OUT'){v95Session=null;v95ActiveAccess=null;v95ActiveOwnerId='';window.v95ApplyUserAccessUi?.(null);}
     });
     v95AuthSubscription=result?.data?.subscription||null;
   }catch(error){console.warn('Supabase auth state listener:',error?.message||error);}
@@ -1057,7 +1105,7 @@ async function v95Init(){
       const email=document.getElementById('v95LoginEmail').value.trim();
       const password=document.getElementById('v95LoginPassword').value;
       const btn=document.getElementById('v95LoginButton');btn.disabled=true;
-      v95SetAuthStatus('Memverifikasi akun pemilik…');
+      v95SetAuthStatus('Memverifikasi akun dan hak akses…');
       try{
         const {data,error}=await v95Client.auth.signInWithPassword({email,password});
         if(error)throw error;
@@ -1068,10 +1116,10 @@ async function v95Init(){
     document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Supabase.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
     const refreshButton=document.getElementById('v95RefreshData');
     if(refreshButton)refreshButton.onclick=()=>v95RefreshCloudDatabase().catch(e=>alert('Pembaruan database gagal: '+(e.message||e)));
-    document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;if(v95RealtimeChannel){try{await v95Client.removeChannel(v95RealtimeChannel)}catch(_){}v95RealtimeChannel=null;}await v95Client.auth.signOut();v95ClearGoogleTokenCache();v95GoogleTokenRequestPromise=null;v95CloudReady=false;v95Session=null;v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk membuka cache lokal.');};
+    document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;if(v95RealtimeChannel){try{await v95Client.removeChannel(v95RealtimeChannel)}catch(_){}v95RealtimeChannel=null;}await v95Client.auth.signOut();v95ClearGoogleTokenCache();v95GoogleTokenRequestPromise=null;v95CloudReady=false;v95Session=null;v95ActiveAccess=null;v95ActiveOwnerId='';v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk membuka cache lokal.');};
     const {data,error}=await v95Client.auth.getSession();if(error)throw error;
     if(data.session)await v95BootSession(data.session);
-    else{v95ShowAuthWall(true);v95SetAuthStatus('Masuk menggunakan akun pemilik yang sudah dibuat di Supabase Authentication.');}
+    else{v95ShowAuthWall(true);v95SetAuthStatus('Masuk menggunakan akun CustomerStudio yang sudah diaktifkan Owner/Admin.');}
   }catch(e){v95ShowAuthWall(true);v95SetAuthStatus('Inisialisasi V95 gagal: '+(e.message||e),true);console.error(e);}
 }
 
@@ -1268,7 +1316,7 @@ async function v95GetSetting(key){
   return data?.setting_value||'';
 }
 async function v95SaveSetting(key,value){
-  const row={setting_key:key,setting_value:value,owner_id:v95Session.user.id,updated_at:new Date().toISOString()};
+  const row={setting_key:key,setting_value:value,owner_id:v95DataOwnerId(),updated_at:new Date().toISOString()};
   const {error}=await v95Client.from('app_settings').upsert(row,{onConflict:'setting_key'});
   if(error)throw new Error(error.message);
 }
@@ -1404,7 +1452,7 @@ async function v95UploadPhoto(code,type,categoryOverride=null,fileOverride=null)
       const suffix=isStore?`#${targetCat}`:`#KUNJUNGAN_${v95FileStamp(photoDate)}`;
       const fileName=`${code}-${label}${suffix}.jpg`;
       uploaded=await v95DriveUpload(token,folderId,fileName,compressed);
-      const meta={owner_id:v95Session.user.id,customer_code:code,photo_type:type,category:isStore?targetCat:null,drive_file_id:uploaded.id,file_name:fileName,mime_type:'image/jpeg',file_size_bytes:compressed.size,captured_at:photoDate.toISOString(),notes:isStore?null:(document.getElementById('v95VisitNotes')?.value||'').trim(),is_latest:isStore};
+      const meta={owner_id:v95DataOwnerId(),customer_code:code,photo_type:type,category:isStore?targetCat:null,drive_file_id:uploaded.id,file_name:fileName,mime_type:'image/jpeg',file_size_bytes:compressed.size,captured_at:photoDate.toISOString(),notes:isStore?null:(document.getElementById('v95VisitNotes')?.value||'').trim(),is_latest:isStore};
       const {error:insertError}=await v95Client.from('customer_photos').insert(meta);
       if(insertError)throw insertError;
       v95DriveBlobCache.set(uploaded.id,compressed);
@@ -1689,7 +1737,7 @@ function v95SurveyGuessCodeHeader(value){const x=v95SurveyNormalizeHeader(value)
 function v95SurveyGuessDateHeader(value){const x=v95SurveyNormalizeHeader(value);return ['tanggal survey','tgl survey','tanggal survei','tgl survei','tanggal kunjungan','tgl kunjungan','survey date','visit date'].includes(x)||/(survey|survei|kunjung|visit).*(tanggal|tgl|date)|(tanggal|tgl|date).*(survey|survei|kunjung|visit)/.test(x);}
 async function v95FetchAllSupabaseRows(table,columns,configure){
   const all=[];let from=0;
-  for(;;){let q=v95Client.from(table).select(columns);if(configure)q=configure(q);if(table==='customer_photos'||table==='customer_survey_history')q=q.order('id',{ascending:true});q=q.range(from,from+999);const {data,error}=await q;if(error)throw new Error(`${table}: ${error.message}`);if(!data?.length)break;all.push(...data);from+=data.length;if(data.length<1000)break;}
+  for(;;){let q=v95Client.from(table).select(columns);if(configure)q=configure(q);q=q.eq('owner_id',v95DataOwnerId());if(table==='customer_photos'||table==='customer_survey_history')q=q.order('id',{ascending:true});q=q.range(from,from+999);const {data,error}=await q;if(error)throw new Error(`${table}: ${error.message}`);if(!data?.length)break;all.push(...data);from+=data.length;if(data.length<1000)break;}
   return all;
 }
 
@@ -1763,7 +1811,7 @@ dashboard=function(){v95DashboardBeforeRelease();if(v95Client&&v95Session&&v95Cl
 
 async function v95UpsertSurveyRecord(code,date,source='Input manual',notes='',sourceFile=''){
   const normalized=v95SurveyParseDate(date);if(!normalized)throw new Error('Tanggal survey tidak valid.');
-  const record={owner_id:v95Session.user.id,customer_code:String(code),survey_date:normalized,survey_source:source,notes:notes||null,source_file:sourceFile||null,updated_at:new Date().toISOString()};
+  const record={owner_id:v95DataOwnerId(),customer_code:String(code),survey_date:normalized,survey_source:source,notes:notes||null,source_file:sourceFile||null,updated_at:new Date().toISOString()};
   const {data,error}=await v95Client.from('customer_survey_history').upsert(record,{onConflict:'owner_id,customer_code,survey_date'}).select('id,customer_code,survey_date,survey_source,notes,created_at,updated_at').single();
   if(error)throw new Error(error.message);
   if(typeof v95FieldSetSurveyStatusForCustomer==='function'){
@@ -1848,7 +1896,7 @@ async function v95UploadIdentityPhoto(code,category,fileOverride=null){
   const oldRows=previous||[];const uploaded=await v95DriveUpload(token,folderId,name,blob);
   try{
     if(oldRows.length){const {error:updateError}=await v95Client.from('customer_photos').update({is_latest:false}).eq('customer_code',code).eq('photo_type','IDENTITY').eq('category',category).eq('is_latest',true);if(updateError)throw updateError;}
-    const meta={owner_id:v95Session.user.id,customer_code:code,photo_type:'IDENTITY',category,drive_file_id:uploaded.id,file_name:name,mime_type:'image/jpeg',file_size_bytes:blob.size,captured_at:new Date().toISOString(),notes:null,is_latest:true};
+    const meta={owner_id:v95DataOwnerId(),customer_code:code,photo_type:'IDENTITY',category,drive_file_id:uploaded.id,file_name:name,mime_type:'image/jpeg',file_size_bytes:blob.size,captured_at:new Date().toISOString(),notes:null,is_latest:true};
     const {error:insertError}=await v95Client.from('customer_photos').insert(meta);if(insertError)throw insertError;
     v95DriveBlobCache.set(uploaded.id,blob);
   }catch(e){
@@ -1925,7 +1973,7 @@ function v95ParseLegacyDrivePhoto(file,customerCodes){
   const capturedAt=Number.isNaN(parsedDate.getTime())?new Date().toISOString():parsedDate.toISOString();
   const size=Number(file.size||0);
   return {
-    owner_id:v95Session.user.id,customer_code:code,photo_type:photoType,category,
+    owner_id:v95DataOwnerId(),customer_code:code,photo_type:photoType,category,
     drive_file_id:String(file.id),file_name:name,mime_type:String(file.mimeType||'image/jpeg'),
     file_size_bytes:Number.isFinite(size)&&size>0?Math.round(size):null,captured_at:capturedAt,
     notes:'Diindeks dari Google Drive (foto lama)',is_latest:false
@@ -1938,7 +1986,7 @@ async function v95FetchExistingPhotoRowsForCodes(codes){
     for(;;){
       const {data,error}=await v95Client.from('customer_photos')
         .select('id,customer_code,photo_type,category,drive_file_id,captured_at,is_latest')
-        .eq('owner_id',v95Session.user.id).in('customer_code',batch)
+        .eq('owner_id',v95DataOwnerId()).in('customer_code',batch)
         .range(from,from+999);
       if(error)throw new Error('Gagal memeriksa metadata foto yang sudah ada: '+error.message);
       if(!data?.length)break;all.push(...data);from+=data.length;if(data.length<1000)break;
@@ -1969,13 +2017,13 @@ async function v95RepairLegacyPhotoLatestFlags(photoRows,onProgress){
   let updates=0;
   for(let i=0;i<mustClear.length;i+=300){
     const ids=mustClear.slice(i,i+300);
-    const {error}=await v95Client.from('customer_photos').update({is_latest:false}).eq('owner_id',v95Session.user.id).in('id',ids);
+    const {error}=await v95Client.from('customer_photos').update({is_latest:false}).eq('owner_id',v95DataOwnerId()).in('id',ids);
     if(error)throw new Error('Gagal merapikan penanda foto lama: '+error.message);
     updates+=ids.length;if(onProgress)onProgress(updates,mustClear.length+mustSet.length);
   }
   for(let i=0;i<mustSet.length;i+=300){
     const ids=mustSet.slice(i,i+300);
-    const {error}=await v95Client.from('customer_photos').update({is_latest:true}).eq('owner_id',v95Session.user.id).in('id',ids);
+    const {error}=await v95Client.from('customer_photos').update({is_latest:true}).eq('owner_id',v95DataOwnerId()).in('id',ids);
     if(error)throw new Error('Gagal menetapkan foto terbaru: '+error.message);
     updates+=ids.length;if(onProgress)onProgress(updates,mustClear.length+mustSet.length);
   }
@@ -2068,7 +2116,7 @@ async function v95SurveyImport(){
   const out=new Map();let invalid=0,notFound=0,empty=0;
   for(const row of v95SurveyMatrix.slice(v95SurveyHeaderIndex+1)){
     const code=v95SurveyExtractCode(row[ci]);if(!code){empty++;continue;}const date=v95SurveyParseDate(row[di]);if(!date){invalid++;continue;}if(!known.has(code)){notFound++;continue;}
-    const key=code+'|'+date;out.set(key,{owner_id:v95Session.user.id,customer_code:code,survey_date:date,survey_source:'Import web pusat',notes:'Diimpor dari hasil tarikan web pusat',source_file:v95SurveyImportName,updated_at:new Date().toISOString()});
+    const key=code+'|'+date;out.set(key,{owner_id:v95DataOwnerId(),customer_code:code,survey_date:date,survey_source:'Import web pusat',notes:'Diimpor dari hasil tarikan web pusat',source_file:v95SurveyImportName,updated_at:new Date().toISOString()});
   }
   const records=[...out.values()];if(!records.length)throw new Error(`Tidak ada baris valid. Kosong: ${empty}; tanggal invalid: ${invalid}; kode tidak ditemukan: ${notFound}.`);
   let saved=0;
@@ -2215,7 +2263,7 @@ async function v95SurveyRenderEditPhotoCards(code){
   try{
     const {data,error}=await v95Client.from('customer_photos')
       .select('id,customer_code,photo_type,category,drive_file_id,file_name,captured_at,is_latest')
-      .eq('owner_id',v95Session.user.id).eq('customer_code',code)
+      .eq('owner_id',v95DataOwnerId()).eq('customer_code',code)
       .order('captured_at',{ascending:false});
     if(error)throw error;
     const photoRows=data||[];
@@ -2435,18 +2483,18 @@ async function v95SurveySaveEntryFromModal(event){
     const payload={store_category,road_type,location_type,number_code,store_problem_reason:store_problem_reason||null,updated_at:new Date().toISOString()};
     if(row.entry){
       const {error}=await v95Client.from('customer_survey_entries').update(payload)
-        .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+        .eq('owner_id',v95DataOwnerId()).eq('customer_code',row.code).eq('survey_date',row.date);
       if(error)throw new Error('Gagal memperbarui hasil Input Survey: '+error.message);
     }else{
       const {error}=await v95Client.from('customer_survey_entries').insert({
-        owner_id:v95Session.user.id,customer_code:row.code,survey_date:row.date,...payload
+        owner_id:v95DataOwnerId(),customer_code:row.code,survey_date:row.date,...payload
       });
       if(error)throw new Error('Gagal membuat hasil Input Survey: '+error.message);
     }
     const problemNote=store_problem_reason?`; Toko bermasalah: ${store_problem_reason}`:'';
     const note=`Kategori toko: ${store_category}; Tipe jalan: ${road_type}; Lokasi: ${location_type}; Angka: ${number_code}${problemNote}`;
     const {error:historyError}=await v95Client.from('customer_survey_history').update({notes:note,updated_at:new Date().toISOString()})
-      .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+      .eq('owner_id',v95DataOwnerId()).eq('customer_code',row.code).eq('survey_date',row.date);
     if(historyError)console.warn('Hasil Input Survey sudah tersimpan, tetapi catatan riwayat tanggal tidak terbarui:',historyError.message);
     document.getElementById('v95SurveyEntryEditModal').classList.remove('show');
     v95DashboardCache.at=0;
@@ -2463,10 +2511,10 @@ async function v95SurveyDeleteRow(index){
   try{
     // Delete the structured survey first, then remove the history row that feeds this date's export list.
     const {error:entryError}=await v95Client.from('customer_survey_entries').delete()
-      .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+      .eq('owner_id',v95DataOwnerId()).eq('customer_code',row.code).eq('survey_date',row.date);
     if(entryError)throw new Error('Gagal menghapus hasil Input Survey: '+entryError.message);
     const {error:historyError}=await v95Client.from('customer_survey_history').delete()
-      .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+      .eq('owner_id',v95DataOwnerId()).eq('customer_code',row.code).eq('survey_date',row.date);
     if(historyError)throw new Error('Hasil Input Survey terhapus, tetapi catatan tanggal survey belum terhapus: '+historyError.message);
     await v95FieldLoadSurveyStatusMap(true);
     v95DashboardCache.at=0;
@@ -2536,10 +2584,10 @@ function v95FieldSurveyStatusPaintState(message=''){
  const hint=document.getElementById('v95FieldSurveyStatusHint');
  // Keep the dropdown interactive while the first status query is loading.
  // A disabled select looked like an empty control whenever Supabase/RLS was slow.
- if(select){select.disabled=false;select.setAttribute('aria-busy',v95FieldSurveyStatusLoadPromise?'true':'false');}
+ if(select){select.disabled=false;select.setAttribute('aria-busy',v95FieldSurveyStatusLoaded?'false':'true');}
  if(hint)hint.textContent=message||(v95FieldSurveyStatusLoaded
   ?`Status berdasarkan tanggal terakhir survey · ${v95FormatNumber(v95FieldSurveyStatusByCustomer.size)} customer memiliki tanggal survey.`
-  :'Status survey belum dimuat. Pilih filter Sudah/Belum Survey untuk mengambil data dari Supabase.');
+  :'Pilihan status tersedia. Sedang mengambil tanggal survey; hasil filter akan diterapkan setelah data siap.');
 }
 function v95FieldRestoreSurveyStatusCache(){
  if(v95FieldSurveyStatusLoaded)return true;
@@ -2773,79 +2821,7 @@ function v95FieldBuildUniqueCustomers(){
   coverage:x.coverage,lat:x.lat,lon:x.lon
  }));
 }
-let v95FieldCustomerRefreshSequence=0;
-function v95FieldCancelCustomerRefresh(){v95FieldCustomerRefreshSequence++;}
-async function v95FieldBuildUniqueCustomersChunked(runToken){
- const map=new Map(),areaIndex=new Map();
- const pageSize=4000;let cursor=0,total=0;
- const normArea=v=>String(v??'').trim().replace(/\s+/g,' ').toLocaleUpperCase('id-ID');
- const consume=r=>{
-  const code=String(r.customer_code||'').trim();if(!code)return;
-  let x=map.get(code);
-  if(!x){
-   let label=String(r.customer_label||code).trim();
-   label=label.replace(new RegExp('^'+code.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[-\\s]*','i'),'').trim()||code;
-   x={customer_code:code,customer_label:label,depos:new Set(),divisions:new Set(),kecamatans:new Set(),kelurahans:new Set(),coverage:[],_coverageKeys:new Set(),lat:null,lon:null};
-   map.set(code,x);
-  }
-  const depo=String(r.depo||'').trim(),kecamatan=String(r.kecamatan||'').trim(),kelurahan=String(r.kelurahan||'').trim();
-  if(depo)x.depos.add(depo);if(r.divisi)x.divisions.add(String(r.divisi).trim());
-  if(kecamatan)x.kecamatans.add(kecamatan);if(kelurahan)x.kelurahans.add(kelurahan);
-  const areaKey=JSON.stringify([normArea(depo),normArea(kecamatan),normArea(kelurahan)]);
-  if(!x._coverageKeys.has(areaKey)){
-   x._coverageKeys.add(areaKey);const coverageRow={depo,kecamatan,kelurahan};x.coverage.push(coverageRow);
-   if(depo&&!areaIndex.has(areaKey))areaIndex.set(areaKey,coverageRow);
-  }
-  if(x.lat===null||x.lon===null){const point=v95FieldParseCoordinates(r.gps_lat,r.gps_lon,r.gps);if(point){x.lat=point.lat;x.lon=point.lon;}}
- };
- const where=`upper(trim(COALESCE(c.status_customer,'')))='AKTIF'
-  AND COALESCE(NULLIF(upper(trim(s.status_da)),''),CASE WHEN upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
-  AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
-  AND (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB4','SPC BB')
-   OR (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))='AB23' AND upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,'')))='2443-PWK'))`;
- while(true){
-  if(runToken!==v95FieldCustomerRefreshSequence)return null;
-  let batch;
-  try{
-   batch=rows(`SELECT a.rowid AS _cursor_id,c.customer_code,c.customer_label,
-    upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,''))) AS depo,
-    upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) AS divisi,
-    COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'') AS kecamatan,
-    COALESCE(NULLIF(trim(c.kelurahan),''),NULLIF(trim(a.kelurahan),''),'') AS kelurahan,
-    COALESCE(c.gps_lat,a.gps_lat) AS gps_lat,COALESCE(c.gps_lon,a.gps_lon) AS gps_lon,
-    COALESCE(NULLIF(trim(c.gps),''),NULLIF(trim(a.gps),''),'') AS gps
-    FROM assignments a JOIN customers c ON c.customer_code=a.customer_code
-    JOIN sales s ON s.da_code=a.da_code COLLATE NOCASE
-    WHERE a.rowid>? AND ${where} ORDER BY a.rowid LIMIT ?`,[cursor,pageSize]);
-  }catch(error){
-   // Fallback for unusual WITHOUT ROWID assignment tables.
-   console.warn('Input Survey memakai pembacaan kompatibilitas:',error.message||error);
-   if(runToken!==v95FieldCustomerRefreshSequence)return null;
-   return v95FieldBuildUniqueCustomers();
-  }
-  if(!batch.length)break;
-  for(const r of batch){cursor=Number(r._cursor_id)||cursor;consume(r);}
-  total+=batch.length;
-  const count=document.getElementById('v95FieldSurveyActiveCount');
-  if(count)count.textContent=`${v95FormatNumber(map.size)} · memuat ${v95FormatNumber(total)}…`;
-  // Let browser paint and process taps/scroll while SQLite result batches are folded.
-  await new Promise(resolve=>setTimeout(resolve,0));
- }
- if(runToken!==v95FieldCustomerRefreshSequence)return null;
- v95FieldActiveAreas=[...areaIndex.values()].sort((a,b)=>(a.depo||'').localeCompare(b.depo||'','id')||(a.kecamatan||'').localeCompare(b.kecamatan||'','id')||(a.kelurahan||'').localeCompare(b.kelurahan||'','id'));
- const output=[...map.values()].map(x=>({
-  customer_code:x.customer_code,customer_label:x.customer_label,depo:[...x.depos].join(', '),divisi:[...x.divisions].join(', '),
-  depos:[...x.depos].sort((a,b)=>a.localeCompare(b,'id')),divisions:[...x.divisions].sort((a,b)=>a.localeCompare(b,'id')),
-  kecamatan:[...x.kecamatans].join(', '),kelurahan:[...x.kelurahans].join(', '),
-  kecamatans:[...x.kecamatans].sort((a,b)=>a.localeCompare(b,'id')),kelurahans:[...x.kelurahans].sort((a,b)=>a.localeCompare(b,'id')),
-  coverage:x.coverage,lat:x.lat,lon:x.lon
- }));
- const collator=new Intl.Collator('id',{sensitivity:'base',numeric:true});
- output.sort((a,b)=>collator.compare(a.customer_label,b.customer_label)||collator.compare(a.customer_code,b.customer_code));
- return output;
-}
 async function v95FieldRefreshCustomers(){
- const runToken=++v95FieldCustomerRefreshSequence;
  const count=document.getElementById('v95FieldSurveyActiveCount'),info=document.getElementById('v95FieldSurveySearchInfo');
  const results=document.getElementById('v95FieldSurveyCustomerResults');
  if(!db||!v95CloudReady){if(info)info.textContent='Menunggu database Supabase selesai dimuat.';if(results)results.innerHTML='<div class="notice">Database belum siap.</div>';return;}
@@ -2853,22 +2829,18 @@ async function v95FieldRefreshCustomers(){
  if(results)results.innerHTML='<div class="muted small">Mengambil customer aktif dari database…</div>';
  try{
   v95FieldRestoreSurveyStatusCache();
-  const loaded=await v95FieldBuildUniqueCustomersChunked(runToken);
-  if(!loaded||runToken!==v95FieldCustomerRefreshSequence)return false;
-  v95FieldActiveCustomers=loaded;
+  v95FieldActiveCustomers=v95FieldBuildUniqueCustomers();
   v95FieldPopulateFilters();
   if(count)count.textContent=v95FormatNumber(v95FieldActiveCustomers.length);
   if(info)info.textContent=`Daftar terbaru dari database: status customer Aktif · DA Aktif di Master Sales · HP/Rute 1–6 · ${v95FormatNumber(v95FieldActiveCustomers.length)} kode customer unik.`;
   v95FieldSurveyStatusPaintState();
   v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
-  // Avoid pulling both complete Supabase survey tables during normal page-open.
-  // The full status map is fetched only when the user asks for a status filter.
-  return true;
+  // Load cloud survey dates in the background; cached status is usable immediately.
+  v95FieldLoadSurveyStatusMap(false).catch(e=>console.warn('Status survey:',e.message||e));
  }catch(e){
   if(count)count.textContent='—';
   if(info)info.textContent='Gagal membaca daftar customer aktif: '+(e.message||e);
   if(results)results.innerHTML=`<div class="notice">Gagal mengambil customer: ${v95Esc(e.message||e)}</div>`;
-  return false;
  }
 }
 function v95FieldFillOneFilter(id,values,placeholder){
@@ -2957,7 +2929,7 @@ function v95FieldRenderCustomerResults(searchText=''){
   <b>${v95Esc(x.customer_code)} · ${v95Esc(x.customer_label)}</b>
   <span>${v95Esc(depLabel)} · ${v95Esc(x.divisi||'-')}</span>
   <span class="v95-field-area">${v95Esc(areaLabel)}</span>
-  <span class="v95-field-distance">${!v95FieldSurveyStatusLoaded?'Status survey belum dimuat':v95FieldSurveyStatusByCustomer.get(String(x.customer_code))?`Sudah survey · terakhir ${v95Esc(v95DateDisplay(v95FieldSurveyStatusByCustomer.get(String(x.customer_code))))}`:'Belum survey'}</span>
+  <span class="v95-field-distance">${!v95FieldSurveyStatusLoaded?'Memuat status survey…':v95FieldSurveyStatusByCustomer.get(String(x.customer_code))?`Sudah survey · terakhir ${v95Esc(v95DateDisplay(v95FieldSurveyStatusByCustomer.get(String(x.customer_code))))}`:'Belum survey'}</span>
   ${x.distanceKm!==undefined&&x.distanceKm!==null?`<span class="v95-field-distance">${x.distanceKm.toFixed(2)} km dari GPS HP</span>`:''}
  </button>`;
  }).join(''):`<div class="notice">${String(searchText||'').trim()||Object.values(v95FieldSelectedFilterValues()).some(v=>Array.isArray(v)?v.length>0:!!v)?'Customer tidak ditemukan sesuai pencarian/filter.':'Tidak ada customer aktif.'}</div>`;
@@ -3152,7 +3124,7 @@ async function v95FieldSaveSurvey(){
   if(!v95CloudReady||!v95Session||!v95Client)throw new Error('Koneksi Supabase belum siap. Login kembali.');
   const data=v95FieldValidateSurvey();
   button.disabled=true;button.textContent='Menyimpan…';
-  const record={owner_id:v95Session.user.id,...data,updated_at:new Date().toISOString()};
+  const record={owner_id:v95DataOwnerId(),...data,updated_at:new Date().toISOString()};
   const {error}=await v95Client.from('customer_survey_entries').upsert(record,{onConflict:'owner_id,customer_code,survey_date'});
   if(error)throw new Error('Penyimpanan data survey gagal: '+error.message);
   const gpsNote=data.survey_lat!==null?`; GPS: ${data.survey_lat},${data.survey_lon}`:'';
@@ -3224,26 +3196,16 @@ function v95FieldUpdateFormDirty(){
 function v95FieldBind(){
  const el=id=>document.getElementById(id);if(!el('v95FieldSurveySearch'))return;
  el('v95FieldStoreCategory').innerHTML='<option value="">Pilih kategori toko</option>'+V95_FIELD_SURVEY_CATEGORY_OPTIONS.map(x=>`<option value="${v95Esc(x)}">${v95Esc(x)}</option>`).join('');
- let v95FieldSearchRenderTimer=null;
- el('v95FieldSurveySearch').addEventListener('input',e=>{
-  const value=e.target.value;
-  if(v95FieldSearchRenderTimer)clearTimeout(v95FieldSearchRenderTimer);
-  v95FieldSearchRenderTimer=setTimeout(()=>{v95FieldSearchRenderTimer=null;v95FieldRenderCustomerResults(value);},140);
- });
+ el('v95FieldSurveySearch').addEventListener('input',e=>v95FieldRenderCustomerResults(e.target.value));
  el('v95FieldFilterDepo').addEventListener('change',v95FieldOnDepoChange);
  el('v95FieldFilterKecamatan').addEventListener('change',v95FieldOnKecamatanChange);
  el('v95FieldFilterKelurahan').addEventListener('change',()=>v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value));
  el('v95FieldSurveyStatusFilter').addEventListener('change',async()=>{
-  const selected=window.v95MultiFilterValues?window.v95MultiFilterValues('v95FieldSurveyStatusFilter'):[el('v95FieldSurveyStatusFilter').value||'all'];
-  const wantsStatus=!(selected.includes('all')||(selected.includes('surveyed')&&selected.includes('unsurveyed')))&&selected.some(v=>v==='surveyed'||v==='unsurveyed');
-  if(wantsStatus){
-   const ok=await v95FieldLoadSurveyStatusMap(false);
-   if(!ok){
-    if(window.v95SetMultiFilterValues)window.v95SetMultiFilterValues('v95FieldSurveyStatusFilter',['all']);
-    else el('v95FieldSurveyStatusFilter').value='all';
-    v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value);
-    alert('Tanggal terakhir survey belum berhasil dimuat. Periksa koneksi Supabase, lalu coba lagi.');return;
-   }
+  if(!v95FieldSurveyStatusLoaded){
+   const wanted=el('v95FieldSurveyStatusFilter').value;
+   const ok=await v95FieldLoadSurveyStatusMap(true);
+   if(!ok){el('v95FieldSurveyStatusFilter').value='all';v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value);alert('Tanggal terakhir survey belum berhasil dimuat. Periksa koneksi Supabase, lalu klik Perbarui daftar.');return;}
+   el('v95FieldSurveyStatusFilter').value=wanted;
   }
   v95FieldRenderCustomerResults(el('v95FieldSurveySearch').value);
  });
@@ -3301,7 +3263,7 @@ function v95FieldOpenPage(){
   const info=document.getElementById('v95FieldSurveySearchInfo');if(info)info.textContent='Menunggu database Supabase selesai dimuat.';
   return;
  }
- // Read the current SQLite cache in yielding batches; reuse the revision cache on subsequent visits.
+ // Re-read the current SQLite cache each time this page opens; the list is never a hard-coded 6,149.
  v95FieldRefreshCustomers().catch(e=>console.warn('Refresh customer survey:',e));
 }
 
@@ -3421,7 +3383,7 @@ function v95BulkSurveyEvaluate(){
     if(number!==rawNumber.replace(/\.0+$/,''))stats.padded++;
     const key=code+'|'+date;
     if(out.has(key))stats.duplicate++;
-    out.set(key,{owner_id:v95Session.user.id,customer_code:code,survey_date:date,store_category:category,road_type:road,location_type:location,number_code:number,store_problem_reason:problem||null,updated_at:new Date().toISOString()});
+    out.set(key,{owner_id:v95DataOwnerId(),customer_code:code,survey_date:date,store_category:category,road_type:road,location_type:location,number_code:number,store_problem_reason:problem||null,updated_at:new Date().toISOString()});
   }
   return{records:[...out.values()],stats,missing:[]};
 }
@@ -4179,7 +4141,7 @@ init();
       uploaded=await v95DriveUpload(token,folderId,fileName,blob);
       setInfo('Menyimpan detail usulan ke Supabase…');
       const now=new Date().toISOString();
-      const payload={owner_id:v95Session.user.id,customer_code:code,customer_label:cleanLabel(selected),proposed_da_code:String(proposedDa.da_code),proposed_da_name:String(proposedDa.nama_da||''),problem_reason:reason,other_reason:other||null,photo_drive_file_id:uploaded.id,photo_file_name:fileName,drive_folder_id:folderId,created_at:now,updated_at:now};
+      const payload={owner_id:v95DataOwnerId(),customer_code:code,customer_label:cleanLabel(selected),proposed_da_code:String(proposedDa.da_code),proposed_da_name:String(proposedDa.nama_da||''),problem_reason:reason,other_reason:other||null,photo_drive_file_id:uploaded.id,photo_file_name:fileName,drive_folder_id:folderId,created_at:now,updated_at:now};
       const {error}=await v95Client.from('customer_problem_proposals').insert(payload);
       if(error)throw new Error(error.message||'Gagal menyimpan data usulan.');
       setInfo(`Usulan ${code} berhasil disimpan. Foto tersimpan di Drive/Toko Bermasalah/${fileName}.`);
@@ -4256,7 +4218,7 @@ init();
     const button=$('v95ProblemRekapLoad');if(button)button.disabled=true;status('Mengambil rekap usulan dari Supabase…');
     try{
       const result=[];let from=0;
-      for(;;){const {data,error}=await v95Client.from('customer_problem_proposals').select('id,owner_id,customer_code,customer_label,proposed_da_code,proposed_da_name,problem_reason,other_reason,photo_drive_file_id,photo_file_name,drive_folder_id,created_at,updated_at').eq('owner_id',v95Session.user.id).order('created_at',{ascending:false}).range(from,from+999);if(error){if(/proposed_da_code|column/i.test(error.message||''))throw new Error('Kolom Kode DA Usulan belum tersedia. Jalankan V95_Tool_Usulan_Toko_Bermasalah_DA_Rekap_Migration.sql satu kali.');throw new Error(error.message||'Gagal membaca rekap.');}if(!data?.length)break;result.push(...data);from+=data.length;if(data.length<1000)break;}
+      for(;;){const {data,error}=await v95Client.from('customer_problem_proposals').select('id,owner_id,customer_code,customer_label,proposed_da_code,proposed_da_name,problem_reason,other_reason,photo_drive_file_id,photo_file_name,drive_folder_id,created_at,updated_at').eq('owner_id',v95DataOwnerId()).order('created_at',{ascending:false}).range(from,from+999);if(error){if(/proposed_da_code|column/i.test(error.message||''))throw new Error('Kolom Kode DA Usulan belum tersedia. Jalankan V95_Tool_Usulan_Toko_Bermasalah_DA_Rekap_Migration.sql satu kali.');throw new Error(error.message||'Gagal membaca rekap.');}if(!data?.length)break;result.push(...data);from+=data.length;if(data.length<1000)break;}
       allRows=result;render();status(`${result.length.toLocaleString('id-ID')} usulan berhasil dimuat. ${filteredRows.length.toLocaleString('id-ID')} sesuai filter.`);
     }catch(e){status(e.message||String(e),true);}
     finally{if(button)button.disabled=false;}
@@ -4301,7 +4263,7 @@ init();
       const update={proposed_da_code:String(da.da_code),proposed_da_name:String(da.nama_da||''),problem_reason:reason,other_reason:other||null,updated_at:new Date().toISOString()};
       if(photo){update.photo_drive_file_id=newPhotoId;update.photo_file_name=`${editing.customer_code}.jpg`;}
       if(!v95Client||!v95Session)throw new Error('Sesi Supabase tidak tersedia.');
-      const {error}=await v95Client.from('customer_problem_proposals').update(update).eq('id',editing.id).eq('owner_id',v95Session.user.id);
+      const {error}=await v95Client.from('customer_problem_proposals').update(update).eq('id',editing.id).eq('owner_id',v95DataOwnerId());
       if(error)throw new Error(error.message||'Gagal menyimpan perubahan.');
       if(photo&&editing.photo_drive_file_id&&newPhotoId!==editing.photo_drive_file_id){try{await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(editing.photo_drive_file_id)}`,{method:'DELETE',headers:{Authorization:'Bearer '+token}});}catch(_){}}
       closeEditor();toast('Usulan toko bermasalah berhasil diperbarui.');await load();
@@ -4316,7 +4278,7 @@ init();
       // keep the Supabase row intact instead of deleting only half the record.
       const tokenPromise=r.photo_drive_file_id?(v95GoogleTokenIsValid()?Promise.resolve(v95GoogleAccessToken):v95RequestGoogleTokenFromGesture()):Promise.resolve('');
       const token=await tokenPromise;
-      const {error}=await v95Client.from('customer_problem_proposals').delete().eq('id',r.id).eq('owner_id',v95Session.user.id);
+      const {error}=await v95Client.from('customer_problem_proposals').delete().eq('id',r.id).eq('owner_id',v95DataOwnerId());
       if(error)throw new Error(error.message||'Gagal menghapus usulan.');
       let warning='';
       if(r.photo_drive_file_id){
@@ -4587,7 +4549,7 @@ init();
         }
       }
       const daName=String(da.nama_da||'');
-      const payload={owner_id:v95Session.user.id,depo,shop_name:shopName,address:address||null,district_code:districtCode,district_name:districtName,district_label:`${districtCode}-${districtName}`,da_code:String(da.da_code),da_name:daName,entry_date:entryDate,
+      const payload={owner_id:v95DataOwnerId(),depo,shop_name:shopName,address:address||null,district_code:districtCode,district_name:districtName,district_label:`${districtCode}-${districtName}`,da_code:String(da.da_code),da_name:daName,entry_date:entryDate,
         photo_lrr_drive_file_id:photos.LRR?.drive_file_id||null,photo_lrr_file_name:photos.LRR?.file_name||null,
         photo_ktp_drive_file_id:photos.KTP?.drive_file_id||null,photo_ktp_file_name:photos.KTP?.file_name||null,
         photo_npwp_drive_file_id:photos.NPWP?.drive_file_id||null,photo_npwp_file_name:photos.NPWP?.file_name||null,
@@ -4614,7 +4576,7 @@ init();
     for(;;){
       const {data,error}=await v95Client.from('customer_lb_entries')
         .select('id,owner_id,depo,shop_name,address,district_code,district_name,district_label,da_code,da_name,entry_date,ste_visited,ste_visit_date,photo_lrr_drive_file_id,photo_lrr_file_name,photo_ktp_drive_file_id,photo_ktp_file_name,photo_npwp_drive_file_id,photo_npwp_file_name,photo_spc_drive_file_id,photo_spc_file_name,drive_folder_id,created_at,updated_at')
-        .eq('owner_id',v95Session.user.id).eq('entry_date',date).order('created_at',{ascending:false}).range(from,from+499);
+        .eq('owner_id',v95DataOwnerId()).eq('entry_date',date).order('created_at',{ascending:false}).range(from,from+499);
       if(error){if(/does not exist|schema cache|could not find the table/i.test(error.message||''))throw new Error('Tabel customer_lb_entries belum tersedia. Jalankan V95_LB_Entry_Migration.sql satu kali di Supabase.');throw new Error(error.message||'Gagal mengambil rekap LB.');}
       if(!data?.length)break;all.push(...data);from+=data.length;if(data.length<500)break;
     }
@@ -4626,7 +4588,7 @@ init();
     const old=select.value;setRekapStatus('Mengambil daftar tanggal input LB…');
     try{
       const dateSet=new Set();let from=0;
-      for(;;){const {data,error}=await v95Client.from('customer_lb_entries').select('entry_date').eq('owner_id',v95Session.user.id).order('entry_date',{ascending:false}).range(from,from+999);if(error){if(/does not exist|schema cache|could not find the table/i.test(error.message||''))throw new Error('Tabel customer_lb_entries belum tersedia. Jalankan V95_LB_Entry_Migration.sql satu kali di Supabase.');throw new Error(error.message||'Gagal mengambil tanggal LB.');}if(!data?.length)break;data.forEach(x=>{if(x.entry_date)dateSet.add(String(x.entry_date));});from+=data.length;if(data.length<1000)break;}
+      for(;;){const {data,error}=await v95Client.from('customer_lb_entries').select('entry_date').eq('owner_id',v95DataOwnerId()).order('entry_date',{ascending:false}).range(from,from+999);if(error){if(/does not exist|schema cache|could not find the table/i.test(error.message||''))throw new Error('Tabel customer_lb_entries belum tersedia. Jalankan V95_LB_Entry_Migration.sql satu kali di Supabase.');throw new Error(error.message||'Gagal mengambil tanggal LB.');}if(!data?.length)break;data.forEach(x=>{if(x.entry_date)dateSet.add(String(x.entry_date));});from+=data.length;if(data.length<1000)break;}
       const dates=[...dateSet].sort((a,b)=>b.localeCompare(a));select.innerHTML='<option value="">Pilih tanggal input LB…</option>'+dates.map(d=>`<option value="${esc(d)}">${esc(dateLabel(d))}</option>`).join('');
       if(old&&dateSet.has(old))select.value=old;else if(selectDefault&&dates.length)select.value=dates[0];
       if(select.value)await loadRekap();else{lbCurrentRows=[];$('v95LbRekapTable').innerHTML='';setRekapStatus('Belum ada data Langganan Baru yang tersimpan.');$('v95LbExportZip').disabled=true;}
@@ -4658,7 +4620,7 @@ init();
     if(row.__steSaving)return;row.__steSaving=true;
     const normalized={...patch,updated_at:new Date().toISOString()};
     try{
-      const {error}=await v95Client.from('customer_lb_entries').update(normalized).eq('id',row.id).eq('owner_id',v95Session.user.id);
+      const {error}=await v95Client.from('customer_lb_entries').update(normalized).eq('id',row.id).eq('owner_id',v95DataOwnerId());
       if(error)throw new Error(error.message||'Gagal menyimpan status STE.');
       Object.assign(row,patch);
       const check=!!row.ste_visited||!!row.ste_visit_date;

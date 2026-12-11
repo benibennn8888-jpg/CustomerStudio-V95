@@ -1421,6 +1421,24 @@ body.v95-tools-modal-open{overflow:hidden}
 </style>
 
 <!-- V18.4 Master Sales append guard + DA.xlsx ordering; 821 reference codes -->
+
+<style id="v95-user-access-style">
+.v95-user-identity{display:inline-flex;align-items:center;gap:6px;background:var(--panel);border:1px solid var(--line);padding:7px 10px;border-radius:18px;font-size:11px;color:var(--ink);font-weight:700;white-space:nowrap}
+.v95-access-card{margin-bottom:14px}.v95-access-summary{grid-template-columns:repeat(4,minmax(0,1fr))}
+.v95-access-fields{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:10px}
+.v95-access-toggle{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0 14px}
+.v95-access-toggle label{display:flex;align-items:center;gap:8px;font-weight:700}.v95-access-toggle input{width:auto}
+.v95-access-module-title{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}
+.v95-access-module-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.v95-access-module{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:8px;padding:9px;background:var(--panel);font-size:12px}
+.v95-access-module input{width:auto;flex:0 0 auto}.v95-access-chip{display:inline-block;padding:3px 7px;border-radius:12px;background:#edf1ff;color:#3154df;font-size:10px;margin:2px 3px 2px 0}
+.v95-access-status-active{color:#087e58;font-weight:700}.v95-access-status-off{color:#b42335;font-weight:700}
+.v95-access-actions{display:flex;gap:6px;flex-wrap:wrap}.v95-access-actions button{padding:6px 9px;font-size:11px}
+.v95-access-guide{margin:12px 0;line-height:1.55}
+@media(max-width:800px){.v95-access-module-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.v95-access-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.v95-access-fields,.v95-access-module-grid{grid-template-columns:1fr}.v95-access-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.v95-access-module-title{align-items:flex-start}}
+</style>
+
 </head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
@@ -1441,10 +1459,11 @@ body.v95-tools-modal-open{overflow:hidden}
 <button data-page="inputSurveyPage"><span class="ico">▣</span>Input Survey</button>
 <button data-page="surveyLangganan"><span class="ico">▣</span>Survey Langganan</button>
 <button data-page="about"><span class="ico">⇧</span>Status & Bantuan</button>
+<button data-page="userAccessPage" style="display:none"><span class="ico">♙</span>Manajemen User</button>
 </nav><div class="sidefoot">Supabase Cloud · Google Drive<br>Customer Data Studio V95</div></aside>
 <main class="main">
 <header class="top"><div><div class="eyebrow">Customer data management</div><div class="title" id="pageTitle">Dashboard</div><div class="desc">Ringkasan data customer, sales, dan persebaran wilayah.</div></div>
-<div class="actions"><span class="status" id="dbStatus">Supabase belum terhubung</span><div class="v95-cloud-actions"><button id="v95SyncNow" type="button" title="Kirim perubahan lokal ke Supabase" disabled>↥ Sinkronkan</button><button id="v95RefreshData" type="button" title="Unduh perubahan database terbaru dari Supabase. Hanya dijalankan saat diminta." disabled>↻ Periksa update</button><button id="v95SignOut" type="button" disabled>Keluar</button></div><button id="themeBtn">☾ Tema</button></div></header>
+<div class="actions"><span class="status" id="dbStatus">Supabase belum terhubung</span><span id="v95UserIdentity" class="v95-user-identity" style="display:none"></span><div class="v95-cloud-actions"><button id="v95SyncNow" type="button" title="Kirim perubahan lokal ke Supabase" disabled>↥ Sinkronkan</button><button id="v95RefreshData" type="button" title="Unduh perubahan database terbaru dari Supabase. Hanya dijalankan saat diminta." disabled>↻ Periksa update</button><button id="v95SignOut" type="button" disabled>Keluar</button></div><button id="themeBtn">☾ Tema</button></div></header>
 <div class="toolbar"><span id="runtimeStatus" class="muted small">Menyiapkan SQLite WASM…</span></div>
 <section id="dashboard" class="page active">
  <div class="sectiontitle"><h2>Ringkasan Database</h2><span class="hint">Klik kartu untuk membuka data terkait</span></div>
@@ -2414,6 +2433,38 @@ body.v95-tools-modal-open{overflow:hidden}
 <section id="trafficPage" class="page"><div id="v95TrafficModule"></div></section>
 <section id="routePlannerPage" class="page"><div id="v95RoutePlannerModule"></div></section>
 <section id="about" class="page"><div class="card"><h2>Status Database</h2><div id="dbDetails" class="muted">Belum ada database aktif.</div><hr style="border:0;border-top:1px solid var(--line);margin:18px 0"><h3>Cara menggunakan</h3><ol><li>Buka file HTML ini menggunakan Chrome atau Edge.</li><li>Klik <b>Buka database SQLite</b>, lalu pilih <b>CustomerStudio_PWK_251126.sqlite</b>.</li><li>Database akan disimpan di penyimpanan browser pada komputer ini. Saat dibuka ulang, aplikasi mencoba memulihkan database otomatis.</li><li>Untuk memindahkan data ke komputer/browser lain, gunakan tombol <b>Backup SQLite</b>.</li></ol><p><b>Catatan teknis:</b> SQLite WASM memproses query di database, sehingga tabel tidak memuat seluruh 113 ribu penugasan ke halaman. Mesin SQLite tetap memuat file database ke memori WASM; hasil pencarian dan tampilan tabel dibatasi per halaman.</p><p class="small muted">Koneksi internet diperlukan saat pertama kali memuat library SQLite WASM, SheetJS/Leaflet (fitur terkait). Data database tersimpan lokal di browser setelah dibuka.</p></div></section>
+
+<section id="userAccessPage" class="page">
+ <div class="sectiontitle"><div><h2>Manajemen User & Hak Akses Modul</h2><span class="hint">Kelola akun staf dan tentukan modul yang boleh dibuka.</span></div><button type="button" id="v95AccessReload" class="secondary">Muat Ulang</button></div>
+ <div class="grid v95-access-summary">
+  <div class="card"><div class="kpi-label">Akun dalam tenant</div><div class="metric" id="v95AccessCount">—</div></div>
+  <div class="card"><div class="kpi-label">Akun aktif</div><div class="metric" id="v95AccessActiveCount">—</div></div>
+  <div class="card"><div class="kpi-label">Role saya</div><div class="metric" id="v95AccessMyRole">—</div></div>
+  <div class="card"><div class="kpi-label">Modul yang saya miliki</div><div class="metric" id="v95AccessMyModules">—</div></div>
+ </div>
+ <div class="card v95-access-card">
+  <div class="sectiontitle"><div><h3 id="v95AccessFormTitle">Tambah / Atur Pengguna</h3><span class="hint">User ID diambil dari Supabase Authentication setelah akun dibuat.</span></div><button type="button" id="v95AccessClear" class="secondary">Form Baru</button></div>
+  <form id="v95AccessForm">
+   <div class="filters v95-access-fields">
+    <label>User ID (UUID) <input id="v95AccessUserId" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off"></label>
+    <label>Email akun <input id="v95AccessEmail" type="email" required placeholder="nama@perusahaan.com"></label>
+    <label>Nama pengguna <input id="v95AccessName" required placeholder="Nama staf"></label>
+    <label>Role <select id="v95AccessRole"><option value="USER">User</option><option value="ADMIN">Admin</option></select></label>
+   </div>
+   <div class="v95-access-toggle"><label><input type="checkbox" id="v95AccessActive" checked> Akun aktif</label><span class="hint">Nonaktifkan akun untuk menghentikan akses saat login berikutnya / validasi sesi.</span></div>
+   <div class="v95-access-module-title"><b>Hak akses modul</b><span class="hint">Centang modul yang boleh digunakan akun ini. Owner selalu memiliki akses penuh.</span></div>
+   <div id="v95AccessModuleGrid" class="v95-access-module-grid"></div>
+   <div id="v95AccessStatus" class="notice">Buat akun terlebih dahulu di Supabase Authentication, lalu masukkan User ID dan emailnya di sini.</div>
+   <div class="actions"><button type="submit" class="primary" id="v95AccessSave">Simpan Hak Akses</button><button type="button" class="secondary" id="v95AccessCancel">Bersihkan Form</button></div>
+  </form>
+ </div>
+ <div class="card v95-access-card">
+  <div class="sectiontitle"><div><h3>Daftar Pengguna</h3><span class="hint">Akun yang terdaftar pada database CustomerStudio ini.</span></div><input id="v95AccessSearch" class="search" type="search" placeholder="Cari nama, email, atau role…" style="max-width:320px"></div>
+  <div id="v95AccessUsersTable" class="tablewrap"><div class="muted" style="padding:12px">Belum dimuat.</div></div>
+ </div>
+ <div class="notice v95-access-guide"><b>Alur membuat akun:</b> buat/invite pengguna di Supabase Dashboard → Authentication → Users. Salin User UID, lalu daftarkan di form ini. Password dikelola oleh Supabase Auth; CustomerStudio tidak menyimpan password dan tidak memerlukan service-role key di browser.</div>
+</section>
+<section id="noAccessPage" class="page"><div class="card"><h2>Belum Ada Modul yang Diizinkan</h2><p>Akun ini sudah masuk, tetapi Owner/Admin belum memberikan hak akses modul. Hubungi administrator CustomerStudio.</p><button type="button" class="secondary" id="v95NoAccessReload">Periksa Hak Akses</button></div></section>
 </main></div><div id="toast" class="toast" role="status"></div>
 <div id="v95ProblemProposalEditModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="v95ProblemProposalEditTitle">
  <div class="modalbox" style="max-width:720px">
@@ -2449,9 +2500,9 @@ body.v95-tools-modal-open{overflow:hidden}
  <div class="v95-auth-card">
   <div class="eyebrow">Customer data management</div>
   <h2>CustomerStudio V95</h2>
-  <p>Database utama tersimpan di Supabase. Foto toko dan kunjungan disimpan privat di Google Drive.</p>
+  <p>Masuk menggunakan akun CustomerStudio yang telah diaktifkan oleh Owner/Admin. Akses menu mengikuti hak modul akun.</p>
   <form id="v95LoginForm">
-   <label>Email pemilik<input id="v95LoginEmail" type="email" autocomplete="username" required placeholder="Email akun Supabase"></label>
+   <label>Email pengguna<input id="v95LoginEmail" type="email" autocomplete="username" required placeholder="Email akun Supabase"></label>
    <label>Password aplikasi<input id="v95LoginPassword" type="password" autocomplete="current-password" required placeholder="Password Supabase Auth"></label>
    <button type="submit" class="primary" id="v95LoginButton">Masuk ke CustomerStudio V95</button>
   </form>
@@ -3481,7 +3532,7 @@ function initSidebarToggle(){
  paint(hidden);
  btn.onclick=()=>{hidden=!document.body.classList.contains('sidebar-hidden');paint(hidden);try{localStorage.setItem(key,hidden?'1':'0')}catch(e){}};
 }
-function setPage(p){const titles={dashboard:'Dashboard',customers:'Data Customer',importPage:'Import Data',sales:'Master Sales',routeRecap:'Rekap Rute DA',cover:'Area Cover',mapPage:'Peta Persebaran',myMapsPage:'My Maps Generator',moveRoutePage:'Pindah Rute & Cross Divisi',trafficPage:'Trafik Kiriman',routePlannerPage:'Route Planner ASP',about:'Status & Bantuan'};if($('pageTitle'))$('pageTitle').textContent=titles[p]||'Customer Data Studio';document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===p));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===p));if(p==='mapPage')setTimeout(()=>{if(map)map.invalidateSize(true)},250);if(p==='importPage'&&db){try{customerClearRefresh()}catch(e){console.warn('Panel pengelolaan customer:',e)}}if(p==='moveRoutePage'&&db){try{mvLoadHistory()}catch(e){console.warn(e)}}if(p==='trafficPage'&&db){try{window.v95TrafficOpen?.()}catch(e){console.warn('Trafik Kiriman:',e)}}if(p==='routePlannerPage'){try{window.v95RoutePlannerOpen?.()}catch(e){console.warn('Route Planner ASP:',e)}}if(db&&['customers','sales','cover','mapPage','myMapsPage','routeRecap'].includes(p)&&!window.__v95BaseFiltersReady){fillFilters();window.__v95BaseFiltersReady=true;}if(p==='dashboard'&&db){try{dashboard()}catch(e){console.warn(e)}}if(p==='customers'&&db){refreshScopedFilters('fDepo','fDiv','fTeam','fDA','assignments');v95RefreshCustomerLinkedFilters(false);refreshRouteWeekFilters('fDepo','fDiv','fTeam','fDA','fHp','fMinggu');loadCustomers()}if(p==='sales'&&db){refreshScopedFilters('salesDepo','salesDiv',null,'salesDA','sales');loadSales()}if(p==='cover'&&db)loadCover();if(p==='routeRecap'&&db){rrFillFilters();rrLoadSettings();rrUpdateLegend();rrRefreshAddDA();rrBuild()}}
+function setPage(p){const titles={dashboard:'Dashboard',customers:'Data Customer',importPage:'Import Data',sales:'Master Sales',routeRecap:'Rekap Rute DA',cover:'Area Cover',mapPage:'Peta Persebaran',myMapsPage:'My Maps Generator',moveRoutePage:'Pindah Rute & Cross Divisi',trafficPage:'Trafik Kiriman',routePlannerPage:'Route Planner ASP',userAccessPage:'Manajemen User',noAccessPage:'Akses Belum Diberikan',about:'Status & Bantuan'};if($('pageTitle'))$('pageTitle').textContent=titles[p]||'Customer Data Studio';document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===p));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===p));if(p==='mapPage')setTimeout(()=>{if(map)map.invalidateSize(true)},250);if(p==='importPage'&&db){try{customerClearRefresh()}catch(e){console.warn('Panel pengelolaan customer:',e)}}if(p==='moveRoutePage'&&db){try{mvLoadHistory()}catch(e){console.warn(e)}}if(p==='trafficPage'&&db){try{window.v95TrafficOpen?.()}catch(e){console.warn('Trafik Kiriman:',e)}}if(p==='routePlannerPage'){try{window.v95RoutePlannerOpen?.()}catch(e){console.warn('Route Planner ASP:',e)}}if(db&&['customers','sales','cover','mapPage','myMapsPage','routeRecap'].includes(p)&&!window.__v95BaseFiltersReady){fillFilters();window.__v95BaseFiltersReady=true;}if(p==='dashboard'&&db){try{dashboard()}catch(e){console.warn(e)}}if(p==='customers'&&db){refreshScopedFilters('fDepo','fDiv','fTeam','fDA','assignments');v95RefreshCustomerLinkedFilters(false);refreshRouteWeekFilters('fDepo','fDiv','fTeam','fDA','fHp','fMinggu');loadCustomers()}if(p==='sales'&&db){refreshScopedFilters('salesDepo','salesDiv',null,'salesDA','sales');loadSales()}if(p==='cover'&&db)loadCover();if(p==='routeRecap'&&db){rrFillFilters();rrLoadSettings();rrUpdateLegend();rrRefreshAddDA();rrBuild()}}
 function initMap(){
  if(map||!window.L)return;
  map=L.map('map',{preferCanvas:true}).setView([-7.45,109.25],10);
@@ -9679,7 +9730,7 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261210-master-kecamatan-v1"></script>
+<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261211-v20-12-16-user-access"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261210-v20-11-rkp-depot-performance"></script>
@@ -9943,4 +9994,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 })();
 </script>
 
+<script src="v95-integration-user-access-20261211.js?v=20261211-v20-12-16-user-access"></script>
 </body></html>
