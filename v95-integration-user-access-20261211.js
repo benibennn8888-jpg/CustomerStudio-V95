@@ -19,6 +19,7 @@
     ['masterKecamatanPage','Master Kecamatan'],
     ['routePlannerPage','Route Planner ASP'],
     ['lpdPage','LPD'],
+    ['dwkPage','Laporan DWK'],
     ['inputSurveyPage','Input Survey'],
     ['surveyLangganan','Survey Langganan'],
     ['about','Status & Bantuan']
