@@ -510,10 +510,10 @@
     state.dayName = derived.dayName;
     state.sourceInfo = combined.sourceInfo;
     state.recordsByDepot = combined.depots;
-    renderLLCrosscheck();
     state.salesByDepot = salesByDepot;
     state.reports = reports;
     state.ready = true;
+    renderLLCrosscheck();
     renderSummary(combined, derived);
     renderReasonTable();
     renderOutputs();
