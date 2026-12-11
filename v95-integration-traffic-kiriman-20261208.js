@@ -1,4 +1,4 @@
-/* CustomerStudio V95 — Trafik Kiriman V20.6
+/* CustomerStudio V95 — Trafik Kiriman V20.12.28
    DB LL includes all active AB2/AB3/AB4 assignments, starts ASIS from resolved
    Pecah Wilayah TOBE coordinates, and derives DB LL TOBE from Traffic TOBE switches.
    DB LL view pages 50 rows at a time; export and schedule aggregation retain all rows. */
@@ -6,7 +6,7 @@
   'use strict';
   if(window.__v95TrafficModuleInstalled)return;
   window.__v95TrafficModuleInstalled=true;
-  window.__v95TrafficModuleVersion='20.10';
+  window.__v95TrafficModuleVersion='20.12.28';
   const $=id=>document.getElementById(id);
   const esc=s=>typeof window.v95Esc==='function'?window.v95Esc(s):String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const norm=s=>String(s??'').trim().toUpperCase().replace(/\s+/g,' ');
@@ -81,7 +81,7 @@
     db.exec(`CREATE TABLE IF NOT EXISTS traffic_asp(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT);
       CREATE TABLE IF NOT EXISTS traffic_asp_area(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT);
       CREATE TABLE IF NOT EXISTS traffic_asp_tobe(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT);
-      CREATE TABLE IF NOT EXISTS traffic_asp_area_tobe(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT);
+      CREATE TABLE IF NOT EXISTS traffic_asp_area_tobe(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT,kemendagri TEXT);
       CREATE TABLE IF NOT EXISTS traffic_dbll_sample(id TEXT PRIMARY KEY,depo TEXT,customer_code TEXT,customer_label TEXT,district_label TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe TEXT,route_asis TEXT,route_tobe TEXT,week_asis TEXT,week_tobe TEXT);
       CREATE TABLE IF NOT EXISTS traffic_plan_dbll_source(plan_id TEXT PRIMARY KEY,source_file TEXT,rows_json TEXT NOT NULL,row_count INTEGER DEFAULT 0,imported_at TEXT);
       CREATE TABLE IF NOT EXISTS traffic_da_cover(id TEXT PRIMARY KEY,depo TEXT,divisi TEXT,da_label TEXT,da_code TEXT,district_label TEXT,district_key TEXT,source_order INTEGER,updated_at TEXT);
@@ -96,10 +96,12 @@
       CREATE INDEX IF NOT EXISTS idx_traffic_plan_depo ON traffic_plans(depo,updated_at);
       CREATE INDEX IF NOT EXISTS idx_traffic_items_plan ON traffic_plan_items(plan_id,scenario,week_code,route_no,asp_code,sort_no);
       CREATE INDEX IF NOT EXISTS idx_traffic_items_da ON traffic_plan_items(plan_id,da_code,week_code,route_no);`);
+    const areaTobeCols=localRows('PRAGMA table_info(traffic_asp_area_tobe)').map(x=>String(x.name));
+    if(!areaTobeCols.includes('kemendagri'))db.run('ALTER TABLE traffic_asp_area_tobe ADD COLUMN kemendagri TEXT');
     const planCols=localRows('PRAGMA table_info(traffic_plans)').map(x=>x.name);
     if(!planCols.includes('reference_signature'))db.run('ALTER TABLE traffic_plans ADD COLUMN reference_signature TEXT');
   }
-  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.10 · ${msg||''}`;n.dataset.moduleVersion='20.10';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
+  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.12.28 · ${msg||''}`;n.dataset.moduleVersion='20.12.28';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
   function setBusy(flag,label){isBusy=!!flag;['v95TrafficBuild','v95TrafficExport','v95TrafficSave','v95TrafficDeletePlan','v95TrafficAutoShift','v95TrafficUndoShift','v95TrafficClearShifts'].forEach(id=>{const b=$(id);if(b)b.disabled=isBusy;});if(!isBusy){const hasShifts=currentItems.some(isManualRouteSwitchChange),hasHistory=currentItems.some(x=>x.scenario==='SHIFT_HISTORY');const undo=$('v95TrafficUndoShift'),clear=$('v95TrafficClearShifts'),auto=$('v95TrafficAutoShift');if(undo)undo.disabled=!(hasShifts||hasHistory);if(clear)clear.disabled=!(hasShifts||hasHistory);if(auto)auto.disabled=!(currentPlanId&&currentItems.some(x=>x.scenario==='TOBE'));const del=$('v95TrafficDeletePlan');if(del)del.disabled=!currentPlanId;}if(label)setStatus(label);}
   function setTab(name){
     activeTab=name;
@@ -131,7 +133,7 @@
     const data={
       depo,
       aspTobe:read('SELECT asp_code,asp_name,nopol,vehicle_type,active,display_order FROM traffic_asp_tobe WHERE depo=? ORDER BY display_order,asp_code',[depo]),
-      areaTobe:read('SELECT asp_code,district_key,podes,kine,distance_km FROM traffic_asp_area_tobe WHERE depo=? ORDER BY source_order,asp_code,district_key',[depo]),
+      areaTobe:read('SELECT asp_code,district_key,podes,kemendagri,kine,distance_km FROM traffic_asp_area_tobe WHERE depo=? ORDER BY source_order,asp_code,district_key',[depo]),
       daKecTobe:read('SELECT id,divisi,team,kec1,kec2,da_asis,da_tobe,asp_cover,active FROM pw_area_map WHERE upper(trim(depo))=upper(trim(?)) ORDER BY id',[depo])
     };
     // Persist a compact deterministic digest of the active target-area and DA-KEC references.
@@ -363,7 +365,7 @@
         da_tobe:daTobe,rute_tobe:String(routeTobe),pekan_tobe:weekTobe,da_name_tobe:daNameTobe,da_tobe_label:daTobe+(daNameTobe?'-'+daNameTobe:''),
         urut:cell(row,'URUT'),gps:cell(row,'TITIKGPS'),gps_lat:null,gps_lon:null,hb:cell(row,'HB'),
         no_identitas:cell(row,'NOIDENTITAS'),status_customer:cell(row,'STATUSCUSTOMER'),tipe_rute:cell(row,'TIPERUTE'),
-        depo,area:cell(row,'AREA'),team:cell(row,'TEAM'),divisi,asp_cover,sumber_proses:''
+        depo,area:cell(row,'AREA'),team:cell(row,'TEAM'),divisi,asp_cover:aspCover,sumber_proses:''
       });
       depots.add(depo);divisions.add(divisi);
     }
