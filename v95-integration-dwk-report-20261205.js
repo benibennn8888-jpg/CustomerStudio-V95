@@ -138,8 +138,8 @@
               <div><h3>2. Crosscheck LL Database vs File DWK</h3><div class="hint" style="margin-top:4px">LL TXT dihitung dari customer unik yang tercatat pada daftar kunjungan per DA. Selisih positif berarti LL pada TXT lebih banyak daripada database.</div></div>
               <span id="dwkLlCheckCount" class="hint">Belum ada data.</span>
             </div>
-            <div class="dwk-ll-check-intro">LL Database = jumlah customer aktif pada penugasan sesuai depo, rute, pekan, dan DA. LL TXT = jumlah customer unik dari file DWK yang diunggah. Kolom LL Dipakai dapat diedit; nilai manual akan masuk ke perhitungan % CALL, LB, total LL, dan gambar laporan.</div>
-            <div class="dwk-table-wrap"><table class="dwk-table dwk-ll-table"><thead><tr><th>Depo</th><th>Kode DA</th><th>Nama DA</th><th>Divisi</th><th>LL Database</th><th>LL pada TXT</th><th>Selisih TXT - DB</th><th>LL Dipakai (edit)</th><th>Sumber</th><th>Reset</th></tr></thead><tbody id="dwkLlCheckRows"><tr><td colspan="10" class="dwk-muted">Proses file TXT untuk membandingkan LL.</td></tr></tbody></table></div>
+            <div class="dwk-ll-check-intro">LL Database = jumlah customer aktif pada penugasan sesuai depo, rute, pekan, dan DA. LL TXT (unik) = jumlah customer unik yang tercatat pada file DWK untuk DA tersebut. Kolom LL Dipakai dapat diedit; koreksi tersimpan otomatis di browser ini dan akan masuk ke perhitungan % CALL, LB, total LL, serta gambar laporan.</div>
+            <div class="dwk-table-wrap"><table class="dwk-table dwk-ll-table"><thead><tr><th>Depo</th><th>Kode DA</th><th>Nama DA</th><th>Divisi</th><th>LL Database</th><th>LL pada TXT (unik)</th><th>Selisih TXT - DB</th><th>LL Dipakai (edit)</th><th>Sumber</th><th>Reset</th></tr></thead><tbody id="dwkLlCheckRows"><tr><td colspan="10" class="dwk-muted">Proses file TXT untuk membandingkan LL.</td></tr></tbody></table></div>
           </div>
 
           <div class="card dwk-card" id="dwkReasonCard">
