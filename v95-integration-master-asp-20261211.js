@@ -1,10 +1,11 @@
-/* CustomerStudio V95 V20.12.22 — Master ASP Delete + shared Area ASP TOBE source.
+/* CustomerStudio V95 V20.12.26 — Master ASP + Master Kecamatan dropdown integration.
    Reuses traffic_asp_tobe and traffic_asp_area_tobe so Trafik Kiriman and
    Route Planner read one authoritative roster/cover dataset. */
 (function installV95MasterAsp(){
   'use strict';
   if(window.__v95MasterAspInstalled)return;
   window.__v95MasterAspInstalled=true;
+  window.__v95MasterAspVersion='20.12.26';
   const $=id=>document.getElementById(id);
   const esc=s=>typeof window.v95Esc==='function'?window.v95Esc(s):String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const clean=s=>String(s??'').trim();
@@ -314,7 +315,7 @@
       const code=safeCode(a.asp_code),meta=localRows('SELECT nopol FROM traffic_asp_tobe WHERE depo=? AND asp_code=?',[depo,code])[0];
       if(!meta)throw new Error(`ASP ${code} tidak ditemukan setelah penyimpanan roster.`);
       const district=clean(a.district_label),dkey=keyDistrict(district),districtMaster=resolveMasterDistrict(district,a.podes);
-      const podes=clean(a.podes||districtMaster?.podes)||'0',kemendagri=clean(a.kemendagri||districtMaster?.kemendagri);
+      const podes=clean(districtMaster?.podes||a.podes)||'0',kemendagri=clean(a.kemendagri||districtMaster?.kemendagri);
       const old=localRows('SELECT id,source_order FROM traffic_asp_area_tobe WHERE upper(trim(depo))=upper(trim(?)) AND district_key=? LIMIT 1',[depo,dkey])[0];
       const id=old?.id||makeId('AREA',depo,kemendagri||dkey),sourceOrder=old?Number(old.source_order)||n:n++;
       db.run('INSERT OR REPLACE INTO traffic_asp_area_tobe(id,asp_code,depo,district_label,district_key,podes,kine,distance_km,source_order,updated_at,kemendagri) VALUES(?,?,?,?,?,?,?,?,?,?,?)',[id,code,depo,district,dkey,podes,kineFromNopol(meta.nopol),Number(a.distance_km)||0,sourceOrder,now,kemendagri]);
