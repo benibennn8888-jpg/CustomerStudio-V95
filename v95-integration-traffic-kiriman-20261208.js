@@ -1963,13 +1963,14 @@
     }
 
     const customerRows=[];
+    const usesTobeDbll=dbllSource!=='ASIS';
     for(const r of dbllRows){
       const code=String(r.customer_code||'').trim();
       const label=String(r.customer_label||'').trim();
-      const route=String(dbllSource==='TOBE'?r.rute_tobe:r.route_no||'').trim();
-      const rawWeek=String(dbllSource==='TOBE'?r.pekan_tobe:r.week_code||'').replace(/\s/g,'').replace(/[–—−]/g,'-');
+      const route=String(usesTobeDbll?r.rute_tobe:r.route_no||'').trim();
+      const rawWeek=String(usesTobeDbll?r.pekan_tobe:r.week_code||'').replace(/\s/g,'').replace(/[–—−]/g,'-');
       const slots=rawWeek==='1-2-3-4'?['1-3','2-4']:[rawWeek];
-      const sales=String(dbllSource==='TOBE'?r.da_tobe:r.da_code||'').trim();
+      const sales=String(usesTobeDbll?r.da_tobe:r.da_code||'').trim();
       if(!code||!sales||Number(route)<1||Number(route)>6)continue;
       for(const week of slots){
         if(!['1-3','2-4'].includes(week))continue;
@@ -1977,7 +1978,7 @@
           code,name:label.toUpperCase().startsWith((code+'-').toUpperCase())?label.slice(code.length+1):label,
           address:String(r.alamat||''),kecamatan:String(r.district_label||''),kelurahan:String(r.kelurahan||''),
           lk:String(r.lk||''),nuk:String(r.nuk||''),route,week,sales,
-          daName:String(dbllSource==='TOBE'?(r.da_name_asis||r.da_tobe_label||r.da_asis_label||r.da_tobe||r.da_asis):(r.da_name||r.da_code||'')),
+          daName:String(usesTobeDbll?(r.da_name_asis||r.da_tobe_label||r.da_asis_label||r.da_tobe||r.da_asis):(r.da_name||r.da_code||'')),
           depo:String(r.depo||depo),area:String(r.area||''),team:String(r.team||''),divisi:String(r.divisi||''),
           urut:r.urut||'',gps:String(r.gps||''),gpsLat:r.gps_lat??null,gpsLon:r.gps_lon??null,
           hb:r.hb||'',noIdentitas:r.no_identitas||'',assignmentId:r.assignment_id??null,
