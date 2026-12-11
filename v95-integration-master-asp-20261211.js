@@ -162,7 +162,7 @@
   }
   function fillAreaForm(a){
     $('masterAspEditAreaId').value=a.id;$('masterAspAreaDepo').value=a.depo||selectedDepo();renderAspCoverSelect(a.asp_code);
-    renderMasterDistrictSelect({kemendagri:a.kemendagri||'',district:a.district_label||'',podes:a.podes||'0'});$('masterAspPodes').value=clean(a.podes)||'0';$('masterAspKm').value=Number(a.distance_km||0);
+    renderMasterDistrictSelect({kemendagri:a.kemendagri||'',district:a.district_label||'',podes:a.podes||'0'});$('masterAspKm').value=Number(a.distance_km||0);
     $('masterAspAreaFormTitle').textContent='Edit Kecamatan Cover';$('masterAspAreaForm')?.scrollIntoView({behavior:'smooth',block:'center'});
   }
   async function saveAsp(){
@@ -313,10 +313,11 @@
     for(const a of coverRows){
       const code=safeCode(a.asp_code),meta=localRows('SELECT nopol FROM traffic_asp_tobe WHERE depo=? AND asp_code=?',[depo,code])[0];
       if(!meta)throw new Error(`ASP ${code} tidak ditemukan setelah penyimpanan roster.`);
-      const district=clean(a.district_label),dkey=keyDistrict(district);
+      const district=clean(a.district_label),dkey=keyDistrict(district),districtMaster=resolveMasterDistrict(district,a.podes);
+      const podes=clean(a.podes||districtMaster?.podes)||'0',kemendagri=clean(a.kemendagri||districtMaster?.kemendagri);
       const old=localRows('SELECT id,source_order FROM traffic_asp_area_tobe WHERE upper(trim(depo))=upper(trim(?)) AND district_key=? LIMIT 1',[depo,dkey])[0];
-      const id=old?.id||makeId('AREA',depo,dkey),sourceOrder=old?Number(old.source_order)||n:n++;
-      db.run('INSERT OR REPLACE INTO traffic_asp_area_tobe(id,asp_code,depo,district_label,district_key,podes,kine,distance_km,source_order,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)',[id,code,depo,district,dkey,clean(a.podes),kineFromNopol(meta.nopol),Number(a.distance_km)||0,sourceOrder,now]);
+      const id=old?.id||makeId('AREA',depo,kemendagri||dkey),sourceOrder=old?Number(old.source_order)||n:n++;
+      db.run('INSERT OR REPLACE INTO traffic_asp_area_tobe(id,asp_code,depo,district_label,district_key,podes,kine,distance_km,source_order,updated_at,kemendagri) VALUES(?,?,?,?,?,?,?,?,?,?,?)',[id,code,depo,district,dkey,podes,kineFromNopol(meta.nopol),Number(a.distance_km)||0,sourceOrder,now,kemendagri]);
     }
   }
   async function applyImport(){
