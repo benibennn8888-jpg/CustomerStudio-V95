@@ -1,4 +1,4 @@
-/* CustomerStudio V95 V20.12.21 — Master ASP + shared Area ASP TOBE source.
+/* CustomerStudio V95 V20.12.22 — Master ASP Delete + shared Area ASP TOBE source.
    Reuses traffic_asp_tobe and traffic_asp_area_tobe so Trafik Kiriman and
    Route Planner read one authoritative roster/cover dataset. */
 (function installV95MasterAsp(){
@@ -94,7 +94,7 @@
     if($('masterAspRosterCount'))$('masterAspRosterCount').textContent=fmt(asps.length);
     if($('masterAspAreaCount'))$('masterAspAreaCount').textContent=fmt(covers.length);
     const rosterHost=$('masterAspRosterTable');
-    if(rosterHost)rosterHost.innerHTML=asps.length?`<div class="tablewrap"><table><thead><tr><th>ASP TOBE</th><th>Nama ASP</th><th>Depo</th><th>Nopol</th><th>Tipe Kendaraan</th><th>KINE</th><th>Cover</th><th>Status</th><th>Aksi</th></tr></thead><tbody>${asps.map(a=>`<tr><td><b>${esc(a.asp_code)}</b></td><td>${esc(a.asp_name||'')}</td><td>${esc(a.depo||'')}</td><td>${esc(a.nopol||'')}</td><td>${esc(({DOUBLE:'Double',ENGKEL:'Engkel',L300:'L300'})[norm(a.vehicle_type)]||a.vehicle_type||'')}</td><td><code>${esc(kineFromNopol(a.nopol))}</code></td><td>${fmt(covers.filter(x=>x.asp_code===a.asp_code).length)}</td><td>${Number(a.active)===0?'<span class="pill">Nonaktif</span>':'<span class="pill success">Aktif</span>'}</td><td><button type="button" data-masterasp-edit="${esc(a.asp_code)}">Edit</button> <button type="button" data-masterasp-toggle="${esc(a.asp_code)}">${Number(a.active)===0?'Aktifkan':'Nonaktifkan'}</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Belum ada roster ASP pada Depo ini. Gunakan Pulihkan Data Acuan atau Import Excel.</div>';
+    if(rosterHost)rosterHost.innerHTML=asps.length?`<div class="tablewrap"><table><thead><tr><th>ASP TOBE</th><th>Nama ASP</th><th>Depo</th><th>Nopol</th><th>Tipe Kendaraan</th><th>KINE</th><th>Cover</th><th>Status</th><th>Aksi</th></tr></thead><tbody>${asps.map(a=>`<tr><td><b>${esc(a.asp_code)}</b></td><td>${esc(a.asp_name||'')}</td><td>${esc(a.depo||'')}</td><td>${esc(a.nopol||'')}</td><td>${esc(({DOUBLE:'Double',ENGKEL:'Engkel',L300:'L300'})[norm(a.vehicle_type)]||a.vehicle_type||'')}</td><td><code>${esc(kineFromNopol(a.nopol))}</code></td><td>${fmt(covers.filter(x=>x.asp_code===a.asp_code).length)}</td><td>${Number(a.active)===0?'<span class="pill">Nonaktif</span>':'<span class="pill success">Aktif</span>'}</td><td><button type="button" data-masterasp-edit="${esc(a.asp_code)}">Edit</button> <button type="button" data-masterasp-toggle="${esc(a.asp_code)}">${Number(a.active)===0?'Aktifkan':'Nonaktifkan'}</button> <button type="button" class="masp-delete" data-masterasp-delete="${esc(a.asp_code)}">Hapus</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Belum ada roster ASP pada Depo ini. Gunakan Pulihkan Data Acuan atau Import Excel.</div>';
     const areaHost=$('masterAspAreaTable');
     if(areaHost)areaHost.innerHTML=covers.length?`<div class="tablewrap"><table><thead><tr><th>DEPO</th><th>KECAMATAN</th><th>PODES</th><th>KM</th><th>ASP Cover</th><th>KINE</th><th>Aksi</th></tr></thead><tbody>${covers.map(a=>`<tr><td>${esc(a.depo)}</td><td><b>${esc(a.district_label)}</b></td><td>${esc(a.podes||'')}</td><td>${fmt(a.distance_km)}</td><td><select data-masterasp-move="${esc(a.id)}" aria-label="ASP Cover untuk ${esc(a.district_label)}">${roster(depo,true).filter(m=>Number(m.active)!==0||m.asp_code===a.asp_code).map(m=>`<option value="${esc(m.asp_code)}" ${m.asp_code===a.asp_code?'selected':''}>${esc((m.asp_name||m.asp_code)+(Number(m.active)===0?' (Nonaktif)':''))}</option>`).join('')}</select></td><td><code>${esc(kineFromNopol(a.nopol||''))}</code></td><td><button type="button" data-masterasp-edit-area="${esc(a.id)}">Edit</button> <button type="button" data-masterasp-delete-area="${esc(a.id)}">Hapus</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Belum ada Kecamatan Cover untuk Depo ini.</div>';
     renderAspCoverSelect($('masterAspAreaCover')?.value||'');
@@ -148,6 +148,37 @@
     const active=Number(a.active)===0?1:0;
     db.run('UPDATE traffic_asp_tobe SET active=?,updated_at=? WHERE depo=? AND asp_code=?',[active,stamp(),depo,code]);
     await saveAndNotify(depo,`ASP ${a.asp_name} ${active?'diaktifkan':'dinonaktifkan'}.`);render();
+  }
+  async function deleteAsp(code){
+    const depo=selectedDepo();
+    const a=roster(depo,true).find(x=>norm(x.asp_code)===norm(code));
+    if(!a)return;
+    const covers=localRows(`SELECT id,district_label FROM traffic_asp_area_tobe
+      WHERE upper(trim(depo))=upper(trim(?)) AND upper(trim(asp_code))=upper(trim(?))
+      ORDER BY source_order,district_label`,[depo,a.asp_code]);
+    const coverText=covers.length
+      ? `\n\n${covers.length} kecamatan cover milik ASP ini juga akan dihapus dari Area ASP TOBE.`
+      : '\n\nASP ini tidak memiliki kecamatan cover.';
+    const historyText='\n\nRiwayat/simulasi Trafik yang sudah tersimpan tidak ikut dihapus. Simulasi aktif perlu dibangun ulang setelah perubahan Master ASP.';
+    if(!confirm(`Hapus ASP ${a.asp_name||a.asp_code} (${a.asp_code}) dari Depo ${depo}?${coverText}${historyText}`))return;
+    const wasEditing=norm($('masterAspEditCode')?.value)===norm(a.asp_code);
+    db.run('BEGIN');
+    try{
+      // Remove dependent cover rows first to avoid orphan ASP references.
+      db.run(`DELETE FROM traffic_asp_area_tobe
+        WHERE upper(trim(depo))=upper(trim(?)) AND upper(trim(asp_code))=upper(trim(?))`,[depo,a.asp_code]);
+      db.run(`DELETE FROM traffic_asp_tobe
+        WHERE upper(trim(depo))=upper(trim(?)) AND upper(trim(asp_code))=upper(trim(?))`,[depo,a.asp_code]);
+      db.run('COMMIT');
+    }catch(err){
+      try{db.run('ROLLBACK')}catch(_){}
+      throw err;
+    }
+    if(wasEditing)clearAspForm();
+    await saveAndNotify(depo,`ASP ${a.asp_name||a.asp_code} dihapus bersama ${covers.length} kecamatan cover.`);
+    renderDepoOptions();
+    if($('masterAspDepoFilter'))$('masterAspDepoFilter').value=depo;
+    render();
   }
   async function saveArea(){
     ensureTables();const depo=clean($('masterAspAreaDepo')?.value),district=clean($('masterAspDistrict')?.value),podes=clean($('masterAspPodes')?.value),km=Number($('masterAspKm')?.value||0),asp=clean($('masterAspAreaCover')?.value),editId=clean($('masterAspEditAreaId')?.value);
@@ -281,6 +312,8 @@
       #v95MasterAspModule .masp-status{font-size:12px;color:var(--muted);margin-top:8px;white-space:pre-wrap}
       #v95MasterAspModule .masp-table{overflow:auto;max-width:100%}#v95MasterAspModule table{width:100%;border-collapse:collapse;font-size:12px}#v95MasterAspModule th,#v95MasterAspModule td{padding:8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}#v95MasterAspModule th{background:var(--soft,var(--bg))}
       #v95MasterAspModule code{font-size:11px;background:var(--soft,var(--bg));padding:3px 5px;border-radius:5px}
+      #v95MasterAspModule .masp-delete{background:#fee2e2;color:#991b1b;border:1px solid #fecaca}
+      #v95MasterAspModule .masp-delete:hover{background:#fecaca}
       @media(max-width:900px){#v95MasterAspModule .masp-grid{grid-template-columns:1fr}#v95MasterAspModule .masp-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
       @media(max-width:520px){#v95MasterAspModule .masp-fields{grid-template-columns:1fr}}
     </style>
@@ -329,7 +362,8 @@
     $('masterAspImportApply').addEventListener('click',()=>applyImport().catch(err=>showStatus(err.message,true)));
     $('masterAspRosterTable').addEventListener('click',e=>{
       const edit=e.target.closest('[data-masterasp-edit]');if(edit){const a=roster(selectedDepo(),true).find(x=>x.asp_code===edit.dataset.masteraspEdit);if(a)fillAspForm(a);return;}
-      const toggle=e.target.closest('[data-masterasp-toggle]');if(toggle)toggleAsp(toggle.dataset.masteraspToggle).catch(err=>showStatus(err.message,true));
+      const toggle=e.target.closest('[data-masterasp-toggle]');if(toggle){toggleAsp(toggle.dataset.masteraspToggle).catch(err=>showStatus(err.message,true));return;}
+      const del=e.target.closest('[data-masterasp-delete]');if(del)deleteAsp(del.dataset.masteraspDelete).catch(err=>showStatus(err.message,true));
     });
     $('masterAspAreaTable').addEventListener('click',e=>{
       const edit=e.target.closest('[data-masterasp-edit-area]');if(edit){const a=localRows('SELECT * FROM traffic_asp_area_tobe WHERE id=?',[edit.dataset.masteraspEditArea])[0];if(a)fillAreaForm(a);return;}
