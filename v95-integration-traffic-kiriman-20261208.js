@@ -1775,7 +1775,7 @@
       #v95TrafficModule .v95-traffic-admin-map-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:9px}
       #v95TrafficModule .v95-traffic-admin-map-head>div{display:flex;flex-direction:column;gap:2px}
       #v95TrafficModule .v95-traffic-admin-map-head span{font-size:11px;color:var(--muted)}
-      #v95TrafficModule .v95-traffic-admin-map{height:460px;min-height:360px;width:100%;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#fff}
+      #v95TrafficModule .v95-traffic-admin-map{height:540px;min-height:420px;width:100%;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#fff}
       #v95TrafficModule .v95-traffic-admin-map.leaflet-container{background:#fff!important}
       #v95TrafficModule .v95-traffic-admin-map .leaflet-pane{background:transparent}
       #v95TrafficModule .v95-traffic-map-popup{min-width:190px;font-size:12px;color:#172033}
@@ -1794,8 +1794,8 @@
       #v95TrafficModule .v95-traffic-admin-legend>b{display:block;margin-bottom:4px}
       #v95TrafficModule .v95-traffic-admin-legend>div{display:flex;align-items:center;gap:6px;white-space:nowrap}
       #v95TrafficModule .v95-traffic-admin-legend i{display:inline-block;width:11px;height:11px;border:1px solid #64748b;border-radius:2px;flex:0 0 11px}
-      @media(max-width:1050px){#v95TrafficModule .v95-traffic-area-top-grid{grid-template-columns:minmax(0,1fr)}#v95TrafficModule .v95-traffic-admin-map{height:420px;min-height:320px}}
-      @media(max-width:620px){#v95TrafficModule .v95-traffic-area-section{padding:8px}#v95TrafficModule .v95-traffic-admin-map{height:360px;min-height:300px}#v95TrafficModule .v95-traffic-admin-label{font-size:9px!important}}
+      @media(max-width:1050px){#v95TrafficModule .v95-traffic-area-top-grid{grid-template-columns:minmax(0,1fr)}#v95TrafficModule .v95-traffic-admin-map{height:470px;min-height:360px}}
+      @media(max-width:620px){#v95TrafficModule .v95-traffic-area-section{padding:8px}#v95TrafficModule .v95-traffic-admin-map{height:410px;min-height:340px}#v95TrafficModule .v95-traffic-admin-label{font-size:9px!important}}
       #v95TrafficModule .v95-traffic-dbll-pager{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:11px;color:var(--muted)}
       #v95TrafficModule .v95-traffic-dbll-pager>div{display:flex;gap:6px}
       #v95TrafficModule .v95-traffic-actions{display:flex;gap:7px;flex-wrap:wrap;align-items:end}
