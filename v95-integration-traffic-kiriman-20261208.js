@@ -822,7 +822,7 @@
       }
 
       host.innerHTML='';
-      const map=L.map(host,{preferCanvas:true,scrollWheelZoom:false,zoomControl:true});
+      const map=L.map(host,{preferCanvas:true,scrollWheelZoom:false,zoomControl:true,attributionControl:false});
       areaTobeAdminMap=map;
       map.getContainer().style.background='#ffffff';
       map.getContainer().style.backgroundImage='none';
