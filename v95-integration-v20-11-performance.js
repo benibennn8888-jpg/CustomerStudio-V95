@@ -140,19 +140,32 @@
  window.v95FieldOpenPage=function(){
   if(!db||typeof v95CloudReady==='undefined'||!v95CloudReady){
    if($('v95FieldSurveyActiveCount'))$('v95FieldSurveyActiveCount').textContent='—';
-   if($('v95FieldSurveySearchInfo'))$('v95FieldSurveySearchInfo').textContent='Menunggu database selesai dimuat.';
+   if($('v95FieldSurveySearchInfo'))$('v95FieldSurveySearchInfo').textContent='Menunggu database lokal selesai dibuka.';
    setSurveyControlsEnabled(false);return;
   }
   const activeExists=typeof v95FieldActiveCustomers!=='undefined'&&Array.isArray(v95FieldActiveCustomers)&&v95FieldActiveCustomers.length>0;
   if((surveyLoadedDb===db&&surveyLoadedRev===(window.__v95PerfRevision||0))||activeExists){
-   surveyLoadedDb=db;surveyLoadedRev=window.__v95PerfRevision||0;setSurveyControlsEnabled(true);
+   surveyLoadedDb=db;surveyLoadedRev=window.__v95PerfRevision||0;
+   setSurveyControlsEnabled(true);
    window.v95FieldRefreshCustomers(false).catch(e=>console.warn('Survey cache:',e));
    return;
   }
+
+  // Load the active customer list once on first entry, using the local SQLite
+  // cache. Keep the query out of the page-transition call stack so Android can
+  // paint the Input Survey screen immediately.
   setSurveyControlsEnabled(false);
-  if($('v95FieldSurveyActiveCount'))$('v95FieldSurveyActiveCount').textContent='Belum dimuat';
-  if($('v95FieldSurveySearchInfo'))$('v95FieldSurveySearchInfo').textContent='Agar halaman tetap ringan, daftar lengkap tidak dimuat otomatis. Ketik minimal 2 karakter untuk mulai memuat, atau tekan “Muat / Perbarui daftar”.';
-  if($('v95FieldSurveyCustomerResults'))$('v95FieldSurveyCustomerResults').innerHTML='<div class="notice">Daftar customer aktif siap dimuat saat diperlukan. Anda dapat mulai dengan mencari kode/nama toko atau menekan tombol Muat / Perbarui daftar.</div>';
+  if($('v95FieldSurveyActiveCount'))$('v95FieldSurveyActiveCount').textContent='Memuat…';
+  if($('v95FieldSurveySearchInfo'))$('v95FieldSurveySearchInfo').textContent='Menyiapkan daftar customer aktif dari cache lokal…';
+  if($('v95FieldSurveyCustomerResults'))$('v95FieldSurveyCustomerResults').innerHTML='<div class="notice">Sedang memuat daftar customer aktif. Setelah selesai, customer dapat langsung dicari dan dipilih.</div>';
+  if(searchTimer)clearTimeout(searchTimer);
+  searchTimer=setTimeout(()=>{
+   if(!db||!v95CloudReady||!$('inputSurveyPage')?.classList.contains('active'))return;
+   window.v95FieldRefreshCustomers(false).catch(error=>{
+    console.error('Muat daftar Input Survey:',error);
+    if($('v95FieldSurveySearchInfo'))$('v95FieldSurveySearchInfo').textContent='Gagal memuat daftar customer. Tekan Muat / Perbarui daftar untuk mencoba lagi.';
+   });
+  },80);
  };
  const refreshButton=$('v95FieldSurveyRefreshCustomers');
  if(refreshButton)refreshButton.textContent='Muat / Perbarui daftar';
