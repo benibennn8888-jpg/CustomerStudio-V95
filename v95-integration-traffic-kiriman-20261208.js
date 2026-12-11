@@ -1290,6 +1290,8 @@
     setBusy(true,'Memeriksa workbook dan membaca sheet DB LL saja…');
     try{
       const parsed=await readExcelDbllSource(file);
+      if($('v95TrafficDbllSource'))$('v95TrafficDbllSource').value='EXCEL_DBLL';
+      if(!currentPlan)currentDbllRows=[];
       pendingExcelDbllRows=parsed.rows;
       pendingExcelDbllInfo={fileName:parsed.fileName,rows:parsed.rows.length,depots:parsed.depots,divisions:parsed.divisions,skippedDivision:parsed.skippedDivision,skippedInvalid:parsed.skippedInvalid};
       appendExcelDepots(parsed.depots);updateDbllSourceUi();
@@ -1303,7 +1305,7 @@
 
   function bind(){
     const host=$('v95TrafficModule');if(!host||host.dataset.bound)return;host.dataset.bound='1';
-    $('v95TrafficDbllSource')?.addEventListener('change',()=>updateDbllSourceUi());
+    $('v95TrafficDbllSource')?.addEventListener('change',()=>{if(!currentPlan)currentDbllRows=[];updateDbllSourceUi();if(activeTab==='dbll')renderDbll();});
     $('v95TrafficDbllFile')?.addEventListener('change',e=>{const f=e.target.files?.[0];if(f)importExcelDbllFile(f).catch(err=>setStatus(err.message||String(err),true));});
     updateDbllSourceUi();
     let pointerDrag=null;
