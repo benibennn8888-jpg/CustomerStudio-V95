@@ -15,6 +15,7 @@
     ['moveRoutePage','Pindah Rute & Cross Divisi'],
     ['pecahWilayah','Pecah Wilayah'],
     ['trafficPage','Trafik Kiriman'],
+    ['masterAspPage','Master ASP'],
     ['routePlannerPage','Route Planner ASP'],
     ['lpdPage','LPD'],
     ['inputSurveyPage','Input Survey'],

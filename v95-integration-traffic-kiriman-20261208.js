@@ -6,7 +6,7 @@
   'use strict';
   if(window.__v95TrafficModuleInstalled)return;
   window.__v95TrafficModuleInstalled=true;
-  window.__v95TrafficModuleVersion='20.5';
+  window.__v95TrafficModuleVersion='20.7';
   const $=id=>document.getElementById(id);
   const esc=s=>typeof window.v95Esc==='function'?window.v95Esc(s):String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const norm=s=>String(s??'').trim().toUpperCase().replace(/\s+/g,' ');
@@ -95,7 +95,7 @@
     const planCols=localRows('PRAGMA table_info(traffic_plans)').map(x=>x.name);
     if(!planCols.includes('reference_signature'))db.run('ALTER TABLE traffic_plans ADD COLUMN reference_signature TEXT');
   }
-  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.6 · ${msg||''}`;n.dataset.moduleVersion='20.6';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
+  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.7 · ${msg||''}`;n.dataset.moduleVersion='20.7';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
   function setBusy(flag,label){isBusy=!!flag;['v95TrafficBuild','v95TrafficExport','v95TrafficSave','v95TrafficDeletePlan','v95TrafficAutoShift','v95TrafficUndoShift','v95TrafficClearShifts'].forEach(id=>{const b=$(id);if(b)b.disabled=isBusy;});if(!isBusy){const hasShifts=currentItems.some(isManualRouteSwitchChange),hasHistory=currentItems.some(x=>x.scenario==='SHIFT_HISTORY');const undo=$('v95TrafficUndoShift'),clear=$('v95TrafficClearShifts'),auto=$('v95TrafficAutoShift');if(undo)undo.disabled=!(hasShifts||hasHistory);if(clear)clear.disabled=!(hasShifts||hasHistory);if(auto)auto.disabled=!(currentPlanId&&currentItems.some(x=>x.scenario==='TOBE'));const del=$('v95TrafficDeletePlan');if(del)del.disabled=!currentPlanId;}if(label)setStatus(label);}
   function setTab(name){
     activeTab=name;
@@ -507,9 +507,12 @@
   function aspRef(code,scenario='TOBE'){return aspRefsFor(scenario).find(x=>x.asp_code===code)||localRows('SELECT * FROM traffic_asp_tobe WHERE depo=? AND asp_code=?',[currentDepot(),code])[0]||{};}
   function areaRows(scenario='ASIS'){const table=scenario==='TOBE'?'traffic_asp_area_tobe':'traffic_asp_area',meta=scenario==='TOBE'?'traffic_asp_tobe':'traffic_asp';return localRows(`SELECT a.*,COALESCE(m.asp_name,a.asp_code) asp_name FROM ${table} a LEFT JOIN ${meta} m ON m.depo=a.depo AND m.asp_code=a.asp_code WHERE a.depo=? ORDER BY a.source_order,a.asp_code,a.district_label`,[currentDepot()]);}
   function seedTobeRefsFromAsis(depo){
+    // V20.12.21: Master ASP is now the authoritative source of ASP TOBE and cover.
+    // Keep the legacy ASIS fallback only for installations that do not load the Master ASP module.
+    if(window.__v95MasterAspInstalled)return;
+    const hasRoster=Number(localRows('SELECT COUNT(*) n FROM traffic_asp_tobe WHERE depo=?',[depo])[0]?.n||0);
     const hasArea=Number(localRows('SELECT COUNT(*) n FROM traffic_asp_area_tobe WHERE depo=?',[depo])[0]?.n||0);
-    // Merge missing ASIS roster entries even when the user already created ASP6.
-    // Once TOBE area rows exist, however, preserve the user's target coverage edits.
+    if(hasRoster||hasArea)return;
     const meta=localRows('SELECT * FROM traffic_asp WHERE depo=? AND active=1 ORDER BY display_order,asp_code',[depo]);
     const areas=localRows('SELECT * FROM traffic_asp_area WHERE depo=? ORDER BY source_order,asp_code,district_label',[depo]);
     const stamp=nowIso();
@@ -528,14 +531,14 @@
     set('v95TrafficAreaCount',currentRefs.areasTobe.length);
     set('v95TrafficCoverCount',0);
   }
+  function kineForPlate(nopol){return String(nopol||'').toUpperCase().replace(/[^A-Z0-9]/g,'')+'KINE';}
   function renderAreaTobe(){
     const host=$('v95TrafficAreaTobeTable');if(!host)return;
     const metas=currentRefs.aspTobe,areas=currentRefs.areasTobe;
-    const form=`<div class="v95-traffic-formrow"><label>Kode ASP<input id="v95TrafficNewAspCode" placeholder="ASP1"></label><label>Nama ASP<input id="v95TrafficNewAspName" placeholder="Nama supir"></label><label>Nopol<input id="v95TrafficNewAspPlate" placeholder="D 1234 XX"></label><label>Kendaraan<input id="v95TrafficNewAspVehicle" placeholder="Pickup / Truk"></label><button type="button" id="v95TrafficAddAspTobe">Tambah ASP TOBE</button></div>`;
-    const areaForm=`<div class="v95-traffic-formrow"><label>ASP tujuan<select id="v95TrafficAreaAspTobe">${metas.map(a=>`<option value="${esc(a.asp_code)}">${esc(a.asp_code)} · ${esc(a.asp_name)}</option>`).join('')}</select></label><label>Kecamatan<input id="v95TrafficAreaDistrictTobe" placeholder="Kecamatan tujuan"></label><label>PODES<input id="v95TrafficAreaPodesTobe" placeholder="Kode PODES"></label><label>KINE / Kendaraan<input id="v95TrafficAreaKineTobe" placeholder="Jenis kendaraan"></label><label>KM<input id="v95TrafficAreaKmTobe" type="number" min="0" step="0.1" value="0"></label><button type="button" id="v95TrafficAddAreaTobe" ${metas.length?'':'disabled'}>Tambah Kecamatan</button></div>`;
-    const table=metas.length?`<table><thead><tr><th>ASP TOBE</th><th>Nama</th><th>Nopol</th><th>Kendaraan</th><th>Jumlah Kecamatan</th><th>Status</th></tr></thead><tbody>${metas.map(a=>`<tr><td><b>${esc(a.asp_code)}</b></td><td>${esc(a.asp_name||'')}</td><td>${esc(a.nopol||'')}</td><td>${esc(a.vehicle_type||'')}</td><td>${fmt(areas.filter(x=>x.asp_code===a.asp_code).length)}</td><td>TOBE</td></tr>`).join('')}</tbody></table>`:'<div class="empty">Belum ada ASP TOBE. Tambahkan roster ASP di formulir ini, lalu masukkan kecamatan cover masing-masing.</div>';
-    const areaTable=areas.length?`<table><thead><tr><th>ASP TOBE tujuan</th><th>Kecamatan</th><th>PODES</th><th>KINE</th><th>KM</th><th>Aksi</th></tr></thead><tbody>${areas.map(a=>`<tr><td><select data-v95-traffic-move-area=\"${esc(a.id)}\">${metas.map(m=>`<option value=\"${esc(m.asp_code)}\" ${m.asp_code===a.asp_code?'selected':''}>${esc(m.asp_code)} · ${esc(m.asp_name||'')}</option>`).join('')}</select></td><td>${esc(a.district_label)}</td><td>${esc(a.podes||'')}</td><td>${esc(a.kine||'')}</td><td>${fmt(a.distance_km)}</td><td><button type=\"button\" data-v95-traffic-del-area=\"${esc(a.id)}\">Hapus</button></td></tr>`).join('')}</tbody></table>`:'<div class=\"empty\">Belum ada kecamatan pada Area ASP TOBE.</div>';
-    host.innerHTML=`<div class="v95-traffic-note">Daftar ini menjadi satu-satunya referensi area ASP untuk simulasi. Trafik ASIS memakai DA/Rute/Pekan aktif dari Detail Pecah Wilayah; ASP awal dipetakan berdasarkan cover yang ditetapkan di sini. Trafik TOBE memakai DA/Rute/Pekan tujuan dan mengikuti ASP Cover dari DA-KEC bila tersedia. Isi roster ASP dan kecamatan cover sebelum membangun simulasi.</div>${form}${table}<hr>${areaForm}${areaTable}`;
+    const intro=`<div class="v95-traffic-note">Roster ASP dan Kecamatan Cover dikelola dari menu <b>Master ASP</b>. Perubahan di Master ASP otomatis menjadi sumber Area ASP TOBE. Di halaman ini Anda dapat melihat daftar cover dan mengoreksi ASP Cover.</div>`;
+    const rosterTable=metas.length?`<table><thead><tr><th>ASP TOBE</th><th>Nama ASP</th><th>Depo</th><th>Nopol</th><th>Kendaraan</th><th>KINE</th><th>Jumlah Kecamatan</th><th>Status</th></tr></thead><tbody>${metas.map(a=>`<tr><td><b>${esc(a.asp_code)}</b></td><td>${esc(a.asp_name||'')}</td><td>${esc(a.depo||'')}</td><td>${esc(a.nopol||'')}</td><td>${esc(a.vehicle_type||'')}</td><td><code>${esc(kineForPlate(a.nopol))}</code></td><td>${fmt(areas.filter(x=>x.asp_code===a.asp_code).length)}</td><td>TOBE</td></tr>`).join('')}</tbody></table>`:'<div class="empty">Belum ada roster ASP TOBE. Buka menu Master ASP untuk memulihkan atau mengimpor roster.</div>';
+    const areaTable=areas.length?`<table><thead><tr><th>ASP Cover</th><th>Kecamatan</th><th>PODES</th><th>KINE otomatis</th><th>KM</th></tr></thead><tbody>${areas.map(a=>{const meta=metas.find(m=>m.asp_code===a.asp_code)||{};return `<tr><td><select data-v95-traffic-move-area="${esc(a.id)}">${metas.map(m=>`<option value="${esc(m.asp_code)}" ${m.asp_code===a.asp_code?'selected':''}>${esc(m.asp_name||m.asp_code)}</option>`).join('')}</select></td><td>${esc(a.district_label)}</td><td>${esc(a.podes||'')}</td><td><code>${esc(kineForPlate(meta.nopol||''))}</code></td><td>${fmt(a.distance_km)}</td></tr>`;}).join('')}</tbody></table>`:'<div class="empty">Belum ada kecamatan pada Area ASP TOBE. Kelola dan impor melalui menu Master ASP.</div>';
+    host.innerHTML=`${intro}<div class="hint" style="margin:10px 0">Daftar ASP TOBE</div>${rosterTable}<hr><div class="hint" style="margin:10px 0">Kecamatan Cover / Area ASP TOBE</div>${areaTable}`;
   }
   function renderDetail(){
     const host=$('v95TrafficDetailTable');if(!host)return;
@@ -642,9 +645,11 @@
     await persist();loadRefs();renderAreaTobe();markRefsDirty(`ASP TOBE ${code} berhasil ditambahkan. Tambahkan kecamatan cover-nya atau pilih pada kolom ASP Cover di DA-KEC, lalu bangun ulang simulasi.`,depo);
   }
   async function addAreaTobe(){
-    const depo=currentDepot(),asp=String($('v95TrafficAreaAspTobe')?.value||'').trim(),district=String($('v95TrafficAreaDistrictTobe')?.value||'').trim(),podes=String($('v95TrafficAreaPodesTobe')?.value||'').trim(),kine=String($('v95TrafficAreaKineTobe')?.value||'').trim(),km=Number($('v95TrafficAreaKmTobe')?.value||0);
+    const depo=currentDepot(),asp=String($('v95TrafficAreaAspTobe')?.value||'').trim(),district=String($('v95TrafficAreaDistrictTobe')?.value||'').trim(),podes=String($('v95TrafficAreaPodesTobe')?.value||'').trim(),km=Number($('v95TrafficAreaKmTobe')?.value||0);
     if(!asp||!district)throw new Error('Pilih ASP TOBE dan isi kecamatan.');
-    const key=keyDistrict(district),exists=Number(localRows('SELECT COUNT(*) n FROM traffic_asp_area_tobe WHERE depo=? AND asp_code=? AND district_key=?',[depo,asp,key])[0]?.n||0);if(exists)throw new Error(`Kecamatan ${district} sudah tercatat untuk ${asp}.`);
+    const meta=aspRef(asp,'TOBE');if(!meta?.nopol)throw new Error('Nopol ASP belum diisi di Master ASP.');
+    const kine=kineForPlate(meta.nopol);
+    const key=keyDistrict(district),exists=Number(localRows('SELECT COUNT(*) n FROM traffic_asp_area_tobe WHERE depo=? AND district_key=?',[depo,key])[0]?.n||0);if(exists)throw new Error(`Kecamatan ${district} sudah tercatat pada Area ASP TOBE. Edit cover yang sudah ada melalui Master ASP.`);
     const n=Number(localRows('SELECT COALESCE(MAX(source_order),0)+1 n FROM traffic_asp_area_tobe WHERE depo=?',[depo])[0]?.n||1);
     db.run('INSERT INTO traffic_asp_area_tobe(id,asp_code,depo,district_label,district_key,podes,kine,distance_km,source_order,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)',[refId(depo,'TOBE-AREA',asp,key,n),asp,depo,district,key,podes,kine,km,n,nowIso()]);
     await persist();loadRefs();renderAreaTobe();markRefsDirty(`Area kecamatan ${district} ditambahkan ke ${asp} TOBE. Bangun ulang simulasi untuk menerapkan perubahan.`,depo);
@@ -653,9 +658,9 @@
     const depo=currentDepot(),row=localRows('SELECT * FROM traffic_asp_area_tobe WHERE id=? AND depo=?',[id,depo])[0];
     if(!row)throw new Error('Baris Area ASP TOBE tidak ditemukan.');
     const target=aspRefsFor('TOBE').find(x=>x.asp_code===aspCode);if(!target)throw new Error('ASP TOBE tujuan belum terdaftar.');
-    const exists=Number(localRows('SELECT COUNT(*) n FROM traffic_asp_area_tobe WHERE depo=? AND asp_code=? AND district_key=? AND id<>?',[depo,aspCode,row.district_key,id])[0]?.n||0);
+    const exists=Number(localRows('SELECT COUNT(*) n FROM traffic_asp_area_tobe WHERE depo=? AND district_key=? AND id<>?',[depo,row.district_key,id])[0]?.n||0);
     if(exists)throw new Error(`Kecamatan ${row.district_label} sudah ada pada ${aspCode}.`);
-    db.run('UPDATE traffic_asp_area_tobe SET asp_code=?,updated_at=? WHERE id=? AND depo=?',[aspCode,nowIso(),id,depo]);
+    db.run('UPDATE traffic_asp_area_tobe SET asp_code=?,kine=?,updated_at=? WHERE id=? AND depo=?',[aspCode,kineForPlate(target.nopol),nowIso(),id,depo]);
     await persist();loadRefs();renderAreaTobe();markRefsDirty(`Area ${row.district_label} dipindahkan dari ${row.asp_code} ke ${aspCode}. Bangun ulang simulasi untuk menerapkan perubahan.`,depo);
   }
   async function deleteAreaTobe(id){
@@ -1454,4 +1459,5 @@
 
   window.v95TrafficOpen=open;
   window.v95TrafficRefresh=(depo)=>{markRefsDirty('Referensi DA/KEC atau ASP Cover dari Pecah Wilayah berubah. Bangun ulang simulasi Trafik TOBE sebelum menyimpan atau export.',depo||currentDepot()||'*');};
+  window.v95TrafficMasterAspChanged=(depo)=>{const scope=depo||currentDepot()||'*';markRefsDirty('Master ASP berubah. Area ASP TOBE diperbarui; bangun ulang simulasi Trafik sebelum menyimpan atau export.',scope);};
 })();
