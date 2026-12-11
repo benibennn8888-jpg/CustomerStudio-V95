@@ -2824,46 +2824,82 @@ function refreshRouteWeekFilters(depoId,divId,teamId,daId,hpId,weekId){
  const oldWeek=$(weekId).value;setFilterOptions(weekId,'Semua Pekan/Minggu',weekRows,weekRows.some(x=>x.v===oldWeek)?oldWeek:'');
 }
 let dashboardPaintSequence=0;
-async function dashboard(){
- const run=++dashboardPaintSequence,sourceDb=db,sourceRev=Number(window.__v95PerfRevision||0);
- const isCurrent=()=>run===dashboardPaintSequence&&db===sourceDb&&sourceRev===Number(window.__v95PerfRevision||0)&&$('dashboard')?.classList.contains('active');
- if(!sourceDb||!isCurrent())return false;
- // Paint the dashboard shell immediately; aggregate assignments in bounded
- // rowid batches so a large local database cannot freeze the first screen.
- $('metrics').innerHTML=[['Customer','…'],['Penugasan DA','…'],['Master DA','…'],['Area Cover','…']].map((x,i)=>`<div class="card kpi" role="button" tabindex="0" onclick="setPage(['customers','customers','sales','cover'][${i}])"><div class="kpi-label">${x[0]}</div><div class="metric">${x[1]}</div><div class="hint">Memuat ringkasan…</div></div>`).join('');
- $('depoStats').innerHTML='<p class="muted">Menghitung ringkasan per depo…</p>';
- $('divStats').innerHTML='<p class="muted">Menghitung ringkasan per divisi…</p>';
- $('dbStatus').innerHTML='<b>Database aktif.</b> Menyiapkan ringkasan dashboard…';
- $('dbDetails').innerHTML='<p>Ringkasan dihitung bertahap agar dashboard tetap responsif.</p>';
- try{
-  const c=Number(val('SELECT COUNT(*) n FROM customers').n||0);
-  const s=Number(val('SELECT COUNT(*) n FROM sales').n||0);
-  const v=Number(val('SELECT COUNT(*) n FROM area_cover').n||0);
-  const depoMap=new Map(),divMap=new Map();let a=0,cursor=0;
-  while(true){
-   if(!isCurrent())return false;
-   const batch=rows(`SELECT rowid AS _cursor_id,
-    COALESCE(NULLIF(trim(depo),''),'(kosong)') depo,
-    COALESCE(NULLIF(trim(divisi),''),'(kosong)') divisi
-    FROM assignments WHERE rowid>? ORDER BY rowid LIMIT 8000`,[cursor]);
-   if(!batch.length)break;
-   for(const r of batch){cursor=Number(r._cursor_id)||cursor;a++;depoMap.set(r.depo,(depoMap.get(r.depo)||0)+1);divMap.set(r.divisi,(divMap.get(r.divisi)||0)+1);}
-   $('dbStatus').innerHTML='<b>Database aktif.</b> Menghitung penugasan '+a.toLocaleString('id-ID')+'…';
-   await new Promise(resolve=>setTimeout(resolve,0));
-  }
-  if(!isCurrent())return false;
-  const depoRows=[...depoMap].map(([depo,n])=>({depo,n})).sort((x,y)=>y.n-x.n||x.depo.localeCompare(y.depo));
-  const divRows=[...divMap].map(([divisi,n])=>({divisi,n})).sort((x,y)=>y.n-x.n||x.divisi.localeCompare(y.divisi));
-  $('metrics').innerHTML=[[c,'Customer'],[a,'Penugasan DA'],[s,'Master DA'],[v,'Area Cover']].map((x,i)=>`<div class="card kpi" role="button" tabindex="0" onclick="setPage(['customers','customers','sales','cover'][${i}])"><div class="kpi-label">${x[1]}</div><div class="metric">${Number(x[0]).toLocaleString('id-ID')}</div><div class="hint">Lihat detail →</div></div>`).join('');
-  $('depoStats').innerHTML=depoRows.map(r=>`<p>${esc(r.depo)} <b style="float:right">${r.n.toLocaleString('id-ID')}</b></p>`).join('');
-  $('divStats').innerHTML=divRows.map(r=>`<p>${esc(r.divisi)} <b style="float:right">${r.n.toLocaleString('id-ID')}</b></p>`).join('');
-  $('dbStatus').innerHTML='<b>Database aktif.</b> '+c.toLocaleString('id-ID')+' customer · '+a.toLocaleString('id-ID')+' penugasan';
-  $('dbDetails').innerHTML=`<p>Customer: <b>${c.toLocaleString('id-ID')}</b></p><p>Penugasan DA: <b>${a.toLocaleString('id-ID')}</b></p><p>Master DA: <b>${s.toLocaleString('id-ID')}</b></p><p>Area Cover: <b>${v.toLocaleString('id-ID')}</b></p><p>Cache tersimpan di IndexedDB browser.</p>`;
-  return true;
- }catch(error){
-  if(isCurrent()){$('dbStatus').innerHTML='<b>Database aktif.</b> Ringkasan belum dapat dihitung.';$('dbDetails').textContent='Gagal membaca ringkasan: '+(error.message||error);}
-  console.warn('Dashboard summary:',error);return false;
+let dashboardSummaryCache={db:null,rev:-1,value:null};
+let dashboardInFlight={key:'',promise:null};
+function dashboard(){
+ const sourceDb=db,sourceRev=Number(window.__v95PerfRevision||0);
+ const key=String(sourceRev)+'|'+(sourceDb? 'db':'none');
+ const isCurrent=run=>run===dashboardPaintSequence&&db===sourceDb&&sourceRev===Number(window.__v95PerfRevision||0)&&$('dashboard')?.classList.contains('active');
+ if(!sourceDb)return Promise.resolve(false);
+ // Reuse the summary for the same SQLite instance/revision. This also prevents
+ // afterOpen() and setPage('dashboard') from starting duplicate calculations.
+ if(dashboardSummaryCache.db===sourceDb&&dashboardSummaryCache.rev===sourceRev&&dashboardSummaryCache.value){
+  paintDashboardSummary(dashboardSummaryCache.value);
+  return Promise.resolve(true);
  }
+ if(dashboardInFlight.promise&&dashboardInFlight.db===sourceDb&&dashboardInFlight.rev===sourceRev)return dashboardInFlight.promise;
+ const run=++dashboardPaintSequence;
+ $('metrics').innerHTML=[['Customer','…'],['Penugasan DA','…'],['Master DA','…'],['Area Cover','…']].map((x,i)=>`<div class="card kpi" role="button" tabindex="0" onclick="setPage(['customers','customers','sales','cover'][${i}])"><div class="kpi-label">${x[0]}</div><div class="metric">${x[1]}</div><div class="hint">Menghitung ringkasan…</div></div>`).join('');
+ $('depoStats').innerHTML='<p class="muted">Menyiapkan ringkasan per depo…</p>';
+ $('divStats').innerHTML='<p class="muted">Menyiapkan ringkasan per divisi…</p>';
+ $('dbStatus').innerHTML='<b>Database aktif.</b> Menghitung ringkasan…';
+ $('dbDetails').innerHTML='<p>Ringkasan diproses oleh SQLite agar tidak memindahkan seluruh penugasan ke JavaScript.</p>';
+ const task=(async()=>{
+  try{
+   // Let the skeleton render before SQLite performs its grouped read.
+   await new Promise(resolve=>{if('requestAnimationFrame' in window)requestAnimationFrame(resolve);else setTimeout(resolve,0);});
+   if(!isCurrent(run))return false;
+   const totals=val(`SELECT
+     (SELECT COUNT(*) FROM customers) AS customers,
+     (SELECT COUNT(*) FROM sales) AS sales,
+     (SELECT COUNT(*) FROM area_cover) AS area_cover`);
+   // assignments already has idx_assign_depo_div. GROUP BY in SQLite returns
+   // only distinct Depo/Divisi combinations (normally a few dozen rows), rather
+   // than iterating all 72k+ assignment records in JavaScript.
+   const grouped=rows('SELECT depo,divisi,COUNT(*) AS n FROM assignments GROUP BY depo,divisi');
+   const depoMap=new Map(),divMap=new Map();let assignmentCount=0;
+   for(const r of grouped){
+    const depo=String(r.depo??'').trim()||'(kosong)';
+    const divisi=String(r.divisi??'').trim()||'(kosong)';
+    const n=Number(r.n)||0;assignmentCount+=n;
+    depoMap.set(depo,(depoMap.get(depo)||0)+n);
+    divMap.set(divisi,(divMap.get(divisi)||0)+n);
+   }
+   if(!isCurrent(run))return false;
+   const value={
+    customers:Number(totals?.customers)||0,
+    assignments:assignmentCount,
+    sales:Number(totals?.sales)||0,
+    areaCover:Number(totals?.area_cover)||0,
+    depoRows:[...depoMap].map(([depo,n])=>({depo,n})).sort((x,y)=>y.n-x.n||x.depo.localeCompare(y.depo)),
+    divRows:[...divMap].map(([divisi,n])=>({divisi,n})).sort((x,y)=>y.n-x.n||x.divisi.localeCompare(y.divisi))
+   };
+   dashboardSummaryCache={db:sourceDb,rev:sourceRev,value};
+   if(!isCurrent(run))return false;
+   paintDashboardSummary(value);
+   return true;
+  }catch(error){
+   if(isCurrent(run)){
+    $('metrics').innerHTML=[['Customer'],['Penugasan DA'],['Master DA'],['Area Cover']].map(x=>`<div class="card kpi"><div class="kpi-label">${x[0]}</div><div class="metric">—</div><div class="hint">Ringkasan gagal dimuat</div></div>`).join('');
+    $('depoStats').innerHTML='<p class="muted">Ringkasan per depo belum tersedia.</p>';
+    $('divStats').innerHTML='<p class="muted">Ringkasan per divisi belum tersedia.</p>';
+    $('dbStatus').innerHTML='<b>Database aktif.</b> Ringkasan belum dapat dihitung.';
+    $('dbDetails').textContent='Gagal membaca ringkasan: '+(error.message||error);
+   }
+   console.warn('Dashboard summary:',error);return false;
+  }
+ })();
+ dashboardInFlight={key,promise:task,db:sourceDb,rev:sourceRev};
+ task.finally(()=>{if(dashboardInFlight.promise===task)dashboardInFlight={key:'',promise:null,db:null,rev:-1};});
+ return task;
+}
+function paintDashboardSummary(value){
+ if(!value)return;
+ $('metrics').innerHTML=[[value.customers,'Customer'],[value.assignments,'Penugasan DA'],[value.sales,'Master DA'],[value.areaCover,'Area Cover']].map((x,i)=>`<div class="card kpi" role="button" tabindex="0" onclick="setPage(['customers','customers','sales','cover'][${i}])"><div class="kpi-label">${x[1]}</div><div class="metric">${Number(x[0]).toLocaleString('id-ID')}</div><div class="hint">Lihat detail →</div></div>`).join('');
+ $('depoStats').innerHTML=value.depoRows.map(r=>`<p>${esc(r.depo)} <b style="float:right">${Number(r.n).toLocaleString('id-ID')}</b></p>`).join('')||'<p class="muted">Belum ada data.</p>';
+ $('divStats').innerHTML=value.divRows.map(r=>`<p>${esc(r.divisi)} <b style="float:right">${Number(r.n).toLocaleString('id-ID')}</b></p>`).join('')||'<p class="muted">Belum ada data.</p>';
+ $('dbStatus').innerHTML='<b>Database aktif.</b> '+Number(value.customers).toLocaleString('id-ID')+' customer · '+Number(value.assignments).toLocaleString('id-ID')+' penugasan';
+ $('dbDetails').innerHTML=`<p>Customer: <b>${Number(value.customers).toLocaleString('id-ID')}</b></p><p>Penugasan DA: <b>${Number(value.assignments).toLocaleString('id-ID')}</b></p><p>Master DA: <b>${Number(value.sales).toLocaleString('id-ID')}</b></p><p>Area Cover: <b>${Number(value.areaCover).toLocaleString('id-ID')}</b></p><p>Cache tersimpan di IndexedDB browser.</p>`;
 }
 function v95CustomerDistrictParts(value){
  let s=String(value??'').trim().replace(/\s+/g,' ');
@@ -9730,7 +9766,7 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261211-v20-12-17-fast-first-login"></script>
+<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261211-v20-12-19-dashboard-fast-summary"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261205-v95-dwk-cellformat-3"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261210-v20-11-rkp-depot-performance"></script>
