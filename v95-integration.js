@@ -34,20 +34,31 @@ async function v95LoadCurrentAccess(session) {
     v95Session = null;
     throw new Error('Akun belum terdaftar, tidak aktif, atau belum diberi hak akses oleh Owner/Admin.');
   }
+  let rawModules = raw.allowed_modules;
+  if (typeof rawModules === 'string') {
+    try { rawModules = JSON.parse(rawModules); }
+    catch (_) { rawModules = rawModules.split(/[;,]/).map(x => x.trim()).filter(Boolean); }
+  }
+  if (!Array.isArray(rawModules)) rawModules = [];
   v95AccessProfile = {
     ...raw,
     user_id: raw.user_id || session.user?.id || '',
     email: raw.email || session.user?.email || '',
     role: String(raw.role || 'USER').toUpperCase(),
-    allowed_modules: Array.isArray(raw.allowed_modules) ? raw.allowed_modules.map(String) : []
+    allowed_modules: rawModules.map(x => String(x).trim()).filter(Boolean)
   };
   return v95AccessProfile;
 }
 function v95IsRoutePlannerOnly(profile) {
-  const modules = Array.isArray(profile?.allowed_modules) ? [...new Set(profile.allowed_modules.map(String))] : [];
-  return String(profile?.role || 'USER').toUpperCase() === 'USER'
-    && modules.length === 1
-    && modules[0] === 'routePlannerPage';
+  const role = String(profile?.role || 'USER').toUpperCase();
+  const modules = Array.isArray(profile?.allowed_modules)
+    ? [...new Set(profile.allowed_modules.map(x => String(x).trim()).filter(Boolean))]
+    : [];
+  // OWNER is the only role that always has every module. A restricted ADMIN
+  // or USER with only Route Planner does not need the customer database either.
+  return role !== 'OWNER'
+    && modules.includes('routePlannerPage')
+    && modules.every(module => module === 'routePlannerPage' || module === 'about');
 }
 function v95IsUserWithoutModules(profile) {
   return String(profile?.role || 'USER').toUpperCase() === 'USER'
@@ -624,7 +635,15 @@ async function v95BootSession(session){
   if(db){try{db.close()}catch(_){}db=null;}
   try{
     const profile=await v95LoadCurrentAccess(session);
-    if(v95IsRoutePlannerOnly(profile)||v95IsUserWithoutModules(profile)){
+    const routePlannerOnly = v95IsRoutePlannerOnly(profile);
+    const noAllowedModules = v95IsUserWithoutModules(profile);
+    console.info('[CustomerStudio V20.12.22] startup access decision:', {
+      role: profile.role,
+      allowed_modules: profile.allowed_modules,
+      routePlannerOnly,
+      noAllowedModules
+    });
+    if(routePlannerOnly || noAllowedModules){
       v95EnterNoDatabaseMode(profile);
       return;
     }
