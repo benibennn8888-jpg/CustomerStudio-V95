@@ -702,10 +702,11 @@
   async function areaMapLoadGeoFile(fileName){
     if(areaTobeGeoFileCache.has(fileName))return areaTobeGeoFileCache.get(fileName);
     const promise=(async()=>{
-      if(typeof pwJatengReadJsonFromBases!=='function'||typeof pwJatengAdminBaseCandidates!=='function')
-        throw new Error('GeoJSON loader V95 belum tersedia.');
-      const bases=[pwJatengAdminResolvedBaseUrl,...pwJatengAdminBaseCandidates()].filter(Boolean);
-      const result=await pwJatengReadJsonFromBases(fileName,bases);
+      const api=window.v95JatengGeoApi;
+      if(typeof api?.readJsonFromBases!=='function'||typeof api?.getBaseCandidates!=='function')
+        throw new Error('Jembatan GeoJSON Jawa Tengah belum diekspos oleh aplikasi utama V95.');
+      const bases=[api.getResolvedBaseUrl?.(),...api.getBaseCandidates()].filter(Boolean);
+      const result=await api.readJsonFromBases(fileName,bases);
       const data=result.data;
       if(data?.type!=='FeatureCollection'||!Array.isArray(data.features))
         throw new Error('File bukan GeoJSON FeatureCollection yang valid.');
@@ -736,10 +737,11 @@
     host.innerHTML='<div class="v95-traffic-admin-map-loading">Memuat batas administrasi kecamatan garapan Depo…</div>';
     if(info)info.textContent='Membaca indeks kecamatan dan GeoJSON lokal.';
     try{
-      if(typeof pwLoadJatengAdminManifest!=='function'||typeof pwLoadJatengDistrictIndex!=='function')
-        throw new Error('Indeks GeoJSON Jawa Tengah tidak tersedia pada aplikasi.');
-      await pwLoadJatengAdminManifest();
-      const loadedIndex=await pwLoadJatengDistrictIndex();
+      const geoApi=window.v95JatengGeoApi;
+      if(typeof geoApi?.loadManifest!=='function'||typeof geoApi?.loadDistrictIndex!=='function')
+        throw new Error('Layanan GeoJSON Jawa Tengah belum diekspos oleh aplikasi utama.');
+      await geoApi.loadManifest();
+      const loadedIndex=await geoApi.loadDistrictIndex();
       const indexDistricts=loadedIndex?.index?.districts||[];
       if(!indexDistricts.length)throw new Error('Indeks kecamatan GeoJSON kosong atau tidak valid.');
 
@@ -1022,7 +1024,8 @@
     const key=keyDistrict(district),exists=Number(localRows('SELECT COUNT(*) n FROM traffic_asp_area_tobe WHERE depo=? AND district_key=?',[depo,key])[0]?.n||0);if(exists)throw new Error(`Kecamatan ${district} sudah tercatat pada Area ASP TOBE. Edit cover yang sudah ada melalui Master ASP.`);
     const n=Number(localRows('SELECT COALESCE(MAX(source_order),0)+1 n FROM traffic_asp_area_tobe WHERE depo=?',[depo])[0]?.n||1);
     db.run('INSERT INTO traffic_asp_area_tobe(id,asp_code,depo,district_label,district_key,podes,kine,distance_km,source_order,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)',[refId(depo,'TOBE-AREA',asp,key,n),asp,depo,district,key,podes,kine,km,n,nowIso()]);
-    await persist();loadRefs();renderAreaTobe();markRefsDirty(`Area kecamatan ${district} ditambahkan ke ${asp} TOBE. Bangun ulang simulasi untuk menerapkan perubahan.`,depo);
+    window.v95SyncTrafficAspCoverToDaKec?.(depo);
+    await persist();loadRefs();renderAreaTobe();markRefsDirty(`Area kecamatan ${district} ditambahkan ke ${asp} TOBE. DA-KEC ASP Cover ikut disamakan. Bangun ulang simulasi untuk menerapkan perubahan.`,depo);
   }
   async function moveAreaTobe(id,aspCode){
     const depo=currentDepot(),row=localRows('SELECT * FROM traffic_asp_area_tobe WHERE id=? AND depo=?',[id,depo])[0];
@@ -1031,10 +1034,11 @@
     const exists=Number(localRows('SELECT COUNT(*) n FROM traffic_asp_area_tobe WHERE depo=? AND district_key=? AND id<>?',[depo,row.district_key,id])[0]?.n||0);
     if(exists)throw new Error(`Kecamatan ${row.district_label} sudah ada pada ${aspCode}.`);
     db.run('UPDATE traffic_asp_area_tobe SET asp_code=?,kine=?,updated_at=? WHERE id=? AND depo=?',[aspCode,kineForPlate(target.nopol),nowIso(),id,depo]);
-    await persist();loadRefs();renderAreaTobe();markRefsDirty(`Area ${row.district_label} dipindahkan dari ${row.asp_code} ke ${aspCode}. Bangun ulang simulasi untuk menerapkan perubahan.`,depo);
+    window.v95SyncTrafficAspCoverToDaKec?.(depo);
+    await persist();loadRefs();renderAreaTobe();markRefsDirty(`Area ${row.district_label} dipindahkan dari ${row.asp_code} ke ${aspCode}. DA-KEC ASP Cover ikut disamakan. Bangun ulang simulasi untuk menerapkan perubahan.`,depo);
   }
   async function deleteAreaTobe(id){
-    const depo=currentDepot();db.run('DELETE FROM traffic_asp_area_tobe WHERE id=? AND depo=?',[id,depo]);await persist();loadRefs();renderAreaTobe();markRefsDirty('Area ASP TOBE dihapus. Bangun ulang simulasi untuk menerapkan perubahan.',depo);
+    const depo=currentDepot();db.run('DELETE FROM traffic_asp_area_tobe WHERE id=? AND depo=?',[id,depo]);window.v95SyncTrafficAspCoverToDaKec?.(depo);await persist();loadRefs();renderAreaTobe();markRefsDirty('Area ASP TOBE dihapus; ASP Cover DA-KEC pada kecamatan ini dikosongkan. Bangun ulang simulasi untuk menerapkan perubahan.',depo);
   }
   async function buildSimulation(){
     if(!db)throw new Error('Buka database customer terlebih dahulu.');
