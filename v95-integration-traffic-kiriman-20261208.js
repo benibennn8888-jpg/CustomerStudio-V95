@@ -1,4 +1,4 @@
-/* CustomerStudio V95 — Trafik Kiriman V20.12.30
+/* CustomerStudio V95 — Trafik Kiriman V20.12.31
    DB LL includes all active AB2/AB3/AB4 assignments, starts ASIS from resolved
    Pecah Wilayah TOBE coordinates, and derives DB LL TOBE from Traffic TOBE switches.
    DB LL view pages 50 rows at a time; export and schedule aggregation retain all rows. */
@@ -6,7 +6,7 @@
   'use strict';
   if(window.__v95TrafficModuleInstalled)return;
   window.__v95TrafficModuleInstalled=true;
-  window.__v95TrafficModuleVersion='20.12.30';
+  window.__v95TrafficModuleVersion='20.12.31';
   const $=id=>document.getElementById(id);
   const esc=s=>typeof window.v95Esc==='function'?window.v95Esc(s):String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const norm=s=>String(s??'').trim().toUpperCase().replace(/\s+/g,' ');
@@ -101,7 +101,7 @@
     const planCols=localRows('PRAGMA table_info(traffic_plans)').map(x=>x.name);
     if(!planCols.includes('reference_signature'))db.run('ALTER TABLE traffic_plans ADD COLUMN reference_signature TEXT');
   }
-  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.12.30 · ${msg||''}`;n.dataset.moduleVersion='20.12.30';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
+  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.12.31 · ${msg||''}`;n.dataset.moduleVersion='20.12.31';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
   function setBusy(flag,label){isBusy=!!flag;['v95TrafficBuild','v95TrafficExport','v95TrafficSave','v95TrafficDeletePlan','v95TrafficAutoShift','v95TrafficUndoShift','v95TrafficClearShifts'].forEach(id=>{const b=$(id);if(b)b.disabled=isBusy;});if(!isBusy){const hasShifts=currentItems.some(isManualRouteSwitchChange),hasHistory=currentItems.some(x=>x.scenario==='SHIFT_HISTORY');const undo=$('v95TrafficUndoShift'),clear=$('v95TrafficClearShifts'),auto=$('v95TrafficAutoShift');if(undo)undo.disabled=!(hasShifts||hasHistory);if(clear)clear.disabled=!(hasShifts||hasHistory);if(auto)auto.disabled=!(currentPlanId&&currentItems.some(x=>x.scenario==='TOBE'));const del=$('v95TrafficDeletePlan');if(del)del.disabled=!currentPlanId;}if(label)setStatus(label);}
   function setTab(name){
     activeTab=name;
@@ -808,6 +808,7 @@
             _trafficPodes:String(record.area.podes||'0'),
             _trafficAspCode:String(record.area.asp_code||''),
             _trafficAspName:String(asp.asp_name||record.area.asp_code||''),
+            _trafficAreaId:String(record.area.id||''),
             _trafficColor:asp.color,
             _trafficKm:Number(record.area.distance_km||0)
           }
@@ -823,9 +824,8 @@
       host.innerHTML='';
       const map=L.map(host,{preferCanvas:true,scrollWheelZoom:false,zoomControl:true});
       areaTobeAdminMap=map;
-      L.tileLayer('https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',{
-        maxZoom:19,attribution:'&copy; OpenStreetMap contributors · Style OSM France'
-      }).addTo(map);
+      map.getContainer().style.background='#ffffff';
+      map.getContainer().style.backgroundImage='none';
       const featureCollection={type:'FeatureCollection',features};
       const layer=L.geoJSON(featureCollection,{
         style:feature=>({
@@ -839,11 +839,22 @@
           polygon.bindTooltip(esc(district),{
             permanent:true,direction:'center',className:'v95-traffic-admin-label',opacity:.96
           });
+          const areaId=String(p._trafficAreaId||'');
+          const currentAsp=String(p._trafficAspCode||'');
+          const currentAspKnown=metas.some(m=>String(m.asp_code)===currentAsp);
+          const aspOptions=metas.map(m=>'<option value="'+esc(m.asp_code)+'" '+(String(m.asp_code)===currentAsp?'selected':'')+'>'+esc(m.asp_name||m.asp_code)+'</option>').join('');
+          const currentFallback=!currentAspKnown&&currentAsp?'<option value="'+esc(currentAsp)+'" selected>'+esc(p._trafficAspName||currentAsp)+' · tidak aktif</option>':'';
           polygon.bindPopup(
-            '<b>'+esc(district)+'</b>'+
-            '<br>ASP Cover: '+esc(p._trafficAspName||p._trafficAspCode||'—')+
-            '<br>PODES: '+esc(p._trafficPodes||'0')+
-            '<br>KM: '+fmt(p._trafficKm)
+            '<div class="v95-traffic-map-popup">'+
+            '<b class="v95-traffic-map-popup-title">'+esc(district)+'</b>'+
+            '<div class="v95-traffic-map-popup-row"><span>ASP Cover</span><strong>'+esc(p._trafficAspName||p._trafficAspCode||'—')+'</strong></div>'+
+            '<div class="v95-traffic-map-popup-row"><span>PODES</span><strong>'+esc(p._trafficPodes||'0')+'</strong></div>'+
+            '<div class="v95-traffic-map-popup-row"><span>KM</span><strong>'+fmt(p._trafficKm)+'</strong></div>'+
+            '<label class="v95-traffic-map-popup-label" for="v95TrafficMapAsp-'+esc(areaId)+'">Ubah ASP Cover</label>'+
+            '<select id="v95TrafficMapAsp-'+esc(areaId)+'" data-v95-traffic-map-asp="'+esc(areaId)+'">'+currentFallback+aspOptions+'</select>'+
+            '<small>Pilih ASP untuk menyimpan penugasan dan memperbarui tabel Area ASP TOBE serta DA-KEC.</small>'+
+            '</div>',
+            {minWidth:230,maxWidth:290}
           );
           polygon.on('mouseover',()=>polygon.setStyle({weight:2.7,fillOpacity:.82}));
           polygon.on('mouseout',()=>layer.resetStyle(polygon));
@@ -864,6 +875,24 @@
         return box;
       };
       Legend.addTo(map);
+      map.on('popupopen',event=>{
+        const popupEl=event.popup?.getElement();
+        const select=popupEl?.querySelector('[data-v95-traffic-map-asp]');
+        if(!select||select.dataset.bound==='1')return;
+        select.dataset.bound='1';
+        select.addEventListener('change',()=>{
+          const areaId=select.dataset.v95TrafficMapAsp;
+          const nextAsp=String(select.value||'').trim();
+          if(!areaId||!nextAsp)return;
+          select.disabled=true;
+          moveAreaTobe(areaId,nextAsp).catch(error=>{
+            setStatus(error?.message||String(error),true);
+            renderAreaTobe();
+          }).finally(()=>{
+            if(select.isConnected)select.disabled=false;
+          });
+        });
+      });
       const depot=currentDepot();
       if(info){
         const warning=unmatched.length?' · '+unmatched.length+' tidak termuat':'';
@@ -889,15 +918,40 @@
   function renderAreaTobe(){
     const host=$('v95TrafficAreaTobeTable');if(!host)return;
     const metas=currentRefs.aspTobe,areas=currentRefs.areasTobe;
-    const intro=`<div class="v95-traffic-note">Roster ASP dan Kecamatan Cover dikelola dari menu <b>Master ASP</b>. Penugasan pada tabel Kecamatan Cover / Area ASP TOBE menjadi sumber utama ASP Cover, termasuk untuk kolom ASP Cover pada DA-KEC & Perubahan Area. Perubahan akan disinkronkan otomatis per Depo dan kecamatan.</div>`;
-    const rosterTable=metas.length?`<table><thead><tr><th>ASP TOBE</th><th>Nama ASP</th><th>Depo</th><th>Nopol</th><th>Kendaraan</th><th>KINE</th><th>Jumlah Kecamatan</th><th>Status</th></tr></thead><tbody>${metas.map(a=>`<tr><td><b>${esc(a.asp_code)}</b></td><td>${esc(a.asp_name||'')}</td><td>${esc(a.depo||'')}</td><td>${esc(a.nopol||'')}</td><td>${esc(a.vehicle_type||'')}</td><td><code>${esc(kineForPlate(a.nopol))}</code></td><td>${fmt(areas.filter(x=>x.asp_code===a.asp_code).length)}</td><td>TOBE</td></tr>`).join('')}</tbody></table>`:'<div class="empty">Belum ada roster ASP TOBE. Buka menu Master ASP untuk memulihkan atau mengimpor roster.</div>';
-    const areaTable=areas.length?`<table><thead><tr><th>ASP Cover</th><th>Kecamatan</th><th>PODES</th><th>KINE otomatis</th><th>KM</th></tr></thead><tbody>${areas.map(a=>{const meta=metas.find(m=>m.asp_code===a.asp_code)||{};return `<tr><td><select data-v95-traffic-move-area="${esc(a.id)}">${metas.map(m=>`<option value="${esc(m.asp_code)}" ${m.asp_code===a.asp_code?'selected':''}>${esc(m.asp_name||m.asp_code)}</option>`).join('')}</select></td><td>${esc(a.district_label)}</td><td>${esc(a.podes||'')}</td><td><code>${esc(kineForPlate(meta.nopol||''))}</code></td><td>${fmt(a.distance_km)}</td></tr>`;}).join('')}</tbody></table>`:'<div class="empty">Belum ada kecamatan pada Area ASP TOBE. Kelola dan impor melalui menu Master ASP.</div>';
-    host.innerHTML=`${intro}<div class="hint" style="margin:10px 0">Daftar ASP TOBE</div>${rosterTable}<hr><div class="hint" style="margin:10px 0">Kecamatan Cover / Area ASP TOBE</div>${areaTable}`;
-    if(!$('v95TrafficAreaAdminMapCard')){
-      host.insertAdjacentHTML('beforebegin','<div id="v95TrafficAreaAdminMapCard" class="v95-traffic-admin-map-card"><div class="v95-traffic-admin-map-head"><div><b>Peta Administrasi Kecamatan</b><span id="v95TrafficAreaAdminMapDepot"></span></div><span class="pill">GeoJSON Jawa Tengah</span></div><div id="v95TrafficAreaAdminMap" class="v95-traffic-admin-map"><div class="v95-traffic-admin-map-loading">Menyiapkan peta administrasi…</div></div><div id="v95TrafficAreaAdminMapInfo" class="v95-traffic-admin-map-info">Peta mengikuti daftar Kecamatan Cover pada Depo terpilih.</div></div>');
-    }
+    const intro='<div class="v95-traffic-note v95-traffic-area-intro">Roster ASP dan Kecamatan Cover dikelola dari menu <b>Master ASP</b>. Penugasan ASP pada tabel Kecamatan Cover / Area ASP TOBE menjadi sumber utama untuk warna peta dan kolom ASP Cover pada DA-KEC & Perubahan Area.</div>';
+    const rosterTable=metas.length
+      ? '<table><thead><tr><th>ASP TOBE</th><th>Nama ASP</th><th>Depo</th><th>Nopol</th><th>Kendaraan</th><th>KINE</th><th>Jumlah Kecamatan</th><th>Status</th></tr></thead><tbody>'+
+        metas.map(a=>'<tr><td><b>'+esc(a.asp_code)+'</b></td><td>'+esc(a.asp_name||'')+'</td><td>'+esc(a.depo||'')+'</td><td>'+esc(a.nopol||'')+'</td><td>'+esc(a.vehicle_type||'')+'</td><td><code>'+esc(kineForPlate(a.nopol))+'</code></td><td>'+fmt(areas.filter(x=>x.asp_code===a.asp_code).length)+'</td><td>TOBE</td></tr>').join('')+
+        '</tbody></table>'
+      : '<div class="empty">Belum ada roster ASP TOBE. Buka menu Master ASP untuk memulihkan atau mengimpor roster.</div>';
+    const areaTable=areas.length
+      ? '<table><thead><tr><th>ASP Cover</th><th>Kecamatan</th><th>PODES</th><th>KINE otomatis</th><th>KM</th></tr></thead><tbody>'+
+        areas.map(a=>{
+          const meta=metas.find(m=>m.asp_code===a.asp_code)||{};
+          return '<tr><td><select data-v95-traffic-move-area="'+esc(a.id)+'">'+
+            metas.map(m=>'<option value="'+esc(m.asp_code)+'" '+(m.asp_code===a.asp_code?'selected':'')+'>'+esc(m.asp_name||m.asp_code)+'</option>').join('')+
+            '</select></td><td>'+esc(a.district_label)+'</td><td>'+esc(a.podes||'')+'</td><td><code>'+esc(kineForPlate(meta.nopol||''))+'</code></td><td>'+fmt(a.distance_km)+'</td></tr>';
+        }).join('')+'</tbody></table>'
+      : '<div class="empty">Belum ada kecamatan pada Area ASP TOBE. Kelola dan impor melalui menu Master ASP.</div>';
+    host.innerHTML=
+      intro+
+      '<div class="v95-traffic-area-top-grid">'+
+        '<section class="v95-traffic-area-section v95-traffic-area-roster">'+
+          '<div class="v95-traffic-area-section-head"><b>Daftar ASP TOBE</b><span>'+metas.length+' ASP · Depo '+esc(currentDepot())+'</span></div>'+
+          '<div class="v95-traffic-area-roster-scroll">'+rosterTable+'</div>'+
+        '</section>'+
+        '<section class="v95-traffic-area-section v95-traffic-area-map-section">'+
+          '<div class="v95-traffic-admin-map-head"><div><b>Peta Administrasi Kecamatan</b><span id="v95TrafficAreaAdminMapDepot"></span></div><span class="pill">GeoJSON Jawa Tengah</span></div>'+
+          '<div id="v95TrafficAreaAdminMap" class="v95-traffic-admin-map"><div class="v95-traffic-admin-map-loading">Menyiapkan peta administrasi…</div></div>'+
+          '<div id="v95TrafficAreaAdminMapInfo" class="v95-traffic-admin-map-info">Klik kecamatan untuk melihat detail dan mengubah ASP Cover.</div>'+
+        '</section>'+
+      '</div>'+
+      '<section class="v95-traffic-area-section v95-traffic-area-cover">'+
+        '<div class="v95-traffic-area-section-head"><b>Kecamatan Cover / Area ASP TOBE</b><span>'+areas.length+' kecamatan</span></div>'+
+        '<div class="v95-traffic-area-cover-scroll">'+areaTable+'</div>'+
+      '</section>';
     const mapDepot=$('v95TrafficAreaAdminMapDepot');
-    if(mapDepot)mapDepot.textContent='Depo '+currentDepot()+' · hanya kecamatan yang digarap Depo ini · warna berdasarkan ASP Cover';
+    if(mapDepot)mapDepot.textContent='Depo '+currentDepot()+' · warna mengikuti ASP Cover';
     renderAreaTobeAdminMap(areas,metas);
   }
   function renderDetail(){
@@ -1705,11 +1759,33 @@
       #v95TrafficModule .v95-traffic-dayitem .v95-traffic-item-note{color:#8a5a12;background:#fff7e6;padding:3px 5px;border-radius:5px;white-space:normal}
       #v95TrafficModule .v95-traffic-dayitem select{width:100%;min-width:130px;margin-top:3px}
       #v95TrafficModule .v95-traffic-note{font-size:11px;color:var(--muted);line-height:1.45;margin-top:8px}
-      #v95TrafficModule .v95-traffic-admin-map-card{margin:12px 0 16px;padding:12px;border:1px solid var(--line);border-radius:11px;background:#fff;min-width:0}
+      #v95TrafficModule #v95TrafficAreaTobeTable{overflow:visible}
+      #v95TrafficModule .v95-traffic-area-intro{margin:0 0 10px}
+      #v95TrafficModule .v95-traffic-area-top-grid{display:grid;grid-template-columns:minmax(400px,.95fr) minmax(0,1.35fr);gap:12px;align-items:stretch;margin-bottom:12px}
+      #v95TrafficModule .v95-traffic-area-section{min-width:0;border:1px solid var(--line);border-radius:10px;background:#fff;padding:11px}
+      #v95TrafficModule .v95-traffic-area-roster{align-self:stretch}
+      #v95TrafficModule .v95-traffic-area-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0 0 8px;font-size:12px}
+      #v95TrafficModule .v95-traffic-area-section-head span{font-size:10px;color:var(--muted)}
+      #v95TrafficModule .v95-traffic-area-roster-scroll,#v95TrafficModule .v95-traffic-area-cover-scroll{width:100%;overflow-x:auto;overflow-y:hidden}
+      #v95TrafficModule .v95-traffic-area-roster table{width:100%;min-width:620px;font-size:10px}
+      #v95TrafficModule .v95-traffic-area-roster th,#v95TrafficModule .v95-traffic-area-roster td{padding:7px 6px;white-space:nowrap}
+      #v95TrafficModule .v95-traffic-area-roster code{font-size:9px}
+      #v95TrafficModule .v95-traffic-area-cover{width:100%}
+      #v95TrafficModule .v95-traffic-area-cover table{width:100%;min-width:640px}
       #v95TrafficModule .v95-traffic-admin-map-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:9px}
       #v95TrafficModule .v95-traffic-admin-map-head>div{display:flex;flex-direction:column;gap:2px}
       #v95TrafficModule .v95-traffic-admin-map-head span{font-size:11px;color:var(--muted)}
-      #v95TrafficModule .v95-traffic-admin-map{height:510px;min-height:350px;width:100%;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#f8fafc}
+      #v95TrafficModule .v95-traffic-admin-map{height:460px;min-height:360px;width:100%;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#fff}
+      #v95TrafficModule .v95-traffic-admin-map.leaflet-container{background:#fff!important}
+      #v95TrafficModule .v95-traffic-admin-map .leaflet-pane{background:transparent}
+      #v95TrafficModule .v95-traffic-map-popup{min-width:190px;font-size:12px;color:#172033}
+      #v95TrafficModule .v95-traffic-map-popup-title{display:block;font-size:14px;margin-bottom:7px}
+      #v95TrafficModule .v95-traffic-map-popup-row{display:flex;justify-content:space-between;gap:14px;padding:3px 0;border-bottom:1px solid #eef1f5}
+      #v95TrafficModule .v95-traffic-map-popup-row span{color:#64748b}
+      #v95TrafficModule .v95-traffic-map-popup-row strong{text-align:right}
+      #v95TrafficModule .v95-traffic-map-popup-label{display:block;margin-top:9px;margin-bottom:4px;font-weight:700}
+      #v95TrafficModule .v95-traffic-map-popup select{width:100%;min-width:0;padding:7px 8px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#172033;font-size:12px}
+      #v95TrafficModule .v95-traffic-map-popup small{display:block;margin-top:5px;color:#64748b;line-height:1.35}
       #v95TrafficModule .v95-traffic-admin-map-loading,#v95TrafficModule .v95-traffic-admin-map-empty{height:100%;min-height:150px;display:flex;align-items:center;justify-content:center;padding:18px;text-align:center;color:var(--muted);font-size:12px}
       #v95TrafficModule .v95-traffic-admin-map-info{font-size:11px;color:var(--muted);margin-top:8px;line-height:1.4}
       #v95TrafficModule .v95-traffic-admin-label{background:rgba(255,255,255,.9)!important;border:1px solid rgba(255,255,255,.95)!important;border-radius:4px!important;box-shadow:0 1px 3px rgba(15,23,42,.3)!important;color:#111827!important;font-size:10px!important;font-weight:750!important;padding:2px 4px!important;white-space:nowrap}
@@ -1718,7 +1794,8 @@
       #v95TrafficModule .v95-traffic-admin-legend>b{display:block;margin-bottom:4px}
       #v95TrafficModule .v95-traffic-admin-legend>div{display:flex;align-items:center;gap:6px;white-space:nowrap}
       #v95TrafficModule .v95-traffic-admin-legend i{display:inline-block;width:11px;height:11px;border:1px solid #64748b;border-radius:2px;flex:0 0 11px}
-      @media(max-width:620px){#v95TrafficModule .v95-traffic-admin-map{height:390px;min-height:320px}#v95TrafficModule .v95-traffic-admin-map-card{padding:8px}#v95TrafficModule .v95-traffic-admin-label{font-size:9px!important}}
+      @media(max-width:1050px){#v95TrafficModule .v95-traffic-area-top-grid{grid-template-columns:minmax(0,1fr)}#v95TrafficModule .v95-traffic-admin-map{height:420px;min-height:320px}}
+      @media(max-width:620px){#v95TrafficModule .v95-traffic-area-section{padding:8px}#v95TrafficModule .v95-traffic-admin-map{height:360px;min-height:300px}#v95TrafficModule .v95-traffic-admin-label{font-size:9px!important}}
       #v95TrafficModule .v95-traffic-dbll-pager{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:11px;color:var(--muted)}
       #v95TrafficModule .v95-traffic-dbll-pager>div{display:flex;gap:6px}
       #v95TrafficModule .v95-traffic-actions{display:flex;gap:7px;flex-wrap:wrap;align-items:end}
