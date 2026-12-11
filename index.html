@@ -5667,7 +5667,7 @@ function pwRenderArea(){
  const renderData=pwAreaGetRenderData(),total=renderData.total;
  pw$('pwAreaBadge').textContent=total?`${total.toLocaleString('id-ID')} cover`:'Belum diimport';
  pw$('pwAreaBadge').className='pw-pill '+(total?'ok':'');
- pw$('pwAreaDirtyInfo').textContent='Perubahan Area dilakukan melalui Edit Kecamatan pada masing-masing baris. Kolom DA COVER mengikuti Master Sales.';
+ pw$('pwAreaDirtyInfo').textContent='DA COVER mengikuti Master Sales. ASP Cover mengikuti penugasan Kecamatan Cover / Area ASP TOBE pada Trafik Kiriman; perubahan dari kedua modul disinkronkan per Depo dan kecamatan.';
  const divSel=pw$('pwAreaDivFilter'),oldDiv=divSel.value,divs=renderData.divs;
  pwAreaSetOptionsOnce(divSel,divs,'Semua Divisi',oldDiv);
  const depoSel=pw$('pwAreaDepoFilter'),oldDepo=String(depoSel?.value||'');
