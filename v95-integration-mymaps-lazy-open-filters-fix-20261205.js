@@ -806,11 +806,18 @@ async function v95RunBackgroundSync(reason='startup'){
   })();
   try{return await v95DeltaSyncPromise;}finally{v95DeltaSyncPromise=null;}
 }
+let v95AndroidResumeQuietUntil=0;
 function v95ScheduleBackgroundSync(delay=900,reason='scheduled'){
+  // A suspended tab must not start database sync work in the background.
+  // Android resume itself is deliberately not a reason to inspect the database.
+  if(document.hidden)return;
+  if(reason==='visible')return;
+  if(Date.now()<v95AndroidResumeQuietUntil&&!['online','manual'].includes(reason))return;
   if(v95BackgroundSyncTimer)clearTimeout(v95BackgroundSyncTimer);
   v95BackgroundSyncTimer=setTimeout(()=>{
     v95BackgroundSyncTimer=null;
-    const run=()=>v95RunBackgroundSync(reason);
+    if(document.hidden)return;
+    const run=()=>{if(!document.hidden)v95RunBackgroundSync(reason);};
     const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
     // On Android, requestIdleCallback can defer a task by several seconds for
     // every page. Use the already-yielded timer directly instead.
@@ -839,13 +846,52 @@ function v95StartRealtimeSync(){
 }
 if(!window.__v95SyncLifecycleBound){
   window.__v95SyncLifecycleBound=true;
-  window.addEventListener('online',()=>v95ScheduleBackgroundSync(300,'online'));
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&v95CloudReady)v95ScheduleBackgroundSync(250,'visible');});
-  // Backup polling every two minutes. It reads only the tiny change log; it never
-  // re-downloads the 47k assignments snapshot. Realtime remains the fast path.
-  v95BackgroundPollTimer=setInterval(()=>{
-    if(v95CloudReady&&navigator.onLine&&!document.hidden)v95ScheduleBackgroundSync(0,'periodic');
-  },120000);
+  const scheduleNextPoll=(delay=120000)=>{
+    if(v95BackgroundPollTimer)clearTimeout(v95BackgroundPollTimer);
+    v95BackgroundPollTimer=setTimeout(()=>{
+      v95BackgroundPollTimer=null;
+      if(v95CloudReady&&navigator.onLine&&!document.hidden)v95ScheduleBackgroundSync(0,'periodic');
+      // The next check is measured from the last visible/active period, not from
+      // time spent in Android Recent Apps.
+      if(!document.hidden)scheduleNextPoll(120000);
+    },delay);
+  };
+  window.addEventListener('online',()=>{
+    if(!document.hidden)v95ScheduleBackgroundSync(300,'online');
+  });
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){
+      if(v95BackgroundSyncTimer){clearTimeout(v95BackgroundSyncTimer);v95BackgroundSyncTimer=null;}
+      if(v95BackgroundPollTimer){clearTimeout(v95BackgroundPollTimer);v95BackgroundPollTimer=null;}
+      // Flush only a pending local IndexedDB snapshot. Do not make a cloud request
+      // while the app is minimized, and do not close/recreate the live SQLite DB.
+      if(v95AutoPersistTimer){
+        clearTimeout(v95AutoPersistTimer);v95AutoPersistTimer=null;
+        v95OriginalPersist().catch(e=>console.warn('Snapshot lokal saat minimize tertunda:',e.message||e));
+      }
+    }else{
+      // Keep the in-memory SQLite database and current screen. No boot, database
+      // scan, delta pull, or dashboard refresh is triggered by returning to the app.
+      v95AndroidResumeQuietUntil=Date.now()+15000;
+      scheduleNextPoll(120000);
+    }
+  });
+  window.addEventListener('pagehide',()=>{
+    if(v95BackgroundSyncTimer){clearTimeout(v95BackgroundSyncTimer);v95BackgroundSyncTimer=null;}
+    if(v95AutoPersistTimer){
+      clearTimeout(v95AutoPersistTimer);v95AutoPersistTimer=null;
+      v95OriginalPersist().catch(e=>console.warn('Snapshot lokal sebelum pagehide tertunda:',e.message||e));
+    }
+  });
+  window.addEventListener('pageshow',event=>{
+    if(event.persisted){
+      v95AndroidResumeQuietUntil=Date.now()+15000;
+      scheduleNextPoll(120000);
+    }
+  });
+  // Backup polling runs every two minutes of visible use. Time spent minimized
+  // in Android Recent Apps does not cause an immediate database check on resume.
+  scheduleNextPoll(120000);
 }
 
 async function v95FetchFullRemoteDatabase(){
@@ -883,6 +929,16 @@ async function v95FetchFullRemoteDatabase(){
   }catch(e){try{nextDb.close()}catch(_){}throw e;}
 }
 async function v95BootSession(session){
+  const requestedUserId=String(session?.user?.id||'');
+  const activeUserId=String(v95Session?.user?.id||'');
+  if(db&&v95CloudReady&&requestedUserId&&requestedUserId===activeUserId){
+    // The WebView/JS heap is still alive: reuse the open SQLite connection and UI.
+    v95Session=session;
+    v95ShowAuthWall(false);
+    const progress=document.getElementById('v95LoadProgress');
+    if(progress)progress.style.display='none';
+    return {reused:true};
+  }
   v95Session=session;
   v95ActiveAccess=null;v95ActiveOwnerId='';
   await v95LoadCurrentUserAccess(session);
@@ -1094,13 +1150,14 @@ function v95BindSupabaseAuthLifecycle(){
   }catch(error){console.warn('Supabase auth state listener:',error?.message||error);}
   if(!document.documentElement.dataset.v95AuthLifecycleBound){
     document.documentElement.dataset.v95AuthLifecycleBound='1';
-    const refreshWhenActive=()=>{
+    // Do not refresh auth or query Supabase simply because Android returned
+    // from Recent Apps. Refresh only when the device regains connectivity.
+    const refreshWhenOnline=()=>{
       if(!document.hidden&&v95CloudReady&&v95Client){
         v95RefreshSupabaseSession().catch(e=>console.warn('Proactive Supabase session refresh:',e.message||e));
       }
     };
-    document.addEventListener('visibilitychange',refreshWhenActive);
-    window.addEventListener('online',refreshWhenActive);
+    window.addEventListener('online',refreshWhenOnline);
   }
 }
 
