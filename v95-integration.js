@@ -2178,4 +2178,5 @@ setPage=function(p){
 v95BindSurveyModule();
 v95FieldBind();
 
-init();
+// Start the actual auth/cloud boot. The index.html init() is only a status placeholder.
+v95Init();
