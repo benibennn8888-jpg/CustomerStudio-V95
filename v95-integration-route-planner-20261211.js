@@ -760,8 +760,25 @@ $('exportXlsx').addEventListener('click',exportWorkbook);
 $('export').addEventListener('click',()=>{if(!optimizedRows.length)return;let rows=[['Urutan','Kode Customer','Nama Toko','DA','Rute','Pekan','Depo','Latitude','Longitude','Jarak (km)','Durasi (menit)']];optimizedRows.forEach((p,i)=>rows.push([i===0?'DEPO':i,p.code,p.name,p.sales,p.route,p.week,p.depo,p.lat,p.lon,(p.distance/1000).toFixed(3),(p.duration/60).toFixed(1)]));let csv=rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\r\n');let blob=new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='hasil_route_planner_ASP.csv';a.click();URL.revokeObjectURL(a.href)});
 $('reset').addEventListener('click',()=>{workbook=null;customerRows=[];trafficBlocks=[];activeStops=[];optimizedRows=[];allResults=[];skippedTasks=[];sourceMetadata={method:$('methodSelect').value||'EXCEL',label:$('methodSelect').value==='STUDIO'?'CustomerStudio V95':'Import Excel asli'};$('file').value='';$('aspSelect').innerHTML='<option value="">Import workbook terlebih dahulu</option>';$('aspSelect').disabled=true;$('daySelect').disabled=true;$('weekSelect').disabled=true;$('daSelect').innerHTML='<option value="">Ambil data DB LL terlebih dahulu</option>';$('daSelect').disabled=true;$('optimizeDASelected').disabled=true;$('daSelectInfo').textContent='Daftar DA berasal dari sumber DB LL yang dipilih, tidak bergantung pada pilihan ASP atau jadwal Trafik.';$('count').value=0;$('sStops').textContent='0';$('sDistance').textContent='— km';$('sDuration').textContent='—';$('sRoute').textContent='—';$('daPreview').textContent='Belum ada jadwal dipilih.';$('export').disabled=true;$('exportXlsx').disabled=true;$('resultRouteSelect').innerHTML='<option value="">Belum ada hasil optimasi</option>';$('resultRouteSelect').disabled=true;$('openGoogleMaps').disabled=true;$('mapTypeFilter').value='ALL';$('mapTypeFilter').disabled=true;$('mapDaFilter').innerHTML='<option value="">Semua DA</option>';$('mapDaFilter').disabled=true;$('mapRouteFilter').innerHTML='<option value="">Semua rute</option>';$('mapRouteFilter').disabled=true;$('sheetInfo').className='status';$('sheetInfo').textContent='Belum ada workbook.';clearMap();status('Data direset.')});
 
+window.v95RoutePlannerSetStandaloneMode=function(enabled){
+ const select=$('methodSelect');
+ if(!select)return;
+ const studioOption=[...select.options].find(option=>option.value==='STUDIO');
+ if(studioOption){studioOption.hidden=!!enabled;studioOption.disabled=!!enabled;}
+ if(enabled){
+  if(select.value!=='EXCEL'){select.value='EXCEL';setMethodView();}
+  $('studioSourcePanel').hidden=true;
+  $('excelSourcePanel').hidden=false;
+  const info=$('sheetInfo');
+  if(info&&!workbook){info.className='status';info.textContent='Akun ini menggunakan Route Planner mandiri. Import workbook Excel asli untuk mulai; database CustomerStudio tidak dimuat.';}
+ }else{
+  if(studioOption){studioOption.hidden=false;studioOption.disabled=false;}
+  setMethodView();
+ }
+};
 window.v95RoutePlannerOpen=function(){
  try{
+  if(window.v95RoutePlannerStandaloneOnly)window.v95RoutePlannerSetStandaloneMode(true);
   setTimeout(()=>{if(map)map.invalidateSize(true);},180);
   if($('methodSelect')?.value==='STUDIO')refreshStudioControls().catch(err=>{if($('studioSourceStatus')){$('studioSourceStatus').className='status error';$('studioSourceStatus').textContent=err.message||String(err)}});
  }catch(e){console.warn('Route Planner:',e);}
