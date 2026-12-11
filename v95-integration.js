@@ -13,6 +13,87 @@ const V95_SQLITE_SCHEMA = "CREATE TABLE area_cover(id INTEGER PRIMARY KEY AUTOIN
 let v95Client = null;
 let v95Session = null;
 let v95CloudReady = false;
+let v95AccessProfile = null;
+let v95StandaloneRoutePlannerOnly = false;
+
+// Expose the authenticated context to the separate per-user access module.
+window.v95GetAccessContext = () => ({
+  client: v95Client,
+  session: v95Session,
+  access: v95AccessProfile
+});
+window.v95GetSupabaseClient = () => v95Client;
+
+async function v95LoadCurrentAccess(session) {
+  if (!v95Client || !session) throw new Error('Sesi Supabase belum siap untuk memeriksa hak akses.');
+  const { data, error } = await v95Client.rpc('v95_get_my_access');
+  if (error) throw new Error('Gagal memeriksa hak akses pengguna: ' + error.message);
+  const raw = Array.isArray(data) ? data[0] : data;
+  if (!raw || raw.is_active !== true) {
+    try { await v95Client.auth.signOut(); } catch (_) {}
+    v95Session = null;
+    throw new Error('Akun belum terdaftar, tidak aktif, atau belum diberi hak akses oleh Owner/Admin.');
+  }
+  v95AccessProfile = {
+    ...raw,
+    user_id: raw.user_id || session.user?.id || '',
+    email: raw.email || session.user?.email || '',
+    role: String(raw.role || 'USER').toUpperCase(),
+    allowed_modules: Array.isArray(raw.allowed_modules) ? raw.allowed_modules.map(String) : []
+  };
+  return v95AccessProfile;
+}
+function v95IsRoutePlannerOnly(profile) {
+  const modules = Array.isArray(profile?.allowed_modules) ? [...new Set(profile.allowed_modules.map(String))] : [];
+  return String(profile?.role || 'USER').toUpperCase() === 'USER'
+    && modules.length === 1
+    && modules[0] === 'routePlannerPage';
+}
+function v95IsUserWithoutModules(profile) {
+  return String(profile?.role || 'USER').toUpperCase() === 'USER'
+    && (!Array.isArray(profile?.allowed_modules) || profile.allowed_modules.length === 0);
+}
+function v95EnterNoDatabaseMode(profile) {
+  if (db) { try { db.close(); } catch (_) {} db = null; }
+  v95Hydrating = false;
+  v95CloudReady = false;
+  v95StandaloneRoutePlannerOnly = v95IsRoutePlannerOnly(profile);
+  window.v95RoutePlannerStandaloneOnly = v95StandaloneRoutePlannerOnly;
+  if (v95StandaloneRoutePlannerOnly) {
+    window.v95RoutePlannerSetStandaloneMode?.(true);
+  }
+  v95ShowAuthWall(false);
+  const progress = document.getElementById('v95LoadProgress');
+  if (progress) progress.style.display = 'none';
+  const signOut = document.getElementById('v95SignOut');
+  if (signOut) signOut.disabled = false;
+  const sync = document.getElementById('v95SyncNow');
+  if (sync) sync.disabled = true;
+  const refresh = document.getElementById('v95RefreshData');
+  if (refresh) refresh.disabled = true;
+  const backup = document.getElementById('backupBtn');
+  if (backup) backup.disabled = true;
+  const exportCustomer = document.getElementById('exportCustomer');
+  if (exportCustomer) exportCustomer.disabled = true;
+  const dbStatus = document.getElementById('dbStatus');
+  if (dbStatus) dbStatus.textContent = v95StandaloneRoutePlannerOnly
+    ? 'Mode Route Planner mandiri · database customer/assignments tidak dimuat'
+    : 'Belum ada modul yang diizinkan · database tidak dimuat';
+  const details = document.getElementById('dbDetails');
+  if (details) details.innerHTML = v95StandaloneRoutePlannerOnly
+    ? '<p><b>Mode akses:</b> Route Planner ASP saja</p><p><b>Sumber data:</b> Import workbook Excel asli</p><p><b>Database CustomerStudio:</b> Tidak dibuka pada sesi ini.</p>'
+    : '<p>Akun ini belum memiliki modul yang diizinkan. Database tidak dimuat.</p>';
+  const runtime = document.getElementById('runtimeStatus');
+  if (runtime) runtime.textContent = v95StandaloneRoutePlannerOnly
+    ? 'Akun Route Planner mandiri. Pilih workbook Excel asli; database customer dan assignments tidak diunduh.'
+    : 'Akun belum memiliki akses modul. Hubungi Owner/Admin CustomerStudio.';
+  window.v95ApplyUserAccessUi?.(profile);
+  const landing = v95StandaloneRoutePlannerOnly ? 'routePlannerPage' : 'noAccessPage';
+  if (document.querySelector('.page.active')?.id !== landing) window.setPage?.(landing);
+  v95SetAuthStatus(v95StandaloneRoutePlannerOnly
+    ? 'Login berhasil. Mode Route Planner mandiri aktif; database CustomerStudio dilewati.'
+    : 'Login berhasil, tetapi akun ini belum memiliki modul yang diizinkan.');
+}
 let v95Hydrating = false;
 let v95SyncPromise = null;
 let v95GoogleAccessToken = '';
@@ -531,14 +612,23 @@ async function v95FetchFullRemoteDatabase(){
 }
 async function v95BootSession(session){
   v95Session=session;
+  v95AccessProfile=null;
   v95CloudReady=false;
   v95Hydrating=true;
+  v95StandaloneRoutePlannerOnly=false;
+  window.v95RoutePlannerStandaloneOnly=false;
   v95ShowAuthWall(true);
   document.getElementById('v95LoginForm').style.display='none';
   document.getElementById('v95LoadProgress').style.display='block';
-  v95SetLoadProgress(2,'Memeriksa cache IndexedDB…');
+  v95SetLoadProgress(2,'Memverifikasi hak akses pengguna…');
   if(db){try{db.close()}catch(_){}db=null;}
   try{
+    const profile=await v95LoadCurrentAccess(session);
+    if(v95IsRoutePlannerOnly(profile)||v95IsUserWithoutModules(profile)){
+      v95EnterNoDatabaseMode(profile);
+      return;
+    }
+    // Only users who can open database-backed modules reach this point.
     const cached=await v95TryRestoreLocalCache(session);
     if(cached){
       db=cached.database;
@@ -552,6 +642,7 @@ async function v95BootSession(session){
       v95Hydrating=false;
       v95CloudReady=true;
       v95SetOnlineReady(session,cached.assignmentCount,true);
+      window.v95ApplyUserAccessUi?.(profile);
       // Do not make the login wait for the cloud round trip. The local DB is
       // already usable; pending edits are pushed and cloud deltas pulled lazily.
       v95ScheduleBackgroundSync(700,'cache-open');
@@ -574,6 +665,7 @@ async function v95BootSession(session){
     v95CloudReady=true;
     const assignmentCount=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
     v95SetOnlineReady(session,assignmentCount,false);
+    window.v95ApplyUserAccessUi?.(profile);
     if(baselineCursor!==null){
       try{
         const delta=await v95PullCloudChanges(baselineCursor);
@@ -631,7 +723,7 @@ async function v95Init(){
     document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Supabase.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
     const refreshButton=document.getElementById('v95RefreshData');
     if(refreshButton)refreshButton.onclick=()=>v95RefreshCloudDatabase().catch(e=>alert('Pembaruan database gagal: '+(e.message||e)));
-    document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;if(v95RealtimeChannel){try{await v95Client.removeChannel(v95RealtimeChannel)}catch(_){}v95RealtimeChannel=null;}await v95Client.auth.signOut();v95CloudReady=false;v95Session=null;v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk membuka cache lokal.');};
+    document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;if(v95RealtimeChannel){try{await v95Client.removeChannel(v95RealtimeChannel)}catch(_){}v95RealtimeChannel=null;}await v95Client.auth.signOut();v95CloudReady=false;v95Session=null;v95AccessProfile=null;v95StandaloneRoutePlannerOnly=false;window.v95RoutePlannerStandaloneOnly=false;window.v95RoutePlannerSetStandaloneMode?.(false);window.v95ApplyUserAccessUi?.(null);v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk membuka cache lokal.');};
     const {data,error}=await v95Client.auth.getSession();if(error)throw error;
     if(data.session)await v95BootSession(data.session);
     else{v95ShowAuthWall(true);v95SetAuthStatus('Masuk menggunakan akun pemilik yang sudah dibuat di Supabase Authentication.');}
