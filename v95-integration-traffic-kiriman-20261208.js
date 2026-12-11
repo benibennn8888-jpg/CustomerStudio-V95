@@ -1,4 +1,4 @@
-/* CustomerStudio V95 — Trafik Kiriman V20.12.31
+/* CustomerStudio V95 — Trafik Kiriman V20.12.32
    DB LL includes all active AB2/AB3/AB4 assignments, starts ASIS from resolved
    Pecah Wilayah TOBE coordinates, and derives DB LL TOBE from Traffic TOBE switches.
    DB LL view pages 50 rows at a time; export and schedule aggregation retain all rows. */
@@ -6,7 +6,7 @@
   'use strict';
   if(window.__v95TrafficModuleInstalled)return;
   window.__v95TrafficModuleInstalled=true;
-  window.__v95TrafficModuleVersion='20.12.31';
+  window.__v95TrafficModuleVersion='20.12.32';
   const $=id=>document.getElementById(id);
   const esc=s=>typeof window.v95Esc==='function'?window.v95Esc(s):String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const norm=s=>String(s??'').trim().toUpperCase().replace(/\s+/g,' ');
@@ -101,7 +101,7 @@
     const planCols=localRows('PRAGMA table_info(traffic_plans)').map(x=>x.name);
     if(!planCols.includes('reference_signature'))db.run('ALTER TABLE traffic_plans ADD COLUMN reference_signature TEXT');
   }
-  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.12.31 · ${msg||''}`;n.dataset.moduleVersion='20.12.31';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
+  function setStatus(msg,isError=false){const n=$('v95TrafficStatus');if(n){n.textContent=`V20.12.32 · ${msg||''}`;n.dataset.moduleVersion='20.12.32';n.style.color=isError?'var(--danger,#b42318)':'var(--muted)';}}
   function setBusy(flag,label){isBusy=!!flag;['v95TrafficBuild','v95TrafficExport','v95TrafficSave','v95TrafficDeletePlan','v95TrafficAutoShift','v95TrafficUndoShift','v95TrafficClearShifts'].forEach(id=>{const b=$(id);if(b)b.disabled=isBusy;});if(!isBusy){const hasShifts=currentItems.some(isManualRouteSwitchChange),hasHistory=currentItems.some(x=>x.scenario==='SHIFT_HISTORY');const undo=$('v95TrafficUndoShift'),clear=$('v95TrafficClearShifts'),auto=$('v95TrafficAutoShift');if(undo)undo.disabled=!(hasShifts||hasHistory);if(clear)clear.disabled=!(hasShifts||hasHistory);if(auto)auto.disabled=!(currentPlanId&&currentItems.some(x=>x.scenario==='TOBE'));const del=$('v95TrafficDeletePlan');if(del)del.disabled=!currentPlanId;}if(label)setStatus(label);}
   function setTab(name){
     activeTab=name;
@@ -1906,8 +1906,10 @@
     ensureTrafficLocalTables();
     const depo=String(args.depo||'').trim();
     const planId=String(args.planId||'').trim();
-    const dbllSource=String(args.dbllSource||'ASIS').toUpperCase()==='TOBE'?'TOBE':'ASIS';
-    const trafficScenario=String(args.trafficScenario||'ASIS').toUpperCase()==='TOBE'?'TOBE':'ASIS';
+    const requestedDbllSource=String(args.dbllSource||'ASIS').trim().toUpperCase();
+    const dbllSource=['TOBE','TRAFFIC_TOBE'].includes(requestedDbllSource)?requestedDbllSource:'ASIS';
+    // The post-switch DB LL source always uses the current saved Trafik TOBE schedule.
+    const trafficScenario=dbllSource==='TRAFFIC_TOBE'?'TOBE':(String(args.trafficScenario||'ASIS').toUpperCase()==='TOBE'?'TOBE':'ASIS');
     const areaScenario=String(args.areaScenario||trafficScenario).toUpperCase()==='TOBE'?'TOBE':'ASIS';
     if(!depo)throw new Error('Pilih depo sumber CustomerStudio.');
     if(!planId)throw new Error('Pilih simulasi Trafik Kiriman untuk sumber jadwal ASP.');
@@ -1915,35 +1917,60 @@
     if(!plan)throw new Error('Simulasi Trafik tidak ditemukan untuk depo yang dipilih.');
     const allPlanItems=localRows('SELECT * FROM traffic_plan_items WHERE plan_id=? ORDER BY scenario,week_code,route_no,asp_code,sort_no',[planId]);
     const trafficItems=allPlanItems.filter(x=>x.scenario===trafficScenario&&Number(x.route_no)>=1&&Number(x.route_no)<=6);
-    if(!trafficItems.length)throw new Error(`Simulasi ${plan.plan_name||planId} belum memiliki jadwal Trafik ${trafficScenario}.`);
+    if(!trafficItems.length)throw new Error('Simulasi '+(plan.plan_name||planId)+' belum memiliki jadwal Trafik '+trafficScenario+'.');
 
-    // DB LL owns the DA route/week. Traffic is used only to know which DA is
-    // assigned to an ASP, day and week. Its route_no is intentionally ignored.
-    let dbllRows;
-    if(dbllSource==='TOBE'){
-      dbllRows=await queryTrafficDbllRows(depo,true,true);
-      const coordRows=localRows(`SELECT a.assignment_id,
-        COALESCE(a.gps_lat,c.gps_lat) gps_lat,COALESCE(a.gps_lon,c.gps_lon) gps_lon,
-        COALESCE(NULLIF(trim(a.gps),''),NULLIF(trim(c.gps),''),'') gps
-        FROM assignments a LEFT JOIN customers c ON c.customer_code=a.customer_code
-        LEFT JOIN sales sdiv ON upper(trim(sdiv.da_code))=upper(trim(a.da_code))
-        WHERE upper(trim(COALESCE(a.depo,'')))=upper(trim(?))
-          AND upper(trim(COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(sdiv.divisi),''),''))) IN ('AB2','AB3','AB4','SPC BB','HGT')
-          AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6`,[depo]);
-      const coordById=new Map(coordRows.map(x=>[Number(x.assignment_id),x]));
-      dbllRows=dbllRows.map(x=>({...x,...(coordById.get(Number(x.assignment_id))||{})}));
+    // DB LL owns each customer's DA/R/P. For the post-switch source, start from
+    // the exact DB LL used to build this saved plan, then apply the same change
+    // rows used by the Trafik Kiriman DB LL tab. Never substitute another source.
+    let dbllRows,changeConflicts=0,trafficShiftRows=0;
+    if(dbllSource==='TOBE'||dbllSource==='TRAFFIC_TOBE'){
+      if(String(plan.source_mode||'').toUpperCase()==='EXCEL_DBLL'){
+        const savedSource=localRows('SELECT rows_json FROM traffic_plan_dbll_source WHERE plan_id=? LIMIT 1',[planId])[0];
+        try{dbllRows=savedSource?JSON.parse(savedSource.rows_json||'[]'):[];}catch(_){dbllRows=[];}
+        if(!Array.isArray(dbllRows)||!dbllRows.length)
+          throw new Error('DB LL Excel yang dipakai simulasi ini tidak ditemukan pada salinan tersimpan. Bangun ulang simulasi dari file Excel DB LL yang sama.');
+        dbllRows=dbllRows.filter(x=>String(x.depo||'').trim().toUpperCase()===depo.toUpperCase());
+      }else{
+        dbllRows=await queryTrafficDbllRows(depo,true,true);
+        const coordRows=localRows(
+          "SELECT a.assignment_id, COALESCE(a.gps_lat,c.gps_lat) gps_lat, COALESCE(a.gps_lon,c.gps_lon) gps_lon, "+
+          "COALESCE(NULLIF(trim(a.gps),''),NULLIF(trim(c.gps),''),'') gps "+
+          "FROM assignments a LEFT JOIN customers c ON c.customer_code=a.customer_code "+
+          "LEFT JOIN sales sdiv ON upper(trim(sdiv.da_code))=upper(trim(a.da_code)) "+
+          "WHERE upper(trim(COALESCE(a.depo,'')))=upper(trim(?)) "+
+          "AND upper(trim(COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(sdiv.divisi),''),''))) IN ('AB2','AB3','AB4','SPC BB','HGT') "+
+          "AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6",
+          [depo]
+        );
+        const coordById=new Map(coordRows.map(x=>[Number(x.assignment_id),x]));
+        dbllRows=dbllRows.map(x=>({...x,...(coordById.get(Number(x.assignment_id))||{})}));
+      }
+      if(dbllSource==='TRAFFIC_TOBE'){
+        const baselineRows=dbllRows;
+        const applied=applyCurrentChangesToDbll(dbllRows,allPlanItems);
+        dbllRows=applied.rows;
+        changeConflicts=Number(applied.conflicts||0);
+        trafficShiftRows=dbllRows.reduce((count,row,index)=>{
+          const before=baselineRows[index]||{};
+          const changed=String(row.da_tobe||'')!==String(before.da_tobe||'')||
+            String(row.rute_tobe||'')!==String(before.rute_tobe||'')||
+            normalizeWeek(row.pekan_tobe)!==normalizeWeek(before.pekan_tobe);
+          return count+(changed?1:0);
+        },0);
+      }
     }else{
       dbllRows=routePlannerDbllAsis(depo);
     }
 
     const customerRows=[];
+    const usesTobeDbll=dbllSource!=='ASIS';
     for(const r of dbllRows){
       const code=String(r.customer_code||'').trim();
       const label=String(r.customer_label||'').trim();
-      const route=String(dbllSource==='TOBE'?r.rute_tobe:r.route_no||'').trim();
-      const rawWeek=String(dbllSource==='TOBE'?r.pekan_tobe:r.week_code||'').replace(/\s/g,'').replace(/[–—−]/g,'-');
+      const route=String(usesTobeDbll?r.rute_tobe:r.route_no||'').trim();
+      const rawWeek=String(usesTobeDbll?r.pekan_tobe:r.week_code||'').replace(/\s/g,'').replace(/[–—−]/g,'-');
       const slots=rawWeek==='1-2-3-4'?['1-3','2-4']:[rawWeek];
-      const sales=String(dbllSource==='TOBE'?r.da_tobe:r.da_code||'').trim();
+      const sales=String(usesTobeDbll?r.da_tobe:r.da_code||'').trim();
       if(!code||!sales||Number(route)<1||Number(route)>6)continue;
       for(const week of slots){
         if(!['1-3','2-4'].includes(week))continue;
@@ -1951,7 +1978,7 @@
           code,name:label.toUpperCase().startsWith((code+'-').toUpperCase())?label.slice(code.length+1):label,
           address:String(r.alamat||''),kecamatan:String(r.district_label||''),kelurahan:String(r.kelurahan||''),
           lk:String(r.lk||''),nuk:String(r.nuk||''),route,week,sales,
-          daName:String(dbllSource==='TOBE'?(r.da_name_asis||r.da_tobe_label||r.da_asis_label||r.da_tobe||r.da_asis):(r.da_name||r.da_code||'')),
+          daName:String(usesTobeDbll?(r.da_name_asis||r.da_tobe_label||r.da_asis_label||r.da_tobe||r.da_asis):(r.da_name||r.da_code||'')),
           depo:String(r.depo||depo),area:String(r.area||''),team:String(r.team||''),divisi:String(r.divisi||''),
           urut:r.urut||'',gps:String(r.gps||''),gpsLat:r.gps_lat??null,gpsLon:r.gps_lon??null,
           hb:r.hb||'',noIdentitas:r.no_identitas||'',assignmentId:r.assignment_id??null,
@@ -1968,12 +1995,12 @@
         if(fallback)byCode.set(String(item.asp_code),fallback);
       }
     }
-    const dbllSourceLabel=dbllSource==='TOBE'?'Pecah Wilayah TOBE':'Data Customer Aktif · AB2/AB3/AB4/SPC BB/HGT';
+    const dbllSourceLabel=dbllSource==='TRAFFIC_TOBE'?'DB LL Hasil Trafik TOBE · setelah ada perubahan':(dbllSource==='TOBE'?'Pecah Wilayah TOBE':'Data Customer Aktif · AB2/AB3/AB4/SPC BB/HGT');
     return {
       depo,plan,dbllSource,dbllSourceLabel,trafficScenario,areaScenario,customerRows,
       trafficItems,areaAspMeta:areaData.aspMeta,areaRows:areaData.areaRows,
       trafficAspMeta:[...byCode.values()],
-      counts:{dbllRows:dbllRows.length,customerRows:customerRows.length,trafficRows:trafficItems.length,areaRows:areaData.areaRows.length,aspCount:trafficAspData.aspMeta.length,changeConflicts:0}
+      counts:{dbllRows:dbllRows.length,customerRows:customerRows.length,trafficRows:trafficItems.length,areaRows:areaData.areaRows.length,aspCount:trafficAspData.aspMeta.length,changeConflicts,trafficShiftRows}
     };
   }
   window.v95RoutePlannerBridge={
