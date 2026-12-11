@@ -529,7 +529,7 @@
     const totalUnique = depots.reduce((n, depo) => n + [...state.recordsByDepot[depo].values()].reduce((s, da) => s + da.records.filter(x => x.isFirst).length, 0), 0);
     $('dwkSummary').classList.remove('dwk-hidden');
     $('dwkSummary').innerHTML = [
-      ['Tanggal DWK', dateDisplay(combined.date)], ['Rute / Pekan', `${derived.route} / ${derived.week}`], ['DA Aktif ditampilkan', totalDAs.toLocaleString('id-ID')], ['Total LL Database / CALL', `${totalLL.toLocaleString('id-ID')} / ${totalCalls.toLocaleString('id-ID')}`],
+      ['Tanggal DWK', dateDisplay(combined.date)], ['Rute / Pekan', `${derived.route} / ${derived.week}`], ['DA Aktif ditampilkan', totalDAs.toLocaleString('id-ID')], ['Total LL Dipakai / CALL', `${totalLL.toLocaleString('id-ID')} / ${totalCalls.toLocaleString('id-ID')}`],
     ].map(x => `<div class="dwk-kpi"><small>${esc(x[0])}</small><b>${esc(x[1])}</b></div>`).join('');
     $('dwkOutputDate').textContent = `${dateDisplay(combined.date)} · Rute ${derived.route} · Pekan ${derived.week}`;
   }
@@ -565,6 +565,20 @@
         <td><button type="button" class="dwk-ll-reset" data-dwk-ll-reset="${esc(key)}" ${m.llManual ? '' : 'disabled'}>Gunakan DB</button></td>
       </tr>`;
     }).join('');
+    const totalDb = entries.reduce((sum, row) => sum + Number(row.metric.llDatabase || 0), 0);
+    const rowsWithTxt = entries.filter(row => Number.isInteger(row.metric.llDwk));
+    const totalTxt = rowsWithTxt.reduce((sum, row) => sum + Number(row.metric.llDwk || 0), 0);
+    const totalUsed = entries.reduce((sum, row) => sum + Number(row.metric.ll || 0), 0);
+    const missingTxt = entries.length - rowsWithTxt.length;
+    const totalDelta = totalTxt - totalDb;
+    host.insertAdjacentHTML('beforeend', `<tr style="font-weight:800;background:var(--soft,#eef2f8)">
+      <td colspan="4">TOTAL DA AKTIF</td>
+      <td>${totalDb.toLocaleString('id-ID')}</td>
+      <td>${totalTxt.toLocaleString('id-ID')}</td>
+      <td class="dwk-ll-delta ${totalDelta===0?'dwk-ll-match':'dwk-ll-diff'}">${totalDelta>0?'+':''}${totalDelta.toLocaleString('id-ID')}</td>
+      <td>${totalUsed.toLocaleString('id-ID')}</td>
+      <td colspan="2" class="dwk-ll-no-file">${missingTxt ? missingTxt.toLocaleString('id-ID')+' DA tidak ditemukan di TXT' : 'Semua DA ditemukan di TXT'}</td>
+    </tr>`);
   }
 
   function renderReasonTable() {
