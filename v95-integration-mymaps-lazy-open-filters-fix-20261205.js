@@ -1,6 +1,7 @@
 /* CustomerStudio V95 cloud bridge.
    Supabase is the canonical database; SQLite WASM is a local query/cache engine.
    Google Drive stores private image files. Never add secret/service_role credentials here.
+   V20.12.17: parallel first-login snapshot paging + deferred assignments indexes.
 */
 'use strict';
 const V95_CFG = window.CDS_V95_CONFIG || {};
@@ -97,26 +98,42 @@ async function v95LoadRemoteTable(nextDb, table, index, total){
   const meta=V95_TABLES[table];
   const cols=rowsFromDb(nextDb,`PRAGMA table_info("${table}")`).map(x=>x.name);
   const statement=nextDb.prepare(`INSERT INTO "${table}" (${cols.map(c=>'"'+c+'"').join(',')}) VALUES (${cols.map(()=>'?').join(',')})`);
-  let offset=0,loaded=0;
-  try{
-    for(;;){
-      let query=v95Client.from(table).select(cols.join(','));
-      if(cols.includes('owner_id'))query=query.eq('owner_id',v95DataOwnerId());
-      for(const col of meta.order)query=query.order(col,{ascending:true,nullsFirst:false});
-      const {data,error}=await query.range(offset,offset+999);
-      if(error)throw new Error(`${table}: ${error.message}`);
-      if(!data||!data.length)break;
-      nextDb.run('BEGIN');
+  const PAGE_SIZE=1000;
+  const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
+  const lowMemory=Number(navigator.deviceMemory||0)>0&&Number(navigator.deviceMemory)<=4;
+  // The first login on a new browser must create a complete local tenant snapshot.
+  // Fetch independent REST pages concurrently to avoid 72 sequential network waits
+  // for a 72k-row assignments table. SQLite writes stay synchronous/serialized.
+  const PAGE_CONCURRENCY=(mobile||lowMemory)?2:6;
+  let nextOffset=0,loaded=0,finished=false,firstError=null;
+  const loadWorker=async()=>{
+    while(!finished&&!firstError){
+      const offset=nextOffset;
+      nextOffset+=PAGE_SIZE;
       try{
-        for(const row of data)statement.run(cols.map(c=>row[c]===undefined?null:row[c]));
-        nextDb.run('COMMIT');
-      }catch(e){try{nextDb.run('ROLLBACK')}catch(_){}throw e;}
-      loaded+=data.length;
-      offset+=data.length;
-      v95SetLoadProgress(Math.min(92,4+Math.round((index/total)*88)),`Mengambil ${table}: ${loaded.toLocaleString('id-ID')} baris…`);
-      await new Promise(resolve=>setTimeout(resolve,0));
-      if(data.length<1000)break;
+        let query=v95Client.from(table).select(cols.join(','));
+        if(cols.includes('owner_id'))query=query.eq('owner_id',v95DataOwnerId());
+        for(const col of meta.order)query=query.order(col,{ascending:true,nullsFirst:false});
+        const {data,error}=await query.range(offset,offset+PAGE_SIZE-1);
+        if(error)throw new Error(`${table}: ${error.message}`);
+        const page=data||[];
+        if(!page.length){finished=true;return;}
+        // No await inside the transaction: workers cannot interleave SQLite writes.
+        nextDb.run('BEGIN');
+        try{
+          for(const row of page)statement.run(cols.map(c=>row[c]===undefined?null:row[c]));
+          nextDb.run('COMMIT');
+        }catch(e){try{nextDb.run('ROLLBACK')}catch(_){}throw e;}
+        loaded+=page.length;
+        v95SetLoadProgress(Math.min(92,4+Math.round((index/total)*88)),`Mengambil ${table}: ${loaded.toLocaleString('id-ID')} baris · ${PAGE_CONCURRENCY} jalur unduh…`);
+        if(page.length<PAGE_SIZE)finished=true;
+        await new Promise(resolve=>setTimeout(resolve,0));
+      }catch(e){firstError=e;return;}
     }
+  };
+  try{
+    await Promise.all(Array.from({length:PAGE_CONCURRENCY},()=>loadWorker()));
+    if(firstError)throw firstError;
   }finally{statement.free();}
   return loaded;
 }
@@ -838,11 +855,29 @@ async function v95FetchFullRemoteDatabase(){
     const needed=Object.keys(V95_TABLES);
     const missing=needed.filter(t=>!names.includes(t));
     if(missing.length)throw new Error('Skema lokal tidak lengkap: '+missing.join(', '));
-    let total=0;
-    for(let i=0;i<needed.length;i++){
-      const loaded=await v95LoadRemoteTable(nextDb,needed[i],i,needed.length);
-      total+=loaded;
+
+    // Defer secondary indexes on the largest table during the initial bulk load.
+    // Building these indexes once after 72k inserts is substantially cheaper than
+    // updating six indexes for every inserted assignment row.
+    const assignmentIndexes=rowsFromDb(nextDb,`SELECT name,sql FROM sqlite_master
+      WHERE type='index' AND tbl_name='assignments' AND sql IS NOT NULL ORDER BY name`);
+    for(const item of assignmentIndexes){
+      const safeName=String(item.name).replace(/"/g,'""');
+      nextDb.run(`DROP INDEX IF EXISTS "${safeName}"`);
     }
+
+    let total=0,assignmentIndexesRestored=false;
+    for(let i=0;i<needed.length;i++){
+      const table=needed[i];
+      const loaded=await v95LoadRemoteTable(nextDb,table,i,needed.length);
+      total+=loaded;
+      if(table==='assignments'){
+        for(const item of assignmentIndexes)nextDb.exec(item.sql);
+        assignmentIndexesRestored=true;
+        v95SetLoadProgress(Math.min(90,4+Math.round(((i+1)/needed.length)*84)),`Assignments selesai: ${loaded.toLocaleString('id-ID')} baris. Menyiapkan indeks lokal…`);
+      }
+    }
+    if(!assignmentIndexesRestored){for(const item of assignmentIndexes)nextDb.exec(item.sql);}
     return {database:nextDb,total};
   }catch(e){try{nextDb.close()}catch(_){}throw e;}
 }
