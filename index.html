@@ -1439,6 +1439,18 @@ body.v95-tools-modal-open{overflow:hidden}
 @media(max-width:560px){.v95-access-fields,.v95-access-module-grid{grid-template-columns:1fr}.v95-access-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.v95-access-module-title{align-items:flex-start}}
 </style>
 
+<style id="v95-daily-da-route-style">
+.v95-daily-route{margin-bottom:14px}
+.v95-daily-route-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.v95-daily-route-depot{min-width:0;padding:14px;border:1px solid var(--line);border-radius:11px;background:var(--panel)}
+.v95-daily-route-depot .panelhead{margin-bottom:8px}
+.v95-daily-route-list{display:flex;flex-direction:column}
+.v95-daily-route-item{padding:9px 0;border-bottom:1px solid var(--line);line-height:1.45;overflow-wrap:anywhere}
+.v95-daily-route-item:last-child{border-bottom:0}
+.v95-daily-route-da-name{font-weight:750}
+.v95-daily-route-empty{padding:14px 4px;color:var(--muted);text-align:center}
+@media(max-width:760px){.v95-daily-route-grid{grid-template-columns:minmax(0,1fr)}}
+</style>
 </head>
 <body><div class="app">
 <aside class="side"><button id="sidebarToggle" class="side-toggle" type="button" aria-pressed="false" title="Sembunyikan sidebar">‹</button><div class="brand">◈ Customer Studio</div><div class="subbrand">DATA PROCESSING & MONITORING</div><div class="navlabel">WORKSPACE</div>
@@ -1469,6 +1481,21 @@ body.v95-tools-modal-open{overflow:hidden}
 <section id="dashboard" class="page active">
  <div class="sectiontitle"><h2>Ringkasan Database</h2><span class="hint">Klik kartu untuk membuka data terkait</span></div>
  <div class="grid" id="metrics"><div class="card">Customer<div class="metric">—</div></div><div class="card">Penugasan DA<div class="metric">—</div></div><div class="card">Master DA<div class="metric">—</div></div><div class="card">Area Cover<div class="metric">—</div></div></div>
+ <div class="card v95-daily-route" id="v95DailyDaRoute">
+  <div class="sectiontitle">
+   <div><h2 id="v95DailyRouteTitle">Rute DA Hari ini — menyiapkan tanggal…</h2><div class="hint">Penugasan DA berdasarkan rute dan pekan yang berlaku hari ini.</div></div>
+  </div>
+  <div class="v95-daily-route-grid">
+   <div class="v95-daily-route-depot">
+    <div class="panelhead"><h3>Depo Cilacap / CLC</h3><span class="hint" id="v95DailyRouteCLCCount">— DA</span></div>
+    <div class="v95-daily-route-list" id="v95DailyRouteCLCList"><div class="v95-daily-route-empty">Menyiapkan rute…</div></div>
+   </div>
+   <div class="v95-daily-route-depot">
+    <div class="panelhead"><h3>Depo Purwokerto / PWK</h3><span class="hint" id="v95DailyRoutePWKCount">— DA</span></div>
+    <div class="v95-daily-route-list" id="v95DailyRoutePWKList"><div class="v95-daily-route-empty">Menyiapkan rute…</div></div>
+   </div>
+  </div>
+ </div>
  <div class="card v95-active-dashboard" id="v95ActiveDashboard" style="margin-bottom:14px">
   <div class="sectiontitle"><h2>Rekap Customer Aktif per Depo & Divisi</h2><span class="hint">Single counting · HP/Rute 1–6</span></div>
   <div class="hint" style="margin-bottom:10px">Customer aktif = status Customer Aktif, digarap DA Aktif sesuai Master Sales, dan HP/Rute 1–6. Divisi: AB2, AB3, AB4, SPC BB; AB23 hanya untuk Depo 2443-PWK. Jumlah per divisi dihitung unik berdasarkan kode customer.</div>
@@ -2828,8 +2855,71 @@ function refreshRouteWeekFilters(depoId,divId,teamId,daId,hpId,weekId){
 let dashboardPaintSequence=0;
 let dashboardSummaryCache={db:null,rev:-1,value:null};
 let dashboardInFlight={key:'',promise:null};
+function v95GetDailyDaRouteContext(date=new Date()){
+ // Acuan aturan rute yang sudah dikoreksi: 26 Okt 2026 = Rute 1/Pekan 1-3,
+ // sehingga 27 Okt 2026 = Rute 2/Pekan 1-3. Pasangan pekan berganti setiap
+ // kali siklus kembali ke Rute 1.
+ const dayOffset=Math.floor((Date.UTC(date.getFullYear(),date.getMonth(),date.getDate())-Date.UTC(2026,9,26))/86400000);
+ const route=((dayOffset%7)+7)%7+1;
+ const cycle=Math.floor(dayOffset/7);
+ const week=((cycle%2)+2)%2===0?'1-3':'2-4';
+ return {route,week,dateLabel:date.toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'})};
+}
+function v95RenderDailyDaRoute(sourceDb=db){
+ const title=$('v95DailyRouteTitle'),clcList=$('v95DailyRouteCLCList'),pwkList=$('v95DailyRoutePWKList');
+ if(!title||!clcList||!pwkList||!sourceDb)return;
+ const context=v95GetDailyDaRouteContext();
+ title.textContent=`Rute DA Hari ini ${context.dateLabel} (Rute ${context.route}.${context.week})`;
+ const sql=`
+  SELECT s.depo,s.da_code,s.nama_da,s.team,
+         COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)') AS kecamatan,
+         COUNT(DISTINCT a.customer_code) AS jumlah,
+         COALESCE(s.display_order,s.rowid) AS da_order,s.rowid AS da_rowid
+  FROM assignments a
+  JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
+  WHERE upper(trim(s.depo)) IN ('2612-CLC','2613-PWK')
+    AND upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')
+    AND CAST(trim(a.hp) AS INTEGER)=?
+    AND a.minggu IN (?, '1-2-3-4')
+  GROUP BY s.depo,s.da_code,s.nama_da,s.team,
+           COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)'),
+           s.display_order,s.rowid
+  ORDER BY CASE upper(trim(s.depo)) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 ELSE 3 END,
+           da_order,da_rowid,jumlah DESC,kecamatan COLLATE NOCASE
+ `;
+ const byDepot={'2612-CLC':[],'2613-PWK':[]},seen=new Set();
+ try{
+  // Seperti Rekap Rute DA, jumlah merupakan customer unik per DA dan kecamatan.
+  // Baris pertama untuk setiap DA adalah kecamatan dominan pada rute/pekan terpilih.
+  const grouped=rows(sql,[context.route,context.week]);
+  grouped.forEach(r=>{
+   const depo=String(r.depo??'').trim().toUpperCase(),code=String(r.da_code??'').trim();
+   if(!byDepot[depo]||!code)return;
+   const key=depo+'|'+code.toUpperCase();
+   if(seen.has(key))return;
+   seen.add(key);
+   byDepot[depo].push({
+    name:String(r.nama_da??'').trim()||code,
+    district:String(r.kecamatan??'').trim()||'(Kecamatan tidak tercatat)',
+    count:Number(r.jumlah)||0
+   });
+  });
+  const render=(items)=>items.length?items.map(x=>`<div class="v95-daily-route-item"><span class="v95-daily-route-da-name">${esc(x.name)}</span> = <span>${esc(x.district)} (${x.count.toLocaleString('id-ID')})</span></div>`).join(''):'<div class="v95-daily-route-empty">Tidak ada penugasan DA untuk rute ini.</div>';
+  clcList.innerHTML=render(byDepot['2612-CLC']);
+  pwkList.innerHTML=render(byDepot['2613-PWK']);
+  $('v95DailyRouteCLCCount').textContent=byDepot['2612-CLC'].length.toLocaleString('id-ID')+' DA';
+  $('v95DailyRoutePWKCount').textContent=byDepot['2613-PWK'].length.toLocaleString('id-ID')+' DA';
+ }catch(error){
+  console.warn('Rute harian DA:',error);
+  const msg='<div class="v95-daily-route-empty">Gagal memuat penugasan rute harian.</div>';
+  clcList.innerHTML=msg;pwkList.innerHTML=msg;
+  $('v95DailyRouteCLCCount').textContent='— DA';$('v95DailyRoutePWKCount').textContent='— DA';
+ }
+}
+
 function dashboard(){
  const sourceDb=db,sourceRev=Number(window.__v95PerfRevision||0);
+ try{v95RenderDailyDaRoute(sourceDb)}catch(error){console.warn('Rute harian DA:',error)}
  const key=String(sourceRev)+'|'+(sourceDb? 'db':'none');
  const isCurrent=run=>run===dashboardPaintSequence&&db===sourceDb&&sourceRev===Number(window.__v95PerfRevision||0)&&$('dashboard')?.classList.contains('active');
  if(!sourceDb)return Promise.resolve(false);
