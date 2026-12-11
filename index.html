@@ -4295,6 +4295,66 @@ function pwCleanCode(v){let s=String(v??'').trim();if(!s)return '';s=s.replace(/
 function pwCustomerCode(v){let s=pwCleanCode(v);if(/^AB[0-9]/i.test(s))s=s.slice(3);return s.replace(/[^0-9]/g,'')||s}
 function pwDaCode(v){let s=String(v??'').trim();if(!s)return '';return s.split('-')[0].trim()}
 function pwDistrictKey(v){let s=String(v??'').trim();if(s.includes('-'))s=s.slice(s.indexOf('-')+1);return pwNorm(s).toUpperCase()}
+function pwAreaAspDistrictToken(v){return pwDistrictKey(v).replace(/[^A-Z0-9]/g,'')}
+function pwAreaAspDigits(v){return String(v??'').replace(/\D/g,'')}
+function pwEnsureTrafficAspAreaTables(){
+ if(!db)throw new Error('Database CustomerStudio belum siap.');
+ db.exec("CREATE TABLE IF NOT EXISTS traffic_asp_tobe(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT); CREATE TABLE IF NOT EXISTS traffic_asp_area_tobe(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT,kemendagri TEXT);");
+ const cols=rows('PRAGMA table_info(traffic_asp_area_tobe)').map(x=>String(x.name));
+ if(!cols.includes('kemendagri'))db.run('ALTER TABLE traffic_asp_area_tobe ADD COLUMN kemendagri TEXT');
+}
+function pwSyncTrafficAspCoverToDaKec(depoScope='*'){
+ if(!db)return 0;
+ pwEnsureStore();pwEnsureTrafficAspAreaTables();
+ const scope=String(depoScope||'*').trim();
+ const filter=scope&&scope!=='*'?"AND upper(trim(COALESCE(depo,'')))=upper(trim(?))":'';
+ const params=filter?[scope]:[];
+ const source=rows("SELECT id,asp_code,depo,district_label,district_key,kemendagri FROM traffic_asp_area_tobe WHERE 1=1 "+filter+" ORDER BY source_order,asp_code,district_label",params);
+ const mappings=rows("SELECT id,depo,kec1,kec2,kemendagri,asp_cover FROM pw_area_map WHERE active=1 "+filter,params);
+ const byCode=new Map(),byName=new Map();
+ for(const a of source){
+  const depo=String(a.depo||'').trim().toUpperCase(),code=pwAreaAspDigits(a.kemendagri),name=pwAreaAspDistrictToken(a.district_label||a.district_key);
+  if(code)byCode.set(depo+'|'+code,a);
+  if(name){const key=depo+'|'+name;if(!byName.has(key))byName.set(key,a);else byName.set(key,null);}
+ }
+ let changed=0;const now=new Date().toISOString();
+ for(const m of mappings){
+  const depo=String(m.depo||'').trim().toUpperCase(),code=pwAreaAspDigits(m.kemendagri),name=pwAreaAspDistrictToken(m.kec2||m.kec1);
+  let cover=code?byCode.get(depo+'|'+code):null;
+  if(!cover&&name)cover=byName.get(depo+'|'+name)||null;
+  const desired=String(cover?.asp_code||'').trim();
+  if(String(m.asp_cover||'').trim()!==desired){db.run('UPDATE pw_area_map SET asp_cover=?,updated_at=? WHERE id=?',[desired,now,m.id]);changed++;}
+ }
+ if(changed)pwAreaInvalidateRenderData();
+ return changed;
+}
+function pwSetTrafficAspCoverForDistrict(args={}){
+ if(!db)throw new Error('Database CustomerStudio belum siap.');
+ pwEnsureStore();pwEnsureTrafficAspAreaTables();
+ const ids=Array.isArray(args.mapIds)?args.mapIds.map(Number).filter(x=>Number.isInteger(x)&&x>0):[];
+ const maps=ids.length?rows("SELECT * FROM pw_area_map WHERE active=1 AND id IN ("+ids.map(()=>'?').join(',')+") ORDER BY id",ids):[];
+ const base=maps[0]||{},depo=String(args.depo||base.depo||'').trim(),district=String(args.district||base.kec2||base.kec1||'').trim();
+ const kemendagri=String(args.kemendagri||base.kemendagri||'').trim(),aspCode=String(args.aspCode||'').trim().toUpperCase();
+ if(!depo||!district)throw new Error('Depo dan kecamatan DA-KEC wajib tersedia.');
+ if(!aspCode)throw new Error('Pilih ASP Cover dari referensi Area ASP TOBE.');
+ const asp=rows("SELECT asp_code,asp_name,nopol FROM traffic_asp_tobe WHERE upper(trim(depo))=upper(trim(?)) AND upper(trim(asp_code))=upper(trim(?)) AND COALESCE(active,1)=1 LIMIT 1",[depo,aspCode])[0];
+ if(!asp)throw new Error('ASP '+aspCode+' tidak aktif pada Depo '+depo+'. Tambahkan terlebih dahulu pada Master ASP.');
+ const key=pwAreaAspDistrictToken(district),code=pwAreaAspDigits(kemendagri),existingRows=rows("SELECT * FROM traffic_asp_area_tobe WHERE upper(trim(depo))=upper(trim(?))",[depo]);
+ let existing=code?existingRows.find(x=>pwAreaAspDigits(x.kemendagri)===code):null;
+ if(!existing)existing=existingRows.find(x=>pwAreaAspDistrictToken(x.district_key||x.district_label)===key)||null;
+ const kine=String(asp.nopol||'').toUpperCase().replace(/[^A-Z0-9]/g,'')+'KINE',now=new Date().toISOString();
+ if(existing){
+  db.run("UPDATE traffic_asp_area_tobe SET asp_code=?,kine=?,updated_at=?,kemendagri=CASE WHEN COALESCE(trim(kemendagri),'')='' THEN ? ELSE kemendagri END WHERE id=?",[aspCode,kine,now,kemendagri,existing.id]);
+ }else{
+  const order=Number(rows("SELECT COALESCE(MAX(source_order),0)+1 n FROM traffic_asp_area_tobe WHERE upper(trim(depo))=upper(trim(?))",[depo])[0]?.n||1);
+  const id='DAKEC_AREA|'+depo.toUpperCase()+'|'+(code||key);
+  db.run("INSERT INTO traffic_asp_area_tobe(id,asp_code,depo,district_label,district_key,podes,kine,distance_km,source_order,updated_at,kemendagri) VALUES(?,?,?,?,?,?,?,?,?,?,?)",[id,aspCode,depo,district,pwDistrictKey(district),String(args.podes||base.podes||'0').trim()||'0',kine,0,order,now,kemendagri]);
+ }
+ pwSyncTrafficAspCoverToDaKec(depo);
+ return {depo,district,aspCode,aspName:asp.asp_name||aspCode};
+}
+window.v95SyncTrafficAspCoverToDaKec=pwSyncTrafficAspCoverToDaKec;
+window.v95SetTrafficAspCoverForDistrict=pwSetTrafficAspCoverForDistrict;
 function pwFindHeader(vals,module){
  const must=module==='gabung'?['kdsite','kdcust','daasis','kdcusttobe','datobe']:module==='naikturun'?['kdcustomer','divisi','rute']:module==='usulan'?['kdcustomer','kdda','divisi','keterangan']:[];
  for(let i=0;i<Math.min(vals.length,30);i++){const h=(vals[i]||[]).map(pwNormHeader);const gabungOk=module==='gabung'&&must.every(k=>h.includes(k));const usulanOk=module==='usulan'&&must.every(k=>h.includes(k));if((module==='gabung'&&gabungOk)||(module==='usulan'&&usulanOk)||(module!=='gabung'&&module!=='usulan'&&must.filter(k=>h.includes(k)).length>=Math.min(2,must.length)))return i;}
@@ -5591,12 +5651,15 @@ function pwAreaMaterializeAspCoverSelect(el){
 async function pwSetAreaAspCover(ids,value){
  const list=String(ids||'').split(',').map(Number).filter(x=>Number.isInteger(x)&&x>0);
  if(!list.length)return;
- const marks=list.map(()=>'?').join(',');
- const target=val(`SELECT depo FROM pw_area_map WHERE id IN (${marks}) LIMIT 1`,list);
- db.run(`UPDATE pw_area_map SET asp_cover=?,updated_at=? WHERE id IN (${marks})`,[String(value||'').trim(),pwNow(),...list]);
+ const mapRows=rows("SELECT * FROM pw_area_map WHERE active=1 AND id IN ("+list.map(()=>'?').join(',')+") ORDER BY id",list);
+ if(!mapRows.length)return;
+ const base=mapRows[0];
+ const result=window.v95SetTrafficAspCoverForDistrict?.({mapIds:list,aspCode:String(value||'').trim(),depo:base.depo,district:base.kec2||base.kec1,kemendagri:base.kemendagri,podes:base.podes});
+ if(!result)throw new Error('Layanan sinkron ASP Cover belum tersedia. Muat ulang aplikasi.');
  await persist();pwAreaInvalidateRenderData();pwRenderArea();
- const traffic=window.v95TrafficRefresh;if(typeof traffic==='function')traffic(target.depo||'*');
- toast('ASP Cover TOBE pada DA-KEC berhasil diperbarui. Bangun ulang simulasi Trafik Kiriman agar perubahan ini digunakan.');
+ const traffic=window.v95TrafficRefresh;if(typeof traffic==='function')traffic(base.depo||'*');
+ window.v95MasterAspRefresh?.();
+ toast('ASP Cover '+result.district+' disamakan dengan Area ASP TOBE: '+result.aspName+'.');
 }
 function pwRenderArea(){
  if(!db)return;
@@ -5604,7 +5667,7 @@ function pwRenderArea(){
  const renderData=pwAreaGetRenderData(),total=renderData.total;
  pw$('pwAreaBadge').textContent=total?`${total.toLocaleString('id-ID')} cover`:'Belum diimport';
  pw$('pwAreaBadge').className='pw-pill '+(total?'ok':'');
- pw$('pwAreaDirtyInfo').textContent='Perubahan Area dilakukan melalui Edit Kecamatan pada masing-masing baris. Kolom DA COVER mengikuti Master Sales.';
+ pw$('pwAreaDirtyInfo').textContent='DA COVER mengikuti Master Sales. ASP Cover mengikuti penugasan Kecamatan Cover / Area ASP TOBE pada Trafik Kiriman; perubahan dari kedua modul disinkronkan per Depo dan kecamatan.';
  const divSel=pw$('pwAreaDivFilter'),oldDiv=divSel.value,divs=renderData.divs;
  pwAreaSetOptionsOnce(divSel,divs,'Semua Divisi',oldDiv);
  const depoSel=pw$('pwAreaDepoFilter'),oldDepo=String(depoSel?.value||'');
@@ -5838,7 +5901,7 @@ function pwRenderReview(){
 function pwRefreshAll(){
  if(!db){pw$('pwDbBadge').textContent='Buka database utama';pw$('pwDbBadge').className='pw-pill warn';return}
  pwAreaInvalidateRenderData();
- pwEnsureStore();pw$('pwDbBadge').textContent='Database SQLite aktif';pw$('pwDbBadge').className='pw-pill ok';
+ pwEnsureStore();try{pwSyncTrafficAspCoverToDaKec('*')}catch(e){console.warn('Sinkron ASP Cover DA-KEC:',e.message||e)}pwAreaInvalidateRenderData();pw$('pwDbBadge').textContent='Database SQLite aktif';pw$('pwDbBadge').className='pw-pill ok';
  pw$('pwCountUsulan').textContent=pwCount('usulan').toLocaleString('id-ID');pw$('pwCountNaik').textContent=pwCount('naikturun').toLocaleString('id-ID');pw$('pwCountGabung').textContent=pwCount('gabung').toLocaleString('id-ID');pw$('pwCountArea').textContent=Number(val('SELECT COUNT(*) n FROM pw_area_map WHERE active=1').n||0).toLocaleString('id-ID');
  ['usulan','naikturun','gabung'].forEach(pwRenderGeneric);pwRenderUploads();pwRenderArea();pwRenderHistory();pwRenderReview();pwRenderSavedSimulations();if(pw$('pwDetailView')?.classList.contains('active'))pwRenderDetail();
  pw$('pwExportPW').disabled=!Number(val("SELECT COUNT(*) n FROM pw_pw_review WHERE decision='PW'").n||0);pw$('pwExportGB').disabled=!pwCount('gabung');pw$('pwExportReport').disabled=!Number(val("SELECT COUNT(*) n FROM pw_runs WHERE run_type='AREA'").n||0);
@@ -5846,7 +5909,7 @@ function pwRefreshAll(){
 function pwSetTab(tab){
  const ids={home:'pwHomeView',usulan:'pwUsulanView',naikturun:'pwNaikView',gabung:'pwGabungView',area:'pwAreaView',detail:'pwDetailView',review:'pwReviewView',export:'pwExportView',rekapll:'pwRekapLLView'};
  Object.entries(ids).forEach(([k,id])=>pw$(id).classList.toggle('active',k===tab));pw$('pwSubnav').querySelectorAll('button').forEach(b=>b.classList.toggle('active',b.dataset.pwtab===tab));
- if(db){try{pwEnsureStore();if(tab==='area'){pwRenderArea();pwRenderHistory()}if(tab==='rekapll'){pwLoadRangeSettings();pwRenderRekapLL()}if(tab==='detail')pwRenderDetail();if(tab==='review')pwRenderReview();if(tab==='export'){pwPopulateExportDepotScope();pwRefreshAll()}}catch(e){console.error('Gagal membuka tab '+tab,e);alert('Tab '+tab+' gagal dibuka: '+(e.message||e))}}
+ if(db){try{pwEnsureStore();if(tab==='area'){pwSyncTrafficAspCoverToDaKec('*');pwAreaInvalidateRenderData();pwRenderArea();pwRenderHistory()}if(tab==='rekapll'){pwLoadRangeSettings();pwRenderRekapLL()}if(tab==='detail')pwRenderDetail();if(tab==='review')pwRenderReview();if(tab==='export'){pwPopulateExportDepotScope();pwRefreshAll()}}catch(e){console.error('Gagal membuka tab '+tab,e);alert('Tab '+tab+' gagal dibuka: '+(e.message||e))}}
 }
 function pwDownloadCsv(headers,records,filename,appendBlankRow=false){
  const quote=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
@@ -8255,6 +8318,7 @@ async function pwLoadJatengDistrictIndex(){
  }
  return pwJatengDistrictIndexPromise;
 }
+window.v95JatengGeoApi={loadManifest:pwLoadJatengAdminManifest,loadDistrictIndex:pwLoadJatengDistrictIndex,getBaseCandidates:pwJatengAdminBaseCandidates,getResolvedBaseUrl:()=>pwJatengAdminResolvedBaseUrl,readJsonFromBases:pwJatengReadJsonFromBases};
 function pwJatengAreaDistrictKey(value){
  return String(pwExportDistrictKey(value)||'').replace(/[^A-Z0-9]/g,'');
 }
@@ -9777,8 +9841,8 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261210-v20-11-rkp-depot-performance"></script>
 <script src="v95-integration-open-performance-20261208.js?v=20261210-v20-11-rkp-depot-performance"></script>
-<script src="v95-integration-traffic-kiriman-20261208.js?v=20261211-v20-12-29-depot-admin-map"></script>
-<script src="v95-integration-master-asp-20261211.js?v=20261211-v20-12-27-searchable-district"></script>
+<script src="v95-integration-traffic-kiriman-20261208.js?v=20261211-v20-12-30-asp-cover-sync-geo-api"></script>
+<script src="v95-integration-master-asp-20261211.js?v=20261211-v20-12-30-shared-asp-cover"></script>
 <script src="v95-integration-route-planner-20261211.js?v=20261211-v20-12-22-standalone-excel"></script>
 <script src="v95-integration-v20-11-performance.js?v=20261210-v20-11-rkp-depot-performance"></script>
 <script src="v95-integration-master-kecamatan-20261210.js?v=20261211-v20-12-26-kecamatan-lookup-api"></script>
