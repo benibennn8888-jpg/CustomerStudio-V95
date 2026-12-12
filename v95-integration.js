@@ -712,7 +712,7 @@ async function v95RunBackgroundSync(reason='startup'){
       v95SetCloudStatus(status,true);
       const runtime=document.getElementById('runtimeStatus');
       if(runtime)runtime.textContent=result.applied
-        ?`${result.applied.toLocaleString('id-ID')} perubahan terbaru Supabase diterapkan ke cache IndexedDB.`
+        ?`${result.applied.toLocaleString('id-ID')} perubahan terbaru Turso diterapkan ke cache IndexedDB.`
         :'Cache IndexedDB sudah diperiksa; tidak ada perubahan cloud baru.';
       if(result.externalChanged){
         v95DashboardCache.at=0;
