@@ -11,7 +11,7 @@ const TABLES = {
   customer_survey_history: ["id", ["inputSurveyPage","surveyLangganan"]],
   customers: ["customer_code", ["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan"]],
   lpd_records: ["id", ["lpdPage"]],
-  master_kecamatan: ["id", ["cover","pecahWilayah","trafficPage","routePlannerPage"]],
+  master_kecamatan: ["id", ["masterKecamatanPage","cover","pecahWilayah","trafficPage","routePlannerPage"]],
   move_route_history: ["id", ["moveRoutePage"]],
   pw_area_adjustment_approval: ["id", ["pecahWilayah","trafficPage","routePlannerPage"]],
   pw_area_history: ["id", ["pecahWilayah","trafficPage","routePlannerPage"]],
@@ -34,7 +34,7 @@ const TABLES = {
 };
 
 const PRIVATE_TABLES = new Set(["v95_user_access","v95_change_log","v95_sync_changes"]);
-const VALID_MODULES = new Set(["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","masterAspPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan","about"]);
+const VALID_MODULES = new Set(["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","masterAspPage","masterKecamatanPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan","about"]);
 const MAX_LIMIT = 1000, MAX_ROWS = 100, MAX_KEYS = 500;
 let dbClient, dbKey = "";
 
