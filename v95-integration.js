@@ -300,7 +300,7 @@ async function v95SyncChanges(){
   let pushCompleted=false;
   v95SyncPromise=(async()=>{
     const snapshot=rows('SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue ORDER BY id');
-    if(!snapshot.length){v95SetCloudStatus('Turso tersambung · semua perubahan tersinkron',true);return;}
+    if(!snapshot.length){v95SetCloudStatus('Turso Online · semua perubahan lokal sudah tersinkron',true);return;}
     v95SetCloudStatus(`Mengirim ${snapshot.length.toLocaleString('id-ID')} perubahan…`,false);
     try{
       const groups=new Map();
@@ -338,7 +338,7 @@ async function v95SyncChanges(){
       }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
       await v95OriginalPersist();
       pushCompleted=true;
-      v95SetCloudStatus('Turso tersambung · semua perubahan tersinkron',true);
+      v95SetCloudStatus('Turso Online · semua perubahan lokal sudah tersinkron',true);
     }catch(e){
       // Queue has deliberately not been cleared on failure. Retrying is idempotent.
       v95SetCloudStatus('Belum tersinkron · '+(e.message||String(e)),false);
@@ -703,12 +703,12 @@ async function v95RunBackgroundSync(reason='startup'){
         }
       }
       if(!result.available){
-        v95SetCloudStatus('Turso terhubung · log sinkronisasi belum tersedia pada database ini.',false);
+        v95SetCloudStatus('Turso terhubung, tetapi log sinkronisasi belum tersedia pada database ini.',false);
         return result;
       }
       const status=result.applied
-        ?`Online · ${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan`
-        :result.externalChanged?'Online · metadata foto/survey diperbarui dari Turso':'Online · cache lokal tersinkron dengan Turso';
+        ?`Turso Online · ${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan`
+        :result.externalChanged?'Turso Online · metadata foto/survey diperbarui':'Turso Online · cache lokal tersinkron';
       v95SetCloudStatus(status,true);
       const runtime=document.getElementById('runtimeStatus');
       if(runtime)runtime.textContent=result.applied
@@ -1016,7 +1016,8 @@ async function v95BootSession(session){
 async function v95RefreshCloudDatabase(){
   if(!v95CloudReady||!v95Session||!v95Client||!db)throw new Error('Database belum siap. Login kembali.');
   const button=document.getElementById('v95RefreshData');
-  if(button){button.disabled=true;button.textContent='Memeriksa perubahan…';}
+  if(button){button.disabled=true;button.textContent='Menghubungi Turso…';}
+  v95SetCloudStatus('Menghubungi Turso untuk memeriksa perubahan…',false);
   try{
     const result=await v95RunBackgroundSync('manual');
     if(!result.available)throw new Error('Log perubahan Turso belum tersedia atau tidak dapat dibaca oleh Worker.');
