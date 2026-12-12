@@ -733,6 +733,35 @@ async function v95PullCloudChanges(afterId=null, options={}){
   v95CloudDeltaAvailable=true;
   return {available:true,applied,externalChanged,cursor:readCursor,hasMore,fetched:events.length,checkpointed:checkpointDue};
 }
+// Lightweight rotating integrity audit; runs only after the UI is ready.
+let v95IntegrityAuditIndex=0,v95IntegrityAuditPromise=null,v95IntegrityAuditLastAt=0;
+async function v95RunIntegrityAudit(reason='periodic'){
+ if(!v95CloudReady||!v95Client||!v95Session||!db||document.hidden||v95IntegrityAuditPromise||v95SyncPromise||v95DeltaSyncPromise||v95CachedBootWarmupPromise)return {skipped:true};
+ v95IntegrityAuditPromise=(async()=>{
+  const entries=Object.entries(V95_TABLES),selected=[];
+  for(let i=0;i<Math.min(4,entries.length);i++)selected.push(entries[(v95IntegrityAuditIndex+i)%entries.length]);
+  v95IntegrityAuditIndex=(v95IntegrityAuditIndex+selected.length)%entries.length;
+  const mismatches=[];
+  for(const [table,meta] of selected){
+   const local=Number(rows(`SELECT COUNT(*) AS n FROM "${table}"`)[0]?.n||0);
+   const cols=rows(`PRAGMA table_info("${table}")`).map(x=>x.name);
+   let q=v95Client.from(table).select(meta.pk,{count:'exact',head:true});
+   if(cols.includes('owner_id'))q=q.eq('owner_id',v95DataOwnerId());
+   const {count,error}=await q;if(error)throw new Error(`Audit ${table}: ${error.message}`);
+   if(local!==Number(count||0))mismatches.push({table,local,cloud:Number(count||0)});
+  }
+  v95IntegrityAuditLastAt=Date.now();
+  if(mismatches.length){
+   const detail=mismatches.map(x=>`${x.table} lokal ${x.local} · cloud ${x.cloud}`).join('; ');
+   v95SetCloudStatus('PERBEDAAN DATA TERDETEKSI · '+detail,false);
+   const runtime=document.getElementById('runtimeStatus');
+   if(runtime)runtime.textContent='Audit menemukan perbedaan jumlah tabel. Tidak ada data yang dihapus; perlu rekonsiliasi aman.';
+   console.warn('V95 integrity audit mismatch:',mismatches);
+  }
+  return {mismatches};
+ })();
+ try{return await v95IntegrityAuditPromise;}finally{v95IntegrityAuditPromise=null;}
+}
 async function v95RunBackgroundSync(reason='startup'){
   if(!v95CloudReady||!v95Session||!v95Client||!db)return {available:false,applied:0};
   // Avoid racing background delta pulls with startup-only cache/schema warmup.
@@ -747,6 +776,9 @@ async function v95RunBackgroundSync(reason='startup'){
       const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
       const lowMemory=Number(navigator.deviceMemory||0)>0&&Number(navigator.deviceMemory)<=4;
       const result=await v95PullCloudChanges(cursor,{batchSize:(mobile||lowMemory)?100:200});
+      if(!result.hasMore&&!document.hidden&&Date.now()-v95IntegrityAuditLastAt>110000){
+        v95RunIntegrityAudit(reason).catch(e=>console.warn('V95 integrity audit deferred:',e.message||e));
+      }
       if(!result.available){
         v95SetCloudStatus('Online · cache lokal aktif · migrasi sinkronisasi V95 perlu diperiksa',false);
         return result;
