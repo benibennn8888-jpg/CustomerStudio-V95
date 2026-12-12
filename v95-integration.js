@@ -923,6 +923,15 @@ function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
         const result = await request("/v1/admin/users", "POST", args);
         return {data:result.data?.data || null,error:result.error};
       }
+      if (name === "v95_insert_assignment_cr") {
+        const payload = Object.assign({}, args.p_payload || {});
+        // The Worker binds the verified tenant owner_id and allocates assignment_id.
+        delete payload.owner_id;
+        delete payload.assignment_id;
+        const result = await request("/v1/data/assignments/insert", "POST", {rows:[payload]});
+        const inserted = result.data?.data || [];
+        return {data:inserted[0] || null,error:result.error};
+      }
       return {data:null,error:{message:"RPC " + name + " belum tersedia pada Worker Turso.",code:"RPC_NOT_SUPPORTED"}};
     },
     channel() { return channelStub(); },
