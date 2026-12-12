@@ -206,14 +206,21 @@ async function readRows(ctx, table, body) {
 }
 async function recordChange(ctx, table, pkValue, operation) {
   const stamp = new Date().toISOString();
-  const args = [ctx.profile.owner_id, table, String(pkValue), operation, stamp];
+  const ownerId = ctx.profile.owner_id;
+  const key = String(pkValue);
+  // v95_sync_changes is a compact per-row change cursor table. Its unique key
+  // is (owner_id, table_name, pk_value), so update that row and advance id each
+  // time the same business row changes. v95_change_log remains append-only.
   await ctx.db.execute({
-    sql: "INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
-    args
+    sql: `INSERT INTO v95_sync_changes(id,owner_id,table_name,pk_value,operation,changed_at)
+          VALUES((SELECT COALESCE(MAX(id),0)+1 FROM v95_sync_changes),?,?,?,?,?)
+          ON CONFLICT(owner_id,table_name,pk_value) DO UPDATE SET
+            id=excluded.id, operation=excluded.operation, changed_at=excluded.changed_at`,
+    args: [ownerId,table,key,operation,stamp]
   });
   await ctx.db.execute({
     sql: "INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
-    args
+    args: [ownerId,table,key,operation,stamp]
   });
 }
 
