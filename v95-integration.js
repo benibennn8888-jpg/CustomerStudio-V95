@@ -487,7 +487,7 @@ async function v95PullCloudChanges(afterId=null){
   let cursor=Math.max(0,Number(afterId)||0),readCursor=cursor;
   const latest=new Map();
   let externalChanged=false;
-  const externalTables=new Set(['customer_photos','customer_survey_history','customer_survey_entries','app_settings']);
+  const externalTables=new Set(['customer_photos','customer_survey_history','customer_survey_entries','app_settings','traffic_asp_tobe','traffic_asp_area_tobe']);
   for(;;){
     let query=v95Client.from('v95_sync_changes').select('id,table_name,pk_value,operation').eq('owner_id',v95AccessProfile?.owner_id||v95Session.user.id).gt('id',readCursor).order('id',{ascending:true}).limit(1000);
     const {data,error}=await query;
@@ -584,7 +584,10 @@ async function v95RunBackgroundSync(reason='startup'){
       if(runtime)runtime.textContent=result.applied
         ?`${result.applied.toLocaleString('id-ID')} perubahan terbaru Supabase diterapkan ke cache IndexedDB.`
         :'Cache IndexedDB sudah diperiksa; tidak ada perubahan cloud baru.';
-      if(result.externalChanged){v95DashboardCache.at=0;}
+      if(result.externalChanged){
+        v95DashboardCache.at=0;
+        try{await window.v95MasterAspReloadFromCloud?.();}catch(error){console.warn('Refresh Master ASP dari Turso:',error.message||error);}
+      }
       if(result.applied){window.__v95BaseFiltersReady=false;}
       if((result.applied||result.externalChanged)&&document.getElementById('dashboard')?.classList.contains('active')){
         try{dashboard();}catch(e){console.warn('Refresh dashboard setelah sync:',e.message||e);}
