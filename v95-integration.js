@@ -565,6 +565,111 @@ async function v95PullCloudChanges(afterId=null){
   v95CloudDeltaAvailable=true;
   return {available:true,applied,externalChanged,cursor:readCursor};
 }
+const V95_MODULE_BACKFILL_TABLES=[
+  'master_kecamatan',
+  'traffic_asp','traffic_asp_area','traffic_asp_tobe','traffic_asp_area_tobe',
+  'traffic_da_cover','traffic_dbll_sample','traffic_plan_dbll_source',
+  'traffic_plans','traffic_plan_items'
+];
+function v95ModuleBackfillMarker(table){return 'turso_module_backfill_v1:'+table;}
+function v95GetQueueOperation(table,pk){
+  return rows('SELECT op FROM _v95_change_queue WHERE table_name=? AND pk_json=? LIMIT 1',[table,JSON.stringify(pk)])[0]?.op||'';
+}
+function v95QueueLocalRow(table,pk,operation='U'){
+  db.run(
+    "INSERT INTO _v95_change_queue(table_name,pk_json,op,revision) VALUES(?,?,?,1) "+
+    "ON CONFLICT(table_name,pk_json) DO UPDATE SET op=excluded.op,revision=_v95_change_queue.revision+1",
+    [table,JSON.stringify(pk),operation]
+  );
+}
+function v95RowUpdatedAt(row){
+  return Date.parse(row?.updated_at||row?.imported_at||row?.created_at||'')||0;
+}
+function v95RowsEqualForCloud(table,local,remote){
+  const columns=rows('PRAGMA table_info("'+table+'")').map(x=>String(x.name));
+  return columns.every(column=>String(local?.[column]??'')===String(remote?.[column]??''));
+}
+async function v95BackfillNewModuleTables(){
+  if(!db||!v95Client||!v95Session||!v95CloudReady)return {tables:0,downloaded:0,queued:0,skipped:0};
+  const owner=String(v95AccessProfile?.owner_id||v95Session.user.id);
+  let tables=0,downloaded=0,queued=0,skipped=0,changed=false;
+  for(const table of V95_MODULE_BACKFILL_TABLES){
+    const marker=v95ModuleBackfillMarker(table);
+    if(rows('SELECT 1 AS yes FROM _v95_local_meta WHERE key=? AND value=? LIMIT 1',[marker,'1']).length)continue;
+    const meta=V95_TABLES[table];
+    if(!meta)continue;
+    const localColumns=rows('PRAGMA table_info("'+table+'")').map(x=>String(x.name));
+    if(!localColumns.includes(meta.pk))continue;
+    const cloudIds=new Set();
+    let offset=0,tableFetched=0;
+    try{
+      for(;;){
+        const query=v95Client.from(table).select('*').eq('owner_id',owner)
+          .order(meta.pk,{ascending:true}).range(offset,offset+199);
+        const {data,error}=await query;
+        if(error){
+          if(Number(error.status)===403){skipped++;throw Object.assign(new Error('Akses modul belum diberikan'),{code:'MODULE_FORBIDDEN'});}
+          throw new Error(table+': '+error.message);
+        }
+        const batch=Array.isArray(data)?data:[];
+        if(!batch.length)break;
+        db.run('BEGIN');
+        try{
+          for(const remote of batch){
+            const pk=remote[meta.pk];
+            const key=String(pk);
+            cloudIds.add(key);
+            const queueOp=v95GetQueueOperation(table,pk);
+            if(queueOp){continue;}
+            const local=rows('SELECT * FROM "'+table+'" WHERE "'+meta.pk+'"=? LIMIT 1',[pk])[0];
+            if(local&&v95RowsEqualForCloud(table,local,remote))continue;
+            if(local&&v95RowUpdatedAt(local)>v95RowUpdatedAt(remote)){
+              v95QueueLocalRow(table,pk,'U');
+              queued++;continue;
+            }
+            const values=localColumns.map(column=>remote[column]===undefined?null:remote[column]);
+            db.run(
+              'INSERT OR REPLACE INTO "'+table+'" ('+localColumns.map(c=>'"'+c+'"').join(',')+') VALUES ('+localColumns.map(()=>'?').join(',')+')',
+              values
+            );
+            db.run('DELETE FROM _v95_change_queue WHERE table_name=? AND pk_json=?',[table,JSON.stringify(pk)]);
+            downloaded++;changed=true;
+          }
+          db.run('COMMIT');
+        }catch(error){try{db.run('ROLLBACK')}catch(_){}throw error;}
+        tableFetched+=batch.length;
+        offset+=batch.length;
+        if(batch.length<200)break;
+      }
+    }catch(error){
+      if(error?.code==='MODULE_FORBIDDEN')continue;
+      console.warn('[V95] Backfill Turso tertunda untuk '+table+':',error.message||error);
+      continue;
+    }
+
+    // Preserve local-only rows from an older cache. Queue them for upload rather
+    // than silently discarding data that predates the module cloud schema.
+    const localRowsForTable=rows('SELECT "'+meta.pk+'" AS pk FROM "'+table+'"');
+    for(const item of localRowsForTable){
+      const pk=item.pk,key=String(pk);
+      if(cloudIds.has(key))continue;
+      if(v95GetQueueOperation(table,pk))continue;
+      v95QueueLocalRow(table,pk,'U');
+      queued++;changed=true;
+    }
+    db.run('INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES(?,?)',[marker,'1']);
+    tables++;
+    console.info('[V95] Turso module backfill:',table,'cloud rows',tableFetched);
+  }
+  if(changed)await v95OriginalPersist();
+  if(queued){
+    try{await v95SyncChanges();}
+    catch(error){console.warn('[V95] Baris modul lokal tetap dalam antrean Turso:',error.message||error);}
+  }
+  if(changed||tables)await v95OriginalPersist();
+  return {tables,downloaded,queued,skipped};
+}
+
 async function v95RunBackgroundSync(reason='startup'){
   if(!v95CloudReady||!v95Session||!v95Client||!db)return {available:false,applied:0};
   if(v95DeltaSyncPromise)return v95DeltaSyncPromise;
@@ -580,6 +685,16 @@ async function v95RunBackgroundSync(reason='startup'){
         v95SaveLocalCloudCursor(cursor);
       }
       const result=await v95PullCloudChanges(cursor);
+      const backfill=await v95BackfillNewModuleTables();
+      if(backfill.tables||backfill.downloaded||backfill.queued){
+        console.info('[V95] Hasil backfill tabel modul Turso:',backfill);
+        if(backfill.downloaded||backfill.queued){
+          const active=document.querySelector('.page.active')?.id;
+          if(['masterKecamatanPage','masterAspPage','trafficPage','routePlannerPage'].includes(active)){
+            try{setPage(active);}catch(error){console.warn('Refresh halaman modul setelah backfill:',error.message||error);}
+          }
+        }
+      }
       if(!result.available){
         v95SetCloudStatus('Turso terhubung · log sinkronisasi belum tersedia pada database ini.',false);
         return result;
