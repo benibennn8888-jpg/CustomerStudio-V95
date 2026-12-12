@@ -164,7 +164,15 @@ async function v95LoadRemoteTable(nextDb, table, index, total){
       let query=v95Client.from(table).select(cols.join(','));
       for(const col of meta.order)query=query.order(col,{ascending:true,nullsFirst:false});
       const {data,error}=await query.range(offset,offset+999);
-      if(error)throw new Error(`${table}: ${error.message}`);
+      if(error){
+        // The Worker deliberately denies tables outside this user's module grants.
+        // Keep the shared SQLite schema, but leave inaccessible module tables empty.
+        if(Number(error.status)===403){
+          console.info('V95: tabel dilewati karena modul tidak diizinkan:',table);
+          break;
+        }
+        throw new Error(`${table}: ${error.message}`);
+      }
       if(!data||!data.length)break;
       nextDb.run('BEGIN');
       try{
