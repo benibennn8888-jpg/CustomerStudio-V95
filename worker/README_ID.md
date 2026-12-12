@@ -13,10 +13,10 @@ Paket ini berada di branch `feature/turso-worker-api-v1`. Branch `main` / baseli
 - Worker menulis `v95_sync_changes` dan `v95_change_log` untuk sinkronisasi perubahan. `v95_sync_changes` menyimpan perubahan terbaru per row dan ID-nya dimajukan setiap kali row yang sama berubah lagi.
 
 ## File yang diintegrasikan pada branch ini
-- `v95-config.js`: menambahkan `TURSO_WORKER_URL` ke URL Worker staging.
+- `v95-config.js`: mengarahkan web publik ke Worker produksi `customerstudio-v95-api`.
 - `v95-integration.js`: mempertahankan Supabase Auth tetapi membungkus operasi `.from()` dan RPC V95 agar membaca/menulis lewat Worker.
 - `worker/src/index.js`: API Turso, auth, pemetaan izin modul, tenant scoping, CRUD, admin user, dan sync cursor.
-- `worker/wrangler.toml`: konfigurasi Cloudflare Worker staging.
+- `worker/wrangler.toml`: konfigurasi Cloudflare Worker produksi, CORS khusus GitHub Pages.
 
 ## Instalasi / perbarui clone WSL
 Dari root repo:
@@ -49,11 +49,22 @@ turso db shell customerstudio-v95 < sql/003_traffic_dbll_tables.sql
 ```
 Script ini idempotent (`CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`) dan hanya menambah dua tabel baru: `traffic_dbll_sample` dan `traffic_plan_dbll_source`. Tidak menghapus atau mengubah tabel customer, assignments, maupun data lain.
 
-## Deploy staging
+## Deploy Worker staging
 ```bash
 npx wrangler deploy --name customerstudio-v95-api-staging --secrets-file .dev.vars
 ```
-Deployment ini memperbarui Worker staging, bukan Worker lama `customerstudio-api`.
+Worker staging dipakai untuk uji browser lokal dan tidak menjadi endpoint web publik.
+
+## Deploy Worker produksi
+Konfigurasi `wrangler.toml` memakai nama produksi `customerstudio-v95-api` dan CORS hanya untuk origin GitHub Pages.
+Dari folder `worker`, setelah secret tersedia di file lokal `.dev.vars`:
+```bash
+npm run check
+npx wrangler deploy --secrets-file .dev.vars
+```
+Tanpa `--name`, Wrangler menggunakan nama produksi dari `wrangler.toml`. File `.dev.vars` dikecualikan oleh `.gitignore` dan tidak boleh di-commit.
+URL yang dikonfigurasi untuk frontend publik: `https://customerstudio-v95-api.beni-bennn8888.workers.dev`.
+Deploy Worker produksi terlebih dahulu; setelah endpoint `/health` merespons sukses, merge PR web ke `main` agar GitHub Pages memakai API produksi.
 
 ## Endpoint Worker
 - `GET /health`: cek koneksi Turso.
@@ -80,5 +91,6 @@ Browser yang sudah memakai cache Turso sebelum penambahan tabel Master Kecamatan
 - Worker API dibatasi per modul dan per `owner_id`. Tabel sistem log tidak tersedia melalui CRUD umum.
 - `v95_user_access` dapat dibaca oleh Owner/Admin. Menambah/mengubah user memerlukan service-role secret pada Worker.
 - Google Drive tetap menyimpan file foto. Worker hanya menyimpan metadata foto dalam Turso.
-- Jangan arahkan trafik produksi sampai staging di browser diuji untuk boot awal, baca/tulis modul utama, perpindahan offline/online, serta isolasi dua akun/tenant.
-- Branch ini tidak mengubah `main`; perubahan frontend baru berlaku setelah branch diuji dan digabungkan ke baseline V95.
+- Frontend publik diarahkan ke Worker produksi `customerstudio-v95-api`, bukan Worker staging.
+- Merge PR ke `main` setelah Worker produksi berhasil di-deploy dan `/health` mengembalikan `ok: true`.
+- Branch ini tidak mengubah `main` sampai PR digabungkan; baseline V95 dipertahankan sebagai basis perubahan.
