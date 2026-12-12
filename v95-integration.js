@@ -651,6 +651,13 @@ async function v95FetchFullRemoteDatabase(){
     return {database:nextDb,total};
   }catch(e){try{nextDb.close()}catch(_){}throw e;}
 }
+function v95TursoCacheBackendKey(session){
+  return 'cdsV95CacheBackend:'+String(session?.user?.id||'');
+}
+function v95MarkTursoCacheBackend(session){
+  if(!V95_CFG.TURSO_WORKER_URL)return;
+  try{localStorage.setItem(v95TursoCacheBackendKey(session),'turso-worker-v1');}catch(e){console.warn('Simpan penanda backend cache:',e.message||e);}
+}
 async function v95BootSession(session){
   v95Session=session;
   v95AccessProfile=null;
@@ -661,28 +668,25 @@ async function v95BootSession(session){
   v95ShowAuthWall(true);
   document.getElementById('v95LoginForm').style.display='none';
   document.getElementById('v95LoadProgress').style.display='block';
-  v95SetLoadProgress(2,'Memverifikasi hak akses pengguna…');
   if(db){try{db.close()}catch(_){}db=null;}
   try{
     const profile=await v95LoadCurrentAccess(session);
-    const routePlannerOnly = v95IsRoutePlannerOnly(profile);
-    const noAllowedModules = v95IsUserWithoutModules(profile);
-    console.info('[CustomerStudio V20.12.22] startup access decision:', {
-      role: profile.role,
-      allowed_modules: profile.allowed_modules,
-      routePlannerOnly,
-      noAllowedModules
+    const routePlannerOnly=v95IsRoutePlannerOnly(profile);
+    const noAllowedModules=v95IsUserWithoutModules(profile);
+    console.info('[CustomerStudio V95] startup access decision:',{
+      role:profile.role,allowed_modules:profile.allowed_modules,routePlannerOnly,noAllowedModules
     });
-    if(routePlannerOnly || noAllowedModules){
-      v95EnterNoDatabaseMode(profile);
-      return;
-    }
-    // Only users who can open database-backed modules reach this point.
+    if(routePlannerOnly||noAllowedModules){v95EnterNoDatabaseMode(profile);return;}
+
     const cached=await v95TryRestoreLocalCache(session);
-    if(cached){
+    const backendKey=v95TursoCacheBackendKey(session);
+    let cacheBackendReady=!V95_CFG.TURSO_WORKER_URL;
+    try{cacheBackendReady=cacheBackendReady||localStorage.getItem(backendKey)==='turso-worker-v1';}catch(_){}
+    
+    if(cached&&cacheBackendReady){
       db=cached.database;
       const queueUpgraded=v95InstallChangeQueue(db);
-      v95SetLoadProgress(65,`Membuka cache lokal: ${cached.assignmentCount.toLocaleString('id-ID')} penugasan…`);
+      v95SetLoadProgress(65,'Membuka cache lokal: '+cached.assignmentCount.toLocaleString('id-ID')+' penugasan…');
       afterOpen();
       if(cached.schemaUpgraded||queueUpgraded){
         v95SetLoadProgress(82,'Menyimpan peningkatan cache lokal…');
@@ -692,24 +696,78 @@ async function v95BootSession(session){
       v95CloudReady=true;
       v95SetOnlineReady(session,cached.assignmentCount,true);
       window.v95ApplyUserAccessUi?.(profile);
-      // Do not make the login wait for the Turso round trip. The local DB is
-      // already usable; pending edits are pushed and cloud deltas pulled lazily.
       v95ScheduleBackgroundSync(700,'cache-open');
       return;
     }
 
-    // First use on this browser/account (or an incompatible/other-owner cache):
-    // get the changelog high-water mark before the one-time full snapshot.
-    v95SetLoadProgress(4,(v95CacheRestoreReason?'Cache lokal dilewati: '+v95CacheRestoreReason+'. ':'Cache lokal belum tersedia. ')+'Mengambil database awal dari Supabase…');
+    // One-time safe switch from a legacy Supabase cache to the Turso backend.
+    // Preserve its pending local changes first; then replace the snapshot from Turso.
+    if(cached&&!cacheBackendReady){
+      const legacyDb=cached.database;
+      db=legacyDb;
+      v95InstallChangeQueue(db);
+      v95SetLoadProgress(8,'Menyiapkan perpindahan cache lama ke Turso…');
+      try{
+        v95Hydrating=false;
+        v95CloudReady=true;
+        const pending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+        if(pending){
+          v95SetLoadProgress(12,'Mengirim '+pending.toLocaleString('id-ID')+' perubahan lokal yang belum tersinkron…');
+          await v95SyncChanges();
+        }
+        v95Hydrating=true;
+        v95CloudReady=false;
+        const baselineCursor=await v95ReadCloudHighWater();
+        v95SetLoadProgress(18,'Menyelaraskan seluruh database dari Turso untuk pertama kali…');
+        const fresh=await v95FetchFullRemoteDatabase();
+        db=fresh.database;
+        v95InstallChangeQueue(db);
+        v95SetLoadProgress(93,'Baseline Turso diterima: '+fresh.total.toLocaleString('id-ID')+' baris. Menyiapkan Dashboard…');
+        afterOpen();
+        await v95OriginalPersist();
+        try{legacyDb.close();}catch(_){}
+        v95MarkTursoCacheBackend(session);
+        v95Hydrating=false;
+        v95CloudReady=true;
+        const assignmentCount=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
+        v95SetOnlineReady(session,assignmentCount,false);
+        window.v95ApplyUserAccessUi?.(profile);
+        if(baselineCursor!==null){
+          try{
+            const delta=await v95PullCloudChanges(baselineCursor);
+            if(delta.available)v95SaveLocalCloudCursor(delta.cursor);
+          }catch(e){
+            console.warn('Perubahan selama baseline Turso akan diambil ulang:',e.message||e);
+            v95ScheduleBackgroundSync(1200,'turso-baseline-retry');
+          }
+        }
+        return;
+      }catch(migrationError){
+        if(db&&db!==legacyDb){try{db.close()}catch(_){}}
+        db=legacyDb;
+        v95Hydrating=false;
+        v95CloudReady=true;
+        try{afterOpen();}catch(_){}
+        v95SetOnlineReady(session,cached.assignmentCount,true);
+        window.v95ApplyUserAccessUi?.(profile);
+        v95SetCloudStatus('Cache lama tetap aman · penyelarasan awal Turso tertunda: '+(migrationError.message||migrationError),false);
+        console.warn('Perpindahan backend Turso ditunda; cache lama dipertahankan:',migrationError);
+        return;
+      }
+    }
+
+    // No compatible cache exists: first-use full snapshot from the current cloud backend.
+    v95SetLoadProgress(4,(v95CacheRestoreReason?'Cache lokal dilewati: '+v95CacheRestoreReason+'. ':'Cache lokal belum tersedia. ')+'Mengambil database awal dari Turso…');
     let baselineCursor=null;
     try{baselineCursor=await v95ReadCloudHighWater();}
-    catch(e){console.warn('Penanda sinkronisasi cloud belum dapat dibaca:',e.message||e);}
+    catch(e){console.warn('Penanda sinkronisasi Turso belum dapat dibaca:',e.message||e);}
     const fresh=await v95FetchFullRemoteDatabase();
     db=fresh.database;
-    const queueUpgraded=v95InstallChangeQueue(db);
-    v95SetLoadProgress(93,`Data awal diterima: ${fresh.total.toLocaleString('id-ID')} baris. Menyiapkan Dashboard…`);
+    v95InstallChangeQueue(db);
+    v95SetLoadProgress(93,'Data awal Turso diterima: '+fresh.total.toLocaleString('id-ID')+' baris. Menyiapkan Dashboard…');
     afterOpen();
     await v95OriginalPersist();
+    v95MarkTursoCacheBackend(session);
     v95Hydrating=false;
     v95CloudReady=true;
     const assignmentCount=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
@@ -719,19 +777,18 @@ async function v95BootSession(session){
       try{
         const delta=await v95PullCloudChanges(baselineCursor);
         if(delta.available)v95SaveLocalCloudCursor(delta.cursor);
-      }catch(e){console.warn('Perubahan saat baseline akan disinkronkan ulang:',e.message||e);v95ScheduleBackgroundSync(900,'baseline-retry');}
-    }else{
-      // Keep the local cursor unset when the sync migration was not visible at
-      // baseline start. Once installed, the next delta pass will replay all
-      // changes captured since migration installation rather than skip a race.
+      }catch(e){
+        console.warn('Perubahan saat baseline Turso akan disinkronkan ulang:',e.message||e);
+        v95ScheduleBackgroundSync(1200,'baseline-retry');
+      }
     }
   }catch(e){
     v95Hydrating=false;v95CloudReady=false;
-    try{db?.close()}catch(_){} db=null;
+    try{db?.close()}catch(_){}db=null;
     document.getElementById('v95LoginForm').style.display='block';
     document.getElementById('v95LoadProgress').style.display='none';
-    v95SetAuthStatus('Gagal menyiapkan database: '+(e.message||String(e))+'\nData Supabase tidak dihapus. Cache lama tetap dipertahankan jika ada.',true);
-    console.error('V95 cloud boot failed:',e);
+    v95SetAuthStatus('Gagal menyiapkan database: '+(e.message||String(e))+'\\nCache lokal lama tetap dipertahankan jika tersedia.',true);
+    console.error('V95 Turso boot failed:',e);
     throw e;
   }
 }
