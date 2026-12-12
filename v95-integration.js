@@ -20,7 +20,10 @@ let v95StandaloneRoutePlannerOnly = false;
 window.v95GetAccessContext = () => ({
   client: v95Client,
   session: v95Session,
-  access: v95AccessProfile
+  access: v95AccessProfile,
+  owner_id: v95AccessProfile?.owner_id || "",
+  ownerId: v95AccessProfile?.owner_id || "",
+  profile: v95AccessProfile
 });
 window.v95GetSupabaseClient = () => v95Client;
 
@@ -301,7 +304,7 @@ async function v95SyncChanges(){
           const found=new Set(records.map(r=>String(r[meta.pk])));
           const vanished=group.filter(k=>!found.has(String(k)));
           if(vanished.length){const {error}=await v95Client.from(table).delete().in(meta.pk,vanished);if(error)throw new Error(`${table} cleanup: ${error.message}`);}
-          const payload=records.map(r=>({...r,owner_id:v95Session.user.id}));
+          const payload=records.map(r=>({...r,owner_id:(v95AccessProfile?.owner_id||v95Session.user.id)}));
           for(const batch of v95Chunks(payload,100)){
             const {error}=await v95Client.from(table).upsert(batch,{onConflict:meta.pk});
             if(error)throw new Error(`${table} upsert: ${error.message}`);
@@ -462,7 +465,7 @@ function v95IsMissingSyncTable(error){
 }
 async function v95ReadCloudHighWater(){
   if(!v95Client||!v95Session)return null;
-  const {data,error}=await v95Client.from('v95_sync_changes').select('id').eq('owner_id',v95Session.user.id).order('id',{ascending:false}).limit(1);
+  const {data,error}=await v95Client.from('v95_sync_changes').select('id').eq('owner_id',v95AccessProfile?.owner_id||v95Session.user.id).order('id',{ascending:false}).limit(1);
   if(error){if(v95IsMissingSyncTable(error)){v95CloudDeltaAvailable=false;return null;}throw new Error('Membaca penanda sinkronisasi: '+error.message);}
   v95CloudDeltaAvailable=true;
   return Number(data?.[0]?.id||0);
@@ -478,7 +481,7 @@ async function v95PullCloudChanges(afterId=null){
   let externalChanged=false;
   const externalTables=new Set(['customer_photos','customer_survey_history','customer_survey_entries','app_settings']);
   for(;;){
-    let query=v95Client.from('v95_sync_changes').select('id,table_name,pk_value,operation').eq('owner_id',v95Session.user.id).gt('id',readCursor).order('id',{ascending:true}).limit(1000);
+    let query=v95Client.from('v95_sync_changes').select('id,table_name,pk_value,operation').eq('owner_id',v95AccessProfile?.owner_id||v95Session.user.id).gt('id',readCursor).order('id',{ascending:true}).limit(1000);
     const {data,error}=await query;
     if(error){if(v95IsMissingSyncTable(error)){v95CloudDeltaAvailable=false;return {available:false,applied:0,cursor};}throw new Error('Mengambil perubahan cloud: '+error.message);}
     if(!data?.length)break;
@@ -555,7 +558,11 @@ async function v95RunBackgroundSync(reason='startup'){
       // the pull that follows advances the local cursor without a full download.
       await v95SyncChanges();
       let cursor=v95GetLocalCloudCursor();
-      if(cursor===null)cursor=0;
+      if(cursor===null){
+        cursor=await v95ReadCloudHighWater();
+        if(cursor===null)cursor=0;
+        v95SaveLocalCloudCursor(cursor);
+      }
       const result=await v95PullCloudChanges(cursor);
       if(!result.available){
         v95SetCloudStatus('Online · cache lokal aktif · jalankan migrasi sinkronisasi V95 untuk update cloud otomatis',false);
@@ -563,7 +570,7 @@ async function v95RunBackgroundSync(reason='startup'){
       }
       const status=result.applied
         ?`Online · ${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan`
-        :result.externalChanged?'Online · metadata foto/survey diperbarui dari Supabase':'Online · cache lokal tersinkron dengan Supabase';
+        :result.externalChanged?'Online · metadata foto/survey diperbarui dari Supabase':'Online · cache lokal tersinkron dengan Turso';
       v95SetCloudStatus(status,true);
       const runtime=document.getElementById('runtimeStatus');
       if(runtime)runtime.textContent=result.applied
@@ -731,6 +738,199 @@ async function v95RefreshCloudDatabase(){
     if(button){button.disabled=!v95CloudReady;button.textContent='↻ Periksa update';}
   }
 }
+
+function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
+  const base = String(workerUrl || "").replace(/\/+$/, "");
+  if (!base) return authClient;
+
+  async function request(path, method = "POST", body = null) {
+    try {
+      const { data: sessionData, error: sessionError } = await authClient.auth.getSession();
+      if (sessionError) throw sessionError;
+      const token = sessionData?.session?.access_token;
+      if (!token) throw new Error("Sesi login Supabase tidak tersedia.");
+      const response = await fetch(base + path, {
+        method,
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json"
+        },
+        ...(body === null ? {} : { body: JSON.stringify(body) })
+      });
+      let payload = {};
+      try { payload = await response.json(); } catch (_) {}
+      if (!response.ok) {
+        const error = new Error(payload.error || ("Worker HTTP " + response.status));
+        error.status = response.status;
+        error.code = payload.code || "WORKER_ERROR";
+        return { data: null, error, count: payload.count ?? null, status: response.status };
+      }
+      return { data: payload, error: null, count: payload.count ?? null, status: response.status };
+    } catch (error) {
+      return {
+        data: null,
+        error: { message: error?.message || String(error), code: error?.code || "NETWORK_ERROR", status: error?.status || 0 },
+        count: null,
+        status: 0
+      };
+    }
+  }
+
+  class TursoQuery {
+    constructor(table) {
+      this.table = String(table);
+      this.columns = "*";
+      this.filters = [];
+      this.orders = [];
+      this.limitValue = 100;
+      this.offsetValue = 0;
+      this.countMode = null;
+      this.headOnly = false;
+      this.singleMode = "";
+      this.operation = "select";
+      this.payload = null;
+      this.onConflict = null;
+    }
+    select(columns = "*", options = {}) {
+      this.columns = String(columns || "*").trim() || "*";
+      this.countMode = options?.count || this.countMode;
+      this.headOnly = options?.head === true || this.headOnly;
+      return this;
+    }
+    eq(column, value) { this.filters.push({column, op:"eq", value}); return this; }
+    neq(column, value) { this.filters.push({column, op:"neq", value}); return this; }
+    gt(column, value) { this.filters.push({column, op:"gt", value}); return this; }
+    gte(column, value) { this.filters.push({column, op:"gte", value}); return this; }
+    lt(column, value) { this.filters.push({column, op:"lt", value}); return this; }
+    lte(column, value) { this.filters.push({column, op:"lte", value}); return this; }
+    like(column, value) { this.filters.push({column, op:"like", value}); return this; }
+    ilike(column, value) { this.filters.push({column, op:"ilike", value}); return this; }
+    is(column, value) { this.filters.push({column, op:"is", value}); return this; }
+    in(column, values) { this.filters.push({column, op:"in", value:Array.isArray(values)?values:[]}); return this; }
+    match(values = {}) {
+      for (const [column, value] of Object.entries(values || {})) this.eq(column, value);
+      return this;
+    }
+    order(column, options = {}) {
+      this.orders.push({column, direction:options?.ascending === false ? "desc" : "asc"});
+      return this;
+    }
+    limit(value) {
+      this.limitValue = Math.max(1, Math.min(1000, Number(value) || 100));
+      return this;
+    }
+    range(from, to) {
+      const start = Math.max(0, Number(from) || 0);
+      const end = Math.max(start, Number(to) || start);
+      this.offsetValue = start;
+      this.limitValue = Math.max(1, Math.min(1000, end - start + 1));
+      return this;
+    }
+    maybeSingle() { this.singleMode = "maybe"; return this; }
+    single() { this.singleMode = "single"; return this; }
+    insert(rows) { this.operation = "insert"; this.payload = rows; return this; }
+    upsert(rows, options = {}) {
+      this.operation = "upsert";
+      this.payload = rows;
+      this.onConflict = options?.onConflict || null;
+      return this;
+    }
+    update(values) { this.operation = "update"; this.payload = values; return this; }
+    delete() { this.operation = "delete"; return this; }
+    async execute() {
+      const columns = this.columns === "*" ? undefined : this.columns.split(",").map(x => x.trim()).filter(Boolean);
+      let response;
+      const tablePath = encodeURIComponent(this.table);
+      if (this.operation === "select") {
+        response = await request("/v1/data/" + tablePath + "/search", "POST", {
+          columns,
+          filters: this.filters,
+          order: this.orders,
+          limit: this.limitValue,
+          offset: this.offsetValue,
+          count: this.countMode,
+          head: this.headOnly
+        });
+      } else if (this.operation === "insert") {
+        const rows = Array.isArray(this.payload) ? this.payload : [this.payload];
+        response = await request("/v1/data/" + tablePath + "/insert", "POST", {rows});
+      } else if (this.operation === "upsert") {
+        const rows = Array.isArray(this.payload) ? this.payload : [this.payload];
+        response = await request("/v1/data/" + tablePath + "/bulk-upsert", "POST", {rows, onConflict:this.onConflict});
+      } else if (this.operation === "update") {
+        response = await request("/v1/data/" + tablePath + "/bulk-update", "POST", {values:this.payload, filters:this.filters});
+      } else {
+        response = await request("/v1/data/" + tablePath + "/bulk-delete-filter", "POST", {filters:this.filters});
+      }
+
+      if (response.error) return {data:null,error:response.error,count:response.count,status:response.status};
+      let data = this.operation === "select" ? (response.data?.data || []) : (response.data?.data || null);
+      const count = response.data?.count ?? response.count ?? null;
+
+      if (this.singleMode) {
+        if (!Array.isArray(data)) data = data == null ? [] : [data];
+        if (this.singleMode === "single" && data.length !== 1) {
+          return {data:null,error:{message:"Expected exactly one row, received " + data.length + ".",code:"PGRST116",status:406},count,status:406};
+        }
+        if (this.singleMode === "maybe" && data.length > 1) {
+          return {data:null,error:{message:"Expected zero or one row, received " + data.length + ".",code:"PGRST116",status:406},count,status:406};
+        }
+        data = data[0] || null;
+      }
+      if (this.operation === "delete" && !this.singleMode) data = null;
+      return {data,error:null,count,status:response.status};
+    }
+    then(resolve, reject) { return this.execute().then(resolve, reject); }
+    catch(reject) { return this.execute().catch(reject); }
+  }
+
+  function channelStub() {
+    const channel = {
+      on() { return channel; },
+      subscribe(callback) {
+        if (typeof callback === "function") queueMicrotask(() => callback("SUBSCRIBED"));
+        return channel;
+      },
+      unsubscribe() { return Promise.resolve("ok"); }
+    };
+    return channel;
+  }
+
+  return {
+    auth: authClient.auth,
+    from(table) { return new TursoQuery(table); },
+    async rpc(name, args = {}) {
+      if (name === "v95_get_my_access") {
+        const result = await request("/v1/me", "GET");
+        return {data:result.data?.user || null,error:result.error};
+      }
+      if (name === "v95_current_owner_id") {
+        const result = await request("/v1/me", "GET");
+        return {data:result.data?.user?.owner_id || null,error:result.error};
+      }
+      if (name === "v95_current_user_role") {
+        const result = await request("/v1/me", "GET");
+        return {data:result.data?.user?.role || null,error:result.error};
+      }
+      if (name === "v95_user_has_any_module") {
+        const result = await request("/v1/me", "GET");
+        if (result.error) return {data:null,error:result.error};
+        const profile = result.data?.user;
+        const wanted = Array.isArray(args.p_modules) ? args.p_modules : [];
+        return {data:profile?.role === "OWNER" || wanted.some(m => profile?.allowed_modules?.includes(m)),error:null};
+      }
+      if (name === "v95_admin_set_user_access") {
+        const result = await request("/v1/admin/users", "POST", args);
+        return {data:result.data?.data || null,error:result.error};
+      }
+      return {data:null,error:{message:"RPC " + name + " belum tersedia pada Worker Turso.",code:"RPC_NOT_SUPPORTED"}};
+    },
+    channel() { return channelStub(); },
+    removeChannel() { return Promise.resolve("ok"); },
+    realtime: { setAuth() {} }
+  };
+}
+
 async function v95Init(){
   try{
     if(!window.initSqlJs)throw new Error('SQLite WASM belum termuat.');
@@ -738,7 +938,10 @@ async function v95Init(){
     const missing=v95ConfigCheck();
     if(missing.length){v95ShowAuthWall(true);v95SetAuthStatus('Konfigurasi belum lengkap: '+missing.join(', ')+'. Isi file v95-config.js terlebih dahulu.',true);return;}
     if(!window.supabase?.createClient)throw new Error('Supabase JS library belum termuat.');
-    v95Client=window.supabase.createClient(V95_CFG.SUPABASE_URL,V95_CFG.SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+    const v95AuthClient=window.supabase.createClient(V95_CFG.SUPABASE_URL,V95_CFG.SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+    v95Client=V95_CFG.TURSO_WORKER_URL
+      ?v95CreateTursoSupabaseBridge(v95AuthClient,V95_CFG.TURSO_WORKER_URL)
+      :v95AuthClient;
     const form=document.getElementById('v95LoginForm');
     form.addEventListener('submit',async e=>{
       e.preventDefault();
@@ -753,7 +956,7 @@ async function v95Init(){
       }catch(err){document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Login / persiapan database gagal: '+(err.message||err),true);}
       finally{btn.disabled=false;}
     });
-    document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Supabase.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
+    document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Turso.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
     const refreshButton=document.getElementById('v95RefreshData');
     if(refreshButton)refreshButton.onclick=()=>v95RefreshCloudDatabase().catch(e=>alert('Pembaruan database gagal: '+(e.message||e)));
     document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;if(v95RealtimeChannel){try{await v95Client.removeChannel(v95RealtimeChannel)}catch(_){}v95RealtimeChannel=null;}await v95Client.auth.signOut();v95CloudReady=false;v95Session=null;v95AccessProfile=null;v95StandaloneRoutePlannerOnly=false;window.v95RoutePlannerStandaloneOnly=false;window.v95RoutePlannerSetStandaloneMode?.(false);window.v95ApplyUserAccessUi?.(null);v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk membuka cache lokal.');};
@@ -840,7 +1043,7 @@ async function v95GetSetting(key){
   return data?.setting_value||'';
 }
 async function v95SaveSetting(key,value){
-  const row={setting_key:key,setting_value:value,owner_id:v95Session.user.id,updated_at:new Date().toISOString()};
+  const row={setting_key:key,setting_value:value,owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),updated_at:new Date().toISOString()};
   const {error}=await v95Client.from('app_settings').upsert(row,{onConflict:'setting_key'});
   if(error)throw new Error(error.message);
 }
@@ -900,7 +1103,7 @@ async function v95ChooseDriveFolder(kind){
     const doc=data.docs&&data.docs[0];if(!doc?.id)return;
     try{
       await v95SaveSetting(kind==='STORE'?'drive_folder_store':'drive_folder_visit',doc.id);
-      await v95ShowFolderStatus();toast('Folder Google Drive berhasil disimpan ke Supabase.');
+      await v95ShowFolderStatus();toast('Folder Google Drive berhasil disimpan ke Turso.');
     }catch(e){alert('Gagal menyimpan folder: '+e.message);}
   }).build();
   picker.setVisible(true);
@@ -976,7 +1179,7 @@ async function v95UploadPhoto(code,type,categoryOverride=null,fileOverride=null)
       const suffix=isStore?`#${targetCat}`:`#KUNJUNGAN_${v95FileStamp(photoDate)}`;
       const fileName=`${code}-${label}${suffix}.jpg`;
       uploaded=await v95DriveUpload(token,folderId,fileName,compressed);
-      const meta={owner_id:v95Session.user.id,customer_code:code,photo_type:type,category:isStore?targetCat:null,drive_file_id:uploaded.id,file_name:fileName,mime_type:'image/jpeg',file_size_bytes:compressed.size,captured_at:photoDate.toISOString(),notes:isStore?null:(document.getElementById('v95VisitNotes')?.value||'').trim(),is_latest:isStore};
+      const meta={owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:code,photo_type:type,category:isStore?targetCat:null,drive_file_id:uploaded.id,file_name:fileName,mime_type:'image/jpeg',file_size_bytes:compressed.size,captured_at:photoDate.toISOString(),notes:isStore?null:(document.getElementById('v95VisitNotes')?.value||'').trim(),is_latest:isStore};
       const {error:insertError}=await v95Client.from('customer_photos').insert(meta);
       if(insertError)throw insertError;
       v95DriveBlobCache.set(uploaded.id,compressed);
@@ -1421,7 +1624,7 @@ dashboard=function(){
 
 async function v95UpsertSurveyRecord(code,date,source='Input manual',notes='',sourceFile=''){
   const normalized=v95SurveyParseDate(date);if(!normalized)throw new Error('Tanggal survey tidak valid.');
-  const record={owner_id:v95Session.user.id,customer_code:String(code),survey_date:normalized,survey_source:source,notes:notes||null,source_file:sourceFile||null,updated_at:new Date().toISOString()};
+  const record={owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:String(code),survey_date:normalized,survey_source:source,notes:notes||null,source_file:sourceFile||null,updated_at:new Date().toISOString()};
   const {data,error}=await v95Client.from('customer_survey_history').upsert(record,{onConflict:'owner_id,customer_code,survey_date'}).select('id,customer_code,survey_date,survey_source,notes,created_at,updated_at').single();
   if(error)throw new Error(error.message);return data;
 }
@@ -1499,7 +1702,7 @@ async function v95UploadIdentityPhoto(code,category,fileOverride=null){
   const oldRows=previous||[];const uploaded=await v95DriveUpload(token,folderId,name,blob);
   try{
     if(oldRows.length){const {error:updateError}=await v95Client.from('customer_photos').update({is_latest:false}).eq('customer_code',code).eq('photo_type','IDENTITY').eq('category',category).eq('is_latest',true);if(updateError)throw updateError;}
-    const meta={owner_id:v95Session.user.id,customer_code:code,photo_type:'IDENTITY',category,drive_file_id:uploaded.id,file_name:name,mime_type:'image/jpeg',file_size_bytes:blob.size,captured_at:new Date().toISOString(),notes:null,is_latest:true};
+    const meta={owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:code,photo_type:'IDENTITY',category,drive_file_id:uploaded.id,file_name:name,mime_type:'image/jpeg',file_size_bytes:blob.size,captured_at:new Date().toISOString(),notes:null,is_latest:true};
     const {error:insertError}=await v95Client.from('customer_photos').insert(meta);if(insertError)throw insertError;
     v95DriveBlobCache.set(uploaded.id,blob);
   }catch(e){
@@ -1537,13 +1740,13 @@ async function v95SurveyOnFile(file){
   const headerSel=document.getElementById('v95SurveyHeaderRow');headerSel.innerHTML=v95SurveyMatrix.slice(0,20).map((r,i)=>`<option value="${i}">Baris ${i+1}</option>`).join('');headerSel.disabled=false;headerSel.value=String(v95SurveyHeaderIndex);v95SurveyBuildColumnOptions();
 }
 async function v95SurveyImport(){
-  if(!v95CloudReady)throw new Error('Login ke Supabase terlebih dahulu.');
+  if(!v95CloudReady)throw new Error('Login ke Turso terlebih dahulu.');
   const ci=Number(document.getElementById('v95SurveyCodeCol').value),di=Number(document.getElementById('v95SurveyDateCol').value);if(!(ci>=0&&di>=0&&ci!==di))throw new Error('Pilih kolom kode customer dan tanggal survey.');
   const known=new Set(rows('SELECT customer_code FROM customers').map(x=>String(x.customer_code)));
   const out=new Map();let invalid=0,notFound=0,empty=0;
   for(const row of v95SurveyMatrix.slice(v95SurveyHeaderIndex+1)){
     const code=v95SurveyExtractCode(row[ci]);if(!code){empty++;continue;}const date=v95SurveyParseDate(row[di]);if(!date){invalid++;continue;}if(!known.has(code)){notFound++;continue;}
-    const key=code+'|'+date;out.set(key,{owner_id:v95Session.user.id,customer_code:code,survey_date:date,survey_source:'Import web pusat',notes:'Diimpor dari hasil tarikan web pusat',source_file:v95SurveyImportName,updated_at:new Date().toISOString()});
+    const key=code+'|'+date;out.set(key,{owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:code,survey_date:date,survey_source:'Import web pusat',notes:'Diimpor dari hasil tarikan web pusat',source_file:v95SurveyImportName,updated_at:new Date().toISOString()});
   }
   const records=[...out.values()];if(!records.length)throw new Error(`Tidak ada baris valid. Kosong: ${empty}; tanggal invalid: ${invalid}; kode tidak ditemukan: ${notFound}.`);
   let saved=0;
@@ -1620,7 +1823,7 @@ function v95SurveyEnsureEntryModal(){
   modal=document.createElement('div');
   modal.id='v95SurveyEntryEditModal';
   modal.className='modal';
-  modal.innerHTML=`<div class="modalbox" style="max-width:680px"><div class="modalhead"><div><h2 id="v95SurveyEntryEditTitle">Edit Hasil Input Survey</h2><div id="v95SurveyEntryEditCustomer" class="hint"></div></div><button type="button" id="v95SurveyEntryEditClose">Tutup</button></div><form id="v95SurveyEntryEditForm"><div class="v95-survey-edit-grid"><label>Kategori Toko<select id="v95SurveyEditCategory" required></select></label><label>Tipe Jalan<select id="v95SurveyEditRoad" required></select></label><label>Lokasi<select id="v95SurveyEditLocation" required></select></label><label>Input Angka (6 digit)<input id="v95SurveyEditNumber" type="text" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" placeholder="Contoh: 011000" required></label></div><div class="v95-survey-edit-note" id="v95SurveyEntryEditStatus">Perubahan akan disimpan ke Supabase.</div><div class="v95-survey-edit-actions"><button type="button" id="v95SurveyEntryEditCancel">Batal</button><button type="submit" class="primary" id="v95SurveyEntryEditSave">Simpan Perubahan</button></div></form></div>`;
+  modal.innerHTML=`<div class="modalbox" style="max-width:680px"><div class="modalhead"><div><h2 id="v95SurveyEntryEditTitle">Edit Hasil Input Survey</h2><div id="v95SurveyEntryEditCustomer" class="hint"></div></div><button type="button" id="v95SurveyEntryEditClose">Tutup</button></div><form id="v95SurveyEntryEditForm"><div class="v95-survey-edit-grid"><label>Kategori Toko<select id="v95SurveyEditCategory" required></select></label><label>Tipe Jalan<select id="v95SurveyEditRoad" required></select></label><label>Lokasi<select id="v95SurveyEditLocation" required></select></label><label>Input Angka (6 digit)<input id="v95SurveyEditNumber" type="text" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" placeholder="Contoh: 011000" required></label></div><div class="v95-survey-edit-note" id="v95SurveyEntryEditStatus">Perubahan akan disimpan ke Turso.</div><div class="v95-survey-edit-actions"><button type="button" id="v95SurveyEntryEditCancel">Batal</button><button type="submit" class="primary" id="v95SurveyEntryEditSave">Simpan Perubahan</button></div></form></div>`;
   document.body.appendChild(modal);
   const close=()=>modal.classList.remove('show');
   modal.addEventListener('click',e=>{if(e.target===modal)close();});
@@ -1664,22 +1867,22 @@ async function v95SurveySaveEntryFromModal(event){
   if(!store_category||!road_type||!location_type)throw new Error('Lengkapi kategori toko, tipe jalan, dan lokasi.');
   if(!/^\d{6}$/.test(number_code))throw new Error('Input angka harus tepat 6 digit.');
   const save=document.getElementById('v95SurveyEntryEditSave'),status=document.getElementById('v95SurveyEntryEditStatus');
-  save.disabled=true;save.textContent='Menyimpan…';status.textContent='Menyimpan perubahan ke Supabase…';
+  save.disabled=true;save.textContent='Menyimpan…';status.textContent='Menyimpan perubahan ke Turso…';
   try{
     const payload={store_category,road_type,location_type,number_code,updated_at:new Date().toISOString()};
     if(row.entry){
       const {error}=await v95Client.from('customer_survey_entries').update(payload)
-        .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+        .eq('owner_id',v95AccessProfile?.owner_id||v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
       if(error)throw new Error('Gagal memperbarui hasil Input Survey: '+error.message);
     }else{
       const {error}=await v95Client.from('customer_survey_entries').insert({
-        owner_id:v95Session.user.id,customer_code:row.code,survey_date:row.date,...payload
+        owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:row.code,survey_date:row.date,...payload
       });
       if(error)throw new Error('Gagal membuat hasil Input Survey: '+error.message);
     }
     const note=`Kategori toko: ${store_category}; Tipe jalan: ${road_type}; Lokasi: ${location_type}; Angka: ${number_code}`;
     const {error:historyError}=await v95Client.from('customer_survey_history').update({notes:note,updated_at:new Date().toISOString()})
-      .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+      .eq('owner_id',v95AccessProfile?.owner_id||v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
     if(historyError)console.warn('Hasil Input Survey sudah tersimpan, tetapi catatan riwayat tanggal tidak terbarui:',historyError.message);
     document.getElementById('v95SurveyEntryEditModal').classList.remove('show');
     v95DashboardCache.at=0;
@@ -1696,10 +1899,10 @@ async function v95SurveyDeleteRow(index){
   try{
     // Delete the structured survey first, then remove the history row that feeds this date's export list.
     const {error:entryError}=await v95Client.from('customer_survey_entries').delete()
-      .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+      .eq('owner_id',v95AccessProfile?.owner_id||v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
     if(entryError)throw new Error('Gagal menghapus hasil Input Survey: '+entryError.message);
     const {error:historyError}=await v95Client.from('customer_survey_history').delete()
-      .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+      .eq('owner_id',v95AccessProfile?.owner_id||v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
     if(historyError)throw new Error('Hasil Input Survey terhapus, tetapi catatan tanggal survey belum terhapus: '+historyError.message);
     v95DashboardCache.at=0;
     await v95SurveyRefreshDates();
@@ -2144,7 +2347,7 @@ async function v95FieldSaveSurvey(){
   if(!v95CloudReady||!v95Session||!v95Client)throw new Error('Koneksi Supabase belum siap. Login kembali.');
   const data=v95FieldValidateSurvey();
   button.disabled=true;button.textContent='Menyimpan…';
-  const record={owner_id:v95Session.user.id,...data,updated_at:new Date().toISOString()};
+  const record={owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),...data,updated_at:new Date().toISOString()};
   const {error}=await v95Client.from('customer_survey_entries').upsert(record,{onConflict:'owner_id,customer_code,survey_date'});
   if(error)throw new Error('Penyimpanan data survey gagal: '+error.message);
   const gpsNote=data.survey_lat!==null?`; GPS: ${data.survey_lat},${data.survey_lon}`:'';
