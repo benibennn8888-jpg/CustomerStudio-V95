@@ -255,6 +255,15 @@ async function upsertRows(ctx, table, rows, options = {}) {
   const out = [];
   for (const input of rows) {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Setiap row harus berupa object.");
+    if (table === "assignments" && mode === "insert" && input.customer_code && input.da_code) {
+      const existing = await ctx.db.execute({
+        sql:"SELECT assignment_id,hp,minggu FROM assignments WHERE owner_id=? AND customer_code=? AND da_code=? LIMIT 1",
+        args:[ctx.profile.owner_id,String(input.customer_code),String(input.da_code)]
+      });
+      if (existing.rows.length) {
+        throw Object.assign(new Error("Assignment untuk customer dan DA tersebut sudah ada. Muat ulang Data Customer agar tidak terjadi duplikasi."), {status:409});
+      }
+    }
     if (input.owner_id && String(input.owner_id) !== ctx.profile.owner_id) {
       throw Object.assign(new Error("owner_id tidak cocok dengan sesi login."), {status:403});
     }
