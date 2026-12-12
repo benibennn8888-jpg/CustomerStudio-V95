@@ -594,7 +594,7 @@ async function v95RunBackgroundSync(reason='startup'){
       }
       if(result.applied){
         const active=document.querySelector('.page.active')?.id;
-        if(['customers','sales','cover','routeRecap'].includes(active)){
+        if(['customers','sales','cover','routeRecap','masterKecamatanPage','masterAspPage','trafficPage','routePlannerPage'].includes(active)){
           try{setPage(active);}catch(e){console.warn('Refresh modul setelah sinkronisasi:',e.message||e);}
         }else if(active==='inputSurveyPage'){
           try{v95FieldOpenPage();}catch(e){console.warn('Refresh Input Survey setelah sinkronisasi:',e.message||e);}
