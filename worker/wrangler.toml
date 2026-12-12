@@ -4,5 +4,5 @@ compatibility_date = "2026-12-12"
 
 [vars]
 SUPABASE_URL = "https://nhinbdpjcdbcpwxplskf.supabase.co"
-# For production, replace * with the exact deployed V95 origin.
-CORS_ORIGINS = "*"
+# Production should keep only the exact deployed V95 origin; localhost is included for this staging test.
+CORS_ORIGINS = "https://benibennn8888-jpg.github.io,http://localhost:8000"
