@@ -160,11 +160,22 @@ function whereClause(filters, columns, ownerId) {
   return {where:clauses.join(" AND "), args:args};
 }
 async function readRows(ctx, table, body) {
-  if (!TABLES[table] || PRIVATE_TABLES.has(table)) throw new Error("Tabel tidak tersedia melalui API umum.");
-  if (!canAccess(ctx.profile, table)) throw Object.assign(new Error("Tidak memiliki hak akses modul untuk tabel ini."), {status:403});
+  const isAccessTable = table === "v95_user_access";
+  const isSyncTable = table === "v95_sync_changes";
+  if ((!TABLES[table] && !isAccessTable && !isSyncTable) || table === "v95_change_log") {
+    throw new Error("Tabel tidak tersedia melalui API umum.");
+  }
+  if (isAccessTable && !isManager(ctx.profile)) {
+    throw Object.assign(new Error("Hanya Owner/Admin yang dapat membaca daftar pengguna."), {status:403});
+  }
+  if (!isAccessTable && !isSyncTable && !canAccess(ctx.profile, table)) {
+    throw Object.assign(new Error("Tidak memiliki hak akses modul untuk tabel ini."), {status:403});
+  }
   const columns = await getColumns(ctx.db, table);
   const selected = body.columns || columns;
-  if (!Array.isArray(selected) || !selected.length || selected.some(c => !columns.includes(c))) throw new Error("Daftar kolom tidak valid.");
+  if (!Array.isArray(selected) || !selected.length || selected.some(c => !columns.includes(c))) {
+    throw new Error("Daftar kolom tidak valid.");
+  }
   const filter = whereClause(body.filters, columns, ctx.profile.owner_id);
   const order = (Array.isArray(body.order) ? body.order : []).map(item => {
     if (!columns.includes(String(item.column))) throw new Error("Kolom pengurutan tidak valid.");
@@ -172,58 +183,163 @@ async function readRows(ctx, table, body) {
   });
   const limit = Math.max(1, Math.min(MAX_LIMIT, Number(body.limit || 100)));
   const offset = Math.max(0, Math.min(1000000, Number(body.offset || 0)));
+  let count = null;
+  if (body.count === "exact" || body.head === true) {
+    const countResult = await ctx.db.execute({
+      sql: "SELECT COUNT(*) AS n FROM " + quote(table) + " WHERE " + filter.where,
+      args: filter.args
+    });
+    count = Number(countResult.rows[0]?.n || 0);
+  }
+  if (body.head === true) return {data:[], count};
+  const pk = TABLES[table]?.[0] || (isAccessTable ? "created_at" : "id");
   const sql = "SELECT " + selected.map(quote).join(",") + " FROM " + quote(table) +
-    " WHERE " + filter.where + (order.length ? " ORDER BY " + order.join(",") : " ORDER BY " + quote(TABLES[table][0])) +
+    " WHERE " + filter.where + (order.length ? " ORDER BY " + order.join(",") : " ORDER BY " + quote(pk)) +
     " LIMIT ? OFFSET ?";
   const result = await ctx.db.execute({sql:sql,args:[...filter.args,limit,offset]});
-  return result.rows;
+  return {data:result.rows, count};
 }
-async function upsertRows(ctx, table, rows) {
+async function recordChange(ctx, table, pkValue, operation) {
+  const stamp = new Date().toISOString();
+  const args = [ctx.profile.owner_id, table, String(pkValue), operation, stamp];
+  await ctx.db.execute({
+    sql: "INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
+    args
+  });
+  await ctx.db.execute({
+    sql: "INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
+    args
+  });
+}
+
+async function upsertRows(ctx, table, rows, options = {}) {
   if (!TABLES[table] || PRIVATE_TABLES.has(table)) throw new Error("Tabel tidak tersedia untuk penulisan umum.");
   if (!canAccess(ctx.profile, table)) throw Object.assign(new Error("Tidak memiliki hak tulis untuk tabel ini."), {status:403});
   if (!Array.isArray(rows) || !rows.length || rows.length > MAX_ROWS) throw new Error("rows harus berisi 1–100 object.");
   const columns = await getColumns(ctx.db, table);
   const pk = TABLES[table][0];
+  const mode = options.mode === "insert" ? "insert" : "upsert";
+  const conflictCols = String(options.onConflict || pk).split(",").map(x => x.trim()).filter(Boolean);
+  if (mode === "upsert") {
+    const allowedComposite = (
+      (table === "customer_survey_history" || table === "customer_survey_entries") &&
+      conflictCols.join(",") === "owner_id,customer_code,survey_date"
+    );
+    if (conflictCols.length !== 1 || conflictCols[0] !== pk) {
+      if (!allowedComposite || conflictCols.some(c => !columns.includes(c))) {
+        throw new Error("Kunci konflik upsert tidak diizinkan untuk tabel " + table + ".");
+      }
+    }
+  }
   const out = [];
   for (const input of rows) {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Setiap row harus berupa object.");
-    if (input.owner_id && String(input.owner_id) !== ctx.profile.owner_id) throw Object.assign(new Error("owner_id tidak cocok dengan sesi login."), {status:403});
+    if (input.owner_id && String(input.owner_id) !== ctx.profile.owner_id) {
+      throw Object.assign(new Error("owner_id tidak cocok dengan sesi login."), {status:403});
+    }
     const row = Object.assign({},input,{owner_id:ctx.profile.owner_id});
     const keys = Object.keys(row);
-    if (!keys.includes(pk)) throw new Error("Primary key wajib disertakan: " + pk);
     if (keys.some(k => !columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
+    if (mode === "upsert" && conflictCols.some(k => row[k] === undefined || row[k] === null)) {
+      throw new Error("Nilai kunci konflik upsert wajib disertakan.");
+    }
+    if (mode === "insert" && keys.length === 1 && keys[0] === "owner_id") throw new Error("Data kosong tidak dapat disimpan.");
     const values = keys.map(k => Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]);
-    const mutable = keys.filter(k => k !== pk && k !== "owner_id");
-    const conflict = mutable.length
-      ? " DO UPDATE SET " + mutable.map(k => quote(k) + "=excluded." + quote(k)).join(",") + " WHERE " + quote(table) + ".owner_id=excluded.owner_id"
-      : " DO NOTHING";
-    const sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ") ON CONFLICT(" + quote(pk) + ")" + conflict + " RETURNING *";
+    let sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")";
+    if (mode === "upsert") {
+      const mutable = keys.filter(k => !conflictCols.includes(k) && k !== "owner_id");
+      const conflict = mutable.length
+        ? " DO UPDATE SET " + mutable.map(k => quote(k) + "=excluded." + quote(k)).join(",") +
+          " WHERE " + quote(table) + ".owner_id=excluded.owner_id"
+        : " DO NOTHING";
+      sql += " ON CONFLICT(" + conflictCols.map(quote).join(",") + ")" + conflict;
+    }
+    sql += " RETURNING *";
     const result = await ctx.db.execute({sql:sql,args:values});
-    if (result.rows[0]) out.push(result.rows[0]);
+    if (result.rows[0]) {
+      out.push(result.rows[0]);
+      await recordChange(ctx, table, result.rows[0][pk], "U");
+    }
   }
   return out;
 }
-async function updateOne(ctx, table, key, values) {
+async function updateWhere(ctx, table, values, filters) {
   if (!TABLES[table] || PRIVATE_TABLES.has(table)) throw new Error("Tabel tidak tersedia untuk perubahan umum.");
   if (!canAccess(ctx.profile, table)) throw Object.assign(new Error("Tidak memiliki hak tulis modul."), {status:403});
   if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error("values harus berupa object.");
   const columns = await getColumns(ctx.db, table);
   const keys = Object.keys(values);
-  if (!keys.length || keys.some(k => !columns.includes(k) || k === "owner_id" || k === TABLES[table][0])) throw new Error("Kolom perubahan tidak valid.");
+  if (!keys.length || keys.some(k => !columns.includes(k) || k === "owner_id" || k === TABLES[table][0])) {
+    throw new Error("Kolom perubahan tidak valid.");
+  }
+  const filter = whereClause(filters, columns, ctx.profile.owner_id);
   const valuesArgs = keys.map(k => Array.isArray(values[k]) || (values[k] && typeof values[k] === "object") ? JSON.stringify(values[k]) : values[k]);
   const sql = "UPDATE " + quote(table) + " SET " + keys.map(k => quote(k) + "=?").join(",") +
-    " WHERE " + quote(TABLES[table][0]) + "=? AND owner_id=? RETURNING *";
-  const result = await ctx.db.execute({sql:sql,args:[...valuesArgs,key,ctx.profile.owner_id]});
-  return result.rows[0] || null;
+    " WHERE " + filter.where + " RETURNING *";
+  const result = await ctx.db.execute({sql:sql,args:[...valuesArgs,...filter.args]});
+  for (const row of result.rows) await recordChange(ctx, table, row[TABLES[table][0]], "U");
+  return result.rows;
 }
-async function deleteMany(ctx, table, keys) {
+async function updateOne(ctx, table, key, values) {
+  const rows = await updateWhere(ctx, table, values, [{column:TABLES[table]?.[0],op:"eq",value:key}]);
+  return rows[0] || null;
+}
+async function deleteWhere(ctx, table, filters) {
   if (!TABLES[table] || PRIVATE_TABLES.has(table)) throw new Error("Tabel tidak tersedia untuk penghapusan umum.");
   if (!canAccess(ctx.profile, table)) throw Object.assign(new Error("Tidak memiliki hak hapus modul."), {status:403});
+  const columns = await getColumns(ctx.db, table);
+  const filter = whereClause(filters, columns, ctx.profile.owner_id);
+  const pk = TABLES[table][0];
+  const result = await ctx.db.execute({
+    sql:"DELETE FROM " + quote(table) + " WHERE " + filter.where + " RETURNING " + quote(pk),
+    args:filter.args
+  });
+  for (const row of result.rows) await recordChange(ctx, table, row[pk], "D");
+  return Number(result.rows.length || 0);
+}
+async function deleteMany(ctx, table, keys) {
   if (!Array.isArray(keys) || !keys.length || keys.length > MAX_KEYS) throw new Error("keys harus berisi 1–500 primary key.");
-  const sql = "DELETE FROM " + quote(table) + " WHERE " + quote(TABLES[table][0]) +
-    " IN (" + keys.map(() => "?").join(",") + ") AND owner_id=?";
-  const result = await ctx.db.execute({sql:sql,args:[...keys,ctx.profile.owner_id]});
-  return Number(result.rowsAffected || 0);
+  return deleteWhere(ctx, table, [{column:TABLES[table]?.[0],op:"in",value:keys}]);
+}
+async function saveAdminUser(ctx, env, args) {
+  if (!isManager(ctx.profile)) throw Object.assign(new Error("Hanya Owner/Admin yang dapat mengatur hak akses pengguna."), {status:403});
+  if (!env.SUPABASE_SERVICE_ROLE_KEY) throw Object.assign(new Error("Secret SUPABASE_SERVICE_ROLE_KEY belum dipasang pada Worker. Fitur kelola akun belum aktif."), {status:503});
+  const userId = String(args.p_user_id || "");
+  const email = String(args.p_email || "").trim().toLowerCase();
+  const displayName = String(args.p_display_name || "").trim();
+  const role = String(args.p_role || "USER").toUpperCase();
+  const modules = Array.isArray(args.p_allowed_modules) ? [...new Set(args.p_allowed_modules.map(String))] : [];
+  const active = args.p_is_active === undefined ? true : !!args.p_is_active;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId)) throw new Error("User ID harus UUID Supabase Auth.");
+  if (!email || !displayName) throw new Error("Email dan nama pengguna wajib diisi.");
+  if (userId === ctx.profile.user_id || userId === ctx.profile.owner_id) throw Object.assign(new Error("Akun sendiri/Owner tidak dapat diubah."), {status:403});
+  if (!["USER","ADMIN"].includes(role)) throw new Error("Role hanya boleh USER atau ADMIN.");
+  if (role === "ADMIN" && ctx.profile.role !== "OWNER") throw Object.assign(new Error("Hanya Owner dapat memberikan role ADMIN."), {status:403});
+  if (modules.some(m => !VALID_MODULES.has(m))) throw new Error("Kode modul tidak dikenal.");
+  const existing = await ctx.db.execute({sql:"SELECT owner_id,role FROM v95_user_access WHERE user_id=? LIMIT 1",args:[userId]});
+  const old = existing.rows[0];
+  if (old && String(old.owner_id) !== ctx.profile.owner_id) throw Object.assign(new Error("Akun sudah terdaftar di tenant lain."), {status:409});
+  if (ctx.profile.role === "ADMIN" && old && String(old.role).toUpperCase() !== "USER") throw Object.assign(new Error("Admin hanya dapat mengelola akun USER."), {status:403});
+  const base = env.SUPABASE_URL.replace(/\/$/,"");
+  const response = await fetch(base + "/auth/v1/admin/users/" + encodeURIComponent(userId), {
+    headers:{apikey:env.SUPABASE_SERVICE_ROLE_KEY,authorization:"Bearer " + env.SUPABASE_SERVICE_ROLE_KEY}
+  });
+  if (!response.ok) throw new Error("User ID tidak ditemukan di Supabase Authentication.");
+  const payload = await response.json();
+  const authUser = payload.user || payload;
+  const actualEmail = String(authUser.email || "").trim().toLowerCase();
+  if (!actualEmail || actualEmail !== email) throw new Error("Email tidak cocok dengan User ID Supabase Auth.");
+  const result = await ctx.db.execute({
+    sql:`INSERT INTO v95_user_access(user_id,owner_id,email,display_name,role,allowed_modules,is_active,updated_at)
+         VALUES(?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
+         ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,display_name=excluded.display_name,
+           role=excluded.role,allowed_modules=excluded.allowed_modules,is_active=excluded.is_active,updated_at=CURRENT_TIMESTAMP
+         WHERE v95_user_access.owner_id=excluded.owner_id
+         RETURNING user_id,owner_id,email,display_name,role,allowed_modules,is_active`,
+    args:[userId,ctx.profile.owner_id,actualEmail,displayName,role,JSON.stringify(modules),active?1:0]
+  });
+  if (!result.rows[0]) throw new Error("Hak akses tidak tersimpan. Periksa kepemilikan tenant.");
+  return {...result.rows[0],allowed_modules:parseModules(result.rows[0].allowed_modules),is_active:!!result.rows[0].is_active};
 }
 async function listUsers(ctx) {
   if (!isManager(ctx.profile)) throw Object.assign(new Error("Hanya Owner/Admin yang dapat melihat daftar pengguna."), {status:403});
@@ -261,28 +377,47 @@ export default {
       if (ctx.error) return send({error:ctx.error},ctx.status);
       if (path === "/v1/me" && request.method === "GET") return send({user:ctx.profile});
       if (path === "/v1/admin/users" && request.method === "GET") return send({data:await listUsers(ctx)});
+      if (path === "/v1/admin/users" && request.method === "POST") {
+        const body = await readBody(request,64*1024);
+        return send({data:await saveAdminUser(ctx,env,body)});
+      }
       const parts = path.split("/").filter(Boolean);
       if (parts[1] !== "data" || !parts[2]) return send({error:"Endpoint tidak ditemukan."},404);
       const table = parts[2];
-      if (!TABLES[table] || PRIVATE_TABLES.has(table)) return send({error:"Tabel tidak tersedia melalui API umum."},404);
+      const isReadOnlySystem = table === "v95_user_access" || table === "v95_sync_changes";
+      if ((!TABLES[table] && !isReadOnlySystem) || table === "v95_change_log") return send({error:"Tabel tidak tersedia melalui API umum."},404);
+      if (PRIVATE_TABLES.has(table) && request.method !== "GET") return send({error:"Tabel sistem hanya dapat dibaca melalui endpoint yang diizinkan."},403);
       if (parts.length === 3 && request.method === "GET") {
         const columns = await getColumns(ctx.db,table);
         const orderBy = url.searchParams.get("order_by") || TABLES[table][0];
         if (!columns.includes(orderBy)) return send({error:"order_by tidak valid."},400);
-        const data = await readRows(ctx,table,{
+        const result = await readRows(ctx,table,{
           columns:columns, filters:[],
           order:[{column:orderBy,direction:url.searchParams.get("order_dir") || "asc"}],
           limit:url.searchParams.get("limit") || 100,
           offset:url.searchParams.get("offset") || 0
         });
-        return send({data:data});
+        return send({data:result.data,count:result.count});
       }
       if (parts.length === 4 && parts[3] === "search" && request.method === "POST") {
-        return send({data:await readRows(ctx,table,await readBody(request))});
+        const result = await readRows(ctx,table,await readBody(request));
+        return send({data:result.data,count:result.count});
       }
       if (parts.length === 4 && parts[3] === "bulk-upsert" && request.method === "POST") {
         const body = await readBody(request,2*1024*1024);
-        return send({data:await upsertRows(ctx,table,body.rows)});
+        return send({data:await upsertRows(ctx,table,body.rows,{mode:"upsert",onConflict:body.onConflict})});
+      }
+      if (parts.length === 4 && parts[3] === "insert" && request.method === "POST") {
+        const body = await readBody(request,2*1024*1024);
+        return send({data:await upsertRows(ctx,table,Array.isArray(body.rows)?body.rows:[body.row || body],{mode:"insert"})});
+      }
+      if (parts.length === 4 && parts[3] === "bulk-update" && request.method === "POST") {
+        const body = await readBody(request,512*1024);
+        return send({data:await updateWhere(ctx,table,body.values,body.filters || [])});
+      }
+      if (parts.length === 4 && parts[3] === "bulk-delete-filter" && request.method === "POST") {
+        const body = await readBody(request,512*1024);
+        return send({deleted:await deleteWhere(ctx,table,body.filters || [])});
       }
       if (parts.length === 4 && parts[3] === "bulk-delete" && request.method === "POST") {
         const body = await readBody(request,256*1024);
@@ -290,7 +425,7 @@ export default {
       }
       if (parts.length === 3 && request.method === "POST") {
         const body = await readBody(request,256*1024);
-        return send({data:await upsertRows(ctx,table,Array.isArray(body.rows)?body.rows:[body.row || body])});
+        return send({data:await upsertRows(ctx,table,Array.isArray(body.rows)?body.rows:[body.row || body],{mode:"insert"})});
       }
       if (parts.length === 4 && request.method === "PATCH") {
         const body = await readBody(request,256*1024);
