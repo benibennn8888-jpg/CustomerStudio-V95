@@ -2548,7 +2548,7 @@ body.v95-tools-modal-open{overflow:hidden}
 let SQL=null,db=null,map=null,markers=null,page=0,pageSize=50,lastCustomerQuery='',mapReady=false;const $=id=>document.getElementById(id);
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function rows(sql,params=[]){if(!db)return[];const st=db.prepare(sql);st.bind(params);let a=[];while(st.step())a.push(st.getAsObject());st.free();return a}function val(sql,p=[]){return rows(sql,p)[0]||{}}
-function idbOpen(){return new Promise((res,rej)=>{let r=indexedDB.open('CustomerStudioSQLite',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}async function idbSet(bytes){let x=await idbOpen();await new Promise((res,rej)=>{let t=x.transaction('files','readwrite');t.objectStore('files').put(bytes,'main');t.oncomplete=res;t.onerror=()=>rej(t.error)});x.close()}async function idbGet(){let x=await idbOpen();let v=await new Promise((res,rej)=>{let r=x.transaction('files').objectStore('files').get('main');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});x.close();return v}async function persist(){if(!db)return;const bytes=db.export();await idbSet(bytes);$('dbStatus').innerHTML='<b>Database aktif dan tersimpan lokal di browser.</b>'}
+function idbOpen(){return new Promise((res,rej)=>{let r=indexedDB.open('CustomerStudioSQLite',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}async function idbSet(bytes){let x=await idbOpen();await new Promise((res,rej)=>{let t=x.transaction('files','readwrite');t.objectStore('files').put(bytes,'main');t.oncomplete=res;t.onerror=()=>rej(t.error)});x.close()}async function idbGet(){let x=await idbOpen();let v=await new Promise((res,rej)=>{let r=x.transaction('files').objectStore('files').get('main');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});x.close();return v}async function persist(){if(!db)return;const bytes=db.export();await idbSet(bytes);if(window.v95RefreshDatabaseStatusUi)window.v95RefreshDatabaseStatusUi();else $('dbStatus').innerHTML='<b>Database lokal tersimpan di browser.</b>'}
 async function init(){$('runtimeStatus').textContent='Menyiapkan autentikasi CustomerStudio V95…'}
 function normHead(v){return String(v??'').trim().toLowerCase().replace(/\s+/g,' ')}
 function cell(row,idx){return idx>=0&&idx<row.length?String(row[idx]??'').trim():''}
@@ -2812,8 +2812,10 @@ function afterOpen(){
  // Keep login/open responsive: avoid repeated full-table COUNT scans here.
  // The dashboard performs one cached summary pass when the browser is idle.
  $('backupBtn').disabled=false;$('exportCustomer').disabled=false;if($('exportAllExcel'))$('exportAllExcel').disabled=false;
- $('dbStatus').innerHTML='<b>Database aktif.</b> Menyiapkan ringkasan…';
- $('dbDetails').innerHTML='<p>Database tersambung dan cache lokal siap.</p><p>Ringkasan jumlah data akan diperbarui saat Dashboard ditampilkan.</p>';
+ $('dbStatus').dataset.v95Summary='Menyiapkan ringkasan…';
+ $('dbDetails').dataset.v95Summary='';
+ if(window.v95RefreshDatabaseStatusUi)window.v95RefreshDatabaseStatusUi();else $('dbStatus').textContent='Menyiapkan ringkasan database…';
+ $('dbDetails').innerHTML='<p>Cache lokal SQLite WASM / IndexedDB siap.</p><p>Ringkasan jumlah data akan diperbarui saat Dashboard ditampilkan.</p>';
  if($('importPage')?.classList.contains('active')){
   try{if(typeof customerClearRefresh==='function')customerClearRefresh()}catch(_){}
  }
@@ -2954,7 +2956,8 @@ function dashboard(){
  $('metrics').innerHTML=[['Customer','…'],['Penugasan DA','…'],['Master DA','…'],['Area Cover','…']].map((x,i)=>`<div class="card kpi" role="button" tabindex="0" onclick="setPage(['customers','customers','sales','cover'][${i}])"><div class="kpi-label">${x[0]}</div><div class="metric">${x[1]}</div><div class="hint">Menghitung ringkasan…</div></div>`).join('');
  $('depoStats').innerHTML='<p class="muted">Menyiapkan ringkasan per depo…</p>';
  $('divStats').innerHTML='<p class="muted">Menyiapkan ringkasan per divisi…</p>';
- $('dbStatus').innerHTML='<b>Database aktif.</b> Menghitung ringkasan…';
+ $('dbStatus').dataset.v95Summary='Menghitung ringkasan…';
+ if(window.v95RefreshDatabaseStatusUi)window.v95RefreshDatabaseStatusUi();else $('dbStatus').textContent='Menghitung ringkasan database…';
  $('dbDetails').innerHTML='<p>Ringkasan diproses oleh SQLite agar tidak memindahkan seluruh penugasan ke JavaScript.</p>';
  const task=(async()=>{
   try{
@@ -2996,7 +2999,8 @@ function dashboard(){
     $('metrics').innerHTML=[['Customer'],['Penugasan DA'],['Master DA'],['Area Cover']].map(x=>`<div class="card kpi"><div class="kpi-label">${x[0]}</div><div class="metric">—</div><div class="hint">Ringkasan gagal dimuat</div></div>`).join('');
     $('depoStats').innerHTML='<p class="muted">Ringkasan per depo belum tersedia.</p>';
     $('divStats').innerHTML='<p class="muted">Ringkasan per divisi belum tersedia.</p>';
-    $('dbStatus').innerHTML='<b>Database aktif.</b> Ringkasan belum dapat dihitung.';
+    $('dbStatus').dataset.v95Summary='Ringkasan belum dapat dihitung.';
+    if(window.v95RefreshDatabaseStatusUi)window.v95RefreshDatabaseStatusUi();else $('dbStatus').textContent='Ringkasan belum dapat dihitung.';
     $('dbDetails').textContent='Gagal membaca ringkasan: '+(error.message||error);
    }
    queueDailyRoute();
@@ -3007,13 +3011,40 @@ function dashboard(){
  task.finally(()=>{if(dashboardInFlight.promise===task)dashboardInFlight={key:'',promise:null,db:null,rev:-1};});
  return task;
 }
+
+function v95RefreshDatabaseStatusUi(){
+ const state=String(window.CDS_V95_TURSO_STATUS||'checking');
+ const label=state==='online'?'Turso Online'
+  :state==='offline'?'Turso Offline · cache IndexedDB lokal digunakan'
+  :state==='auth-required'?'Worker aktif · autentikasi perlu diperiksa'
+  :state==='not-configured'?'Backend Turso belum dikonfigurasi'
+  :'Memeriksa koneksi Turso…';
+ const el=$('dbStatus');
+ if(el){
+  el.innerHTML='<b>'+label+'.</b> '+(el.dataset.v95Summary||'');
+  el.style.background=state==='online'?'#e8f8f1':state==='offline'?'#fff0f0':'#fff7e6';
+  el.style.color=state==='online'?'#09875f':state==='offline'?'#b42318':'#946200';
+ }
+ const details=$('dbDetails');
+ if(details){
+  const source=state==='online'?'Turso Cloud (Online)'
+   :state==='offline'?'Turso Cloud tidak terjangkau; data lokal tetap tersedia'
+   :state==='not-configured'?'Belum dikonfigurasi':'Turso Cloud sedang diverifikasi';
+  const summary=details.dataset.v95Summary||'';
+  details.innerHTML='<p><b>Status sumber utama:</b> '+source+'</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>'+summary;
+ }
+}
+window.v95RefreshDatabaseStatusUi=v95RefreshDatabaseStatusUi;
+
 function paintDashboardSummary(value){
  if(!value)return;
  $('metrics').innerHTML=[[value.customers,'Customer'],[value.assignments,'Penugasan DA'],[value.sales,'Master DA'],[value.areaCover,'Area Cover']].map((x,i)=>`<div class="card kpi" role="button" tabindex="0" onclick="setPage(['customers','customers','sales','cover'][${i}])"><div class="kpi-label">${x[1]}</div><div class="metric">${Number(x[0]).toLocaleString('id-ID')}</div><div class="hint">Lihat detail →</div></div>`).join('');
  $('depoStats').innerHTML=value.depoRows.map(r=>`<p>${esc(r.depo)} <b style="float:right">${Number(r.n).toLocaleString('id-ID')}</b></p>`).join('')||'<p class="muted">Belum ada data.</p>';
  $('divStats').innerHTML=value.divRows.map(r=>`<p>${esc(r.divisi)} <b style="float:right">${Number(r.n).toLocaleString('id-ID')}</b></p>`).join('')||'<p class="muted">Belum ada data.</p>';
- $('dbStatus').innerHTML='<b>Database aktif.</b> '+Number(value.customers).toLocaleString('id-ID')+' customer · '+Number(value.assignments).toLocaleString('id-ID')+' penugasan';
- $('dbDetails').innerHTML=`<p>Customer: <b>${Number(value.customers).toLocaleString('id-ID')}</b></p><p>Penugasan DA: <b>${Number(value.assignments).toLocaleString('id-ID')}</b></p><p>Master DA: <b>${Number(value.sales).toLocaleString('id-ID')}</b></p><p>Area Cover: <b>${Number(value.areaCover).toLocaleString('id-ID')}</b></p><p>Cache tersimpan di IndexedDB browser.</p>`;
+ $('dbStatus').dataset.v95Summary=Number(value.customers).toLocaleString('id-ID')+' customer · '+Number(value.assignments).toLocaleString('id-ID')+' penugasan';
+ $('dbDetails').dataset.v95Summary=`<p>Customer: <b>${Number(value.customers).toLocaleString('id-ID')}</b></p><p>Penugasan DA: <b>${Number(value.assignments).toLocaleString('id-ID')}</b></p><p>Master DA: <b>${Number(value.sales).toLocaleString('id-ID')}</b></p><p>Area Cover: <b>${Number(value.areaCover).toLocaleString('id-ID')}</b></p>`;
+ if(window.v95RefreshDatabaseStatusUi)window.v95RefreshDatabaseStatusUi();else $('dbStatus').innerHTML='<b>Database aktif (sumber cloud belum diverifikasi).</b> '+$('dbStatus').dataset.v95Summary;
+ $('dbDetails').innerHTML=`<p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>${$('dbDetails').dataset.v95Summary}`;
 }
 function v95CustomerDistrictParts(value){
  let s=String(value??'').trim().replace(/\s+/g,' ');
