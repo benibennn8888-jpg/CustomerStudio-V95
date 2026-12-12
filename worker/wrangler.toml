@@ -1,0 +1,8 @@
+name = "customerstudio-v95-api"
+main = "src/index.js"
+compatibility_date = "2026-12-12"
+
+[vars]
+SUPABASE_URL = "https://nhinbdpjcdbcpwxplskf.supabase.co"
+# For production, replace * with the exact deployed V95 origin.
+CORS_ORIGINS = "*"
