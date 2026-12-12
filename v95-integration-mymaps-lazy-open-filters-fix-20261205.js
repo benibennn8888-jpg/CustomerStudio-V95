@@ -17,6 +17,33 @@ function v95MarkTursoCacheBackend(session){
   if(!V95_CFG.TURSO_WORKER_URL)return;
   try{localStorage.setItem(v95TursoCacheBackendKey(session),'turso-worker-v1');}catch(error){console.warn('Simpan penanda cache Turso:',error.message||error);}
 }
+async function v95VerifyTursoBaselineCounts(requireNonEmpty=false){
+  const checks=[
+    ['customers','customer_code'],
+    ['assignments','assignment_id'],
+    ['sales','da_code'],
+    ['area_cover','id']
+  ];
+  const result={};
+  for(const [table,pk] of checks){
+    const {data,error,count}=await v95Client.from(table).select(pk,{count:'exact',head:true});
+    if(error)throw new Error('Gagal memeriksa jumlah '+table+' di Turso: '+error.message);
+    const cloudCount=Number(count);
+    if(!Number.isFinite(cloudCount))throw new Error('Jumlah '+table+' dari Turso tidak dapat diverifikasi.');
+    const localCount=db?Number(rows('SELECT COUNT(*) AS n FROM "'+table+'"')[0]?.n||0):0;
+    result[table]={cloud:cloudCount,local:localCount};
+    if(requireNonEmpty&&['customers','assignments','sales'].includes(table)&&cloudCount===0){
+      throw new Error('Tabel '+table+' di Turso masih kosong. Baseline dibatalkan agar cache lokal tidak tertimpa.');
+    }
+    // A first migration may add rows, but it must not silently delete records
+    // from the existing trusted cache. Lower counts require explicit review.
+    if(localCount>0&&cloudCount<localCount){
+      throw new Error('Data Turso belum lengkap: '+table+' berisi '+cloudCount.toLocaleString('id-ID')+' baris, sedangkan cache lokal memiliki '+localCount.toLocaleString('id-ID')+'. Baseline dibatalkan; cache lama tetap aman.');
+    }
+  }
+  return result;
+}
+
 let v95CardThumbUrls = [];
 const v95DriveBlobCache = new Map();
 const v95SurveyEditPhotoThumbUrls = [];
@@ -1083,7 +1110,8 @@ async function v95BootSession(session){
           v95Hydrating=true;v95CloudReady=false;
           const baselineCursor=await v95ReadCloudHighWater();
           if(baselineCursor===null)throw new Error('Log v95_sync_changes tidak tersedia pada Turso.');
-          v95SetLoadProgress(16,'Membaca baseline Turso dan memperbarui cache lokal…');
+          const verifiedCounts=await v95VerifyTursoBaselineCounts(false);
+          v95SetLoadProgress(16,'Baseline Turso diverifikasi · '+verifiedCounts.customers.cloud.toLocaleString('id-ID')+' customer · '+verifiedCounts.assignments.cloud.toLocaleString('id-ID')+' penugasan. Memperbarui cache lokal…');
           const baseline=await v95RefreshExistingCacheFromCloud(baselineCursor);
           const delta=await v95PullCloudChanges(baselineCursor);
           if(!delta.available)throw new Error('Log perubahan Turso tidak dapat dibaca setelah baseline.');
@@ -1138,6 +1166,8 @@ async function v95BootSession(session){
       return;
     }
     v95SetLoadProgress(4,(v95CacheRestoreReason?'Cache lokal dilewati: '+v95CacheRestoreReason+'. ':'Cache lokal belum tersedia. ')+'Mengambil database awal dari Turso…');
+    const verifiedCounts=await v95VerifyTursoBaselineCounts(true);
+    v95SetLoadProgress(6,'Memuat Turso · '+verifiedCounts.customers.cloud.toLocaleString('id-ID')+' customer · '+verifiedCounts.assignments.cloud.toLocaleString('id-ID')+' penugasan…');
     let baselineCursor=null;
     try{baselineCursor=await v95ReadCloudHighWater();}
     catch(error){console.warn('Penanda sinkronisasi Turso:',error.message||error);}
