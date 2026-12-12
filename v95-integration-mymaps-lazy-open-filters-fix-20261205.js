@@ -13,9 +13,16 @@ function v95SetTursoConnectionState(state){
   try{window.v95RefreshDatabaseStatusUi?.();}catch(error){console.warn('Render status Turso:',error.message||error);}
 }
 function v95TursoCacheBackendKey(session){return 'cdsV95CacheBackend:'+String(session?.user?.id||'');}
+function v95TursoCacheVerified(session){
+  let verified=false;
+  try{verified=localStorage.getItem(v95TursoCacheBackendKey(session))==='turso-worker-v1';}catch(_){}
+  window.CDS_V95_TURSO_BASELINE_READY=verified;
+  return verified;
+}
 function v95MarkTursoCacheBackend(session){
   if(!V95_CFG.TURSO_WORKER_URL)return;
   try{localStorage.setItem(v95TursoCacheBackendKey(session),'turso-worker-v1');}catch(error){console.warn('Simpan penanda cache Turso:',error.message||error);}
+  window.CDS_V95_TURSO_BASELINE_READY=true;
 }
 async function v95VerifyTursoBaselineCounts(requireNonEmpty=false){
   const checks=[
@@ -310,7 +317,14 @@ async function v95SyncChanges(){
   v95SyncPromise=(async()=>{
     const PUSH_BATCH_SIZE=(window.matchMedia?.('(max-width: 760px)')?.matches||false)?300:500;
     const snapshot=rows('SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue ORDER BY id LIMIT ?', [PUSH_BATCH_SIZE]);
-    if(!snapshot.length){v95SetCloudStatus('Supabase tersambung · semua perubahan tersinkron',true);return;}
+    if(!snapshot.length){
+      if(V95_CFG.TURSO_WORKER_URL&&!v95TursoCacheVerified(v95Session)){
+        v95SetCloudStatus('Turso Online · tidak ada antrean lokal; baseline cache belum diverifikasi. Klik Periksa update untuk menyelesaikan baseline.',true);
+      }else{
+        v95SetCloudStatus('Supabase tersambung · semua perubahan tersinkron',true);
+      }
+      return;
+    }
     const totalPending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||snapshot.length);
     v95SetCloudStatus(`Mengirim ${snapshot.length.toLocaleString('id-ID')} dari ${totalPending.toLocaleString('id-ID')} perubahan…`,false);
     try{
@@ -353,9 +367,15 @@ async function v95SyncChanges(){
       // checkpoint, the previous IndexedDB snapshot simply re-sends these rows.
       // Export the full SQLite database once when the push queue is drained.
       if(!remainingAfterPush)await v95OriginalPersist();
-      v95SetCloudStatus(remainingAfterPush
-        ?`Supabase tersambung · ${snapshot.length} perubahan terkirim · ${remainingAfterPush} menunggu batch berikutnya`
-        :'Supabase tersambung · semua perubahan tersinkron',true);
+      if(V95_CFG.TURSO_WORKER_URL&&!v95TursoCacheVerified(v95Session)){
+        v95SetCloudStatus(remainingAfterPush
+          ?`Turso Online · ${snapshot.length} perubahan lokal terkirim · ${remainingAfterPush} masih menunggu · baseline cache belum diverifikasi`
+          :`Turso Online · perubahan lokal terkirim · baseline cache belum diverifikasi; klik Periksa update`,true);
+      }else{
+        v95SetCloudStatus(remainingAfterPush
+          ?`Supabase tersambung · ${snapshot.length} perubahan terkirim · ${remainingAfterPush} menunggu batch berikutnya`
+          :'Supabase tersambung · semua perubahan tersinkron',true);
+      }
     }catch(e){
       // Queue has deliberately not been cleared on failure. Retrying is idempotent.
       v95SetCloudStatus('Belum tersinkron · '+(e.message||String(e)),false);
@@ -385,6 +405,7 @@ function v95SetOnlineReady(session, assignmentCount, fromCache){
   v95Hydrating=false;
   window.v95ApplyUserAccessUi?.(v95ActiveAccess);
   v95CloudReady=true;
+  window.CDS_V95_TURSO_BASELINE_READY=V95_CFG.TURSO_WORKER_URL?v95TursoCacheVerified(session):true;
   try{localStorage.setItem('cdsV95CacheOwner',String(session?.user?.id||''));}catch(e){console.warn('Cache owner marker:',e.message||e);}
   try{localStorage.setItem(v95AccessSignatureKey(session?.user?.id),v95AccessSignature());}catch(e){console.warn('Access signature marker:',e.message||e);}
   try{localStorage.setItem('cdsV95CacheUpdatedAt',new Date().toISOString());}catch(e){}
@@ -551,7 +572,7 @@ function v95SaveLocalCloudCursor(value){
 }
 function v95IsMissingSyncTable(error){
   const m=String(error?.message||error||'').toLowerCase();
-  return m.includes('v95_sync_changes')&&(m.includes('does not exist')||m.includes('schema cache')||m.includes('could not find'));
+  return m.includes('v95_sync_changes')&&(m.includes('does not exist')||m.includes('schema cache')||m.includes('could not find')||m.includes('no such table'));
 }
 async function v95ReadCloudHighWater(){
   if(!v95Client||!v95Session)return null;
@@ -1090,6 +1111,7 @@ async function v95BootSession(session){
     const hasTursoWorker=!!V95_CFG.TURSO_WORKER_URL;
     let tursoCacheReady=!hasTursoWorker;
     try{tursoCacheReady=tursoCacheReady||localStorage.getItem(v95TursoCacheBackendKey(session))==='turso-worker-v1';}catch(_){}
+    window.CDS_V95_TURSO_BASELINE_READY=tursoCacheReady;
     if(cached){
       db=cached.database;
       const queueUpgraded=v95InstallChangeQueue(db);
@@ -1135,15 +1157,21 @@ async function v95BootSession(session){
               db=new SQL.Database(bytes);v95InstallChangeQueue(db);
             }
           }catch(restoreError){console.warn('Pulihkan cache IndexedDB:',restoreError.message||restoreError);}
-          v95Hydrating=false;v95CloudReady=false;
+          v95Hydrating=false;
+          const workerOnline=String(window.CDS_V95_TURSO_STATUS||'')==='online';
+          // The local snapshot is still usable and the Worker may remain online.
+          // Keep the actions available so Sync can drain local edits and Refresh
+          // can retry the protected baseline. Never mark this cache as verified.
+          v95CloudReady=!!(db&&v95Session&&v95Client&&workerOnline);
           if(db){
             afterOpen();v95ShowAuthWall(false);
             const signOut=document.getElementById('v95SignOut');if(signOut)signOut.disabled=false;
-            const state=String(window.CDS_V95_TURSO_STATUS||'');
-            const prefix=state==='online'?'Turso Online · baseline data belum selesai':'Turso Offline · baseline data belum berhasil';
-            v95SetCloudStatus(prefix+'; cache lokal tetap tersedia. '+(migrationError.message||migrationError),false);
+            const prefix=workerOnline?'Turso Online · baseline cache belum diverifikasi':'Turso Offline · baseline cache belum berhasil';
+            v95SetCloudStatus(prefix+'; cache lokal dipertahankan. '+(migrationError.message||migrationError),false);
             const runtime=document.getElementById('runtimeStatus');
-            if(runtime)runtime.textContent='Cache lokal tetap aktif; baseline Turso belum berhasil diverifikasi. Perubahan baru akan disimpan di antrean lokal.';
+            if(runtime)runtime.textContent=workerOnline
+              ?'Cache lokal aman. Sinkronkan dapat mengirim antrean lokal; Periksa update akan mencoba ulang baseline Turso.'
+              :'Cache lokal aman, tetapi Worker belum dapat dijangkau. Tombol sinkronisasi aktif kembali setelah koneksi pulih.';
             console.warn('Baseline Turso tertunda; cache lokal dipertahankan:',migrationError);
             return;
           }
@@ -1195,12 +1223,71 @@ async function v95BootSession(session){
     throw error;
   }
 }
+async function v95RetryTursoBaseline(session){
+  if(!db||!v95Client||!v95Session||!session)throw new Error('Cache lokal atau sesi login belum siap.');
+  const backupBytes=db.export();
+  try{
+    // Drain queued offline edits first. Re-sending the same upserts is safe if
+    // this operation is retried after an interrupted baseline.
+    v95Hydrating=false;v95CloudReady=true;
+    let pending=0,passes=0;
+    while(passes<100){
+      pending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+      if(!pending)break;
+      await v95SyncChanges();
+      passes++;
+    }
+    pending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+    if(pending)throw new Error('Antrean lokal masih tersisa: '+pending.toLocaleString('id-ID')+' perubahan.');
+    v95Hydrating=true;v95CloudReady=false;
+    const baselineCursor=await v95ReadCloudHighWater();
+    if(baselineCursor===null)throw new Error('Log v95_sync_changes belum tersedia di Turso. Perlu diperiksa sebelum baseline dapat diselesaikan.');
+    const counts=await v95VerifyTursoBaselineCounts(false);
+    v95SetLoadProgress(16,'Baseline Turso diverifikasi · '+counts.customers.cloud.toLocaleString('id-ID')+' customer · '+counts.assignments.cloud.toLocaleString('id-ID')+' penugasan. Memperbarui cache…');
+    const baseline=await v95RefreshExistingCacheFromCloud(baselineCursor);
+    const delta=await v95PullCloudChanges(baselineCursor);
+    if(!delta.available)throw new Error('Log perubahan Turso belum dapat dibaca setelah baseline.');
+    v95SaveLocalCloudCursor(delta.cursor);
+    await v95OriginalPersist();
+    v95MarkTursoCacheBackend(session);
+    afterOpen();
+    v95Hydrating=false;v95CloudReady=true;
+    const assignmentCount=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
+    v95SetOnlineReady(session,assignmentCount,false);
+    return baseline;
+  }catch(error){
+    // Roll back the in-memory database to the exact pre-retry SQLite snapshot.
+    try{db?.close()}catch(_){}
+    try{
+      db=new SQL.Database(backupBytes);
+      v95InstallChangeQueue(db);
+      afterOpen();
+    }catch(restoreError){
+      console.error('Restore cache after failed Turso baseline:',restoreError);
+    }
+    v95Hydrating=false;
+    const workerOnline=String(window.CDS_V95_TURSO_STATUS||'')==='online';
+    v95CloudReady=!!(db&&v95Session&&v95Client&&workerOnline);
+    if(db){
+      v95ShowAuthWall(false);
+      v95SetCloudStatus((workerOnline?'Turso Online · baseline cache belum diverifikasi':'Turso Offline · baseline cache belum berhasil')+'; cache lokal dipulihkan. '+(error.message||error),false);
+      const runtime=document.getElementById('runtimeStatus');
+      if(runtime)runtime.textContent='Baseline Turso belum selesai. Cache lokal sebelumnya dipulihkan tanpa menghapus data.';
+    }
+    throw error;
+  }
+}
 async function v95RefreshCloudDatabase(){
   if(!v95CloudReady||!v95Session||!v95Client||!db)throw new Error('Database Turso belum siap. Login kembali.');
   const button=document.getElementById('v95RefreshData');
   if(button){button.disabled=true;button.textContent='Menghubungi Turso…';}
   v95SetCloudStatus('Menghubungi Turso untuk memeriksa perubahan…',false);
   try{
+    if(!v95TursoCacheVerified(v95Session)){
+      const baseline=await v95RetryTursoBaseline(v95Session);
+      toast('Baseline Turso berhasil diverifikasi. '+Number(baseline.fetched||0).toLocaleString('id-ID')+' baris telah diperiksa.');
+      return;
+    }
     const result=await v95RunBackgroundSync('manual');
     if(!result.available)throw new Error('Log perubahan Turso belum tersedia atau belum dapat dibaca melalui Worker.');
     toast(result.applied?`${result.applied.toLocaleString('id-ID')} perubahan Turso diterapkan.`:'Data Turso sudah terbaru. Tidak perlu mengunduh ulang assignments.');

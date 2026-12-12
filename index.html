@@ -3014,7 +3014,8 @@ function dashboard(){
 
 function v95RefreshDatabaseStatusUi(){
  const state=String(window.CDS_V95_TURSO_STATUS||'checking');
- const label=state==='online'?'Turso Online'
+ const baselineReady=window.CDS_V95_TURSO_BASELINE_READY;
+ const label=state==='online'?(baselineReady===false?'Turso Online · baseline cache belum diverifikasi':'Turso Online')
   :state==='offline'?'Turso Offline · cache IndexedDB lokal digunakan'
   :state==='auth-required'?'Worker aktif · autentikasi perlu diperiksa'
   :state==='not-configured'?'Backend Turso belum dikonfigurasi'
@@ -9979,7 +9980,7 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261212-google-identity-loader-3"></script>
+<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261212-cloud-actions-recovery-4"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261212-v95-dwk-auto-name-width-6"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261210-v20-11-rkp-depot-performance"></script>
