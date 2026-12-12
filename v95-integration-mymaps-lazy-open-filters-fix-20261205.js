@@ -1991,10 +1991,10 @@ function v95ClearCardThumbUrls(){
 async function v95LoadCardThumbs(items){
   const valid=(items||[]).filter(x=>x?.drive_file_id&&x?.category);
   if(!valid.length)return;
-  if(!v95GoogleTokenIsValid()){
+  if(!v95GoogleTokenIsValid()||!v95GoogleDriveReadScopeInSession()){
     for(const item of valid){
       const label=document.getElementById(`v95ThumbLoading_${item.category}`);
-      if(label)label.textContent='Menunggu izin Google Drive…';
+      if(label)label.textContent='Aktifkan izin baca Google Drive untuk menampilkan foto.';
     }
     return;
   }
@@ -2017,6 +2017,30 @@ async function v95LoadCardThumbs(items){
       console.warn('Thumbnail Drive gagal:',item.file_name,e.message||e);
     }
   }));
+}
+function v95ShowDriveReadGrantButton(code,message){
+  const status=document.getElementById('v95DriveAutoStatus');
+  if(!status)return;
+  status.textContent=String(message||'Aktifkan izin baca Google Drive untuk menampilkan foto.');
+  const button=document.createElement('button');
+  button.type='button';
+  button.textContent='Izinkan akses foto Google Drive';
+  button.style.marginLeft='8px';
+  button.addEventListener('click',async()=>{
+    button.disabled=true;
+    status.textContent='Meminta izin baca Google Drive…';
+    try{
+      // Keep token request synchronous with this actual click so the browser
+      // considers the Google OAuth popup user-initiated.
+      await v95RequestGoogleDriveReadTokenFromGesture();
+      status.textContent='Izin Google Drive aktif. Memuat foto…';
+      await v95RenderCustomerPhotos(code);
+    }catch(error){
+      status.textContent='Akses foto belum berhasil: '+(error.message||error);
+      button.disabled=false;
+    }
+  });
+  status.appendChild(button);
 }
 async function v95RenderCustomerPhotos(code){
   v95CurrentPhotoCode=code;
@@ -2078,18 +2102,28 @@ function v95BindCustomerPhotos(code){
   if(v95PreviewUrl){URL.revokeObjectURL(v95PreviewUrl);v95PreviewUrl='';}
   v95ClearCardThumbUrls();
   const preview=document.getElementById('v95PhotoPreview');if(preview)preview.classList.remove('show');
-  // showCustomer() is invoked by the user's customer-code click. Request the
-  // read scope in this gesture so existing Drive photos (including files
-  // uploaded outside CustomerStudio) can be opened as thumbnails.
+  // The identity library is loaded early, but on a slow network it may not
+  // finish before the customer detail is opened. Load it first, then show a
+  // real button so the OAuth popup is launched from a fresh user gesture.
   if(!v95GoogleTokenIsValid()||!v95GoogleDriveReadScopeInSession()){
     const status=document.getElementById('v95DriveAutoStatus');
-    if(status)status.textContent='Meminta izin baca Google Drive agar foto lama dapat ditampilkan…';
-    v95RequestGoogleDriveReadTokenFromGesture()
-      .then(()=>v95RenderCustomerPhotos(code))
-      .catch(err=>{
-        console.warn('Google Drive read permission not available:',err.message||err);
-        if(status)status.textContent='Foto Drive belum dapat dibaca: '+(err.message||err)+'. Setujui izin baca Google Drive lalu buka detail customer kembali.';
+    if(!window.google?.accounts?.oauth2){
+      if(status)status.textContent='Memuat layanan izin Google Drive…';
+      v95PreloadGoogleIdentity().then(()=>{
+        if(!window.google?.accounts?.oauth2)throw new Error('Google Identity Services belum tersedia setelah dimuat.');
+        v95ShowDriveReadGrantButton(code,'Google Drive siap. Aktifkan izin baca untuk menampilkan foto lama.');
+      }).catch(error=>{
+        console.warn('Google Identity Services gagal dimuat:',error.message||error);
+        if(status)status.textContent='Layanan izin Google gagal dimuat: '+(error.message||error);
       });
+    }else{
+      v95RequestGoogleDriveReadTokenFromGesture()
+        .then(()=>v95RenderCustomerPhotos(code))
+        .catch(error=>{
+          console.warn('Google Drive read permission not available:',error.message||error);
+          v95ShowDriveReadGrantButton(code,'Izin baca Google Drive belum aktif: '+(error.message||error));
+        });
+    }
   }
   v95RenderCustomerPhotos(code);
   const cards=document.getElementById('v95StorePhotoCards');
