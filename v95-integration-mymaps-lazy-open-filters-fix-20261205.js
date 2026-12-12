@@ -94,6 +94,11 @@ function v95SetAuthStatus(message, isError=false){
   const el=document.getElementById('v95AuthStatus');
   if(el){el.textContent=message;el.style.color=isError?'#bd3347':'#3154df';}
 }
+function v95CanUseCloudActions(){
+  // Cloud actions need an authenticated session, a usable local SQLite cache,
+  // and a reachable Worker. They do NOT require the cache baseline marker.
+  return !!(db&&v95Client&&v95Session&&String(window.CDS_V95_TURSO_STATUS||'')==='online');
+}
 function v95SetCloudStatus(message, good=true){
   let displayMessage=String(message??'');
   if(V95_CFG.TURSO_WORKER_URL){
@@ -108,11 +113,11 @@ function v95SetCloudStatus(message, good=true){
   const el=document.getElementById('dbStatus');
   if(el)el.textContent=displayMessage;
   const b=document.getElementById('v95SyncNow');
-  if(b)b.disabled=!v95CloudReady;
+  if(b)b.disabled=!v95CanUseCloudActions();
   const out=document.getElementById('v95SignOut');
   if(out)out.disabled=!v95Session;
   const refresh=document.getElementById('v95RefreshData');
-  if(refresh)refresh.disabled=!v95CloudReady;
+  if(refresh)refresh.disabled=!v95CanUseCloudActions();
 }
 function v95SetLoadProgress(percent, text){
   const box=document.getElementById('v95LoadProgress');
@@ -311,7 +316,7 @@ async function v95RunLimited(items,limit,worker){
   if(firstError)throw firstError;
 }
 async function v95SyncChanges(){
-  if(!db||!v95Client||!v95Session||!v95CloudReady)return;
+  if(!db||!v95Client||!v95Session||!v95CanUseCloudActions())return;
   if(v95SyncPromise)return v95SyncPromise;
   let pushCompleted=false;
   v95SyncPromise=(async()=>{
@@ -1278,7 +1283,7 @@ async function v95RetryTursoBaseline(session){
   }
 }
 async function v95RefreshCloudDatabase(){
-  if(!v95CloudReady||!v95Session||!v95Client||!db)throw new Error('Database Turso belum siap. Login kembali.');
+  if(!v95CanUseCloudActions())throw new Error('Worker Turso belum terhubung atau cache lokal/sesi login belum siap. Coba Periksa update setelah status Worker Online.');
   const button=document.getElementById('v95RefreshData');
   if(button){button.disabled=true;button.textContent='Menghubungi Turso…';}
   v95SetCloudStatus('Menghubungi Turso untuk memeriksa perubahan…',false);
@@ -1292,7 +1297,7 @@ async function v95RefreshCloudDatabase(){
     if(!result.available)throw new Error('Log perubahan Turso belum tersedia atau belum dapat dibaca melalui Worker.');
     toast(result.applied?`${result.applied.toLocaleString('id-ID')} perubahan Turso diterapkan.`:'Data Turso sudah terbaru. Tidak perlu mengunduh ulang assignments.');
   }finally{
-    if(button){button.disabled=!v95CloudReady;button.textContent='↻ Periksa update';}
+    if(button){button.disabled=!v95CanUseCloudActions();button.textContent='↻ Periksa update';}
   }
 }
 function v95RequestUrl(input){
