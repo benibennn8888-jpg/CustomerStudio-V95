@@ -204,7 +204,8 @@
         continue;
       }
       // Preserve old local edits that were made before dirty tracking existed.
-      if(localCount&&(!masterAspLocalMatchesRemote(localRoster,cloudRoster,'traffic_asp_tobe')
+      if(localCount&&(localRoster.length!==cloudRoster.length||localAreas.length!==cloudAreas.length
+        ||!masterAspLocalMatchesRemote(localRoster,cloudRoster,'traffic_asp_tobe')
         ||!masterAspLocalMatchesRemote(localAreas,cloudAreas,'traffic_asp_area_tobe'))){
         masterAspMarkDirty(depo,false);preserved++;legacyLocal++;continue;
       }
