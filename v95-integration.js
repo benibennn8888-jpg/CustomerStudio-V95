@@ -565,12 +565,12 @@ async function v95RunBackgroundSync(reason='startup'){
       }
       const result=await v95PullCloudChanges(cursor);
       if(!result.available){
-        v95SetCloudStatus('Online · cache lokal aktif · jalankan migrasi sinkronisasi V95 untuk update cloud otomatis',false);
+        v95SetCloudStatus('Turso terhubung · log sinkronisasi belum tersedia pada database ini.',false);
         return result;
       }
       const status=result.applied
         ?`Online · ${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan`
-        :result.externalChanged?'Online · metadata foto/survey diperbarui dari Supabase':'Online · cache lokal tersinkron dengan Turso';
+        :result.externalChanged?'Online · metadata foto/survey diperbarui dari Turso':'Online · cache lokal tersinkron dengan Turso';
       v95SetCloudStatus(status,true);
       const runtime=document.getElementById('runtimeStatus');
       if(runtime)runtime.textContent=result.applied
@@ -798,7 +798,7 @@ async function v95RefreshCloudDatabase(){
   if(button){button.disabled=true;button.textContent='Memeriksa perubahan…';}
   try{
     const result=await v95RunBackgroundSync('manual');
-    if(!result.available)throw new Error('Sinkronisasi delta belum aktif. Jalankan V95_LocalFirst_Sync_Migration.sql satu kali di Supabase.');
+    if(!result.available)throw new Error('Log perubahan Turso belum tersedia atau tidak dapat dibaca oleh Worker.');
     toast(result.applied?`${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan.`:'Data sudah terbaru. Tidak perlu mengunduh ulang assignments.');
   }finally{
     if(button){button.disabled=!v95CloudReady;button.textContent='↻ Periksa update';}
