@@ -208,14 +208,14 @@ async function recordChange(ctx, table, pkValue, operation) {
   const stamp = new Date().toISOString();
   const ownerId = ctx.profile.owner_id;
   const key = String(pkValue);
-  // v95_sync_changes is a compact per-row change cursor table. Its unique key
-  // is (owner_id, table_name, pk_value), so update that row and advance id each
-  // time the same business row changes. v95_change_log remains append-only.
+  // New rows use SQLite's INTEGER PRIMARY KEY allocation. On a repeated change
+  // to the same row, move its cursor ID forward while retaining one row per key.
   await ctx.db.execute({
-    sql: `INSERT INTO v95_sync_changes(id,owner_id,table_name,pk_value,operation,changed_at)
-          VALUES((SELECT COALESCE(MAX(id),0)+1 FROM v95_sync_changes),?,?,?,?,?)
+    sql: `INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at)
+          VALUES(?,?,?,?,?)
           ON CONFLICT(owner_id,table_name,pk_value) DO UPDATE SET
-            id=excluded.id, operation=excluded.operation, changed_at=excluded.changed_at`,
+            id=(SELECT COALESCE(MAX(id),0)+1 FROM v95_sync_changes),
+            operation=excluded.operation, changed_at=excluded.changed_at`,
     args: [ownerId,table,key,operation,stamp]
   });
   await ctx.db.execute({
@@ -278,6 +278,9 @@ async function upsertRows(ctx, table, rows, options = {}) {
 async function updateWhere(ctx, table, values, filters) {
   if (!TABLES[table] || PRIVATE_TABLES.has(table)) throw new Error("Tabel tidak tersedia untuk perubahan umum.");
   if (!canAccess(ctx.profile, table)) throw Object.assign(new Error("Tidak memiliki hak tulis modul."), {status:403});
+  if (!Array.isArray(filters) || !filters.some(f => String(f?.column || "") !== "owner_id")) {
+    throw new Error("Perubahan massal memerlukan filter data selain owner_id.");
+  }
   if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error("values harus berupa object.");
   const columns = await getColumns(ctx.db, table);
   const keys = Object.keys(values);
@@ -299,6 +302,9 @@ async function updateOne(ctx, table, key, values) {
 async function deleteWhere(ctx, table, filters) {
   if (!TABLES[table] || PRIVATE_TABLES.has(table)) throw new Error("Tabel tidak tersedia untuk penghapusan umum.");
   if (!canAccess(ctx.profile, table)) throw Object.assign(new Error("Tidak memiliki hak hapus modul."), {status:403});
+  if (!Array.isArray(filters) || !filters.some(f => String(f?.column || "") !== "owner_id")) {
+    throw new Error("Penghapusan massal memerlukan filter data selain owner_id.");
+  }
   const columns = await getColumns(ctx.db, table);
   const filter = whereClause(filters, columns, ctx.profile.owner_id);
   const pk = TABLES[table][0];
