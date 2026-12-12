@@ -138,7 +138,12 @@ function whereClause(filters, columns, ownerId) {
   for (const filter of filters || []) {
     const column = String(filter.column || "");
     const op = String(filter.op || "eq").toLowerCase();
-    if (!columns.includes(column) || column === "owner_id") throw new Error("Kolom filter tidak diizinkan: " + column);
+    if (!columns.includes(column)) throw new Error("Kolom filter tidak diizinkan: " + column);
+    if (column === "owner_id") {
+      if (op !== "eq") throw new Error("owner_id hanya boleh difilter dengan operator eq.");
+      if (String(filter.value) !== String(ownerId)) clauses.push("1=0");
+      continue; // owner_id is always scoped to the verified tenant above.
+    }
     const q = quote(column);
     if (op === "in") {
       if (!Array.isArray(filter.value) || !filter.value.length || filter.value.length > MAX_KEYS) throw new Error("Filter IN harus berisi 1–500 nilai.");
