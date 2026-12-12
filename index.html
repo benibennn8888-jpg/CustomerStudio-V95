@@ -2920,7 +2920,16 @@ function v95RenderDailyDaRoute(sourceDb=db){
 
 function dashboard(){
  const sourceDb=db,sourceRev=Number(window.__v95PerfRevision||0);
- try{v95RenderDailyDaRoute(sourceDb)}catch(error){console.warn('Rute harian DA:',error)}
+ const dailyTitle=$('v95DailyRouteTitle');
+ try{
+  const dailyContext=v95GetDailyDaRouteContext();
+  if(dailyTitle)dailyTitle.textContent=`Rute DA Hari ini ${dailyContext.dateLabel} (Rute ${dailyContext.route}.${dailyContext.week})`;
+ }catch(error){console.warn('Tanggal Rute DA:',error)}
+ const paintDailyRoute=()=>{
+  if(!sourceDb||db!==sourceDb||!$('dashboard')?.classList.contains('active'))return;
+  try{v95RenderDailyDaRoute(sourceDb)}catch(error){console.warn('Rute harian DA:',error)}
+ };
+ const queueDailyRoute=()=>setTimeout(paintDailyRoute,120);
  const key=String(sourceRev)+'|'+(sourceDb? 'db':'none');
  const isCurrent=run=>run===dashboardPaintSequence&&db===sourceDb&&sourceRev===Number(window.__v95PerfRevision||0)&&$('dashboard')?.classList.contains('active');
  if(!sourceDb)return Promise.resolve(false);
@@ -2928,6 +2937,7 @@ function dashboard(){
  // afterOpen() and setPage('dashboard') from starting duplicate calculations.
  if(dashboardSummaryCache.db===sourceDb&&dashboardSummaryCache.rev===sourceRev&&dashboardSummaryCache.value){
   paintDashboardSummary(dashboardSummaryCache.value);
+  queueDailyRoute();
   return Promise.resolve(true);
  }
  if(dashboardInFlight.promise&&dashboardInFlight.db===sourceDb&&dashboardInFlight.rev===sourceRev)return dashboardInFlight.promise;
@@ -2970,6 +2980,7 @@ function dashboard(){
    dashboardSummaryCache={db:sourceDb,rev:sourceRev,value};
    if(!isCurrent(run))return false;
    paintDashboardSummary(value);
+   queueDailyRoute();
    return true;
   }catch(error){
    if(isCurrent(run)){
@@ -2979,6 +2990,7 @@ function dashboard(){
     $('dbStatus').innerHTML='<b>Database aktif.</b> Ringkasan belum dapat dihitung.';
     $('dbDetails').textContent='Gagal membaca ringkasan: '+(error.message||error);
    }
+   queueDailyRoute();
    console.warn('Dashboard summary:',error);return false;
   }
  })();
@@ -10192,6 +10204,6 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 })();
 </script>
 
-<script src="v95-integration.js?v=20261211-v20-12-23-init-entrypoint-fix"></script>
+<script src="v95-integration.js?v=20261212-v20-12-24-dashboard-sqlite-aggregate"></script>
 <script src="v95-integration-user-access-20261211.js?v=20261211-v95-dwk-access-module-2"></script>
 </body></html>
