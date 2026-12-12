@@ -211,7 +211,7 @@
    event.stopImmediatePropagation();
    if(surveySearchTimer)clearTimeout(surveySearchTimer);
    const q=String(surveySearch.value||'').trim();
-   if(q.length<2){window.v95FieldCancelCustomerRefresh();showSurveySearchPrompt('Ketik minimal 2 karakter kode atau nama customer untuk mencari.');setSurveySearchControls(false);return;}
+   if(q.length<2){window.v95FieldCancelCustomerRefresh();v95FieldActiveCustomers=[];v95FieldActiveAreas=[];showSurveySearchPrompt('Ketik minimal 2 karakter kode atau nama customer untuk mencari.');setSurveySearchControls(false);return;}
    surveySearchTimer=setTimeout(()=>window.v95FieldRefreshCustomers().catch(e=>console.warn('Cari customer survey:',e)),220);
   },true);
  }
