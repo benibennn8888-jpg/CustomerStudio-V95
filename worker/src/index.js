@@ -182,6 +182,17 @@ async function readRows(ctx, table, body) {
     throw new Error("Daftar kolom tidak valid.");
   }
   const filter = whereClause(body.filters, columns, ctx.profile.owner_id);
+  if (isSyncTable && ctx.profile.role !== "OWNER") {
+    const visibleTables = Object.entries(TABLES)
+      .filter(([, definition]) => definition[1].some(module => ctx.profile.allowed_modules.includes(module)))
+      .map(([name]) => name);
+    if (visibleTables.length) {
+      filter.where += " AND table_name IN (" + visibleTables.map(() => "?").join(",") + ")";
+      filter.args.push(...visibleTables);
+    } else {
+      filter.where += " AND 1=0";
+    }
+  }
   const order = (Array.isArray(body.order) ? body.order : []).map(item => {
     if (!columns.includes(String(item.column))) throw new Error("Kolom pengurutan tidak valid.");
     return quote(item.column) + (String(item.direction).toLowerCase() === "desc" ? " DESC" : " ASC");
