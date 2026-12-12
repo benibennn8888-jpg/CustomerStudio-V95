@@ -52,6 +52,37 @@
     const areaCols=localRows('PRAGMA table_info(traffic_asp_area_tobe)').map(x=>String(x.name));
     if(!areaCols.includes('kemendagri'))db.run('ALTER TABLE traffic_asp_area_tobe ADD COLUMN kemendagri TEXT');
   }
+  async function syncMasterAspToCloud(){
+    ensureTables();
+    const access=window.v95GetAccessContext?.()||{};
+    const client=access.client||window.v95GetSupabaseClient?.();
+    const owner=String(access.owner_id||access.ownerId||'').trim();
+    if(!client||!owner)throw new Error('Koneksi Supabase atau identitas Owner belum siap. Login ulang sebelum sinkronisasi.');
+    const tables=[
+      {name:'traffic_asp_tobe',label:'Roster ASP TOBE'},
+      {name:'traffic_asp_area_tobe',label:'Kecamatan Cover'}
+    ];
+    const summary=[];
+    for(const table of tables){
+      const local=localRows(`SELECT * FROM "${table.name}" WHERE COALESCE(TRIM(depo),'')<>'' ORDER BY depo,id`);
+      if(local.length){
+        for(let i=0;i<local.length;i+=100){
+          const payload=local.slice(i,i+100).map(row=>({...row,owner_id:owner}));
+          const {error}=await client.from(table.name).upsert(payload,{onConflict:'id'});
+          if(error)throw new Error(`Gagal mengirim ${table.label} batch ${Math.floor(i/100)+1}: ${error.message}`);
+        }
+      }
+      const {count,error}=await client.from(table.name).select('id',{count:'exact',head:true}).eq('owner_id',owner);
+      if(error)throw new Error(`Gagal memverifikasi ${table.label} di Supabase: ${error.message}`);
+      if(Number(count||0)<local.length)throw new Error(`Verifikasi ${table.label} belum cocok: lokal ${local.length}, cloud ${Number(count||0)}. Data lokal tetap dipertahankan.`);
+      summary.push(`${table.label}: ${local.length} lokal · ${Number(count||0)} cloud`);
+    }
+    if(typeof persist==='function')await persist();
+    const message='Sinkronisasi aman selesai. '+summary.join(' | ')+'. Tidak ada data cloud yang dihapus.';
+    showStatus(message,false);
+    if(typeof toast==='function')toast('Master ASP berhasil dikirim dan diverifikasi ke Supabase.');
+    return summary;
+  }
   async function saveAndNotify(depo,message){
     try{window.v95SyncTrafficAspCoverToDaKec?.(depo);}catch(error){console.warn('Sinkron ASP Cover ke DA-KEC:',error.message||error);}
     if(typeof persist==='function')await persist();
@@ -405,7 +436,7 @@
       @media(max-width:900px){#v95MasterAspModule .masp-grid{grid-template-columns:1fr}#v95MasterAspModule .masp-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
       @media(max-width:520px){#v95MasterAspModule .masp-fields{grid-template-columns:1fr}}
     </style>
-    <div class="sectiontitle"><div><h2>Master ASP</h2><span class="hint">Sumber tunggal roster ASP dan kecamatan cover untuk Area ASP TOBE.</span></div><div class="masp-actions" style="margin:0"><label style="margin:0">Depo tampil<select id="masterAspDepoFilter"></select></label></div></div>
+    <div class="sectiontitle"><div><h2>Master ASP</h2><span class="hint">Sumber tunggal roster ASP dan kecamatan cover untuk Area ASP TOBE.</span></div><div class="masp-actions" style="margin:0"><button type="button" id="masterAspSyncCloud" class="secondary">Kirim & Verifikasi ke Supabase</button><label style="margin:0">Depo tampil<select id="masterAspDepoFilter"></select></label></div></div>
     <div class="masp-kpi"><span>Roster ASP: <b id="masterAspRosterCount">0</b></span><span>Kecamatan cover: <b id="masterAspAreaCount">0</b></span><span>KINE dibuat otomatis dari Nopol</span></div><div id="masterAspStatus" class="masp-status"></div>
     <div class="masp-card">
       <div class="masp-top"><div><h3>Import Data Master ASP</h3><div class="hint">Excel harus memuat sheet AREA ASP dan TRAFIK TOBE/TRAFIK. Depo dibaca dari Customer Aktif bila hanya satu Depo.</div></div><button type="button" id="masterAspRestoreDefault" class="secondary">Pulihkan data acuan 2612-CLC</button></div>
@@ -438,6 +469,7 @@
       </form><input type="hidden" id="masterAspEditAreaId">
     </div>
     <div class="masp-card"><div class="masp-top"><h3>Daftar Kecamatan / ASP Cover</h3><span class="hint">Pilihan ASP ditampilkan memakai Nama ASP, bukan kode ASP.</span></div><div id="masterAspAreaTable" class="masp-table"></div></div>`;
+    $('masterAspSyncCloud').addEventListener('click',async()=>{const button=$('masterAspSyncCloud');button.disabled=true;button.textContent='Mengirim & memverifikasi…';try{await syncMasterAspToCloud();}catch(error){showStatus(error.message,true);}finally{button.disabled=false;button.textContent='Kirim & Verifikasi ke Supabase';}});
     $('masterAspDepoFilter').addEventListener('change',()=>{renderDepoOptions();clearAspForm();clearAreaForm();render();});
     $('masterAspAreaDepo').addEventListener('change',()=>renderAspCoverSelect(''));
     $('masterAspDistrictSearch').addEventListener('input',syncMasterDistrictSearch);
