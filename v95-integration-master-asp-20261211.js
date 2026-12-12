@@ -52,8 +52,11 @@
       CREATE TABLE IF NOT EXISTS _v95_master_asp_sync_state(
         depo TEXT PRIMARY KEY,
         dirty INTEGER NOT NULL DEFAULT 0,
+        delete_remote INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT
       );`);
+    const syncCols=localRows('PRAGMA table_info(_v95_master_asp_sync_state)').map(x=>String(x.name));
+    if(!syncCols.includes('delete_remote'))db.run('ALTER TABLE _v95_master_asp_sync_state ADD COLUMN delete_remote INTEGER NOT NULL DEFAULT 0');
     const areaCols=localRows('PRAGMA table_info(traffic_asp_area_tobe)').map(x=>String(x.name));
     if(!areaCols.includes('kemendagri'))db.run('ALTER TABLE traffic_asp_area_tobe ADD COLUMN kemendagri TEXT');
   }
