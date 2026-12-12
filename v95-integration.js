@@ -899,40 +899,58 @@ function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
   return {
     auth: authClient.auth,
     from(table) { return new TursoQuery(table); },
-    async rpc(name, args = {}) {
-      if (name === "v95_get_my_access") {
-        const result = await request("/v1/me", "GET");
-        return {data:result.data?.user || null,error:result.error};
-      }
-      if (name === "v95_current_owner_id") {
-        const result = await request("/v1/me", "GET");
-        return {data:result.data?.user?.owner_id || null,error:result.error};
-      }
-      if (name === "v95_current_user_role") {
-        const result = await request("/v1/me", "GET");
-        return {data:result.data?.user?.role || null,error:result.error};
-      }
-      if (name === "v95_user_has_any_module") {
-        const result = await request("/v1/me", "GET");
-        if (result.error) return {data:null,error:result.error};
-        const profile = result.data?.user;
-        const wanted = Array.isArray(args.p_modules) ? args.p_modules : [];
-        return {data:profile?.role === "OWNER" || wanted.some(m => profile?.allowed_modules?.includes(m)),error:null};
-      }
-      if (name === "v95_admin_set_user_access") {
-        const result = await request("/v1/admin/users", "POST", args);
-        return {data:result.data?.data || null,error:result.error};
-      }
-      if (name === "v95_insert_assignment_cr") {
-        const payload = Object.assign({}, args.p_payload || {});
-        // The Worker binds the verified tenant owner_id and allocates assignment_id.
-        delete payload.owner_id;
-        delete payload.assignment_id;
-        const result = await request("/v1/data/assignments/insert", "POST", {rows:[payload]});
-        const inserted = result.data?.data || [];
-        return {data:inserted[0] || null,error:result.error};
-      }
-      return {data:null,error:{message:"RPC " + name + " belum tersedia pada Worker Turso.",code:"RPC_NOT_SUPPORTED"}};
+    rpc(name, args = {}) {
+      const promise = (async () => {
+        if (name === "v95_get_my_access") {
+          const result = await request("/v1/me", "GET");
+          return {data:result.data?.user || null,error:result.error};
+        }
+        if (name === "v95_current_owner_id") {
+          const result = await request("/v1/me", "GET");
+          return {data:result.data?.user?.owner_id || null,error:result.error};
+        }
+        if (name === "v95_current_user_role") {
+          const result = await request("/v1/me", "GET");
+          return {data:result.data?.user?.role || null,error:result.error};
+        }
+        if (name === "v95_user_has_any_module") {
+          const result = await request("/v1/me", "GET");
+          if (result.error) return {data:null,error:result.error};
+          const profile = result.data?.user;
+          const wanted = Array.isArray(args.p_modules) ? args.p_modules : [];
+          return {data:profile?.role === "OWNER" || wanted.some(m => profile?.allowed_modules?.includes(m)),error:null};
+        }
+        if (name === "v95_admin_set_user_access") {
+          const result = await request("/v1/admin/users", "POST", args);
+          return {data:result.data?.data || null,error:result.error};
+        }
+        if (name === "v95_insert_assignment_cr") {
+          const payload = Object.assign({}, args.p_payload || {});
+          // The Worker binds the verified tenant owner_id and allocates assignment_id.
+          delete payload.owner_id;
+          delete payload.assignment_id;
+          const result = await request("/v1/data/assignments/insert", "POST", {rows:[payload]});
+          const inserted = result.data?.data || [];
+          return {data:inserted[0] || null,error:result.error};
+        }
+        return {data:null,error:{message:"RPC " + name + " belum tersedia pada Worker Turso.",code:"RPC_NOT_SUPPORTED"}};
+      })();
+      return {
+        then(resolve,reject) { return promise.then(resolve,reject); },
+        catch(reject) { return promise.catch(reject); },
+        single() {
+          return promise.then(result => ({
+            ...result,
+            data:Array.isArray(result.data) ? (result.data[0] || null) : result.data
+          }));
+        },
+        maybeSingle() {
+          return promise.then(result => ({
+            ...result,
+            data:Array.isArray(result.data) ? (result.data[0] || null) : result.data
+          }));
+        }
+      };
     },
     channel() { return channelStub(); },
     removeChannel() { return Promise.resolve("ok"); },
