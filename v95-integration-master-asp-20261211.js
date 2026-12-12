@@ -172,11 +172,17 @@
   }
   function masterAspApplyCloudTable(table,depo,records){
     const columns=localRows('PRAGMA table_info("'+table+'")').map(x=>String(x.name));
+    const oldIds=localRows('SELECT id FROM "'+table+'" WHERE upper(trim(depo))=upper(trim(?))',[depo]).map(x=>String(x.id));
     db.run('DELETE FROM "'+table+'" WHERE upper(trim(depo))=upper(trim(?))',[depo]);
-    if(!records.length)return;
-    const statement=db.prepare('INSERT OR REPLACE INTO "'+table+'" ('+columns.map(c=>'"'+c+'"').join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')');
-    try{for(const record of records)statement.run(columns.map(c=>record[c]===undefined?null:record[c]));}
-    finally{statement.free();}
+    if(records.length){
+      const statement=db.prepare('INSERT OR REPLACE INTO "'+table+'" ('+columns.map(c=>'"'+c+'"').join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')');
+      try{for(const record of records)statement.run(columns.map(c=>record[c]===undefined?null:record[c]));}
+      finally{statement.free();}
+    }
+    // These are authoritative cloud-applied rows, not new local edits.
+    for(const id of [...oldIds,...records.map(r=>String(r.id))]){
+      db.run('DELETE FROM _v95_change_queue WHERE table_name=? AND pk_json=?',[table,JSON.stringify(String(id))]);
+    }
   }
   async function loadMasterAspFromCloud(){
     ensureTables();
