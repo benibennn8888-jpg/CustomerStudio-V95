@@ -3014,7 +3014,8 @@ function dashboard(){
 
 function v95RefreshDatabaseStatusUi(){
  const state=String(window.CDS_V95_TURSO_STATUS||'checking');
- const label=state==='online'?'Turso Online'
+ const baselineReady=window.CDS_V95_TURSO_BASELINE_READY;
+ const label=state==='online'?(baselineReady===false?'Turso Online · baseline cache belum diverifikasi':'Turso Online')
   :state==='offline'?'Turso Offline · cache IndexedDB lokal digunakan'
   :state==='auth-required'?'Worker aktif · autentikasi perlu diperiksa'
   :state==='not-configured'?'Backend Turso belum dikonfigurasi'
