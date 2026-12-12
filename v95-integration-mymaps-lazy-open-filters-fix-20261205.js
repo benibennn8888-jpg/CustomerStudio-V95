@@ -405,6 +405,7 @@ function v95SetOnlineReady(session, assignmentCount, fromCache){
   v95Hydrating=false;
   window.v95ApplyUserAccessUi?.(v95ActiveAccess);
   v95CloudReady=true;
+  window.CDS_V95_TURSO_BASELINE_READY=V95_CFG.TURSO_WORKER_URL?v95TursoCacheVerified(session):true;
   try{localStorage.setItem('cdsV95CacheOwner',String(session?.user?.id||''));}catch(e){console.warn('Cache owner marker:',e.message||e);}
   try{localStorage.setItem(v95AccessSignatureKey(session?.user?.id),v95AccessSignature());}catch(e){console.warn('Access signature marker:',e.message||e);}
   try{localStorage.setItem('cdsV95CacheUpdatedAt',new Date().toISOString());}catch(e){}
@@ -1110,6 +1111,7 @@ async function v95BootSession(session){
     const hasTursoWorker=!!V95_CFG.TURSO_WORKER_URL;
     let tursoCacheReady=!hasTursoWorker;
     try{tursoCacheReady=tursoCacheReady||localStorage.getItem(v95TursoCacheBackendKey(session))==='turso-worker-v1';}catch(_){}
+    window.CDS_V95_TURSO_BASELINE_READY=tursoCacheReady;
     if(cached){
       db=cached.database;
       const queueUpgraded=v95InstallChangeQueue(db);
