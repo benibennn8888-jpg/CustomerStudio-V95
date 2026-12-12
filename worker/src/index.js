@@ -11,7 +11,7 @@ const TABLES = {
   customer_survey_history: ["id", ["inputSurveyPage","surveyLangganan"]],
   customers: ["customer_code", ["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan"]],
   lpd_records: ["id", ["lpdPage"]],
-  master_kecamatan: ["id", ["masterKecamatanPage","cover","pecahWilayah","trafficPage","routePlannerPage"]],
+  master_kecamatan: ["id", ["masterKecamatanPage","masterAspPage","cover","pecahWilayah","trafficPage","routePlannerPage"]],
   move_route_history: ["id", ["moveRoutePage"]],
   pw_area_adjustment_approval: ["id", ["pecahWilayah","trafficPage","routePlannerPage"]],
   pw_area_history: ["id", ["pecahWilayah","trafficPage","routePlannerPage"]],
