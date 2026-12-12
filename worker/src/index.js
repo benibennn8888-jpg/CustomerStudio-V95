@@ -202,7 +202,16 @@ async function readRows(ctx, table, body) {
     " WHERE " + filter.where + (order.length ? " ORDER BY " + order.join(",") : " ORDER BY " + quote(pk)) +
     " LIMIT ? OFFSET ?";
   const result = await ctx.db.execute({sql:sql,args:[...filter.args,limit,offset]});
-  return {data:result.rows, count};
+  const rows = result.rows;
+  // PostgreSQL ARRAY values are stored as JSON text in Turso. Convert the
+  // access-control array back to a JavaScript array for the V95 UI contract.
+  if (isAccessTable) {
+    for (const row of rows) {
+      row.allowed_modules = parseModules(row.allowed_modules);
+      row.is_active = row.is_active === 1 || row.is_active === true;
+    }
+  }
+  return {data:rows, count};
 }
 async function recordChange(ctx, table, pkValue, operation) {
   const stamp = new Date().toISOString();
