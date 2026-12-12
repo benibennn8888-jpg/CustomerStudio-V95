@@ -124,8 +124,8 @@
   const search=String($('v95FieldSurveySearch')?.value||'').trim().replace(/[%_]/g,'');
   if(!dbRef||!v95CloudReady){showSurveySearchPrompt('Menunggu database lokal siap.');return false;}
   if(search.length<2){
-   window.v95FieldActiveCustomers=[];
-   window.v95FieldActiveAreas=[];
+   v95FieldActiveCustomers=[];
+   v95FieldActiveAreas=[];
    showSurveySearchPrompt('Ketik minimal 2 karakter kode atau nama customer untuk mencari.');
    setSurveySearchControls(false);
    return true;
@@ -169,7 +169,7 @@
    let found;
    try{found=originalSurveyBuild();}finally{window.v95FieldActiveQuery=originalSurveyActiveQuery;}
    if(run!==surveySearchRun||db!==dbRef||rev!==(window.__v95PerfRevision||0))return false;
-   window.v95FieldActiveCustomers=found;
+   v95FieldActiveCustomers=found;
    window.v95FieldPopulateFilters?.();
    if(count)count.textContent=fmt(found.length)+(found.length>=1500?'+':'');
    if(info)info.textContent=`Hasil pencarian lokal untuk “${search}” · ${fmt(found.length)} customer cocok pada data yang diperiksa. Pilih customer dari daftar.`;
@@ -191,15 +191,15 @@
  window.v95FieldOpenPage=function(){
   if(!db||!v95CloudReady){showSurveySearchPrompt('Menunggu database lokal siap.');setSurveySearchControls(false);return;}
   const rev=window.__v95PerfRevision||0;
-  if(surveySearchDb===db&&surveySearchRev===rev&&Array.isArray(window.v95FieldActiveCustomers)&&window.v95FieldActiveCustomers.length){
+  if(surveySearchDb===db&&surveySearchRev===rev&&Array.isArray(v95FieldActiveCustomers)&&v95FieldActiveCustomers.length){
    window.v95FieldRestoreSurveyStatusCache?.();
    window.v95FieldSurveyStatusPaintState?.();
    window.v95FieldRenderCustomerResults?.($('v95FieldSurveySearch')?.value||'');
    setSurveySearchControls(true);
    return;
   }
-  window.v95FieldActiveCustomers=[];
-  window.v95FieldActiveAreas=[];
+  v95FieldActiveCustomers=[];
+  v95FieldActiveAreas=[];
   setSurveySearchControls(false);
   showSurveySearchPrompt('Input Survey siap. Ketik minimal 2 karakter kode atau nama customer untuk mencari.');
  };
