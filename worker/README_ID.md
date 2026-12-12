@@ -42,6 +42,13 @@ npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
 ```
 Secret service-role sangat berkuasa; jangan disimpan di file frontend, Git, atau dikirim melalui chat.
 
+## Tambahan skema DB LL untuk Trafik / Route Planner
+Setelah menarik branch terbaru, jalankan satu kali dari folder `worker` untuk membuat tabel sumber DB LL dan sample pada Turso:
+```bash
+turso db shell customerstudio-v95 < sql/003_traffic_dbll_tables.sql
+```
+Script ini idempotent (`CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`) dan hanya menambah dua tabel baru: `traffic_dbll_sample` dan `traffic_plan_dbll_source`. Tidak menghapus atau mengubah tabel customer, assignments, maupun data lain.
+
 ## Deploy staging
 ```bash
 npx wrangler deploy --name customerstudio-v95-api-staging --secrets-file .dev.vars
