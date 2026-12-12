@@ -95,9 +95,11 @@ function v95SetAuthStatus(message, isError=false){
   if(el){el.textContent=message;el.style.color=isError?'#bd3347':'#3154df';}
 }
 function v95CanUseCloudActions(){
-  // Cloud actions need an authenticated session, a usable local SQLite cache,
-  // and a reachable Worker. They do NOT require the cache baseline marker.
-  return !!(db&&v95Client&&v95Session&&String(window.CDS_V95_TURSO_STATUS||'')==='online');
+  // Keep manual controls available whenever the user has an authenticated
+  // session and a usable local cache. A temporary network/Worker outage must
+  // not disable the retry controls; requests report the failure without
+  // clearing the local queue, so the user can retry when connectivity returns.
+  return !!(db&&v95Client&&v95Session);
 }
 function v95SetCloudStatus(message, good=true){
   let displayMessage=String(message??'');
@@ -396,6 +398,27 @@ async function v95SyncChanges(){
       const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
       if(remaining)v95ScheduleBackgroundSync(900,'bounded-local-push-continuation');
     }
+  }
+}
+async function v95SyncAllPendingChanges(){
+  if(!v95CanUseCloudActions())throw new Error('Login dan database lokal belum siap.');
+  const button=document.getElementById('v95SyncNow');
+  if(button){button.disabled=true;button.textContent='↥ Menyinkronkan…';}
+  try{
+    let passes=0,pending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+    while(pending>0&&passes<100){
+      await v95SyncChanges();
+      passes++;
+      pending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+    }
+    if(pending>0)throw new Error('Masih ada '+pending.toLocaleString('id-ID')+' perubahan dalam antrean. Tekan Sinkronkan lagi untuk melanjutkan batch berikutnya.');
+    v95SetCloudStatus(V95_CFG.TURSO_WORKER_URL
+      ?(v95TursoCacheVerified(v95Session)?'Turso Online · semua perubahan lokal sudah terkirim':'Turso Online · antrean lokal kosong · baseline cache belum diverifikasi; lanjutkan dengan Periksa update')
+      :'Cloud online · semua perubahan lokal sudah terkirim',true);
+    toast('Sinkronisasi lokal selesai. Semua perubahan yang mengantre sudah dikirim.');
+    return {pending:0,passes};
+  }finally{
+    if(button){button.disabled=!v95CanUseCloudActions();button.textContent='↥ Sinkronkan';}
   }
 }
 persist=async function(){
@@ -1680,7 +1703,7 @@ async function v95Init(){
       }catch(err){document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Login / persiapan database gagal: '+(err.message||err),true);}
       finally{btn.disabled=false;}
     });
-    document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Turso.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
+    document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncAllPendingChanges()}catch(e){v95SetCloudStatus('Sinkronisasi tertunda · '+(e.message||String(e)),false);alert('Sinkronisasi belum tuntas: '+(e.message||e))}};
     const refreshButton=document.getElementById('v95RefreshData');
     if(refreshButton)refreshButton.onclick=()=>v95RefreshCloudDatabase().catch(e=>alert('Pembaruan database gagal: '+(e.message||e)));
     document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;if(v95RealtimeChannel){try{await v95Client.removeChannel(v95RealtimeChannel)}catch(_){}v95RealtimeChannel=null;}await v95Client.auth.signOut();v95ClearGoogleTokenCache();v95GoogleTokenRequestPromise=null;v95CloudReady=false;v95Session=null;v95ActiveAccess=null;v95ActiveOwnerId='';v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk membuka cache lokal.');};
