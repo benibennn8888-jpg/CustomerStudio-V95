@@ -65,8 +65,8 @@ Deployment ini memperbarui Worker staging, bukan Worker lama `customerstudio-api
 ## Sinkronisasi dan batasan
 - Supabase Auth tetap diperlukan untuk memvalidasi setiap request.
 - Supabase Database tidak lagi dipakai sebagai target data pada bridge ini; seluruh query data V95 dikirim melalui Worker ke Turso.
-- Sinkronisasi antar perangkat menggunakan change log dan polling latar belakang (interval 120 detik) pada versi bridge ini; realtime push subscription belum dipindahkan.
-- Browser yang belum memiliki cache lokal akan melakukan baseline hydration dari Turso ke SQLite/IndexedDB.
+- Sinkronisasi antar perangkat menggunakan change log yang dibatasi per tenant dan per modul, serta polling latar belakang (interval 120 detik) pada versi bridge ini. Push realtime belum diaktifkan; aplikasi tidak berpura-pura memiliki kanal realtime.
+- Browser tanpa cache kompatibel akan melakukan baseline hydration dari Turso ke SQLite/IndexedDB. Cache lama yang sebelumnya bersumber dari Supabase menjalani satu kali migrasi: antrean perubahan lokal dikirim dahulu, lalu snapshot penuh Turso menggantikan cache lama. Setelah berhasil, marker backend membuat pembukaan berikutnya kembali cepat.
 - Worker API dibatasi per modul dan per `owner_id`. Tabel sistem log tidak tersedia melalui CRUD umum.
 - `v95_user_access` dapat dibaca oleh Owner/Admin. Menambah/mengubah user memerlukan service-role secret pada Worker.
 - Google Drive tetap menyimpan file foto. Worker hanya menyimpan metadata foto dalam Turso.
