@@ -220,66 +220,103 @@
     if(pulled&&typeof persist==='function')await persist();
     return {pulled,preserved,legacyLocal};
   }
+  function masterAspPendingQueue(table,id){
+    const key=JSON.stringify(String(id));
+    return localRows('SELECT op FROM _v95_change_queue WHERE table_name=? AND pk_json=? LIMIT 1',[table,key])[0]?.op||'';
+  }
+  function masterAspRecordEqual(local,remote,table){
+    const columns=localRows('PRAGMA table_info("'+table+'")').map(x=>String(x.name));
+    return columns.every(col=>String(local[col]??'')===String(remote[col]??''));
+  }
+  function masterAspRowTime(row){
+    return Date.parse(row?.updated_at||row?.imported_at||row?.created_at||'')||0;
+  }
+  function masterAspApplyRemoteRows(table,records){
+    const columns=localRows('PRAGMA table_info("'+table+'")').map(x=>String(x.name));
+    const statement=db.prepare('INSERT OR REPLACE INTO "'+table+'" ('+columns.map(c=>'"'+c+'"').join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')');
+    let applied=0,keptPending=0,keptNewer=0;
+    try{
+      for(const remote of records){
+        const id=String(remote.id);
+        const pending=masterAspPendingQueue(table,id);
+        if(pending==='D'){keptPending++;continue;}
+        const local=localRows('SELECT * FROM "'+table+'" WHERE id=? LIMIT 1',[id])[0];
+        if(local&&pending==='U'&&masterAspRowTime(local)>masterAspRowTime(remote)){
+          keptNewer++;continue;
+        }
+        if(!local||!masterAspRecordEqual(local,remote,table)){
+          statement.run(columns.map(c=>remote[c]===undefined?null:remote[c]));
+          applied++;
+        }
+        // A cloud row that is now authoritative should not echo back as a new
+        // local write through the SQLite trigger queue.
+        db.run('DELETE FROM _v95_change_queue WHERE table_name=? AND pk_json=?',[table,JSON.stringify(id)]);
+      }
+    }finally{statement.free();}
+    return {applied,keptPending,keptNewer};
+  }
   async function syncMasterAspToCloud(){
     ensureTables();
     const access=window.v95GetAccessContext?.()||{};
     const client=access.client||window.v95GetSupabaseClient?.();
     const owner=String(access.owner_id||access.ownerId||'').trim();
     if(!client||!owner)throw new Error('Koneksi Turso atau identitas Owner belum siap. Login ulang sebelum sinkronisasi.');
-    const dirtyStates=masterAspDirtyStates();
-    const dirtyMap=new Map(dirtyStates.map(x=>[clean(x.depo).toUpperCase(),Number(x.delete_remote)===1]));
+    // Flush V95's row-level queue first. Deletes are handled by the shared
+    // change queue; this module never infers deletions from a partial local list.
+    if(typeof v95SyncChanges==='function'&&v95CloudReady)await v95SyncChanges();
+
+    const dirty=new Set(masterAspDirtyDepots().map(x=>x.toUpperCase()));
     const targets=new Map();
     for(const depo of depots())targets.set(clean(depo).toUpperCase(),depo);
-    for(const row of dirtyStates)targets.set(clean(row.depo).toUpperCase(),clean(row.depo));
+    for(const depo of masterAspDirtyDepots())targets.set(clean(depo).toUpperCase(),depo);
     if(!targets.size)throw new Error('Tidak ada Depo Master ASP lokal untuk disinkronkan.');
-    const tables=[{name:'traffic_asp_tobe',label:'Roster ASP TOBE'},{name:'traffic_asp_area_tobe',label:'Kecamatan Cover'}];
+    const tables=[
+      {name:'traffic_asp_tobe',label:'Roster ASP TOBE'},
+      {name:'traffic_asp_area_tobe',label:'Kecamatan Cover'}
+    ];
     const summary=[];
+    let appliedRemote=0,keptPending=0,keptNewer=0,skippedOlder=0;
     for(const [key,depo] of targets){
-      const localRoster=localRows('SELECT * FROM traffic_asp_tobe WHERE upper(trim(depo))=upper(trim(?)) ORDER BY id',[depo]);
-      const localAreas=localRows('SELECT * FROM traffic_asp_area_tobe WHERE upper(trim(depo))=upper(trim(?)) ORDER BY id',[depo]);
-      const hasDirty=dirtyMap.has(key),allowDelete=dirtyMap.get(key)===true;
-      if(!localRoster.length&&!localAreas.length&&!hasDirty)continue;
       for(const table of tables){
-        const local=table.name==='traffic_asp_tobe'?localRoster:localAreas;
+        const local=localRows('SELECT * FROM "'+table.name+'" WHERE upper(trim(depo))=upper(trim(?)) ORDER BY id',[depo]);
         const remote=await masterAspFetchRemote(client,table.name,owner,depo);
-        for(let i=0;i<local.length;i+=100){
-          const payload=local.slice(i,i+100).map(row=>({...row,owner_id:owner}));
+        const remoteById=new Map(remote.map(row=>[String(row.id),row]));
+        const send=[];
+        for(const row of local){
+          const pending=masterAspPendingQueue(table.name,row.id);
+          if(pending==='D')continue;
+          const cloud=remoteById.get(String(row.id));
+          if(!cloud){send.push(row);continue;}
+          if(masterAspRecordEqual(row,cloud,table.name))continue;
+          // Newer timestamp wins. A missing/equal timestamp with different data
+          // is ambiguous, so prefer the cloud row rather than overwrite it.
+          if(masterAspRowTime(row)>masterAspRowTime(cloud))send.push(row);
+          else skippedOlder++;
+        }
+        for(let i=0;i<send.length;i+=100){
+          const payload=send.slice(i,i+100).map(row=>({...row,owner_id:owner}));
           const response=await client.from(table.name).upsert(payload,{onConflict:'id'});
           if(response.error)throw new Error('Gagal mengirim '+table.label+' '+depo+': '+response.error.message);
         }
-        if(allowDelete){
-          const localIds=new Set(local.map(row=>String(row.id)));
-          const stale=remote.filter(row=>!localIds.has(String(row.id))).map(row=>row.id);
-          for(let i=0;i<stale.length;i+=300){
-            const response=await client.from(table.name).delete().in('id',stale.slice(i,i+300)).eq('depo',depo);
-            if(response.error)throw new Error('Gagal menyelaraskan penghapusan '+table.label+' '+depo+': '+response.error.message);
-          }
-        }
-        const verify=await client.from(table.name).select('id',{count:'exact',head:true}).eq('owner_id',owner).eq('depo',depo);
-        if(verify.error)throw new Error('Gagal memverifikasi '+table.label+' '+depo+': '+verify.error.message);
-        if(allowDelete&&Number(verify.count||0)!==local.length)throw new Error('Jumlah '+table.label+' '+depo+' belum cocok setelah sinkronisasi.');
-        if(!allowDelete&&Number(verify.count||0)<local.length)throw new Error('Sebagian '+table.label+' '+depo+' belum terkirim.');
-        summary.push(depo+' · '+table.label+': lokal '+local.length+' / Turso '+Number(verify.count||0));
-      }
-      if(!allowDelete){
-        for(const table of tables){
-          const cloud=await masterAspFetchRemote(client,table.name,owner,depo);
-          const columns=localRows('PRAGMA table_info("'+table.name+'")').map(x=>String(x.name));
-          const statement=db.prepare('INSERT OR REPLACE INTO "'+table.name+'" ('+columns.map(c=>'"'+c+'"').join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')');
-          try{for(const row of cloud)statement.run(columns.map(c=>row[c]===undefined?null:row[c]));}
-          finally{statement.free();}
-        }
+        const cloudAfter=await masterAspFetchRemote(client,table.name,owner,depo);
+        const merged=masterAspApplyRemoteRows(table.name,cloudAfter);
+        appliedRemote+=merged.applied;
+        keptPending+=merged.keptPending;
+        keptNewer+=merged.keptNewer;
+        const {count,error}=await client.from(table.name).select('id',{count:'exact',head:true}).eq('owner_id',owner).eq('depo',depo);
+        if(error)throw new Error('Gagal memverifikasi '+table.label+' '+depo+': '+error.message);
+        summary.push(depo+' · '+table.label+': '+cloudAfter.length+' baris cloud');
       }
       masterAspClearDirty(depo);
     }
     if(typeof persist==='function')await persist();
-    const message='Sinkronisasi Master ASP dengan Turso berhasil. '+summary.join(' | ')+'. Depo lain tidak diubah.';
+    const message='Sinkronisasi Master ASP dengan Turso selesai. '+summary.join(' | ')+'. Baris pending dijaga: '+keptPending+'; perubahan lokal lebih baru dijaga: '+keptNewer+'; konflik lama mengutamakan cloud: '+skippedOlder+'. Penghapusan mengikuti antrean V95 per baris.';
     showStatus(message,false);
-    if(typeof toast==='function')toast('Master ASP berhasil disinkronkan dan diverifikasi ke Turso.');
+    if(typeof toast==='function')toast('Master ASP disinkronkan dengan Turso; penghapusan mengikuti antrean perubahan V95.');
     return summary;
   }
   async function saveAndNotify(depo,message){
-    masterAspMarkDirty(depo,true);
+    masterAspMarkDirty(depo,false);
     try{window.v95SyncTrafficAspCoverToDaKec?.(depo);}catch(error){console.warn('Sinkron ASP Cover ke DA-KEC:',error.message||error);}
     if(typeof persist==='function')await persist();
     try{
