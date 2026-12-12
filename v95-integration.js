@@ -405,6 +405,14 @@ function v95EnsureLocalSchema(candidate){
     .replace(/\bCREATE\s+UNIQUE\s+INDEX\s+/gi,'CREATE UNIQUE INDEX IF NOT EXISTS ')
     .replace(/\bCREATE\s+INDEX\s+/gi,'CREATE INDEX IF NOT EXISTS ');
   candidate.exec(safeSchema);
+  // Older IndexedDB caches already have these DB LL tables but without the
+  // cloud tenant column. Add it in place; preserve every imported DB LL row.
+  for(const table of ['traffic_dbll_sample','traffic_plan_dbll_source']){
+    const exists=rowsFromDb(candidate,"SELECT 1 AS yes FROM sqlite_master WHERE type='table' AND name=?",[table]).length>0;
+    if(!exists)continue;
+    const cols=rowsFromDb(candidate,'PRAGMA table_info("'+table+'")').map(x=>String(x.name));
+    if(!cols.includes('owner_id'))candidate.run('ALTER TABLE "'+table+'" ADD COLUMN owner_id TEXT');
+  }
   const after=Number(rowsFromDb(candidate,"SELECT COUNT(*) AS n FROM sqlite_master WHERE type IN ('table','index')")[0]?.n||0);
   return after>before;
 }
