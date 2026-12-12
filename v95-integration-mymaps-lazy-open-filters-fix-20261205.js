@@ -615,10 +615,10 @@ async function v95PullCloudChanges(afterId=null, options={}){
   if(!v95Client||!v95Session||!db)return {available:false,applied:0,cursor:afterId||0,hasMore:false};
   const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
   const lowMemory=Number(navigator.deviceMemory||0)>0&&Number(navigator.deviceMemory)<=4;
-  const defaultBatch=(mobile||lowMemory)?700:900;
+  const defaultBatch=(mobile||lowMemory)?100:200;
   const BATCH_SIZE=Math.max(100,Math.min(900,Number(options.batchSize)||defaultBatch));
-  const REMOTE_FETCH_SIZE=160;
-  const REMOTE_FETCH_CONCURRENCY=(mobile||lowMemory)?2:4;
+  const REMOTE_FETCH_SIZE=80;
+  const REMOTE_FETCH_CONCURRENCY=(mobile||lowMemory)?1:2;
   const cursor=Math.max(0,Number(afterId)||0);
   const query=v95Client.from('v95_sync_changes')
     .select('id,table_name,pk_value,operation')
@@ -746,7 +746,7 @@ async function v95RunBackgroundSync(reason='startup'){
       const cursor=v95GetWorkingCloudCursor();
       const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
       const lowMemory=Number(navigator.deviceMemory||0)>0&&Number(navigator.deviceMemory)<=4;
-      const result=await v95PullCloudChanges(cursor,{batchSize:(mobile||lowMemory)?700:900});
+      const result=await v95PullCloudChanges(cursor,{batchSize:(mobile||lowMemory)?100:200});
       if(!result.available){
         v95SetCloudStatus('Online · cache lokal aktif · migrasi sinkronisasi V95 perlu diperiksa',false);
         return result;
@@ -771,8 +771,8 @@ async function v95RunBackgroundSync(reason='startup'){
         const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
         // Larger mobile pages plus a short yield replace the old 5-second wait
         // after every 100 rows. Every 10 pages we yield briefly to the browser.
-        let delay=(mobile||slowDevice)?120:60;
-        if(v95CatchupBatchStreak>=12){delay=500;v95CatchupBatchStreak=0;}
+        let delay=(mobile||slowDevice)?1500:700;
+        if(v95CatchupBatchStreak>=4){delay=4000;v95CatchupBatchStreak=0;}
         if(v95CloudReady&&!document.hidden)v95ScheduleBackgroundSync(delay,'bounded-delta-continuation');
         return {...result,catchup:true,totalApplied:v95CatchupTotalApplied};
       }
@@ -955,18 +955,18 @@ async function v95FinishCachedBootWarmup(session,options={}){
           await v95OriginalPersist();
         }
       }
-      // Large/old cloud catch-up used to run before hiding the loading overlay.
-      // It now runs after the local app has opened, preserving the offline cache
-      // while never delaying access to the modules.
+      // Never rebuild/reconcile every cloud table during a cached app session.
+      // A large backlog is consumed by the bounded delta worker in small pages.
+      // This keeps SQLite responsive for every module while preserving local data.
       const localCursor=v95GetLocalCloudCursor();
       const highWater=await v95ReadCloudHighWater();
-      const backlog=highWater===null?0:highWater-(localCursor===null?0:localCursor);
-      if(highWater!==null&&(localCursor===null||backlog>50000)){
-        v95SetCloudStatus('Cache lokal aktif · penyelarasan cloud bertahap berjalan…',true);
-        const baseline=await v95RefreshExistingCacheFromCloud(highWater);
-        const runtime=document.getElementById('runtimeStatus');
-        if(runtime)runtime.textContent=`Cache lokal aktif · ${baseline.fetched.toLocaleString('id-ID')} baris diperiksa di latar belakang.`;
-      }
+      const backlog=highWater===null?0:Math.max(0,highWater-(localCursor===null?0:localCursor));
+      const runtime=document.getElementById('runtimeStatus');
+      if(runtime)runtime.textContent=highWater===null
+        ?'Cache lokal siap · sinkronisasi perubahan menunggu.'
+        :backlog>0
+          ?`Cache lokal siap · ${backlog.toLocaleString('id-ID')} perubahan akan disinkronkan bertahap tanpa memuat ulang seluruh database.`
+          :'Cache lokal siap · tidak ada perubahan cloud tertunda.';
     }catch(error){
       // Local database stays open and editable. A failed optional cloud warmup
       // leaves the durable cloud cursor unchanged so the next sync can retry.
