@@ -148,7 +148,7 @@ function whereClause(filters, columns, ownerId) {
     if (op === "in") {
       if (!Array.isArray(filter.value) || !filter.value.length || filter.value.length > MAX_KEYS) throw new Error("Filter IN harus berisi 1–500 nilai.");
       clauses.push(q + " IN (" + filter.value.map(() => "?").join(",") + ")");
-      args.push(...filter.value);
+      args.push(...filter.value.map(v => typeof v === "boolean" ? (v ? 1 : 0) : v));
     } else if (op === "is" && filter.value === null) {
       clauses.push(q + " IS NULL");
     } else if (op === "is" && typeof filter.value === "boolean") {
@@ -157,7 +157,7 @@ function whereClause(filters, columns, ownerId) {
     } else if (["eq","neq","gt","gte","lt","lte","like","ilike"].includes(op)) {
       const sqlOp = {eq:"=",neq:"<>",gt:">",gte:">=",lt:"<",lte:"<=",like:"LIKE",ilike:"LIKE"}[op];
       clauses.push(q + " " + sqlOp + " ?");
-      args.push(filter.value);
+      args.push(typeof filter.value === "boolean" ? (filter.value ? 1 : 0) : filter.value);
     } else {
       throw new Error("Operator filter tidak didukung: " + op);
     }
@@ -300,6 +300,16 @@ async function upsertRows(ctx, table, rows, options = {}) {
     if (result.rows[0]) {
       out.push(result.rows[0]);
       await recordChange(ctx, table, result.rows[0][pk], "U");
+    } else if (mode === "upsert" && conflictCols.length === 1) {
+      // If a globally unique primary key belongs to another tenant, do not
+      // silently acknowledge and discard the local queue record.
+      const collision = await ctx.db.execute({
+        sql:"SELECT owner_id FROM " + quote(table) + " WHERE " + quote(conflictCols[0]) + "=? LIMIT 1",
+        args:[row[conflictCols[0]]]
+      });
+      if (collision.rows[0] && String(collision.rows[0].owner_id) !== ctx.profile.owner_id) {
+        throw Object.assign(new Error("Primary key sudah dipakai oleh tenant lain. Perubahan tidak diterapkan."), {status:409});
+      }
     }
   }
   return out;
