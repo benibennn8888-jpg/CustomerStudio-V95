@@ -1,11 +1,49 @@
 /* CustomerStudio V95 cloud bridge.
-   Supabase is the canonical database; SQLite WASM is a local query/cache engine.
+   Turso is the canonical database; Supabase Auth remains the login provider and SQLite WASM/IndexedDB is the local cache.
    Google Drive stores private image files. Never add secret/service_role credentials here.
    V20.12.17: parallel first-login snapshot paging + deferred assignments indexes.
    V20.12.19: SQL-aggregated Dashboard summaries + deferred photo/survey quality metrics.
 */
 'use strict';
 const V95_CFG = window.CDS_V95_CONFIG || {};
+window.CDS_V95_TURSO_STATUS = V95_CFG.TURSO_WORKER_URL ? 'checking' : 'not-configured';
+function v95SetTursoConnectionState(state){
+  if(!V95_CFG.TURSO_WORKER_URL)return;
+  window.CDS_V95_TURSO_STATUS=state;
+  try{window.v95RefreshDatabaseStatusUi?.();}catch(error){console.warn('Render status Turso:',error.message||error);}
+}
+function v95TursoCacheBackendKey(session){return 'cdsV95CacheBackend:'+String(session?.user?.id||'');}
+function v95MarkTursoCacheBackend(session){
+  if(!V95_CFG.TURSO_WORKER_URL)return;
+  try{localStorage.setItem(v95TursoCacheBackendKey(session),'turso-worker-v1');}catch(error){console.warn('Simpan penanda cache Turso:',error.message||error);}
+}
+async function v95VerifyTursoBaselineCounts(requireNonEmpty=false){
+  const checks=[
+    ['customers','customer_code'],
+    ['assignments','assignment_id'],
+    ['sales','da_code'],
+    ['area_cover','id']
+  ];
+  const result={};
+  for(const [table,pk] of checks){
+    const {data,error,count}=await v95Client.from(table).select(pk,{count:'exact',head:true});
+    if(error)throw new Error('Gagal memeriksa jumlah '+table+' di Turso: '+error.message);
+    const cloudCount=Number(count);
+    if(!Number.isFinite(cloudCount))throw new Error('Jumlah '+table+' dari Turso tidak dapat diverifikasi.');
+    const localCount=db?Number(rows('SELECT COUNT(*) AS n FROM "'+table+'"')[0]?.n||0):0;
+    result[table]={cloud:cloudCount,local:localCount};
+    if(requireNonEmpty&&['customers','assignments','sales'].includes(table)&&cloudCount===0){
+      throw new Error('Tabel '+table+' di Turso masih kosong. Baseline dibatalkan agar cache lokal tidak tertimpa.');
+    }
+    // A first migration may add rows, but it must not silently delete records
+    // from the existing trusted cache. Lower counts require explicit review.
+    if(localCount>0&&cloudCount<localCount){
+      throw new Error('Data Turso belum lengkap: '+table+' berisi '+cloudCount.toLocaleString('id-ID')+' baris, sedangkan cache lokal memiliki '+localCount.toLocaleString('id-ID')+'. Baseline dibatalkan; cache lama tetap aman.');
+    }
+  }
+  return result;
+}
+
 let v95CardThumbUrls = [];
 const v95DriveBlobCache = new Map();
 const v95SurveyEditPhotoThumbUrls = [];
@@ -50,8 +88,18 @@ function v95SetAuthStatus(message, isError=false){
   if(el){el.textContent=message;el.style.color=isError?'#bd3347':'#3154df';}
 }
 function v95SetCloudStatus(message, good=true){
+  let displayMessage=String(message??'');
+  if(V95_CFG.TURSO_WORKER_URL){
+    displayMessage=displayMessage
+      .replaceAll('Supabase tersambung','Turso Online')
+      .replaceAll('Supabase terhubung','Turso Online')
+      .replaceAll('Baseline Supabase','Baseline Turso')
+      .replaceAll('dari Supabase','dari Turso')
+      .replaceAll('perubahan terbaru Supabase','perubahan terbaru Turso');
+    if(displayMessage.startsWith('Online ·'))displayMessage='Turso '+displayMessage;
+  }
   const el=document.getElementById('dbStatus');
-  if(el)el.textContent=message;
+  if(el)el.textContent=displayMessage;
   const b=document.getElementById('v95SyncNow');
   if(b)b.disabled=!v95CloudReady;
   const out=document.getElementById('v95SignOut');
@@ -344,18 +392,18 @@ function v95SetOnlineReady(session, assignmentCount, fromCache){
   const signOut=document.getElementById('v95SignOut');if(signOut)signOut.disabled=false;
   const refresh=document.getElementById('v95RefreshData');if(refresh)refresh.disabled=false;
   v95SetCloudStatus(fromCache
-    ?`IndexedDB aktif · ${Number(assignmentCount||0).toLocaleString('id-ID')} penugasan · cek cloud berjalan di latar belakang`
-    :'Baseline Supabase selesai · cache lokal tersimpan',true);
+    ?`Turso Online · cache IndexedDB aktif · ${Number(assignmentCount||0).toLocaleString('id-ID')} penugasan · pemeriksaan perubahan berjalan di latar belakang`
+    :'Turso Online · baseline cloud selesai · cache lokal tersimpan',true);
   const runtime=document.getElementById('runtimeStatus');
   if(runtime)runtime.textContent=fromCache
-    ?'Aplikasi dibuka dari IndexedDB. Pemeriksaan perubahan Supabase berjalan di latar belakang.'
-    :'Data awal diambil dari Supabase dan disimpan ke IndexedDB untuk pembukaan berikutnya.';
+    ?'Cache IndexedDB aktif. Pemeriksaan perubahan Turso berjalan di latar belakang.'
+    :'Data awal diambil dari Turso dan disimpan ke IndexedDB untuk pembukaan berikutnya.';
   v95StartRealtimeSync();
   const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
   const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=true;
   const about=document.getElementById('dbDetails');
   if(about){
-    const tag='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
+    const tag='<p><b>Sumber utama:</b> Turso Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
     if(!about.innerHTML.includes('Cache browser'))about.innerHTML+=tag;
   }
   // These are intentionally non-blocking. Neither is allowed to delay database readiness.
@@ -1022,105 +1070,140 @@ async function v95BootSession(session){
   const requestedUserId=String(session?.user?.id||'');
   const activeUserId=String(v95Session?.user?.id||'');
   if(db&&v95CloudReady&&requestedUserId&&requestedUserId===activeUserId){
-    // The WebView/JS heap is still alive: reuse the open SQLite connection and UI.
-    v95Session=session;
-    v95ShowAuthWall(false);
-    const progress=document.getElementById('v95LoadProgress');
-    if(progress)progress.style.display='none';
+    v95Session=session;v95ShowAuthWall(false);
+    const progress=document.getElementById('v95LoadProgress');if(progress)progress.style.display='none';
     return {reused:true};
   }
-  v95Session=session;
-  v95ActiveAccess=null;v95ActiveOwnerId='';
+  v95Session=session;v95ActiveAccess=null;v95ActiveOwnerId='';
   await v95LoadCurrentUserAccess(session);
   const nextOwner=String(session?.user?.id||'');
   if(nextOwner!==v95WorkingCloudCursorOwner){
-    v95WorkingCloudCursorOwner=nextOwner;
-    v95WorkingCloudCursor=v95GetLocalCloudCursor();
-    v95CatchupUncheckpointedEvents=0;
+    v95WorkingCloudCursorOwner=nextOwner;v95WorkingCloudCursor=v95GetLocalCloudCursor();v95CatchupUncheckpointedEvents=0;
   }
-  v95CloudReady=false;
-  v95Hydrating=true;
-  v95ShowAuthWall(true);
+  v95CloudReady=false;v95Hydrating=true;v95ShowAuthWall(true);
   document.getElementById('v95LoginForm').style.display='none';
   document.getElementById('v95LoadProgress').style.display='block';
   v95SetLoadProgress(2,'Memeriksa cache IndexedDB…');
   if(db){try{db.close()}catch(_){}db=null;}
   try{
     const cached=await v95TryRestoreLocalCache(session);
+    const hasTursoWorker=!!V95_CFG.TURSO_WORKER_URL;
+    let tursoCacheReady=!hasTursoWorker;
+    try{tursoCacheReady=tursoCacheReady||localStorage.getItem(v95TursoCacheBackendKey(session))==='turso-worker-v1';}catch(_){}
     if(cached){
       db=cached.database;
-      // Install the local change queue while the auth wall is still active.
       const queueUpgraded=v95InstallChangeQueue(db);
+      if(hasTursoWorker&&!tursoCacheReady){
+        v95SetLoadProgress(7,'Menyiapkan perpindahan cache lama ke Turso…');
+        try{
+          // Preserve pending offline edits before reconciling the old browser
+          // snapshot against Turso. Drain bounded batches to avoid dropping edits.
+          v95Hydrating=false;v95CloudReady=true;
+          let pending=0,passes=0;
+          while(passes<100){
+            pending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+            if(!pending)break;
+            await v95SyncChanges();passes++;
+          }
+          pending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+          if(pending)throw new Error('Antrean lokal masih tersisa: '+pending.toLocaleString('id-ID')+' perubahan.');
+          v95Hydrating=true;v95CloudReady=false;
+          const baselineCursor=await v95ReadCloudHighWater();
+          if(baselineCursor===null)throw new Error('Log v95_sync_changes tidak tersedia pada Turso.');
+          const verifiedCounts=await v95VerifyTursoBaselineCounts(false);
+          v95SetLoadProgress(16,'Baseline Turso diverifikasi · '+verifiedCounts.customers.cloud.toLocaleString('id-ID')+' customer · '+verifiedCounts.assignments.cloud.toLocaleString('id-ID')+' penugasan. Memperbarui cache lokal…');
+          const baseline=await v95RefreshExistingCacheFromCloud(baselineCursor);
+          const delta=await v95PullCloudChanges(baselineCursor);
+          if(!delta.available)throw new Error('Log perubahan Turso tidak dapat dibaca setelah baseline.');
+          v95SaveLocalCloudCursor(delta.cursor);
+          await v95OriginalPersist();
+          v95MarkTursoCacheBackend(session);
+          const assignmentCount=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
+          afterOpen();v95Hydrating=false;v95CloudReady=true;
+          v95SetOnlineReady(session,assignmentCount,false);
+          const runtime=document.getElementById('runtimeStatus');
+          if(runtime)runtime.textContent='Baseline Turso selesai · '+Number(baseline.fetched||0).toLocaleString('id-ID')+' baris diperiksa · cache IndexedDB diperbarui.';
+          return;
+        }catch(migrationError){
+          // Restore the last durable browser snapshot if the first Turso
+          // baseline cannot be verified. Do not label a legacy cache as online.
+          try{db?.close()}catch(_){}db=null;
+          try{
+            const saved=await idbGet();
+            if(saved){
+              const bytes=saved instanceof Uint8Array?saved:(saved instanceof ArrayBuffer?new Uint8Array(saved):new Uint8Array(saved.buffer||saved));
+              db=new SQL.Database(bytes);v95InstallChangeQueue(db);
+            }
+          }catch(restoreError){console.warn('Pulihkan cache IndexedDB:',restoreError.message||restoreError);}
+          v95Hydrating=false;v95CloudReady=false;
+          if(db){
+            afterOpen();v95ShowAuthWall(false);
+            const signOut=document.getElementById('v95SignOut');if(signOut)signOut.disabled=false;
+            const state=String(window.CDS_V95_TURSO_STATUS||'');
+            const prefix=state==='online'?'Turso Online · baseline data belum selesai':'Turso Offline · baseline data belum berhasil';
+            v95SetCloudStatus(prefix+'; cache lokal tetap tersedia. '+(migrationError.message||migrationError),false);
+            const runtime=document.getElementById('runtimeStatus');
+            if(runtime)runtime.textContent='Cache lokal tetap aktif; baseline Turso belum berhasil diverifikasi. Perubahan baru akan disimpan di antrean lokal.';
+            console.warn('Baseline Turso tertunda; cache lokal dipertahankan:',migrationError);
+            return;
+          }
+          throw migrationError;
+        }
+      }
       const masterCount=V95_TABLES.master_kecamatan
         ?Number(rowsFromDb(db,'SELECT COUNT(*) AS n FROM master_kecamatan')[0]?.n||0):1;
-      // The local SQLite snapshot is already valid. Do not wait for optional
-      // cloud lookups, full snapshot maintenance, or a large changelog catch-up
-      // before showing the dashboard.
-      afterOpen();
-      v95Hydrating=false;
-      v95CloudReady=true;
+      afterOpen();v95Hydrating=false;v95CloudReady=true;
       v95SetOnlineReady(session,cached.assignmentCount,true);
       const runtime=document.getElementById('runtimeStatus');
-      if(runtime)runtime.textContent='Cache lokal siap · aplikasi dibuka dari IndexedDB. Penyelarasan cloud dilanjutkan di latar belakang.';
-      const warmupOptions={
-        persistNeeded:!!(cached.schemaUpgraded||queueUpgraded),
-        loadMaster:!!(V95_TABLES.master_kecamatan&&!masterCount)
-      };
-      // Give Android a frame to paint the application before any further SQLite
-      // write, network request, or legacy cloud catch-up starts.
+      if(runtime)runtime.textContent='Cache IndexedDB terverifikasi dari Turso. Pemeriksaan perubahan berjalan di latar belakang.';
+      const warmupOptions={persistNeeded:!!(cached.schemaUpgraded||queueUpgraded),loadMaster:!!(V95_TABLES.master_kecamatan&&!masterCount)};
       setTimeout(()=>{
-        v95FinishCachedBootWarmup(session,warmupOptions).catch(e=>{
-          console.warn('Cache lokal sudah siap; warmup cloud ditunda:',e.message||e);
+        v95FinishCachedBootWarmup(session,warmupOptions).catch(error=>{
+          console.warn('Warmup cache Turso ditunda:',error.message||error);
           v95ScheduleBackgroundSync(1200,'cache-warmup-retry');
         });
       },250);
       return;
     }
-
-    // First use on this browser/account (or an incompatible/other-owner cache):
-    // get the changelog high-water mark before the one-time full snapshot.
-    v95SetLoadProgress(4,(v95CacheRestoreReason?'Cache lokal dilewati: '+v95CacheRestoreReason+'. ':'Cache lokal belum tersedia. ')+'Mengambil database awal dari Supabase…');
+    v95SetLoadProgress(4,(v95CacheRestoreReason?'Cache lokal dilewati: '+v95CacheRestoreReason+'. ':'Cache lokal belum tersedia. ')+'Mengambil database awal dari Turso…');
+    const verifiedCounts=await v95VerifyTursoBaselineCounts(true);
+    v95SetLoadProgress(6,'Memuat Turso · '+verifiedCounts.customers.cloud.toLocaleString('id-ID')+' customer · '+verifiedCounts.assignments.cloud.toLocaleString('id-ID')+' penugasan…');
     let baselineCursor=null;
     try{baselineCursor=await v95ReadCloudHighWater();}
-    catch(e){console.warn('Penanda sinkronisasi cloud belum dapat dibaca:',e.message||e);}
+    catch(error){console.warn('Penanda sinkronisasi Turso:',error.message||error);}
     const fresh=await v95FetchFullRemoteDatabase();
-    db=fresh.database;
-    const queueUpgraded=v95InstallChangeQueue(db);
-    v95SetLoadProgress(93,`Data awal diterima: ${fresh.total.toLocaleString('id-ID')} baris. Menyiapkan Dashboard…`);
-    afterOpen();
-    await v95OriginalPersist();
-    v95Hydrating=false;
-    v95CloudReady=true;
+    db=fresh.database;v95InstallChangeQueue(db);
+    v95SetLoadProgress(93,`Data awal Turso diterima: ${fresh.total.toLocaleString('id-ID')} baris. Menyiapkan Dashboard…`);
+    afterOpen();await v95OriginalPersist();v95MarkTursoCacheBackend(session);
+    v95Hydrating=false;v95CloudReady=true;
     const assignmentCount=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
     v95SetOnlineReady(session,assignmentCount,false);
     if(baselineCursor!==null){
       try{
         const delta=await v95PullCloudChanges(baselineCursor);
         if(delta.available)v95SaveLocalCloudCursor(delta.cursor);
-      }catch(e){console.warn('Perubahan saat baseline akan disinkronkan ulang:',e.message||e);v95ScheduleBackgroundSync(900,'baseline-retry');}
-    }else{
-      // Keep the local cursor unset when the sync migration was not visible at
-      // baseline start. Once installed, the next delta pass will replay all
-      // changes captured since migration installation rather than skip a race.
+      }catch(error){console.warn('Perubahan selama baseline Turso:',error.message||error);v95ScheduleBackgroundSync(900,'baseline-retry');}
     }
-  }catch(e){
+  }catch(error){
     v95Hydrating=false;v95CloudReady=false;
-    try{db?.close()}catch(_){} db=null;
+    try{db?.close()}catch(_){}db=null;
     document.getElementById('v95LoginForm').style.display='block';
     document.getElementById('v95LoadProgress').style.display='none';
-    v95SetAuthStatus('Gagal menyiapkan database: '+(e.message||String(e))+'\nData Supabase tidak dihapus. Cache lama tetap dipertahankan jika ada.',true);
-    console.error('V95 cloud boot failed:',e);
-    throw e;
+    v95SetTursoConnectionState('offline');
+    v95SetAuthStatus('Gagal menyiapkan database Turso melalui Worker: '+(error.message||error)+'\\nCache IndexedDB lama tetap dipertahankan jika tersedia.',true);
+    console.error('V95 Turso Worker boot failed:',error);
+    throw error;
   }
 }
 async function v95RefreshCloudDatabase(){
-  if(!v95CloudReady||!v95Session||!v95Client||!db)throw new Error('Database belum siap. Login kembali.');
+  if(!v95CloudReady||!v95Session||!v95Client||!db)throw new Error('Database Turso belum siap. Login kembali.');
   const button=document.getElementById('v95RefreshData');
-  if(button){button.disabled=true;button.textContent='Memeriksa perubahan…';}
+  if(button){button.disabled=true;button.textContent='Menghubungi Turso…';}
+  v95SetCloudStatus('Menghubungi Turso untuk memeriksa perubahan…',false);
   try{
     const result=await v95RunBackgroundSync('manual');
-    if(!result.available)throw new Error('Sinkronisasi delta belum aktif. Jalankan V95_LocalFirst_Sync_Migration.sql satu kali di Supabase.');
-    toast(result.applied?`${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan.`:'Data sudah terbaru. Tidak perlu mengunduh ulang assignments.');
+    if(!result.available)throw new Error('Log perubahan Turso belum tersedia atau belum dapat dibaca melalui Worker.');
+    toast(result.applied?`${result.applied.toLocaleString('id-ID')} perubahan Turso diterapkan.`:'Data Turso sudah terbaru. Tidak perlu mengunduh ulang assignments.');
   }finally{
     if(button){button.disabled=!v95CloudReady;button.textContent='↻ Periksa update';}
   }
@@ -1250,6 +1333,230 @@ function v95VerifySqliteTempExport(SQLModule){
   }finally{try{probe.close()}catch(_){}}
 }
 
+function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
+  const base = String(workerUrl || "").replace(/\/+$/, "");
+  if (!base) return authClient;
+
+  async function request(path, method = "POST", body = null) {
+    try {
+      const { data: sessionData, error: sessionError } = await authClient.auth.getSession();
+      if (sessionError) throw sessionError;
+      const token = sessionData?.session?.access_token;
+      if (!token) throw new Error("Sesi login Supabase tidak tersedia.");
+      const response = await fetch(base + path, {
+        method,
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json"
+        },
+        ...(body === null ? {} : { body: JSON.stringify(body) })
+      });
+      let payload = {};
+      try { payload = await response.json(); } catch (_) {}
+      if (!response.ok) {
+        if(response.status===401)v95SetTursoConnectionState('auth-required');
+        else if(response.status>=500)v95SetTursoConnectionState('offline');
+        else v95SetTursoConnectionState('online');
+        const error = new Error(payload.error || ("Worker HTTP " + response.status));
+        error.status = response.status;
+        error.code = payload.code || "WORKER_ERROR";
+        return { data: null, error, count: payload.count ?? null, status: response.status };
+      }
+      v95SetTursoConnectionState('online');
+      return { data: payload, error: null, count: payload.count ?? null, status: response.status };
+    } catch (error) {
+      v95SetTursoConnectionState('offline');
+      return {
+        data: null,
+        error: { message: error?.message || String(error), code: error?.code || "NETWORK_ERROR", status: error?.status || 0 },
+        count: null,
+        status: 0
+      };
+    }
+  }
+
+  class TursoQuery {
+    constructor(table) {
+      this.table = String(table);
+      this.columns = "*";
+      this.filters = [];
+      this.orders = [];
+      this.limitValue = 100;
+      this.offsetValue = 0;
+      this.countMode = null;
+      this.headOnly = false;
+      this.singleMode = "";
+      this.operation = "select";
+      this.payload = null;
+      this.onConflict = null;
+    }
+    select(columns = "*", options = {}) {
+      this.columns = String(columns || "*").trim() || "*";
+      this.countMode = options?.count || this.countMode;
+      this.headOnly = options?.head === true || this.headOnly;
+      return this;
+    }
+    eq(column, value) { this.filters.push({column, op:"eq", value}); return this; }
+    neq(column, value) { this.filters.push({column, op:"neq", value}); return this; }
+    gt(column, value) { this.filters.push({column, op:"gt", value}); return this; }
+    gte(column, value) { this.filters.push({column, op:"gte", value}); return this; }
+    lt(column, value) { this.filters.push({column, op:"lt", value}); return this; }
+    lte(column, value) { this.filters.push({column, op:"lte", value}); return this; }
+    like(column, value) { this.filters.push({column, op:"like", value}); return this; }
+    ilike(column, value) { this.filters.push({column, op:"ilike", value}); return this; }
+    is(column, value) { this.filters.push({column, op:"is", value}); return this; }
+    in(column, values) { this.filters.push({column, op:"in", value:Array.isArray(values)?values:[]}); return this; }
+    match(values = {}) {
+      for (const [column, value] of Object.entries(values || {})) this.eq(column, value);
+      return this;
+    }
+    order(column, options = {}) {
+      this.orders.push({column, direction:options?.ascending === false ? "desc" : "asc"});
+      return this;
+    }
+    limit(value) {
+      this.limitValue = Math.max(1, Math.min(1000, Number(value) || 100));
+      return this;
+    }
+    range(from, to) {
+      const start = Math.max(0, Number(from) || 0);
+      const end = Math.max(start, Number(to) || start);
+      this.offsetValue = start;
+      this.limitValue = Math.max(1, Math.min(1000, end - start + 1));
+      return this;
+    }
+    maybeSingle() { this.singleMode = "maybe"; return this; }
+    single() { this.singleMode = "single"; return this; }
+    insert(rows) { this.operation = "insert"; this.payload = rows; return this; }
+    upsert(rows, options = {}) {
+      this.operation = "upsert";
+      this.payload = rows;
+      this.onConflict = options?.onConflict || null;
+      return this;
+    }
+    update(values) { this.operation = "update"; this.payload = values; return this; }
+    delete() { this.operation = "delete"; return this; }
+    async execute() {
+      const columns = this.columns === "*" ? undefined : this.columns.split(",").map(x => x.trim()).filter(Boolean);
+      let response;
+      const tablePath = encodeURIComponent(this.table);
+      if (this.operation === "select") {
+        response = await request("/v1/data/" + tablePath + "/search", "POST", {
+          columns,
+          filters: this.filters,
+          order: this.orders,
+          limit: this.limitValue,
+          offset: this.offsetValue,
+          count: this.countMode,
+          head: this.headOnly
+        });
+      } else if (this.operation === "insert") {
+        const rows = Array.isArray(this.payload) ? this.payload : [this.payload];
+        response = await request("/v1/data/" + tablePath + "/insert", "POST", {rows});
+      } else if (this.operation === "upsert") {
+        const rows = Array.isArray(this.payload) ? this.payload : [this.payload];
+        response = await request("/v1/data/" + tablePath + "/bulk-upsert", "POST", {rows, onConflict:this.onConflict});
+      } else if (this.operation === "update") {
+        response = await request("/v1/data/" + tablePath + "/bulk-update", "POST", {values:this.payload, filters:this.filters});
+      } else {
+        response = await request("/v1/data/" + tablePath + "/bulk-delete-filter", "POST", {filters:this.filters});
+      }
+
+      if (response.error) return {data:null,error:response.error,count:response.count,status:response.status};
+      let data = this.operation === "select" ? (response.data?.data || []) : (response.data?.data || null);
+      const count = response.data?.count ?? response.count ?? null;
+
+      if (this.singleMode) {
+        if (!Array.isArray(data)) data = data == null ? [] : [data];
+        if (this.singleMode === "single" && data.length !== 1) {
+          return {data:null,error:{message:"Expected exactly one row, received " + data.length + ".",code:"PGRST116",status:406},count,status:406};
+        }
+        if (this.singleMode === "maybe" && data.length > 1) {
+          return {data:null,error:{message:"Expected zero or one row, received " + data.length + ".",code:"PGRST116",status:406},count,status:406};
+        }
+        data = data[0] || null;
+      }
+      if (this.operation === "delete" && !this.singleMode) data = null;
+      return {data,error:null,count,status:response.status};
+    }
+    then(resolve, reject) { return this.execute().then(resolve, reject); }
+    catch(reject) { return this.execute().catch(reject); }
+  }
+
+  function channelStub() {
+    const channel = {
+      on() { return channel; },
+      subscribe(callback) {
+        if (typeof callback === "function") queueMicrotask(() => callback("SUBSCRIBED"));
+        return channel;
+      },
+      unsubscribe() { return Promise.resolve("ok"); }
+    };
+    return channel;
+  }
+
+  return {
+    auth: authClient.auth,
+    from(table) { return new TursoQuery(table); },
+    rpc(name, args = {}) {
+      const promise = (async () => {
+        if (name === "v95_get_my_access") {
+          const result = await request("/v1/me", "GET");
+          return {data:result.data?.user || null,error:result.error};
+        }
+        if (name === "v95_current_owner_id") {
+          const result = await request("/v1/me", "GET");
+          return {data:result.data?.user?.owner_id || null,error:result.error};
+        }
+        if (name === "v95_current_user_role") {
+          const result = await request("/v1/me", "GET");
+          return {data:result.data?.user?.role || null,error:result.error};
+        }
+        if (name === "v95_user_has_any_module") {
+          const result = await request("/v1/me", "GET");
+          if (result.error) return {data:null,error:result.error};
+          const profile = result.data?.user;
+          const wanted = Array.isArray(args.p_modules) ? args.p_modules : [];
+          return {data:profile?.role === "OWNER" || wanted.some(m => profile?.allowed_modules?.includes(m)),error:null};
+        }
+        if (name === "v95_admin_set_user_access") {
+          const result = await request("/v1/admin/users", "POST", args);
+          return {data:result.data?.data || null,error:result.error};
+        }
+        if (name === "v95_insert_assignment_cr") {
+          const payload = Object.assign({}, args.p_payload || {});
+          // The Worker binds the verified tenant owner_id and allocates assignment_id.
+          delete payload.owner_id;
+          delete payload.assignment_id;
+          const result = await request("/v1/data/assignments/insert", "POST", {rows:[payload]});
+          const inserted = result.data?.data || [];
+          return {data:inserted[0] || null,error:result.error};
+        }
+        return {data:null,error:{message:"RPC " + name + " belum tersedia pada Worker Turso.",code:"RPC_NOT_SUPPORTED"}};
+      })();
+      return {
+        then(resolve,reject) { return promise.then(resolve,reject); },
+        catch(reject) { return promise.catch(reject); },
+        single() {
+          return promise.then(result => ({
+            ...result,
+            data:Array.isArray(result.data) ? (result.data[0] || null) : result.data
+          }));
+        },
+        maybeSingle() {
+          return promise.then(result => ({
+            ...result,
+            data:Array.isArray(result.data) ? (result.data[0] || null) : result.data
+          }));
+        }
+      };
+    },
+    channel() { return channelStub(); },
+    removeChannel() { return Promise.resolve("ok"); },
+    realtime: { setAuth() {} }
+  };
+}
+
 async function v95Init(){
   try{
     if(!window.initSqlJs)throw new Error('SQLite WASM belum termuat.');
@@ -1258,12 +1565,14 @@ async function v95Init(){
     const missing=v95ConfigCheck();
     if(missing.length){v95ShowAuthWall(true);v95SetAuthStatus('Konfigurasi belum lengkap: '+missing.join(', ')+'. Isi file v95-config.js terlebih dahulu.',true);return;}
     if(!window.supabase?.createClient)throw new Error('Supabase JS library belum termuat.');
-    v95Client=window.supabase.createClient(V95_CFG.SUPABASE_URL,V95_CFG.SUPABASE_PUBLISHABLE_KEY,{
+    const v95AuthClient=window.supabase.createClient(V95_CFG.SUPABASE_URL,V95_CFG.SUPABASE_PUBLISHABLE_KEY,{
       auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true},
-      // Retry a single Supabase REST request after a 401/JWT expiry using a
-      // freshly rotated access token. Google Drive OAuth remains independent.
       global:{fetch:v95AuthAwareFetch}
     });
+    v95Client=V95_CFG.TURSO_WORKER_URL
+      ?v95CreateTursoSupabaseBridge(v95AuthClient,V95_CFG.TURSO_WORKER_URL)
+      :v95AuthClient;
+    if(!V95_CFG.TURSO_WORKER_URL)throw new Error('TURSO_WORKER_URL belum diatur pada v95-config.js.');
     v95BindSupabaseAuthLifecycle();
     const form=document.getElementById('v95LoginForm');
     form.addEventListener('submit',async e=>{
@@ -1279,7 +1588,7 @@ async function v95Init(){
       }catch(err){document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Login / persiapan database gagal: '+(err.message||err),true);}
       finally{btn.disabled=false;}
     });
-    document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Supabase.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
+    document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Turso.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
     const refreshButton=document.getElementById('v95RefreshData');
     if(refreshButton)refreshButton.onclick=()=>v95RefreshCloudDatabase().catch(e=>alert('Pembaruan database gagal: '+(e.message||e)));
     document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;if(v95RealtimeChannel){try{await v95Client.removeChannel(v95RealtimeChannel)}catch(_){}v95RealtimeChannel=null;}await v95Client.auth.signOut();v95ClearGoogleTokenCache();v95GoogleTokenRequestPromise=null;v95CloudReady=false;v95Session=null;v95ActiveAccess=null;v95ActiveOwnerId='';v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk membuka cache lokal.');};
