@@ -867,8 +867,13 @@ function v95StartRealtimeSync(){
     if(v95RealtimeChannel){v95Client.removeChannel(v95RealtimeChannel).catch(()=>{});v95RealtimeChannel=null;}
     const onLogChange=(payload)=>{
       const log=payload?.new||payload?.record||null;
-      if(log&&['move_route_history','assignments'].includes(String(log.table_name||''))&&typeof window.mvHandleRealtimeLogChange==='function'){
-        window.mvHandleRealtimeLogChange(log).catch(e=>console.warn('Realtime V95 one-row apply:',e.message||e));
+      // Move-route history is a small, UI-specific table and keeps its targeted
+      // one-row refresh. Assignments can contain hundreds of thousands of rows:
+      // never issue one REST SELECT per Realtime notification. Let the normal
+      // delta synchronizer coalesce keys and fetch assignment rows in bounded
+      // IN(...) batches instead.
+      if(log&&String(log.table_name||'')==='move_route_history'&&typeof window.mvHandleRealtimeLogChange==='function'){
+        window.mvHandleRealtimeLogChange(log).catch(e=>console.warn('Realtime V95 move-history apply:',e.message||e));
         return;
       }
       v95ScheduleBackgroundSync(500,'realtime');
