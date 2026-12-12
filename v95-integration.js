@@ -369,6 +369,20 @@ function v95SetOnlineReady(session, assignmentCount, fromCache){
     const tag='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
     if(!about.innerHTML.includes('Cache browser'))about.innerHTML+=tag;
   }
+  // Paint the dashboard explicitly after IndexedDB/Supabase is ready.
+  // Do not rely only on requestIdleCallback: Android may keep the page busy for a long time.
+  const dashboardPage=document.getElementById('dashboard');
+  if(dashboardPage?.classList.contains('active')){
+    const renderReadyDashboard=()=>{
+      if(!db||!v95CloudReady||!dashboardPage.classList.contains('active'))return;
+      try{
+        const rendered=dashboard();
+        if(rendered&&typeof rendered.catch==='function')rendered.catch(error=>console.warn('Dashboard startup:',error));
+      }catch(error){console.warn('Dashboard startup:',error);}
+    };
+    if(typeof requestAnimationFrame==='function')requestAnimationFrame(renderReadyDashboard);
+    else setTimeout(renderReadyDashboard,80);
+  }
   // These are intentionally non-blocking. Neither is allowed to delay database readiness.
   v95PreloadGoogleIdentity().catch(e=>console.warn('Google Identity preload:',e.message||e));
   v95AutoConnectDrive().catch(e=>console.warn('Drive auto-connect:',e.message||e));
@@ -1224,73 +1238,174 @@ async function v95FetchAllSupabaseRows(table,columns,configure){
   return all;
 }
 
+let v95ActiveDashboardPromise=null;
 async function v95RenderActiveDashboard(force=false){
   if(!db||!v95Client||!v95Session)return;
+  if(v95ActiveDashboardPromise)return v95ActiveDashboardPromise;
   const host=document.getElementById('v95ActiveByDepo'),divHost=document.getElementById('v95ActiveByDivision'),quality=document.getElementById('v95ActiveQuality');
   if(!host||!divHost||!quality)return;
   const dashboardStorageKey='cdsV95ActiveDashboard:'+String(v95Session?.user?.id||'');
   if(!v95DashboardCache.value){
-    try{const cached=JSON.parse(localStorage.getItem(dashboardStorageKey)||'null');if(cached?.value){v95DashboardCache={at:Number(cached.at)||0,value:cached.value};v95PaintActiveDashboard(cached.value);}}catch(e){}
+    try{
+      const cached=JSON.parse(localStorage.getItem(dashboardStorageKey)||'null');
+      if(cached?.value){v95DashboardCache={at:Number(cached.at)||0,value:cached.value};v95PaintActiveDashboard(cached.value);}
+    }catch(e){}
   }
-  if(!force&&v95DashboardCache.value&&Date.now()-v95DashboardCache.at<5*60*1000){v95PaintActiveDashboard(v95DashboardCache.value);return;}
-  if(!v95DashboardCache.value)host.innerHTML='<div class="muted" style="padding:12px">Menghitung customer aktif…</div>';
-  try{
-    const activeRows=rows(`SELECT DISTINCT c.customer_code,c.no_identitas,
-      upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,''))) AS depo,
-      upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) AS divisi
-      FROM assignments a
-      JOIN customers c ON c.customer_code=a.customer_code
-      JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
-      WHERE upper(trim(COALESCE(c.status_customer,'')))='AKTIF'
-       AND COALESCE(NULLIF(upper(trim(s.status_da)),''),CASE WHEN upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
-       AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
-       AND (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB4','SPC BB')
-         OR (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))='AB23' AND upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,'')))='2443-PWK'))`);
-    const customers=new Map();
-    const depots=new Map();
-    const divisions=new Map(V95_ACTIVE_DIVISIONS.map(x=>[x,new Set()]));
-    for(const r of activeRows){
-      const code=String(r.customer_code);if(!customers.has(code))customers.set(code,String(r.no_identitas||''));
-      const depo=String(r.depo||'(kosong)');if(!depots.has(depo))depots.set(depo,new Map(V95_ACTIVE_DIVISIONS.map(x=>[x,new Set()])));
-      if(divisions.has(r.divisi)){divisions.get(r.divisi).add(code);depots.get(depo).get(r.divisi).add(code);}
-    }
-    const [photoRows,surveyRows]=await Promise.all([
-      v95FetchAllSupabaseRows('customer_photos','customer_code,photo_type,category,is_latest',q=>q.eq('photo_type','STORE').eq('is_latest',true)),
-      v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date')
-    ]);
-    const photosByCustomer=new Map();
-    for(const p of photoRows){if(!photosByCustomer.has(p.customer_code))photosByCustomer.set(p.customer_code,new Set());if(V95_STORE_CATEGORIES.includes(p.category))photosByCustomer.get(p.customer_code).add(p.category);}
-    const surveyed=new Set(surveyRows.map(x=>String(x.customer_code)));
-    let missingId=0,noPhoto=0,noSurvey=0,noPhotoOrSurvey=0,incomplete=0;
-    for(const [code,nik] of customers){
-      if(!String(nik).trim()||String(nik).trim()==='0')missingId++;
-      const cats=photosByCustomer.get(code)||new Set();
-      const hasAny=cats.size>0,hasAll=V95_STORE_CATEGORIES.every(x=>cats.has(x)),hasSurvey=surveyed.has(code);
-      if(!hasAny)noPhoto++;
-      if(!hasSurvey)noSurvey++;
-      if(!hasAny||!hasSurvey)noPhotoOrSurvey++;
-      if(!hasAll)incomplete++;
-    }
-    const depOrder=['2612-CLC','2613-PWK','2443-PWK'];
-    const depoRows=[...depots.entries()].sort((a,b)=>{const ia=depOrder.indexOf(a[0]),ib=depOrder.indexOf(b[0]);return (ia<0?99:ia)-(ib<0?99:ib)||a[0].localeCompare(b[0]);}).map(([depo,cols])=>({depo,...Object.fromEntries(V95_ACTIVE_DIVISIONS.map(d=>[d,cols.get(d).size])),total:new Set([...cols.values()].flatMap(s=>[...s])).size}));
-    const divRows=V95_ACTIVE_DIVISIONS.map(divisi=>({divisi,total:divisions.get(divisi).size})).filter(x=>x.total>0);
-    const payload={depoRows,divRows,totalUnique:customers.size,missingId,noPhoto,noSurvey,noPhotoOrSurvey,incomplete};
-    v95DashboardCache={at:Date.now(),value:payload};try{localStorage.setItem(dashboardStorageKey,JSON.stringify(v95DashboardCache));}catch(e){}v95PaintActiveDashboard(payload);
-  }catch(e){
-    host.innerHTML=`<div class="notice" style="margin:8px">Gagal membuat rekap: ${v95Esc(e.message||e)}</div>`;
-    divHost.innerHTML='';quality.querySelectorAll('.metric').forEach(x=>x.textContent='—');
+  if(!force&&v95DashboardCache.value&&Date.now()-v95DashboardCache.at<5*60*1000){
+    v95PaintActiveDashboard(v95DashboardCache.value);return;
   }
+  if(!v95DashboardCache.value){
+    host.innerHTML='<div class="muted" style="padding:12px">Menghitung rekap customer aktif di SQLite…</div>';
+    divHost.innerHTML='<div class="muted" style="padding:12px">Menyiapkan rekap divisi…</div>';
+  }
+  const ownerId=String(v95Session?.user?.id||'');
+  const dbRef=db;
+  const task=(async()=>{
+    try{
+      // Yield to Android so Dashboard cards and the daily route panel can paint first.
+      await new Promise(resolve=>setTimeout(resolve,80));
+      if(!db||db!==dbRef||String(v95Session?.user?.id||'')!==ownerId)return;
+
+      // Aggregate in SQLite. The old implementation materialized every DISTINCT
+      // customer/depo/division join row into JavaScript before counting.
+      const summaryRows=rows(`
+        WITH eligible AS (
+          SELECT c.customer_code,
+            COALESCE(c.no_identitas,'') AS no_identitas,
+            upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,''))) AS depo_value,
+            upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) AS divisi_value
+          FROM assignments a
+          JOIN customers c ON c.customer_code=a.customer_code
+          JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
+          WHERE upper(trim(COALESCE(c.status_customer,'')))='AKTIF'
+           AND COALESCE(NULLIF(upper(trim(s.status_da)),''),CASE WHEN upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
+           AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
+           AND (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB4','SPC BB')
+             OR (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))='AB23' AND upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,'')))='2443-PWK'))
+          GROUP BY c.customer_code,depo_value,divisi_value
+        ),
+        unique_customers AS (
+          SELECT customer_code,MAX(no_identitas) AS no_identitas
+          FROM eligible GROUP BY customer_code
+        )
+        SELECT 'DEPO_DIV' AS kind,depo_value AS label,divisi_value AS detail,COUNT(DISTINCT customer_code) AS amount,'' AS extra
+          FROM eligible GROUP BY depo_value,divisi_value
+        UNION ALL
+        SELECT 'DEPO_TOTAL',depo_value,'',COUNT(DISTINCT customer_code),''
+          FROM eligible GROUP BY depo_value
+        UNION ALL
+        SELECT 'DIVISION','',divisi_value,COUNT(DISTINCT customer_code),''
+          FROM eligible GROUP BY divisi_value
+        UNION ALL
+        SELECT 'TOTAL','','',COUNT(*),''
+          FROM unique_customers
+        UNION ALL
+        SELECT 'MISSING_ID','','',COUNT(*),''
+          FROM unique_customers
+          WHERE trim(COALESCE(no_identitas,''))='' OR trim(no_identitas)='0'
+        UNION ALL
+        SELECT 'CUSTOMER',customer_code,'',0,no_identitas
+          FROM unique_customers
+      `);
+
+      const depoDiv=new Map(),depoTotals=new Map(),divisionTotals=new Map(),customers=new Map();
+      let totalUnique=0,missingId=0;
+      for(const row of summaryRows){
+        const amount=Number(row.amount)||0;
+        if(row.kind==='DEPO_DIV'){
+          if(!depoDiv.has(row.label))depoDiv.set(row.label,{});
+          depoDiv.get(row.label)[row.detail]=amount;
+        }else if(row.kind==='DEPO_TOTAL'){
+          depoTotals.set(row.label,amount);
+        }else if(row.kind==='DIVISION'){
+          divisionTotals.set(row.detail,amount);
+        }else if(row.kind==='TOTAL'){
+          totalUnique=amount;
+        }else if(row.kind==='MISSING_ID'){
+          missingId=amount;
+        }else if(row.kind==='CUSTOMER'){
+          customers.set(String(row.label),String(row.extra||''));
+        }
+      }
+      const depOrder=['2612-CLC','2613-PWK','2443-PWK'];
+      const depoRows=[...depoTotals.entries()]
+        .sort((a,b)=>{
+          const ia=depOrder.indexOf(a[0]),ib=depOrder.indexOf(b[0]);
+          return (ia<0?99:ia)-(ib<0?99:ib)||a[0].localeCompare(b[0]);
+        })
+        .map(([depo,total])=>({depo,AB2:depoDiv.get(depo)?.AB2||0,AB3:depoDiv.get(depo)?.AB3||0,AB4:depoDiv.get(depo)?.AB4||0,'SPC BB':depoDiv.get(depo)?.['SPC BB']||0,AB23:depoDiv.get(depo)?.AB23||0,total}));
+      const divRows=V95_ACTIVE_DIVISIONS.map(divisi=>({divisi,total:divisionTotals.get(divisi)||0})).filter(x=>x.total>0);
+
+      const payload={depoRows,divRows,totalUnique,missingId,noPhoto:null,noSurvey:null,noPhotoOrSurvey:null,incomplete:null};
+      if(db!==dbRef||String(v95Session?.user?.id||'')!==ownerId)return;
+      // Paint actual active-customer totals before waiting for cloud photo/survey pages.
+      v95PaintActiveDashboard(payload);
+      const foot=document.getElementById('v95ActiveDashboardFoot');
+      if(foot)foot.textContent='Rekap customer aktif dihitung langsung oleh SQLite. Kelengkapan foto dan tanggal survey sedang diperbarui dari Supabase…';
+
+      // Photo/survey completeness is secondary. It must not hold back the
+      // active customer totals or the top-level Dashboard.
+      const [photoRows,surveyRows]=await Promise.all([
+        v95FetchAllSupabaseRows('customer_photos','customer_code,photo_type,category,is_latest',q=>q.eq('photo_type','STORE').eq('is_latest',true)),
+        v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date')
+      ]);
+      const photosByCustomer=new Map();
+      for(const item of photoRows){
+        const code=String(item.customer_code||'');
+        if(!photosByCustomer.has(code))photosByCustomer.set(code,new Set());
+        if(V95_STORE_CATEGORIES.includes(item.category))photosByCustomer.get(code).add(item.category);
+      }
+      const surveyed=new Set(surveyRows.map(x=>String(x.customer_code)));
+      let noPhoto=0,noSurvey=0,noPhotoOrSurvey=0,incomplete=0;
+      for(const [code] of customers){
+        const cats=photosByCustomer.get(code)||new Set();
+        const hasAny=cats.size>0,hasAll=V95_STORE_CATEGORIES.every(x=>cats.has(x)),hasSurvey=surveyed.has(code);
+        if(!hasAny)noPhoto++;
+        if(!hasSurvey)noSurvey++;
+        if(!hasAny||!hasSurvey)noPhotoOrSurvey++;
+        if(!hasAll)incomplete++;
+      }
+      const completePayload={...payload,noPhoto,noSurvey,noPhotoOrSurvey,incomplete};
+      if(db!==dbRef||String(v95Session?.user?.id||'')!==ownerId)return;
+      v95DashboardCache={at:Date.now(),value:completePayload};
+      try{localStorage.setItem(dashboardStorageKey,JSON.stringify(v95DashboardCache));}catch(e){}
+      v95PaintActiveDashboard(completePayload);
+    }catch(e){
+      console.warn('Active dashboard summary:',e);
+      const foot=document.getElementById('v95ActiveDashboardFoot');
+      if(foot)foot.textContent='Rekap customer aktif tersedia dari SQLite; pembaruan kualitas foto/survey tertunda.';
+      if(!v95DashboardCache.value&&host)host.innerHTML='<div class="notice" style="margin:8px">Gagal membuat rekap: '+v95Esc(e.message||e)+'</div>';
+    }
+  })();
+  v95ActiveDashboardPromise=task;
+  try{return await task;}finally{if(v95ActiveDashboardPromise===task)v95ActiveDashboardPromise=null;}
 }
 function v95PaintActiveDashboard(x){
   const host=document.getElementById('v95ActiveByDepo'),divHost=document.getElementById('v95ActiveByDivision'),quality=document.getElementById('v95ActiveQuality');if(!host||!divHost||!quality)return;
   host.innerHTML=`<table><thead><tr><th>Depo</th><th>AB2</th><th>AB3</th><th>AB4</th><th>SPC BB</th><th>AB23</th><th>Total customer unik</th></tr></thead><tbody>${x.depoRows.map(r=>`<tr><td>${v95Esc(r.depo)}</td>${V95_ACTIVE_DIVISIONS.map(d=>`<td>${v95FormatNumber(r[d])}</td>`).join('')}<td><b>${v95FormatNumber(r.total)}</b></td></tr>`).join('')||'<tr><td colspan="7">Tidak ada data customer aktif.</td></tr>'}</tbody></table>`;
   divHost.innerHTML=`<table><thead><tr><th>Divisi</th><th>Customer aktif unik</th></tr></thead><tbody>${x.divRows.map(r=>`<tr><td>${v95Esc(r.divisi)}</td><td><b>${v95FormatNumber(r.total)}</b></td></tr>`).join('')}</tbody></table><div class="notice" style="margin-top:8px"><b>Total single counting seluruh depo/divisi: ${v95FormatNumber(x.totalUnique)} customer.</b> Customer yang muncul pada lebih dari satu divisi hanya dihitung satu kali pada total gabungan.</div>`;
   const metrics=[['Customer aktif unik',x.totalUnique],['No. Identitas kosong',x.missingId],['Belum ada foto toko',x.noPhoto],['Belum disurvei',x.noSurvey],['Belum ada foto ATAU belum disurvei',x.noPhotoOrSurvey],['Foto toko belum lengkap',x.incomplete]];
-  quality.innerHTML=metrics.map(([label,n])=>`<div class="card"><div class="kpi-label">${label}</div><div class="metric">${v95FormatNumber(n)}</div></div>`).join('');
+  quality.innerHTML=metrics.map(([label,n])=>`<div class="card"><div class="kpi-label">${label}</div><div class="metric">${n===null||n===undefined?'Memuat…':v95FormatNumber(n)}</div></div>`).join('');
   const foot=document.getElementById('v95ActiveDashboardFoot');if(foot)foot.textContent='Aktif = Customer status AKTIF + DA status aktif sesuai Master Sales + HP/Rute 1–6. Divisi AB23 hanya Depo 2443-PWK. Foto dan tanggal survey diambil dari Supabase / Google Drive.';
 }
 const v95DashboardBeforeRelease=dashboard;
-dashboard=function(){v95DashboardBeforeRelease();if(v95Client&&v95Session&&v95CloudReady)v95RenderActiveDashboard().catch(e=>console.warn(e));};
+let v95ActiveDashboardTimer=null;
+dashboard=function(){
+  const primary=v95DashboardBeforeRelease();
+  if(v95ActiveDashboardTimer)clearTimeout(v95ActiveDashboardTimer);
+  if(v95Client&&v95Session&&v95CloudReady){
+    const startEnrichment=()=>{
+      v95ActiveDashboardTimer=setTimeout(()=>{
+        v95ActiveDashboardTimer=null;
+        if(document.getElementById('dashboard')?.classList.contains('active'))
+          v95RenderActiveDashboard().catch(e=>console.warn('Rekap customer aktif:',e));
+      },450);
+    };
+    if(primary&&typeof primary.then==='function')primary.then(startEnrichment,startEnrichment);
+    else startEnrichment();
+  }
+  return primary;
+};
 
 async function v95UpsertSurveyRecord(code,date,source='Input manual',notes='',sourceFile=''){
   const normalized=v95SurveyParseDate(date);if(!normalized)throw new Error('Tanggal survey tidak valid.');
