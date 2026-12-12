@@ -4,6 +4,12 @@
 */
 'use strict';
 const V95_CFG = window.CDS_V95_CONFIG || {};
+window.CDS_V95_TURSO_STATUS = V95_CFG.TURSO_WORKER_URL ? 'checking' : 'not-configured';
+function v95SetTursoConnectionState(state){
+  if(!V95_CFG.TURSO_WORKER_URL)return;
+  window.CDS_V95_TURSO_STATUS=state;
+  try{window.v95RefreshDatabaseStatusUi?.();}catch(error){console.warn('Render status Turso:',error.message||error);}
+}
 let v95CardThumbUrls = [];
 const v95DriveBlobCache = new Map();
 let v95GoogleIdentityLoadPromise = null;
@@ -43,6 +49,7 @@ async function v95LoadCurrentAccess(session) {
     catch (_) { rawModules = rawModules.split(/[;,]/).map(x => x.trim()).filter(Boolean); }
   }
   if (!Array.isArray(rawModules)) rawModules = [];
+  if(V95_CFG.TURSO_WORKER_URL)v95SetTursoConnectionState('online');
   v95AccessProfile = {
     ...raw,
     user_id: raw.user_id || session.user?.id || '',
@@ -1040,13 +1047,17 @@ function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
       let payload = {};
       try { payload = await response.json(); } catch (_) {}
       if (!response.ok) {
+        if(response.status===401)v95SetTursoConnectionState('auth-required');
+        else if(response.status>=500)v95SetTursoConnectionState('offline');
         const error = new Error(payload.error || ("Worker HTTP " + response.status));
         error.status = response.status;
         error.code = payload.code || "WORKER_ERROR";
         return { data: null, error, count: payload.count ?? null, status: response.status };
       }
+      v95SetTursoConnectionState('online');
       return { data: payload, error: null, count: payload.count ?? null, status: response.status };
     } catch (error) {
+      v95SetTursoConnectionState('offline');
       return {
         data: null,
         error: { message: error?.message || String(error), code: error?.code || "NETWORK_ERROR", status: error?.status || 0 },
