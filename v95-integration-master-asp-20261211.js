@@ -134,60 +134,151 @@
     if(pulled&&typeof persist==='function')await persist();
     return {pulled,preserved,localOnly,remoteDepots:remoteDepots.size};
   }
+  function masterAspMarkDirty(depo,allowRemoteDelete=true){
+    const key=clean(depo);if(!key)return;
+    db.run('INSERT INTO _v95_master_asp_sync_state(depo,dirty,delete_remote,updated_at) VALUES(?,1,?,?) ON CONFLICT(depo) DO UPDATE SET dirty=1,delete_remote=excluded.delete_remote,updated_at=excluded.updated_at',[key,allowRemoteDelete?1:0,stamp()]);
+  }
+  function masterAspClearDirty(depo){
+    db.run('INSERT INTO _v95_master_asp_sync_state(depo,dirty,delete_remote,updated_at) VALUES(?,0,0,?) ON CONFLICT(depo) DO UPDATE SET dirty=0,delete_remote=0,updated_at=excluded.updated_at',[clean(depo),stamp()]);
+  }
+  function masterAspDirtyStates(){
+    return localRows('SELECT depo,delete_remote FROM _v95_master_asp_sync_state WHERE dirty=1 ORDER BY depo');
+  }
+  function masterAspDirtyDepots(){
+    return masterAspDirtyStates().map(x=>clean(x.depo)).filter(Boolean);
+  }
+  async function masterAspFetchRemote(client,table,owner,depo){
+    const result=[];let offset=0;
+    for(;;){
+      let query=client.from(table).select('*').eq('owner_id',owner);
+      if(depo)query=query.eq('depo',depo);
+      const response=await query.order('id',{ascending:true}).range(offset,offset+999);
+      if(response.error)throw new Error('Gagal membaca '+table+' dari Turso: '+response.error.message);
+      const batch=Array.isArray(response.data)?response.data:[];
+      result.push(...batch);offset+=batch.length;
+      if(batch.length<1000)break;
+    }
+    return result;
+  }
+  function masterAspLocalMatchesRemote(local,remote,table){
+    const columns=localRows('PRAGMA table_info("'+table+'")').map(x=>String(x.name)).filter(c=>c!=='updated_at');
+    const byId=new Map(remote.map(row=>[String(row.id),row]));
+    for(const item of local){
+      const cloud=byId.get(String(item.id));
+      if(!cloud)return false;
+      for(const col of columns)if(String(item[col]??'')!==String(cloud[col]??''))return false;
+    }
+    return true;
+  }
+  function masterAspApplyCloudTable(table,depo,records){
+    const columns=localRows('PRAGMA table_info("'+table+'")').map(x=>String(x.name));
+    db.run('DELETE FROM "'+table+'" WHERE upper(trim(depo))=upper(trim(?))',[depo]);
+    if(!records.length)return;
+    const statement=db.prepare('INSERT OR REPLACE INTO "'+table+'" ('+columns.map(c=>'"'+c+'"').join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')');
+    try{for(const record of records)statement.run(columns.map(c=>record[c]===undefined?null:record[c]));}
+    finally{statement.free();}
+  }
+  async function loadMasterAspFromCloud(){
+    ensureTables();
+    const access=window.v95GetAccessContext?.()||{};
+    const client=access.client||window.v95GetSupabaseClient?.();
+    const owner=String(access.owner_id||access.ownerId||'').trim();
+    if(!client||!owner)throw new Error('Sesi login atau owner_id belum siap untuk mengambil Master ASP dari Turso.');
+    const remoteRoster=await masterAspFetchRemote(client,'traffic_asp_tobe',owner,'');
+    const remoteAreas=await masterAspFetchRemote(client,'traffic_asp_area_tobe',owner,'');
+    const dirty=new Set(masterAspDirtyDepots().map(x=>x.toUpperCase()));
+    const all=new Set([...remoteRoster,...remoteAreas].map(x=>clean(x.depo).toUpperCase()).filter(Boolean));
+    for(const depo of depots())all.add(clean(depo).toUpperCase());
+    let pulled=0,preserved=0,legacyLocal=0;
+    for(const key of all){
+      const depo=[...remoteRoster,...remoteAreas].find(x=>clean(x.depo).toUpperCase()===key)?.depo
+        ||depots().find(x=>clean(x).toUpperCase()===key)||key;
+      if(dirty.has(key)){preserved++;continue;}
+      const cloudRoster=remoteRoster.filter(x=>clean(x.depo).toUpperCase()===key);
+      const cloudAreas=remoteAreas.filter(x=>clean(x.depo).toUpperCase()===key);
+      const localRoster=localRows('SELECT * FROM traffic_asp_tobe WHERE upper(trim(depo))=upper(trim(?))',[depo]);
+      const localAreas=localRows('SELECT * FROM traffic_asp_area_tobe WHERE upper(trim(depo))=upper(trim(?))',[depo]);
+      const localCount=localRoster.length+localAreas.length;
+      if(!cloudRoster.length&&!cloudAreas.length){
+        if(localCount){masterAspMarkDirty(depo,false);preserved++;legacyLocal++;}
+        continue;
+      }
+      // Preserve old local edits that were made before dirty tracking existed.
+      if(localCount&&(!masterAspLocalMatchesRemote(localRoster,cloudRoster,'traffic_asp_tobe')
+        ||!masterAspLocalMatchesRemote(localAreas,cloudAreas,'traffic_asp_area_tobe'))){
+        masterAspMarkDirty(depo,false);preserved++;legacyLocal++;continue;
+      }
+      db.run('BEGIN');
+      try{
+        masterAspApplyCloudTable('traffic_asp_tobe',depo,cloudRoster);
+        masterAspApplyCloudTable('traffic_asp_area_tobe',depo,cloudAreas);
+        db.run('COMMIT');
+      }catch(error){try{db.run('ROLLBACK')}catch(_){}throw error;}
+      pulled+=cloudRoster.length+cloudAreas.length;
+    }
+    if(pulled&&typeof persist==='function')await persist();
+    return {pulled,preserved,legacyLocal};
+  }
   async function syncMasterAspToCloud(){
     ensureTables();
     const access=window.v95GetAccessContext?.()||{};
     const client=access.client||window.v95GetSupabaseClient?.();
     const owner=String(access.owner_id||access.ownerId||'').trim();
     if(!client||!owner)throw new Error('Koneksi Turso atau identitas Owner belum siap. Login ulang sebelum sinkronisasi.');
-    const dirty=new Set(masterAspDirtyDepots().map(x=>x.toUpperCase()));
-    const localDepots=new Set(depots().map(x=>x.toUpperCase()));
+    const dirtyStates=masterAspDirtyStates();
+    const dirtyMap=new Map(dirtyStates.map(x=>[clean(x.depo).toUpperCase(),Number(x.delete_remote)===1]));
     const targets=new Map();
-    for(const depo of depots())targets.set(depo.toUpperCase(),depo);
-    for(const depo of masterAspDirtyDepots())targets.set(depo.toUpperCase(),depo);
+    for(const depo of depots())targets.set(clean(depo).toUpperCase(),depo);
+    for(const row of dirtyStates)targets.set(clean(row.depo).toUpperCase(),clean(row.depo));
     if(!targets.size)throw new Error('Tidak ada Depo Master ASP lokal untuk disinkronkan.');
-    const tables=[
-      {name:'traffic_asp_tobe',label:'Roster ASP TOBE'},
-      {name:'traffic_asp_area_tobe',label:'Kecamatan Cover'}
-    ];
+    const tables=[{name:'traffic_asp_tobe',label:'Roster ASP TOBE'},{name:'traffic_asp_area_tobe',label:'Kecamatan Cover'}];
     const summary=[];
     for(const [key,depo] of targets){
-      const localCount=Number(localRows('SELECT (SELECT COUNT(*) FROM traffic_asp_tobe WHERE upper(trim(depo))=upper(trim(?))) + (SELECT COUNT(*) FROM traffic_asp_area_tobe WHERE upper(trim(depo))=upper(trim(?))) n',[depo,depo])[0]?.n||0);
-      if(!localCount&&!dirty.has(key))continue;
+      const localRoster=localRows('SELECT * FROM traffic_asp_tobe WHERE upper(trim(depo))=upper(trim(?)) ORDER BY id',[depo]);
+      const localAreas=localRows('SELECT * FROM traffic_asp_area_tobe WHERE upper(trim(depo))=upper(trim(?)) ORDER BY id',[depo]);
+      const hasDirty=dirtyMap.has(key),allowDelete=dirtyMap.get(key)===true;
+      if(!localRoster.length&&!localAreas.length&&!hasDirty)continue;
       for(const table of tables){
-        const local=localRows('SELECT * FROM "'+table.name+'" WHERE upper(trim(depo))=upper(trim(?)) ORDER BY id',[depo]);
+        const local=table.name==='traffic_asp_tobe'?localRoster:localAreas;
         const remote=await masterAspFetchRemote(client,table.name,owner,depo);
-        if(local.length){
-          for(let i=0;i<local.length;i+=100){
-            const payload=local.slice(i,i+100).map(row=>({...row,owner_id:owner}));
-            const {error}=await client.from(table.name).upsert(payload,{onConflict:'id'});
-            if(error)throw new Error('Gagal mengirim '+table.label+' '+depo+' batch '+(Math.floor(i/100)+1)+': '+error.message);
+        for(let i=0;i<local.length;i+=100){
+          const payload=local.slice(i,i+100).map(row=>({...row,owner_id:owner}));
+          const response=await client.from(table.name).upsert(payload,{onConflict:'id'});
+          if(response.error)throw new Error('Gagal mengirim '+table.label+' '+depo+': '+response.error.message);
+        }
+        if(allowDelete){
+          const localIds=new Set(local.map(row=>String(row.id)));
+          const stale=remote.filter(row=>!localIds.has(String(row.id))).map(row=>row.id);
+          for(let i=0;i<stale.length;i+=300){
+            const response=await client.from(table.name).delete().in('id',stale.slice(i,i+300)).eq('depo',depo);
+            if(response.error)throw new Error('Gagal menyelaraskan penghapusan '+table.label+' '+depo+': '+response.error.message);
           }
         }
-        const localIds=new Set(local.map(row=>String(row.id)));
-        const stale=remote.filter(row=>!localIds.has(String(row.id))).map(row=>row.id);
-        for(let i=0;i<stale.length;i+=300){
-          const group=stale.slice(i,i+300);
-          if(group.length){
-            const {error}=await client.from(table.name).delete().in('id',group).eq('depo',depo);
-            if(error)throw new Error('Gagal menghapus data lama '+table.label+' '+depo+': '+error.message);
-          }
+        const verify=await client.from(table.name).select('id',{count:'exact',head:true}).eq('owner_id',owner).eq('depo',depo);
+        if(verify.error)throw new Error('Gagal memverifikasi '+table.label+' '+depo+': '+verify.error.message);
+        if(allowDelete&&Number(verify.count||0)!==local.length)throw new Error('Jumlah '+table.label+' '+depo+' belum cocok setelah sinkronisasi.');
+        if(!allowDelete&&Number(verify.count||0)<local.length)throw new Error('Sebagian '+table.label+' '+depo+' belum terkirim.');
+        summary.push(depo+' · '+table.label+': lokal '+local.length+' / Turso '+Number(verify.count||0));
+      }
+      if(!allowDelete){
+        for(const table of tables){
+          const cloud=await masterAspFetchRemote(client,table.name,owner,depo);
+          const columns=localRows('PRAGMA table_info("'+table.name+'")').map(x=>String(x.name));
+          const statement=db.prepare('INSERT OR REPLACE INTO "'+table.name+'" ('+columns.map(c=>'"'+c+'"').join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')');
+          try{for(const row of cloud)statement.run(columns.map(c=>row[c]===undefined?null:row[c]));}
+          finally{statement.free();}
         }
-        const {count,error:countError}=await client.from(table.name).select('id',{count:'exact',head:true}).eq('owner_id',owner).eq('depo',depo);
-        if(countError)throw new Error('Gagal memverifikasi '+table.label+' '+depo+': '+countError.message);
-        if(Number(count||0)!==local.length)throw new Error('Verifikasi '+table.label+' '+depo+' belum cocok: lokal '+local.length+', Turso '+Number(count||0)+'. Data lokal tidak dihapus.');
-        summary.push(depo+' · '+table.label+': '+local.length);
       }
       masterAspClearDirty(depo);
     }
     if(typeof persist==='function')await persist();
-    const message='Sinkronisasi Master ASP dengan Turso berhasil. '+summary.join(' | ')+'. Data Depo lain tidak diubah.';
+    const message='Sinkronisasi Master ASP dengan Turso berhasil. '+summary.join(' | ')+'. Depo lain tidak diubah.';
     showStatus(message,false);
     if(typeof toast==='function')toast('Master ASP berhasil disinkronkan dan diverifikasi ke Turso.');
     return summary;
   }
   async function saveAndNotify(depo,message){
-    masterAspMarkDirty(depo);
+    masterAspMarkDirty(depo,true);
     try{window.v95SyncTrafficAspCoverToDaKec?.(depo);}catch(error){console.warn('Sinkron ASP Cover ke DA-KEC:',error.message||error);}
     if(typeof persist==='function')await persist();
     const label=(message||('Master ASP '+depo+' disimpan.'))+' Belum dikirim ke Turso; gunakan tombol Kirim & Verifikasi.';
@@ -573,7 +664,7 @@
       </form><input type="hidden" id="masterAspEditAreaId">
     </div>
     <div class="masp-card"><div class="masp-top"><h3>Daftar Kecamatan / ASP Cover</h3><span class="hint">Pilihan ASP ditampilkan memakai Nama ASP, bukan kode ASP.</span></div><div id="masterAspAreaTable" class="masp-table"></div></div>`;
-    $('masterAspSyncCloud').addEventListener('click',async()=>{const button=$('masterAspSyncCloud');button.disabled=true;button.textContent='Mengirim & memverifikasi…';try{await syncMasterAspToCloud();}catch(error){showStatus(error.message,true);}finally{button.disabled=false;button.textContent='Kirim & Verifikasi ke Supabase';}});
+    $('masterAspSyncCloud').addEventListener('click',async()=>{const button=$('masterAspSyncCloud');button.disabled=true;button.textContent='Mengirim & memverifikasi…';try{await syncMasterAspToCloud();}catch(error){showStatus(error.message,true);}finally{button.disabled=false;button.textContent='Kirim & Verifikasi ke Turso';}});
     $('masterAspDepoFilter').addEventListener('change',()=>{renderDepoOptions();clearAspForm();clearAreaForm();render();});
     $('masterAspAreaDepo').addEventListener('change',()=>renderAspCoverSelect(''));
     $('masterAspDistrictSearch').addEventListener('input',syncMasterDistrictSearch);
