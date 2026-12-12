@@ -386,7 +386,8 @@ export default {
       const table = parts[2];
       const isReadOnlySystem = table === "v95_user_access" || table === "v95_sync_changes";
       if ((!TABLES[table] && !isReadOnlySystem) || table === "v95_change_log") return send({error:"Tabel tidak tersedia melalui API umum."},404);
-      if (PRIVATE_TABLES.has(table) && request.method !== "GET") return send({error:"Tabel sistem hanya dapat dibaca melalui endpoint yang diizinkan."},403);
+      const isPrivateRead = request.method === "GET" || (request.method === "POST" && parts.length === 4 && parts[3] === "search");
+      if (PRIVATE_TABLES.has(table) && !isPrivateRead) return send({error:"Tabel sistem hanya dapat dibaca melalui endpoint yang diizinkan."},403);
       if (parts.length === 3 && request.method === "GET") {
         const columns = await getColumns(ctx.db,table);
         const orderBy = url.searchParams.get("order_by") || TABLES[table][0];
