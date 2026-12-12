@@ -646,9 +646,10 @@
     ];
 
     const totalW = columns.reduce((n, c) => n + c[1], 0);
-    const titleH = 52, subH = 27, headerH = 98, footerH = 30;
-    const rowFont = 14;
-    const noteLineHeight = 18;
+    const titleH = 58, subH = 32, headerH = 112, footerH = 34;
+    // Larger lettering keeps the report readable after WhatsApp/image downscaling.
+    const rowFont = 17;
+    const noteLineHeight = 22;
     const noteWidth = columns[19][1] - 16;
     const noteLines = report.rows.map(r => {
       const probe = document.createElement('canvas').getContext('2d');
@@ -662,9 +663,12 @@
     const totalH = titleH + subH + headerH + bodyH + footerH + 18;
 
     const canvas = document.createElement('canvas');
-    canvas.width = totalW;
-    canvas.height = totalH;
-    const ctx = canvas.getContext('2d');
+    // Render at 2x pixel density for sharper clipboard and downloaded PNG output.
+    const renderScale = 2;
+    canvas.width = Math.round(totalW * renderScale);
+    canvas.height = Math.round(totalH * renderScale);
+    const ctx = canvas.getContext('2d', { alpha: false });
+    ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
     ctx.textBaseline = 'middle';
 
     // Cell and header colors are sampled to match the supplied Excel example.
@@ -684,13 +688,13 @@
 
     // Report labels occupy a separate band above the weekday and table headers.
     ctx.fillStyle = colors.black;
-    ctx.font = 'bold 15px Arial';
+    ctx.font = 'bold 18px Arial';
     ctx.textAlign = 'center';
     ctx.fillText('STD 2,5 JAM', totalW / 2, 19, 220);
-    ctx.font = 'bold 12px Arial';
+    ctx.font = 'bold 15px Arial';
     ctx.textAlign = 'right';
     ctx.fillText(`RUTE ${state.route} · PEKAN ${state.week} · ${dateDisplay(state.date)}`, totalW - 12, 19, 430);
-    ctx.font = 'bold 15px Arial';
+    ctx.font = 'bold 18px Arial';
     ctx.textAlign = 'left';
     ctx.fillText(`Div : ${report.label}`, 12, 42, 320);
 
@@ -703,7 +707,7 @@
     ctx.lineWidth = 1;
     ctx.strokeRect(leftOffset, subY, totalW - leftOffset, subH);
     ctx.fillStyle = colors.black;
-    ctx.font = 'bold 14px Arial';
+    ctx.font = 'bold 17px Arial';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(state.dayName, leftOffset + (totalW - leftOffset) / 2, subY + subH / 2, totalW - leftOffset - 16);
@@ -736,7 +740,7 @@
       ctx.rect(x + 3, headerY + 3, col[1] - 6, headerH - 6);
       ctx.clip();
       ctx.fillStyle = colors.black;
-      ctx.font = 'bold 12px Arial';
+      ctx.font = 'bold 14px Arial';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       drawWrappedHeader(ctx, col[0], x + 4, headerY + 3, col[1] - 8, headerH - 6);
@@ -864,7 +868,7 @@
         ctx.rect(fx + 2, fy + 1, col[1] - 4, footerH - 2);
         ctx.clip();
         ctx.fillStyle = colors.black;
-        ctx.font = 'bold 13px Arial';
+        ctx.font = 'bold 15px Arial';
         ctx.textBaseline = 'middle';
         ctx.textAlign = i === 2 ? 'left' : 'center';
         const value = String(totalValues[i]);
@@ -877,8 +881,8 @@
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.font = '11px Arial';
-    ctx.fillStyle = '#555';
+    ctx.font = '13px Arial';
+    ctx.fillStyle = '#444';
     ctx.fillText(`CustomerStudio V95 · DWK ${dateDisplay(state.date)} · Rute ${state.route} · Pekan ${state.week}`, 10, totalH - 8);
     return canvas;
   }
@@ -908,7 +912,7 @@
   function drawWrappedHeader(ctx, text, x, y, maxWidth, maxHeight) {
     const lines = splitCanvasText(ctx, text, maxWidth, 4);
     if (!lines.length) return;
-    const lineHeight = 20;
+    const lineHeight = 23;
     const blockHeight = lines.length * lineHeight;
     const firstCenter = y + maxHeight / 2 - blockHeight / 2 + lineHeight / 2;
     ctx.textBaseline = 'middle';
