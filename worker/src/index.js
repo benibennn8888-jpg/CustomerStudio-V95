@@ -35,7 +35,7 @@ const TABLES = {
 
 const PRIVATE_TABLES = new Set(["v95_user_access","v95_change_log","v95_sync_changes"]);
 const VALID_MODULES = new Set(["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","masterAspPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan","about"]);
-const MAX_LIMIT = 500, MAX_ROWS = 100, MAX_KEYS = 500;
+const MAX_LIMIT = 1000, MAX_ROWS = 100, MAX_KEYS = 500;
 let dbClient, dbKey = "";
 
 const quote = s => '"' + String(s).replaceAll('"','""') + '"';
