@@ -1303,12 +1303,9 @@ async function v95RenderActiveDashboard(force=false){
         SELECT 'MISSING_ID','','',COUNT(*),''
           FROM unique_customers
           WHERE trim(COALESCE(no_identitas,''))='' OR trim(no_identitas)='0'
-        UNION ALL
-        SELECT 'CUSTOMER',customer_code,'',0,no_identitas
-          FROM unique_customers
       `);
 
-      const depoDiv=new Map(),depoTotals=new Map(),divisionTotals=new Map(),customers=new Map();
+      const depoDiv=new Map(),depoTotals=new Map(),divisionTotals=new Map();
       let totalUnique=0,missingId=0;
       for(const row of summaryRows){
         const amount=Number(row.amount)||0;
@@ -1323,8 +1320,6 @@ async function v95RenderActiveDashboard(force=false){
           totalUnique=amount;
         }else if(row.kind==='MISSING_ID'){
           missingId=amount;
-        }else if(row.kind==='CUSTOMER'){
-          customers.set(String(row.label),String(row.extra||''));
         }
       }
       const depOrder=['2612-CLC','2613-PWK','2443-PWK'];
@@ -1345,6 +1340,23 @@ async function v95RenderActiveDashboard(force=false){
 
       // Photo/survey completeness is secondary. It must not hold back the
       // active customer totals or the top-level Dashboard.
+      // Load one code per unique active customer only after the aggregate tables
+      // have rendered. This keeps the first SQLite result small on Android.
+      await new Promise(resolve=>setTimeout(resolve,250));
+      if(db!==dbRef||String(v95Session?.user?.id||'')!==ownerId)return;
+      const activeCodes=rows(`
+        SELECT c.customer_code
+        FROM assignments a
+        JOIN customers c ON c.customer_code=a.customer_code
+        JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
+        WHERE upper(trim(COALESCE(c.status_customer,'')))='AKTIF'
+         AND COALESCE(NULLIF(upper(trim(s.status_da)),''),CASE WHEN upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
+         AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
+         AND (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB4','SPC BB')
+           OR (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))='AB23' AND upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,'')))='2443-PWK'))
+        GROUP BY c.customer_code
+      `).map(row=>String(row.customer_code));
+      const customers=new Set(activeCodes);
       const [photoRows,surveyRows]=await Promise.all([
         v95FetchAllSupabaseRows('customer_photos','customer_code,photo_type,category,is_latest',q=>q.eq('photo_type','STORE').eq('is_latest',true)),
         v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date')
@@ -1357,7 +1369,7 @@ async function v95RenderActiveDashboard(force=false){
       }
       const surveyed=new Set(surveyRows.map(x=>String(x.customer_code)));
       let noPhoto=0,noSurvey=0,noPhotoOrSurvey=0,incomplete=0;
-      for(const [code] of customers){
+      for(const code of customers){
         const cats=photosByCustomer.get(code)||new Set();
         const hasAny=cats.size>0,hasAll=V95_STORE_CATEGORIES.every(x=>cats.has(x)),hasSurvey=surveyed.has(code);
         if(!hasAny)noPhoto++;
