@@ -717,5 +717,12 @@
   }
   window.v95MasterAspOpen=open;
   window.v95MasterAspRefresh=()=>{if($('masterAspDepoFilter')){renderDepoOptions();render();renderMasterDistrictSelect();}};
+  window.v95MasterAspReloadFromCloud=async()=>{
+    if(!$('masterAspDepoFilter')||!db||!v95CloudReady)return;
+    const result=await loadMasterAspFromCloud();
+    renderDepoOptions();render();renderMasterDistrictSelect();
+    if(result.pulled)showStatus(result.pulled.toLocaleString('id-ID')+' baris Master ASP diperbarui dari Turso.');
+    return result;
+  };
   window.v95MasterAspMasterKecamatanUpdated=()=>{if($('masterAspDistrict')){const current=selectedMasterDistrict();renderMasterDistrictSelect(current||{});}};
 })();
