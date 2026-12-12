@@ -256,7 +256,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
       throw new Error("Nilai kunci konflik upsert wajib disertakan.");
     }
     if (mode === "insert" && keys.length === 1 && keys[0] === "owner_id") throw new Error("Data kosong tidak dapat disimpan.");
-    const values = keys.map(k => Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]);
+    const values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
     let sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")";
     if (mode === "upsert") {
       const mutable = keys.filter(k => !conflictCols.includes(k) && k !== "owner_id");
@@ -285,7 +285,7 @@ async function updateWhere(ctx, table, values, filters) {
     throw new Error("Kolom perubahan tidak valid.");
   }
   const filter = whereClause(filters, columns, ctx.profile.owner_id);
-  const valuesArgs = keys.map(k => Array.isArray(values[k]) || (values[k] && typeof values[k] === "object") ? JSON.stringify(values[k]) : values[k]);
+  const valuesArgs = keys.map(k => typeof values[k] === "boolean" ? (values[k] ? 1 : 0) : (Array.isArray(values[k]) || (values[k] && typeof values[k] === "object") ? JSON.stringify(values[k]) : values[k]));
   const sql = "UPDATE " + quote(table) + " SET " + keys.map(k => quote(k) + "=?").join(",") +
     " WHERE " + filter.where + " RETURNING *";
   const result = await ctx.db.execute({sql:sql,args:[...valuesArgs,...filter.args]});
