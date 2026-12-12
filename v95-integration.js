@@ -592,7 +592,7 @@ function v95RowsEqualForCloud(table,local,remote){
 async function v95BackfillNewModuleTables(){
   if(!db||!v95Client||!v95Session||!v95CloudReady)return {tables:0,downloaded:0,queued:0,skipped:0};
   const owner=String(v95AccessProfile?.owner_id||v95Session.user.id);
-  let tables=0,downloaded=0,queued=0,skipped=0,changed=false;
+  let tables=0,downloaded=0,queued=0,skipped=0,localOnlyKept=0,changed=false;
   for(const table of V95_MODULE_BACKFILL_TABLES){
     const marker=v95ModuleBackfillMarker(table);
     if(rows('SELECT 1 AS yes FROM _v95_local_meta WHERE key=? AND value=? LIMIT 1',[marker,'1']).length)continue;
@@ -647,15 +647,14 @@ async function v95BackfillNewModuleTables(){
       continue;
     }
 
-    // Preserve local-only rows from an older cache. Queue them for upload rather
-    // than silently discarding data that predates the module cloud schema.
+    // Preserve local-only rows from an older cache, but do not automatically
+    // resurrect a row that may have been deleted in Turso before this browser's
+    // sync cursor was initialized. A user can resolve such a local-only record
+    // explicitly through its module after reviewing the cloud state.
     const localRowsForTable=rows('SELECT "'+meta.pk+'" AS pk FROM "'+table+'"');
     for(const item of localRowsForTable){
       const pk=item.pk,key=String(pk);
-      if(cloudIds.has(key))continue;
-      if(v95GetQueueOperation(table,pk))continue;
-      v95QueueLocalRow(table,pk,'U');
-      queued++;changed=true;
+      if(!cloudIds.has(key)&&!v95GetQueueOperation(table,pk))localOnlyKept++;
     }
     db.run('INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES(?,?)',[marker,'1']);
     tables++;
@@ -667,7 +666,7 @@ async function v95BackfillNewModuleTables(){
     catch(error){console.warn('[V95] Baris modul lokal tetap dalam antrean Turso:',error.message||error);}
   }
   if(changed||tables)await v95OriginalPersist();
-  return {tables,downloaded,queued,skipped};
+  return {tables,downloaded,queued,skipped,localOnlyKept};
 }
 
 async function v95RunBackgroundSync(reason='startup'){
@@ -686,8 +685,9 @@ async function v95RunBackgroundSync(reason='startup'){
       }
       const result=await v95PullCloudChanges(cursor);
       const backfill=await v95BackfillNewModuleTables();
-      if(backfill.tables||backfill.downloaded||backfill.queued){
+      if(backfill.tables||backfill.downloaded||backfill.queued||backfill.localOnlyKept){
         console.info('[V95] Hasil backfill tabel modul Turso:',backfill);
+        if(backfill.localOnlyKept)console.warn('[V95] Ada baris modul lokal yang tidak ditemukan di Turso; data dipertahankan lokal dan tidak otomatis diunggah untuk mencegah menghidupkan kembali data yang mungkin telah dihapus di cloud.');
         if(backfill.downloaded||backfill.queued){
           const active=document.querySelector('.page.active')?.id;
           if(['masterKecamatanPage','masterAspPage','trafficPage','routePlannerPage'].includes(active)){
