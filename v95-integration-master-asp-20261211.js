@@ -282,8 +282,13 @@
     masterAspMarkDirty(depo,true);
     try{window.v95SyncTrafficAspCoverToDaKec?.(depo);}catch(error){console.warn('Sinkron ASP Cover ke DA-KEC:',error.message||error);}
     if(typeof persist==='function')await persist();
-    const label=(message||('Master ASP '+depo+' disimpan.'))+' Belum dikirim ke Turso; gunakan tombol Kirim & Verifikasi.';
-    if(typeof toast==='function')toast(label);
+    try{
+      await syncMasterAspToCloud();
+      if(typeof toast==='function')toast((message||('Master ASP '+depo+' disimpan.'))+' Perubahan sudah diverifikasi di Turso.');
+    }catch(error){
+      showStatus('Data tersimpan di cache lokal; sinkronisasi Turso tertunda: '+(error.message||error),true);
+      if(typeof toast==='function')toast('Master ASP tersimpan lokal; sinkronisasi cloud masih tertunda.');
+    }
     window.v95TrafficMasterAspChanged?.(depo);
   }
   function depots(){
