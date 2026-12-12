@@ -106,81 +106,123 @@
   }
  };
 
- // Keep the full survey list out of the dashboard/page-open critical path.
- let surveyLoadedDb=null,surveyLoadedRev=-1,surveyLoadPromise=null,searchTimer=null;
- const surveyFilters=['v95FieldFilterDepo','v95FieldFilterKecamatan','v95FieldFilterKelurahan','v95FieldSurveyStatusFilter'];
- function setSurveyControlsEnabled(enabled){
-  for(const id of surveyFilters){const el=$(id);if(el)el.disabled=!enabled;}
-  ['v95FieldToggleMap','v95FieldUseGpsForNearby'].forEach(id=>{const el=$(id);if(el)el.disabled=!enabled;});
+ // Input Survey: open instantly; search only the matching customer rows on demand.
+ let surveySearchTimer=null,surveySearchRun=0,surveySearchDb=null,surveySearchRev=-1;
+ const originalSurveyActiveQuery=window.v95FieldActiveQuery;
+ const originalSurveyBuild=window.v95FieldBuildUniqueCustomers;
+ function setSurveySearchControls(enabled){
+  ['v95FieldFilterDepo','v95FieldFilterKecamatan','v95FieldFilterKelurahan','v95FieldSurveyStatusFilter','v95FieldToggleMap','v95FieldUseGpsForNearby'].forEach(id=>{const el=$(id);if(el)el.disabled=!enabled;});
  }
- const refresh=window.v95FieldRefreshCustomers;
- if(typeof refresh==='function'){
-  window.v95FieldRefreshCustomers=async function(force=false){
-   if(surveyLoadPromise&&!force)return surveyLoadPromise;
-   const dbRef=db,rev=window.__v95PerfRevision||0;
-   if(!force&&surveyLoadedDb===dbRef&&surveyLoadedRev===rev){
-    if(typeof v95FieldSurveyStatusPaintState==='function')v95FieldSurveyStatusPaintState();
-    if(typeof v95FieldRenderCustomerResults==='function')v95FieldRenderCustomerResults($('v95FieldSurveySearch')?.value||'');
-    return true;
-   }
-   setSurveyControlsEnabled(false);
-   const count=$('v95FieldSurveyActiveCount'),info=$('v95FieldSurveySearchInfo'),results=$('v95FieldSurveyCustomerResults');
-   if(count)count.textContent='Memuat…';
-   if(info)info.textContent='Mengambil daftar customer aktif setelah diminta…';
-   const task=(async()=>{
-    const ok=await refresh.apply(this,[force]);
-    if(ok!==false&&db===dbRef){surveyLoadedDb=dbRef;surveyLoadedRev=window.__v95PerfRevision||0;setSurveyControlsEnabled(true);}
-    else setSurveyControlsEnabled(false);
-    return ok;
-   })();
-   surveyLoadPromise=task;
-   try{return await task;}finally{if(surveyLoadPromise===task)surveyLoadPromise=null;}
-  };
+ function showSurveySearchPrompt(message){
+  const count=$('v95FieldSurveyActiveCount'),info=$('v95FieldSurveySearchInfo'),results=$('v95FieldSurveyCustomerResults');
+  if(count)count.textContent='—';
+  if(info)info.textContent=message;
+  if(results)results.innerHTML='<div class="notice">Ketik minimal 2 karakter kode atau nama customer untuk mencari. Daftar lengkap tidak dimuat saat membuka modul.</div>';
  }
- window.v95FieldOpenPage=function(){
-  if(!db||typeof v95CloudReady==='undefined'||!v95CloudReady){
-   if($('v95FieldSurveyActiveCount'))$('v95FieldSurveyActiveCount').textContent='—';
-   if($('v95FieldSurveySearchInfo'))$('v95FieldSurveySearchInfo').textContent='Menunggu database lokal selesai dibuka.';
-   setSurveyControlsEnabled(false);return;
+ window.v95FieldRefreshCustomers=async function(){
+  const dbRef=db,rev=window.__v95PerfRevision||0,run=++surveySearchRun;
+  const search=String($('v95FieldSurveySearch')?.value||'').trim().replace(/[%_]/g,'');
+  if(!dbRef||!v95CloudReady){showSurveySearchPrompt('Menunggu database lokal siap.');return false;}
+  if(search.length<2){
+   window.v95FieldActiveCustomers=[];
+   window.v95FieldActiveAreas=[];
+   showSurveySearchPrompt('Ketik minimal 2 karakter kode atau nama customer untuk mencari.');
+   setSurveySearchControls(false);
+   return true;
   }
-  const activeExists=typeof v95FieldActiveCustomers!=='undefined'&&Array.isArray(v95FieldActiveCustomers)&&v95FieldActiveCustomers.length>0;
-  if((surveyLoadedDb===db&&surveyLoadedRev===(window.__v95PerfRevision||0))||activeExists){
-   surveyLoadedDb=db;surveyLoadedRev=window.__v95PerfRevision||0;
-   setSurveyControlsEnabled(true);
-   window.v95FieldRefreshCustomers(false).catch(e=>console.warn('Survey cache:',e));
+  const count=$('v95FieldSurveyActiveCount'),info=$('v95FieldSurveySearchInfo'),results=$('v95FieldSurveyCustomerResults');
+  if(count)count.textContent='…';
+  if(info)info.textContent='Mencari di database lokal…';
+  if(results)results.innerHTML='<div class="muted small">Mencari customer yang cocok…</div>';
+  try{
+   if(typeof window.v95FieldRestoreSurveyStatusCache==='function')window.v95FieldRestoreSurveyStatusCache();
+   const pattern='%'+search+'%';
+   const codePattern=search+'%';
+   const searchQuery=()=>{
+    return rows(`SELECT DISTINCT c.customer_code,c.customer_label,
+      upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,''))) AS depo,
+      upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) AS divisi,
+      COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'') AS kecamatan,
+      COALESCE(NULLIF(trim(c.kelurahan),''),NULLIF(trim(a.kelurahan),''),'') AS kelurahan,
+      COALESCE(c.gps_lat,a.gps_lat) AS gps_lat,
+      COALESCE(c.gps_lon,a.gps_lon) AS gps_lon,
+      COALESCE(NULLIF(trim(c.gps),''),NULLIF(trim(a.gps),''),'') AS gps
+     FROM assignments a
+     JOIN customers c ON c.customer_code=a.customer_code
+     JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
+     WHERE upper(trim(COALESCE(c.status_customer,'')))='AKTIF'
+      AND COALESCE(NULLIF(upper(trim(s.status_da)),''),CASE WHEN upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'
+      AND CAST(trim(COALESCE(a.hp,'')) AS INTEGER) BETWEEN 1 AND 6
+      AND (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,''))) IN ('AB2','AB3','AB4','SPC BB')
+        OR (upper(trim(COALESCE(NULLIF(trim(s.divisi),''),a.divisi,'')))='AB23' AND upper(trim(COALESCE(NULLIF(trim(s.depo),''),a.depo,'')))='2443-PWK'))
+      AND (c.customer_code LIKE ? COLLATE NOCASE
+        OR c.customer_label LIKE ? COLLATE NOCASE
+        OR COALESCE(c.kecamatan,a.kecamatan,'') LIKE ? COLLATE NOCASE
+        OR COALESCE(c.kelurahan,a.kelurahan,'') LIKE ? COLLATE NOCASE
+        OR COALESCE(s.depo,a.depo,'') LIKE ? COLLATE NOCASE
+        OR COALESCE(s.divisi,a.divisi,'') LIKE ? COLLATE NOCASE)
+     ORDER BY c.customer_label COLLATE NOCASE,c.customer_code
+     LIMIT 1500`,[codePattern,pattern,pattern,pattern,pattern,pattern]);
+   };
+   // Reuse the existing customer/coverage normalizer, but feed it only search matches.
+   window.v95FieldActiveQuery=searchQuery;
+   let found;
+   try{found=originalSurveyBuild();}finally{window.v95FieldActiveQuery=originalSurveyActiveQuery;}
+   if(run!==surveySearchRun||db!==dbRef||rev!==(window.__v95PerfRevision||0))return false;
+   window.v95FieldActiveCustomers=found;
+   window.v95FieldPopulateFilters?.();
+   if(count)count.textContent=fmt(found.length)+(found.length>=1500?'+':'');
+   if(info)info.textContent=`Hasil pencarian lokal untuk “${search}” · ${fmt(found.length)} customer cocok pada data yang diperiksa. Pilih customer dari daftar.`;
+   window.v95FieldSurveyStatusPaintState?.();
+   window.v95FieldRenderCustomerResults?.(search);
+   setSurveySearchControls(true);
+   surveySearchDb=dbRef;surveySearchRev=rev;
+   return true;
+  }catch(error){
+   window.v95FieldActiveQuery=originalSurveyActiveQuery;
+   console.error('Pencarian Input Survey:',error);
+   if(count)count.textContent='—';
+   if(info)info.textContent='Pencarian gagal: '+(error?.message||error);
+   if(results)results.innerHTML='<div class="notice">Pencarian gagal. Periksa database lokal lalu coba lagi.</div>';
+   return false;
+  }
+ };
+ window.v95FieldCancelCustomerRefresh=()=>{surveySearchRun++;if(surveySearchTimer)clearTimeout(surveySearchTimer);};
+ window.v95FieldOpenPage=function(){
+  if(!db||!v95CloudReady){showSurveySearchPrompt('Menunggu database lokal siap.');setSurveySearchControls(false);return;}
+  const rev=window.__v95PerfRevision||0;
+  if(surveySearchDb===db&&surveySearchRev===rev&&Array.isArray(window.v95FieldActiveCustomers)&&window.v95FieldActiveCustomers.length){
+   window.v95FieldRestoreSurveyStatusCache?.();
+   window.v95FieldSurveyStatusPaintState?.();
+   window.v95FieldRenderCustomerResults?.($('v95FieldSurveySearch')?.value||'');
+   setSurveySearchControls(true);
    return;
   }
-
-  // Load the active customer list once on first entry, using the local SQLite
-  // cache. Keep the query out of the page-transition call stack so Android can
-  // paint the Input Survey screen immediately.
-  setSurveyControlsEnabled(false);
-  if($('v95FieldSurveyActiveCount'))$('v95FieldSurveyActiveCount').textContent='Memuat…';
-  if($('v95FieldSurveySearchInfo'))$('v95FieldSurveySearchInfo').textContent='Menyiapkan daftar customer aktif dari cache lokal…';
-  if($('v95FieldSurveyCustomerResults'))$('v95FieldSurveyCustomerResults').innerHTML='<div class="notice">Sedang memuat daftar customer aktif. Setelah selesai, customer dapat langsung dicari dan dipilih.</div>';
-  if(searchTimer)clearTimeout(searchTimer);
-  searchTimer=setTimeout(()=>{
-   if(!db||!v95CloudReady||!$('inputSurveyPage')?.classList.contains('active'))return;
-   window.v95FieldRefreshCustomers(false).catch(error=>{
-    console.error('Muat daftar Input Survey:',error);
-    if($('v95FieldSurveySearchInfo'))$('v95FieldSurveySearchInfo').textContent='Gagal memuat daftar customer. Tekan Muat / Perbarui daftar untuk mencoba lagi.';
-   });
-  },80);
+  window.v95FieldActiveCustomers=[];
+  window.v95FieldActiveAreas=[];
+  setSurveySearchControls(false);
+  showSurveySearchPrompt('Input Survey siap. Ketik minimal 2 karakter kode atau nama customer untuk mencari.');
  };
- const refreshButton=$('v95FieldSurveyRefreshCustomers');
- if(refreshButton)refreshButton.textContent='Muat / Perbarui daftar';
- const search=$('v95FieldSurveySearch');
- if(search&&!search.dataset.v211LazyLoad){
-  search.dataset.v211LazyLoad='1';
-  search.addEventListener('input',()=>{
-   if(surveyLoadedDb===db&&surveyLoadedRev===(window.__v95PerfRevision||0))return;
-   const q=String(search.value||'').trim();if(q.length<2)return;
-   if(searchTimer)clearTimeout(searchTimer);
-   searchTimer=setTimeout(()=>{
-    if(surveyLoadedDb===db&&surveyLoadedRev===(window.__v95PerfRevision||0))return;
-    window.v95FieldRefreshCustomers(false).catch(error=>console.warn('Muat daftar survey:',error));
-   },280);
-  });
+ const surveySearch=$('v95FieldSurveySearch');
+ if(surveySearch&&!surveySearch.dataset.v211SearchFirst){
+  surveySearch.dataset.v211SearchFirst='1';
+  // Capture phase prevents the legacy full-list renderer from running for every keystroke.
+  surveySearch.addEventListener('input',event=>{
+   event.stopImmediatePropagation();
+   if(surveySearchTimer)clearTimeout(surveySearchTimer);
+   const q=String(surveySearch.value||'').trim();
+   if(q.length<2){window.v95FieldCancelCustomerRefresh();showSurveySearchPrompt('Ketik minimal 2 karakter kode atau nama customer untuk mencari.');setSurveySearchControls(false);return;}
+   surveySearchTimer=setTimeout(()=>window.v95FieldRefreshCustomers().catch(e=>console.warn('Cari customer survey:',e)),220);
+  },true);
+ }
+ const surveyRefresh=$('v95FieldSurveyRefreshCustomers');
+ if(surveyRefresh&&!surveyRefresh.dataset.v211SearchRefresh){
+  surveyRefresh.dataset.v211SearchRefresh='1';
+  surveyRefresh.addEventListener('click',event=>{
+   event.stopImmediatePropagation();
+   if(surveySearchTimer)clearTimeout(surveySearchTimer);
+   window.v95FieldRefreshCustomers().catch(e=>alert(e.message||e));
+  },true);
  }
  // Database writes invalidate only derived page/stat caches; all V95 data and settings remain intact.
  const markDirty=()=>{pageCache.clear();statsCache.clear();};
