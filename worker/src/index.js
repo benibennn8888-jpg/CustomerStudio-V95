@@ -464,7 +464,8 @@ export default {
         return send({data:result.data,count:result.count});
       }
       if (parts.length === 4 && parts[3] === "bulk-upsert" && request.method === "POST") {
-        const body = await readBody(request,2*1024*1024);
+        const maxBytes = table === "traffic_plan_dbll_source" ? 10*1024*1024 : 2*1024*1024;
+        const body = await readBody(request,maxBytes);
         return send({data:await upsertRows(ctx,table,body.rows,{mode:"upsert",onConflict:body.onConflict})});
       }
       if (parts.length === 4 && parts[3] === "insert" && request.method === "POST") {
