@@ -1,0 +1,8 @@
+name = "customerstudio-v95-api"
+main = "src/index.js"
+compatibility_date = "2026-12-12"
+
+[vars]
+SUPABASE_URL = "https://nhinbdpjcdbcpwxplskf.supabase.co"
+# Production web origin only. The staging Worker keeps its separately deployed config.
+CORS_ORIGINS = "https://benibennn8888-jpg.github.io"

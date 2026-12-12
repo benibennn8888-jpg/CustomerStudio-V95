@@ -1,5 +1,5 @@
 /* CustomerStudio V95 cloud bridge.
-   Supabase is the canonical database; SQLite WASM is a local query/cache engine.
+   Turso is the canonical database; SQLite WASM / IndexedDB is the local offline cache and query engine.
    Google Drive stores private image files. Never add secret/service_role credentials here.
 */
 'use strict';
@@ -8,8 +8,8 @@ let v95CardThumbUrls = [];
 const v95DriveBlobCache = new Map();
 let v95GoogleIdentityLoadPromise = null;
 let v95GoogleTokenRequestPromise = null;
-const V95_TABLES = {"area_cover":{"pk":"id","order":["id"]},"assignments":{"pk":"assignment_id","order":["assignment_id"]},"customers":{"pk":"customer_code","order":["customer_code"]},"lpd_records":{"pk":"id","order":["id"]},"move_route_history":{"pk":"id","order":["id"]},"pw_area_adjustment_approval":{"pk":"id","order":["id"]},"pw_area_history":{"pk":"id","order":["id"]},"pw_area_map":{"pk":"id","order":["id"]},"pw_exclusions":{"pk":"id","order":["id"]},"pw_pw_review":{"pk":"id","order":["id"]},"pw_range_settings":{"pk":"setting_key","order":["setting_key"]},"pw_records":{"pk":"id","order":["id"]},"pw_runs":{"pk":"id","order":["id"]},"pw_uploads":{"pk":"id","order":["id"]},"sales":{"pk":"da_code","order":["display_order","da_code"]},"sales_name_update_log":{"pk":"id","order":["id"]}};
-const V95_SQLITE_SCHEMA = "CREATE TABLE area_cover(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kecamatan1 TEXT,kecamatan2 TEXT,kode_kec TEXT,podes TEXT,cover_ab2 TEXT,cover_ab3 TEXT,team_ot_ab2 TEXT,team_ot_ab3 TEXT,pilot_ab4 TEXT);\nCREATE TABLE assignments(assignment_id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,customer_label TEXT NOT NULL,da_code TEXT NOT NULL,hp TEXT,hb TEXT,minggu TEXT,depo TEXT,area TEXT,team TEXT,divisi TEXT,nama_da TEXT,urut TEXT,status_customer TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);\nCREATE TABLE customers(customer_code TEXT PRIMARY KEY,customer_label TEXT NOT NULL,status_customer TEXT,no_identitas TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);\nCREATE TABLE lpd_records(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  divkd_customer TEXT,kd_customer TEXT,nama_customer TEXT,tgl_faktur TEXT,\n  nomor_faktur TEXT,nama_da TEXT,kd_da TEXT,divisi TEXT,da_asal TEXT,\n  nama_employee TEXT,tgl_jt TEXT,nilai_faktur TEXT,tgl_bayar TEXT,\n  nilai_pembayaran TEXT,saldo TEXT,intagih TEXT,incancelbayar TEXT,\n  source_file TEXT,imported_at TEXT\n , source_site TEXT, source_depot TEXT, report_date TEXT);\nCREATE TABLE move_route_history(\n  id INTEGER PRIMARY KEY AUTOINCREMENT, process_date TEXT NOT NULL, created_at TEXT NOT NULL,\n  customer_code TEXT NOT NULL, target_da TEXT NOT NULL, target_route TEXT NOT NULL, target_week TEXT NOT NULL,\n  result_json TEXT NOT NULL\n );\nCREATE TABLE pw_area_adjustment_approval(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  assignment_id INTEGER NOT NULL,\n  map_id INTEGER NOT NULL,\n  customer_code TEXT NOT NULL,\n  divisi TEXT NOT NULL,\n  depo TEXT,\n  team TEXT,\n  kecamatan TEXT,\n  da_asis TEXT,\n  da_tobe TEXT,\n  approval_status TEXT NOT NULL DEFAULT 'PENDING',\n  approval_ref TEXT,\n  updated_at TEXT\n );\nCREATE TABLE pw_area_history(id INTEGER PRIMARY KEY AUTOINCREMENT,applied_at TEXT,action TEXT,map_id INTEGER,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe_before TEXT,da_tobe TEXT,bp TEXT);\nCREATE TABLE pw_area_map(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe TEXT,applied_da_tobe TEXT,bp TEXT,ll_value TEXT,active INTEGER DEFAULT 1,source_order INTEGER,updated_at TEXT, kemendagri TEXT);\nCREATE TABLE pw_exclusions(id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,divisi TEXT NOT NULL,active INTEGER DEFAULT 1,note TEXT,created_at TEXT,updated_at TEXT);\nCREATE TABLE pw_pw_review(id INTEGER PRIMARY KEY AUTOINCREMENT,run_id INTEGER,map_id INTEGER,customer_code TEXT,customer_label TEXT,divisi TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,route_asis TEXT,week_asis TEXT,decision TEXT DEFAULT 'PW',exception_scope TEXT DEFAULT 'SEMENTARA',note TEXT,created_at TEXT,updated_at TEXT);\nCREATE TABLE pw_range_settings(setting_key TEXT PRIMARY KEY,b1 INTEGER,b2 INTEGER,b3 INTEGER,updated_at TEXT);\nCREATE TABLE pw_records(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,upload_id INTEGER,source_row INTEGER,customer_code TEXT,customer_label TEXT,customer_tobe_code TEXT,customer_tobe_label TEXT,divisi TEXT,depo TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,rute_tobe TEXT,pekan_tobe TEXT,reason TEXT,status TEXT,raw_json TEXT);\nCREATE TABLE pw_runs(id INTEGER PRIMARY KEY AUTOINCREMENT,created_at TEXT,run_type TEXT,total_candidates INTEGER DEFAULT 0,summary TEXT);\nCREATE TABLE pw_uploads(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,source_name TEXT,sheet_name TEXT,imported_at TEXT,row_count INTEGER DEFAULT 0);\nCREATE TABLE sales(da_code TEXT PRIMARY KEY,depo TEXT,area TEXT,team TEXT,urut TEXT,divisi TEXT,nama_da TEXT,display_order INTEGER, status_da TEXT DEFAULT '');\nCREATE TABLE sales_name_update_log(\n   id INTEGER PRIMARY KEY AUTOINCREMENT,da_code TEXT,old_name TEXT,new_name TEXT,\n   employee_code TEXT,source_file TEXT,report_date TEXT,updated_at TEXT\n  );\nCREATE INDEX idx_assign_customer ON assignments(customer_code);\nCREATE INDEX idx_assign_da ON assignments(da_code);\nCREATE INDEX idx_assign_depo_div ON assignments(depo,divisi);\nCREATE INDEX idx_assignments_pw_customer_div ON assignments(customer_code,divisi);\nCREATE INDEX idx_assignments_pw_route_summary ON assignments(depo,divisi,team,da_code,hp,minggu,kecamatan,customer_code);\nCREATE INDEX idx_assignments_pw_scope ON assignments(depo,divisi,team,hp,da_code,kecamatan,minggu);\nCREATE INDEX idx_customer_kec ON customers(kecamatan);\nCREATE INDEX idx_lpd_customer ON lpd_records(kd_customer);\nCREATE INDEX idx_lpd_customer_div_invoice ON lpd_records(kd_customer,divisi,tgl_faktur,nomor_faktur);\nCREATE INDEX idx_lpd_da ON lpd_records(kd_da);\nCREATE INDEX idx_lpd_da_asal ON lpd_records(da_asal);\nCREATE INDEX idx_lpd_depo_date ON lpd_records(source_depot,tgl_faktur);\nCREATE INDEX idx_lpd_division ON lpd_records(divisi);\nCREATE INDEX idx_lpd_invoice ON lpd_records(nomor_faktur);\nCREATE INDEX idx_lpd_site_invoice ON lpd_records(source_site,nomor_faktur);\nCREATE INDEX idx_pw_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id,customer_code,divisi,da_tobe,approval_status);\nCREATE INDEX idx_pw_area_active_scope ON pw_area_map(active,depo,divisi,team,kec2,id);\nCREATE UNIQUE INDEX idx_pw_area_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id);\nCREATE INDEX idx_pw_area_approval_status ON pw_area_adjustment_approval(approval_status,customer_code,divisi);\nCREATE INDEX idx_pw_area_key ON pw_area_map(divisi,team,kec2);\nCREATE UNIQUE INDEX idx_pw_exclusions_key ON pw_exclusions(customer_code,divisi);\nCREATE INDEX idx_pw_records_customer ON pw_records(customer_code,divisi);\nCREATE INDEX idx_pw_records_lookup_customer_latest ON pw_records(module,customer_code,id DESC);\nCREATE INDEX idx_pw_records_lookup_latest ON pw_records(module,customer_code,divisi,id DESC);\nCREATE INDEX idx_pw_records_module ON pw_records(module);\nCREATE INDEX idx_pw_review_run ON pw_pw_review(run_id,decision);\nCREATE INDEX idx_sales_pw_da_order ON sales(da_code,display_order);";
+const V95_TABLES = {"area_cover":{"pk":"id","order":["id"]},"assignments":{"pk":"assignment_id","order":["assignment_id"]},"customers":{"pk":"customer_code","order":["customer_code"]},"lpd_records":{"pk":"id","order":["id"]},"master_kecamatan":{"pk":"id","order":["province","county","district"]},"move_route_history":{"pk":"id","order":["id"]},"pw_area_adjustment_approval":{"pk":"id","order":["id"]},"pw_area_history":{"pk":"id","order":["id"]},"pw_area_map":{"pk":"id","order":["id"]},"pw_exclusions":{"pk":"id","order":["id"]},"pw_pw_review":{"pk":"id","order":["id"]},"pw_range_settings":{"pk":"setting_key","order":["setting_key"]},"pw_records":{"pk":"id","order":["id"]},"pw_runs":{"pk":"id","order":["id"]},"pw_uploads":{"pk":"id","order":["id"]},"sales":{"pk":"da_code","order":["display_order","da_code"]},"sales_name_update_log":{"pk":"id","order":["id"]},"traffic_asp":{"pk":"id","order":["depo","display_order","asp_code"]},"traffic_asp_area":{"pk":"id","order":["depo","source_order","district_label"]},"traffic_asp_area_tobe":{"pk":"id","order":["depo","source_order","district_label"]},"traffic_asp_tobe":{"pk":"id","order":["depo","display_order","asp_code"]},"traffic_da_cover":{"pk":"id","order":["depo","divisi","da_code","source_order"]},"traffic_dbll_sample":{"pk":"id","order":["depo","route_asis","week_asis","customer_code"]},"traffic_plan_dbll_source":{"pk":"plan_id","order":["plan_id"]},"traffic_plan_items":{"pk":"id","order":["plan_id","scenario","week_code","route_no","sort_no"]},"traffic_plans":{"pk":"id","order":["depo","updated_at","created_at"]}};
+const V95_SQLITE_SCHEMA = "CREATE TABLE area_cover(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kecamatan1 TEXT,kecamatan2 TEXT,kode_kec TEXT,podes TEXT,cover_ab2 TEXT,cover_ab3 TEXT,team_ot_ab2 TEXT,team_ot_ab3 TEXT,pilot_ab4 TEXT);\nCREATE TABLE assignments(assignment_id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,customer_label TEXT NOT NULL,da_code TEXT NOT NULL,hp TEXT,hb TEXT,minggu TEXT,depo TEXT,area TEXT,team TEXT,divisi TEXT,nama_da TEXT,urut TEXT,status_customer TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);\nCREATE TABLE customers(customer_code TEXT PRIMARY KEY,customer_label TEXT NOT NULL,status_customer TEXT,no_identitas TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);\nCREATE TABLE lpd_records(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  divkd_customer TEXT,kd_customer TEXT,nama_customer TEXT,tgl_faktur TEXT,\n  nomor_faktur TEXT,nama_da TEXT,kd_da TEXT,divisi TEXT,da_asal TEXT,\n  nama_employee TEXT,tgl_jt TEXT,nilai_faktur TEXT,tgl_bayar TEXT,\n  nilai_pembayaran TEXT,saldo TEXT,intagih TEXT,incancelbayar TEXT,\n  source_file TEXT,imported_at TEXT\n , source_site TEXT, source_depot TEXT, report_date TEXT);\nCREATE TABLE move_route_history(\n  id INTEGER PRIMARY KEY AUTOINCREMENT, process_date TEXT NOT NULL, created_at TEXT NOT NULL,\n  customer_code TEXT NOT NULL, target_da TEXT NOT NULL, target_route TEXT NOT NULL, target_week TEXT NOT NULL,\n  result_json TEXT NOT NULL\n );\nCREATE TABLE pw_area_adjustment_approval(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  assignment_id INTEGER NOT NULL,\n  map_id INTEGER NOT NULL,\n  customer_code TEXT NOT NULL,\n  divisi TEXT NOT NULL,\n  depo TEXT,\n  team TEXT,\n  kecamatan TEXT,\n  da_asis TEXT,\n  da_tobe TEXT,\n  approval_status TEXT NOT NULL DEFAULT 'PENDING',\n  approval_ref TEXT,\n  updated_at TEXT\n );\nCREATE TABLE pw_area_history(id INTEGER PRIMARY KEY AUTOINCREMENT,applied_at TEXT,action TEXT,map_id INTEGER,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe_before TEXT,da_tobe TEXT,bp TEXT);\nCREATE TABLE pw_area_map(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe TEXT,applied_da_tobe TEXT,bp TEXT,ll_value TEXT,active INTEGER DEFAULT 1,source_order INTEGER,updated_at TEXT, kemendagri TEXT);\nCREATE TABLE pw_exclusions(id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,divisi TEXT NOT NULL,active INTEGER DEFAULT 1,note TEXT,created_at TEXT,updated_at TEXT);\nCREATE TABLE pw_pw_review(id INTEGER PRIMARY KEY AUTOINCREMENT,run_id INTEGER,map_id INTEGER,customer_code TEXT,customer_label TEXT,divisi TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,route_asis TEXT,week_asis TEXT,decision TEXT DEFAULT 'PW',exception_scope TEXT DEFAULT 'SEMENTARA',note TEXT,created_at TEXT,updated_at TEXT);\nCREATE TABLE pw_range_settings(setting_key TEXT PRIMARY KEY,b1 INTEGER,b2 INTEGER,b3 INTEGER,updated_at TEXT);\nCREATE TABLE pw_records(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,upload_id INTEGER,source_row INTEGER,customer_code TEXT,customer_label TEXT,customer_tobe_code TEXT,customer_tobe_label TEXT,divisi TEXT,depo TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,rute_tobe TEXT,pekan_tobe TEXT,reason TEXT,status TEXT,raw_json TEXT);\nCREATE TABLE pw_runs(id INTEGER PRIMARY KEY AUTOINCREMENT,created_at TEXT,run_type TEXT,total_candidates INTEGER DEFAULT 0,summary TEXT);\nCREATE TABLE pw_uploads(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,source_name TEXT,sheet_name TEXT,imported_at TEXT,row_count INTEGER DEFAULT 0);\nCREATE TABLE sales(da_code TEXT PRIMARY KEY,depo TEXT,area TEXT,team TEXT,urut TEXT,divisi TEXT,nama_da TEXT,display_order INTEGER, status_da TEXT DEFAULT '');\nCREATE TABLE sales_name_update_log(\n   id INTEGER PRIMARY KEY AUTOINCREMENT,da_code TEXT,old_name TEXT,new_name TEXT,\n   employee_code TEXT,source_file TEXT,report_date TEXT,updated_at TEXT\n  );\nCREATE TABLE master_kecamatan(id TEXT PRIMARY KEY,province TEXT,county TEXT,district TEXT,kemendagri TEXT,podes TEXT,depo_cover TEXT,village_count INTEGER,village_list TEXT,source_file TEXT,source_rows INTEGER,updated_at TEXT);\nCREATE TABLE traffic_asp(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT);\nCREATE TABLE traffic_asp_area(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT);\nCREATE TABLE traffic_asp_tobe(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT);\nCREATE TABLE traffic_asp_area_tobe(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT,kemendagri TEXT);\nCREATE TABLE traffic_da_cover(id TEXT PRIMARY KEY,depo TEXT,divisi TEXT,da_label TEXT,da_code TEXT,district_label TEXT,district_key TEXT,source_order INTEGER,updated_at TEXT);\nCREATE TABLE traffic_dbll_sample(id TEXT PRIMARY KEY,owner_id TEXT,depo TEXT,customer_code TEXT,customer_label TEXT,district_label TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe TEXT,route_asis TEXT,route_tobe TEXT,week_asis TEXT,week_tobe TEXT);\nCREATE TABLE traffic_plan_dbll_source(plan_id TEXT PRIMARY KEY,owner_id TEXT,source_file TEXT,rows_json TEXT NOT NULL,row_count INTEGER DEFAULT 0,imported_at TEXT);\nCREATE TABLE traffic_plans(id TEXT PRIMARY KEY,depo TEXT,plan_name TEXT,period_label TEXT,source_mode TEXT DEFAULT 'DUAL',target_min_da INTEGER DEFAULT 3,target_max_da INTEGER DEFAULT 4,km_same_district REAL DEFAULT 5,km_different_district REAL DEFAULT 10,status TEXT DEFAULT 'DRAFT',created_at TEXT,updated_at TEXT,reference_signature TEXT);\nCREATE TABLE traffic_plan_items(id TEXT PRIMARY KEY,plan_id TEXT NOT NULL,scenario TEXT NOT NULL,week_code TEXT NOT NULL,route_no INTEGER NOT NULL,asp_code TEXT,da_code TEXT NOT NULL,da_name TEXT,district_list TEXT,customer_count INTEGER DEFAULT 0,division_list TEXT,team_list TEXT,asp_candidates TEXT,asis_da TEXT,asis_route TEXT,asis_week TEXT,tobe_da TEXT,tobe_route TEXT,tobe_week TEXT,tobe_asp_code TEXT,locked INTEGER DEFAULT 0,sort_no INTEGER DEFAULT 0,notes TEXT,updated_at TEXT);\nCREATE INDEX idx_master_kecamatan_district ON master_kecamatan(district,county);\nCREATE INDEX idx_master_kecamatan_depo ON master_kecamatan(depo_cover,county,district);\nCREATE UNIQUE INDEX idx_master_kecamatan_kemendagri ON master_kecamatan(kemendagri) WHERE COALESCE(TRIM(kemendagri),'')<>'';\nCREATE INDEX idx_traffic_asp_depo ON traffic_asp(depo,active,display_order);\nCREATE INDEX idx_traffic_area_lookup ON traffic_asp_area(depo,district_key,asp_code);\nCREATE INDEX idx_traffic_asp_tobe_depo ON traffic_asp_tobe(depo,active,display_order);\nCREATE INDEX idx_traffic_area_tobe_lookup ON traffic_asp_area_tobe(depo,district_key,asp_code);\nCREATE INDEX idx_traffic_da_cover_lookup ON traffic_da_cover(depo,divisi,da_code,district_key);\nCREATE INDEX idx_traffic_plan_depo ON traffic_plans(depo,updated_at);\nCREATE INDEX idx_traffic_items_plan ON traffic_plan_items(plan_id,scenario,week_code,route_no,asp_code,sort_no);\nCREATE INDEX idx_traffic_items_da ON traffic_plan_items(plan_id,da_code,week_code,route_no);\nCREATE INDEX idx_traffic_dbll_sample_lookup ON traffic_dbll_sample(depo,route_asis,week_asis,customer_code);\nCREATE INDEX idx_traffic_dbll_source_plan ON traffic_plan_dbll_source(plan_id);\nCREATE INDEX idx_assign_customer ON assignments(customer_code);\nCREATE INDEX idx_assign_da ON assignments(da_code);\nCREATE INDEX idx_assign_depo_div ON assignments(depo,divisi);\nCREATE INDEX idx_assignments_pw_customer_div ON assignments(customer_code,divisi);\nCREATE INDEX idx_assignments_pw_route_summary ON assignments(depo,divisi,team,da_code,hp,minggu,kecamatan,customer_code);\nCREATE INDEX idx_assignments_pw_scope ON assignments(depo,divisi,team,hp,da_code,kecamatan,minggu);\nCREATE INDEX idx_customer_kec ON customers(kecamatan);\nCREATE INDEX idx_lpd_customer ON lpd_records(kd_customer);\nCREATE INDEX idx_lpd_customer_div_invoice ON lpd_records(kd_customer,divisi,tgl_faktur,nomor_faktur);\nCREATE INDEX idx_lpd_da ON lpd_records(kd_da);\nCREATE INDEX idx_lpd_da_asal ON lpd_records(da_asal);\nCREATE INDEX idx_lpd_depo_date ON lpd_records(source_depot,tgl_faktur);\nCREATE INDEX idx_lpd_division ON lpd_records(divisi);\nCREATE INDEX idx_lpd_invoice ON lpd_records(nomor_faktur);\nCREATE INDEX idx_lpd_site_invoice ON lpd_records(source_site,nomor_faktur);\nCREATE INDEX idx_pw_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id,customer_code,divisi,da_tobe,approval_status);\nCREATE INDEX idx_pw_area_active_scope ON pw_area_map(active,depo,divisi,team,kec2,id);\nCREATE UNIQUE INDEX idx_pw_area_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id);\nCREATE INDEX idx_pw_area_approval_status ON pw_area_adjustment_approval(approval_status,customer_code,divisi);\nCREATE INDEX idx_pw_area_key ON pw_area_map(divisi,team,kec2);\nCREATE UNIQUE INDEX idx_pw_exclusions_key ON pw_exclusions(customer_code,divisi);\nCREATE INDEX idx_pw_records_customer ON pw_records(customer_code,divisi);\nCREATE INDEX idx_pw_records_lookup_customer_latest ON pw_records(module,customer_code,id DESC);\nCREATE INDEX idx_pw_records_lookup_latest ON pw_records(module,customer_code,divisi,id DESC);\nCREATE INDEX idx_pw_records_module ON pw_records(module);\nCREATE INDEX idx_pw_review_run ON pw_pw_review(run_id,decision);\nCREATE INDEX idx_sales_pw_da_order ON sales(da_code,display_order);";
 let v95Client = null;
 let v95Session = null;
 let v95CloudReady = false;
@@ -20,7 +20,10 @@ let v95StandaloneRoutePlannerOnly = false;
 window.v95GetAccessContext = () => ({
   client: v95Client,
   session: v95Session,
-  access: v95AccessProfile
+  access: v95AccessProfile,
+  owner_id: v95AccessProfile?.owner_id || "",
+  ownerId: v95AccessProfile?.owner_id || "",
+  profile: v95AccessProfile
 });
 window.v95GetSupabaseClient = () => v95Client;
 
@@ -161,7 +164,15 @@ async function v95LoadRemoteTable(nextDb, table, index, total){
       let query=v95Client.from(table).select(cols.join(','));
       for(const col of meta.order)query=query.order(col,{ascending:true,nullsFirst:false});
       const {data,error}=await query.range(offset,offset+999);
-      if(error)throw new Error(`${table}: ${error.message}`);
+      if(error){
+        // The Worker deliberately denies tables outside this user's module grants.
+        // Keep the shared SQLite schema, but leave inaccessible module tables empty.
+        if(Number(error.status)===403){
+          console.info('V95: tabel dilewati karena modul tidak diizinkan:',table);
+          break;
+        }
+        throw new Error(`${table}: ${error.message}`);
+      }
       if(!data||!data.length)break;
       nextDb.run('BEGIN');
       try{
@@ -282,7 +293,7 @@ async function v95SyncChanges(){
   let pushCompleted=false;
   v95SyncPromise=(async()=>{
     const snapshot=rows('SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue ORDER BY id');
-    if(!snapshot.length){v95SetCloudStatus('Supabase tersambung · semua perubahan tersinkron',true);return;}
+    if(!snapshot.length){v95SetCloudStatus('Turso tersambung · semua perubahan tersinkron',true);return;}
     v95SetCloudStatus(`Mengirim ${snapshot.length.toLocaleString('id-ID')} perubahan…`,false);
     try{
       const groups=new Map();
@@ -301,7 +312,7 @@ async function v95SyncChanges(){
           const found=new Set(records.map(r=>String(r[meta.pk])));
           const vanished=group.filter(k=>!found.has(String(k)));
           if(vanished.length){const {error}=await v95Client.from(table).delete().in(meta.pk,vanished);if(error)throw new Error(`${table} cleanup: ${error.message}`);}
-          const payload=records.map(r=>({...r,owner_id:v95Session.user.id}));
+          const payload=records.map(r=>({...r,owner_id:(v95AccessProfile?.owner_id||v95Session.user.id)}));
           for(const batch of v95Chunks(payload,100)){
             const {error}=await v95Client.from(table).upsert(batch,{onConflict:meta.pk});
             if(error)throw new Error(`${table} upsert: ${error.message}`);
@@ -320,7 +331,7 @@ async function v95SyncChanges(){
       }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
       await v95OriginalPersist();
       pushCompleted=true;
-      v95SetCloudStatus('Supabase tersambung · semua perubahan tersinkron',true);
+      v95SetCloudStatus('Turso tersambung · semua perubahan tersinkron',true);
     }catch(e){
       // Queue has deliberately not been cleared on failure. Retrying is idempotent.
       v95SetCloudStatus('Belum tersinkron · '+(e.message||String(e)),false);
@@ -356,17 +367,17 @@ function v95SetOnlineReady(session, assignmentCount, fromCache){
   const refresh=document.getElementById('v95RefreshData');if(refresh)refresh.disabled=false;
   v95SetCloudStatus(fromCache
     ?`IndexedDB aktif · ${Number(assignmentCount||0).toLocaleString('id-ID')} penugasan · cek cloud berjalan di latar belakang`
-    :'Baseline Supabase selesai · cache lokal tersimpan',true);
+    :'Baseline Turso selesai · cache lokal tersimpan',true);
   const runtime=document.getElementById('runtimeStatus');
   if(runtime)runtime.textContent=fromCache
-    ?'Aplikasi dibuka dari IndexedDB. Pemeriksaan perubahan Supabase berjalan di latar belakang.'
-    :'Data awal diambil dari Supabase dan disimpan ke IndexedDB untuk pembukaan berikutnya.';
+    ?'Aplikasi dibuka dari IndexedDB. Pemeriksaan perubahan Turso berjalan melalui polling saat aplikasi aktif.'
+    :'Data awal diambil dari Turso dan disimpan ke IndexedDB untuk pembukaan berikutnya.';
   v95StartRealtimeSync();
   const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
   const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=true;
   const about=document.getElementById('dbDetails');
   if(about){
-    const tag='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
+    const tag='<p><b>Sumber utama:</b> Turso Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
     if(!about.innerHTML.includes('Cache browser'))about.innerHTML+=tag;
   }
   // Paint the dashboard explicitly after IndexedDB/Supabase is ready.
@@ -394,6 +405,14 @@ function v95EnsureLocalSchema(candidate){
     .replace(/\bCREATE\s+UNIQUE\s+INDEX\s+/gi,'CREATE UNIQUE INDEX IF NOT EXISTS ')
     .replace(/\bCREATE\s+INDEX\s+/gi,'CREATE INDEX IF NOT EXISTS ');
   candidate.exec(safeSchema);
+  // Older IndexedDB caches already have these DB LL tables but without the
+  // cloud tenant column. Add it in place; preserve every imported DB LL row.
+  for(const table of ['traffic_dbll_sample','traffic_plan_dbll_source']){
+    const exists=rowsFromDb(candidate,"SELECT 1 AS yes FROM sqlite_master WHERE type='table' AND name=?",[table]).length>0;
+    if(!exists)continue;
+    const cols=rowsFromDb(candidate,'PRAGMA table_info("'+table+'")').map(x=>String(x.name));
+    if(!cols.includes('owner_id'))candidate.run('ALTER TABLE "'+table+'" ADD COLUMN owner_id TEXT');
+  }
   const after=Number(rowsFromDb(candidate,"SELECT COUNT(*) AS n FROM sqlite_master WHERE type IN ('table','index')")[0]?.n||0);
   return after>before;
 }
@@ -436,7 +455,7 @@ async function v95TryRestoreLocalCache(session){
   }catch(e){
     try{candidate?.close()}catch(_){}
     v95CacheRestoreReason='snapshot lama tidak kompatibel: '+(e.message||String(e));
-    console.warn('Cache lokal belum kompatibel; baseline Supabase diperlukan:',e.message||e);
+    console.warn('Cache lokal belum kompatibel; baseline Supabase Auth diperlukan:',e.message||e);
     return null;
   }
 }
@@ -462,7 +481,7 @@ function v95IsMissingSyncTable(error){
 }
 async function v95ReadCloudHighWater(){
   if(!v95Client||!v95Session)return null;
-  const {data,error}=await v95Client.from('v95_sync_changes').select('id').eq('owner_id',v95Session.user.id).order('id',{ascending:false}).limit(1);
+  const {data,error}=await v95Client.from('v95_sync_changes').select('id').eq('owner_id',v95AccessProfile?.owner_id||v95Session.user.id).order('id',{ascending:false}).limit(1);
   if(error){if(v95IsMissingSyncTable(error)){v95CloudDeltaAvailable=false;return null;}throw new Error('Membaca penanda sinkronisasi: '+error.message);}
   v95CloudDeltaAvailable=true;
   return Number(data?.[0]?.id||0);
@@ -476,9 +495,9 @@ async function v95PullCloudChanges(afterId=null){
   let cursor=Math.max(0,Number(afterId)||0),readCursor=cursor;
   const latest=new Map();
   let externalChanged=false;
-  const externalTables=new Set(['customer_photos','customer_survey_history','customer_survey_entries','app_settings']);
+  const externalTables=new Set(['customer_photos','customer_survey_history','customer_survey_entries','app_settings','traffic_asp_tobe','traffic_asp_area_tobe']);
   for(;;){
-    let query=v95Client.from('v95_sync_changes').select('id,table_name,pk_value,operation').eq('owner_id',v95Session.user.id).gt('id',readCursor).order('id',{ascending:true}).limit(1000);
+    let query=v95Client.from('v95_sync_changes').select('id,table_name,pk_value,operation').eq('owner_id',v95AccessProfile?.owner_id||v95Session.user.id).gt('id',readCursor).order('id',{ascending:true}).limit(1000);
     const {data,error}=await query;
     if(error){if(v95IsMissingSyncTable(error)){v95CloudDeltaAvailable=false;return {available:false,applied:0,cursor};}throw new Error('Mengambil perubahan cloud: '+error.message);}
     if(!data?.length)break;
@@ -546,6 +565,110 @@ async function v95PullCloudChanges(afterId=null){
   v95CloudDeltaAvailable=true;
   return {available:true,applied,externalChanged,cursor:readCursor};
 }
+const V95_MODULE_BACKFILL_TABLES=[
+  'master_kecamatan',
+  'traffic_asp','traffic_asp_area','traffic_asp_tobe','traffic_asp_area_tobe',
+  'traffic_da_cover','traffic_dbll_sample','traffic_plan_dbll_source',
+  'traffic_plans','traffic_plan_items'
+];
+function v95ModuleBackfillMarker(table){return 'turso_module_backfill_v1:'+table;}
+function v95GetQueueOperation(table,pk){
+  return rows('SELECT op FROM _v95_change_queue WHERE table_name=? AND pk_json=? LIMIT 1',[table,JSON.stringify(pk)])[0]?.op||'';
+}
+function v95QueueLocalRow(table,pk,operation='U'){
+  db.run(
+    "INSERT INTO _v95_change_queue(table_name,pk_json,op,revision) VALUES(?,?,?,1) "+
+    "ON CONFLICT(table_name,pk_json) DO UPDATE SET op=excluded.op,revision=_v95_change_queue.revision+1",
+    [table,JSON.stringify(pk),operation]
+  );
+}
+function v95RowUpdatedAt(row){
+  return Date.parse(row?.updated_at||row?.imported_at||row?.created_at||'')||0;
+}
+function v95RowsEqualForCloud(table,local,remote){
+  const columns=rows('PRAGMA table_info("'+table+'")').map(x=>String(x.name));
+  return columns.every(column=>String(local?.[column]??'')===String(remote?.[column]??''));
+}
+async function v95BackfillNewModuleTables(){
+  if(!db||!v95Client||!v95Session||!v95CloudReady)return {tables:0,downloaded:0,queued:0,skipped:0};
+  const owner=String(v95AccessProfile?.owner_id||v95Session.user.id);
+  let tables=0,downloaded=0,queued=0,skipped=0,localOnlyKept=0,changed=false;
+  for(const table of V95_MODULE_BACKFILL_TABLES){
+    const marker=v95ModuleBackfillMarker(table);
+    if(rows('SELECT 1 AS yes FROM _v95_local_meta WHERE key=? AND value=? LIMIT 1',[marker,'1']).length)continue;
+    const meta=V95_TABLES[table];
+    if(!meta)continue;
+    const localColumns=rows('PRAGMA table_info("'+table+'")').map(x=>String(x.name));
+    if(!localColumns.includes(meta.pk))continue;
+    const cloudIds=new Set();
+    let offset=0,tableFetched=0;
+    try{
+      for(;;){
+        const query=v95Client.from(table).select('*').eq('owner_id',owner)
+          .order(meta.pk,{ascending:true}).range(offset,offset+199);
+        const {data,error}=await query;
+        if(error){
+          if(Number(error.status)===403){skipped++;throw Object.assign(new Error('Akses modul belum diberikan'),{code:'MODULE_FORBIDDEN'});}
+          throw new Error(table+': '+error.message);
+        }
+        const batch=Array.isArray(data)?data:[];
+        if(!batch.length)break;
+        db.run('BEGIN');
+        try{
+          for(const remote of batch){
+            const pk=remote[meta.pk];
+            const key=String(pk);
+            cloudIds.add(key);
+            const queueOp=v95GetQueueOperation(table,pk);
+            if(queueOp){continue;}
+            const local=rows('SELECT * FROM "'+table+'" WHERE "'+meta.pk+'"=? LIMIT 1',[pk])[0];
+            if(local&&v95RowsEqualForCloud(table,local,remote))continue;
+            if(local&&v95RowUpdatedAt(local)>v95RowUpdatedAt(remote)){
+              v95QueueLocalRow(table,pk,'U');
+              queued++;continue;
+            }
+            const values=localColumns.map(column=>remote[column]===undefined?null:remote[column]);
+            db.run(
+              'INSERT OR REPLACE INTO "'+table+'" ('+localColumns.map(c=>'"'+c+'"').join(',')+') VALUES ('+localColumns.map(()=>'?').join(',')+')',
+              values
+            );
+            db.run('DELETE FROM _v95_change_queue WHERE table_name=? AND pk_json=?',[table,JSON.stringify(pk)]);
+            downloaded++;changed=true;
+          }
+          db.run('COMMIT');
+        }catch(error){try{db.run('ROLLBACK')}catch(_){}throw error;}
+        tableFetched+=batch.length;
+        offset+=batch.length;
+        if(batch.length<200)break;
+      }
+    }catch(error){
+      if(error?.code==='MODULE_FORBIDDEN')continue;
+      console.warn('[V95] Backfill Turso tertunda untuk '+table+':',error.message||error);
+      continue;
+    }
+
+    // Preserve local-only rows from an older cache, but do not automatically
+    // resurrect a row that may have been deleted in Turso before this browser's
+    // sync cursor was initialized. A user can resolve such a local-only record
+    // explicitly through its module after reviewing the cloud state.
+    const localRowsForTable=rows('SELECT "'+meta.pk+'" AS pk FROM "'+table+'"');
+    for(const item of localRowsForTable){
+      const pk=item.pk,key=String(pk);
+      if(!cloudIds.has(key)&&!v95GetQueueOperation(table,pk))localOnlyKept++;
+    }
+    db.run('INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES(?,?)',[marker,'1']);
+    tables++;
+    console.info('[V95] Turso module backfill:',table,'cloud rows',tableFetched);
+  }
+  if(changed)await v95OriginalPersist();
+  if(queued){
+    try{await v95SyncChanges();}
+    catch(error){console.warn('[V95] Baris modul lokal tetap dalam antrean Turso:',error.message||error);}
+  }
+  if(changed||tables)await v95OriginalPersist();
+  return {tables,downloaded,queued,skipped,localOnlyKept};
+}
+
 async function v95RunBackgroundSync(reason='startup'){
   if(!v95CloudReady||!v95Session||!v95Client||!db)return {available:false,applied:0};
   if(v95DeltaSyncPromise)return v95DeltaSyncPromise;
@@ -555,28 +678,46 @@ async function v95RunBackgroundSync(reason='startup'){
       // the pull that follows advances the local cursor without a full download.
       await v95SyncChanges();
       let cursor=v95GetLocalCloudCursor();
-      if(cursor===null)cursor=0;
+      if(cursor===null){
+        cursor=await v95ReadCloudHighWater();
+        if(cursor===null)cursor=0;
+        v95SaveLocalCloudCursor(cursor);
+      }
       const result=await v95PullCloudChanges(cursor);
+      const backfill=await v95BackfillNewModuleTables();
+      if(backfill.tables||backfill.downloaded||backfill.queued||backfill.localOnlyKept){
+        console.info('[V95] Hasil backfill tabel modul Turso:',backfill);
+        if(backfill.localOnlyKept)console.warn('[V95] Ada baris modul lokal yang tidak ditemukan di Turso; data dipertahankan lokal dan tidak otomatis diunggah untuk mencegah menghidupkan kembali data yang mungkin telah dihapus di cloud.');
+        if(backfill.downloaded||backfill.queued){
+          const active=document.querySelector('.page.active')?.id;
+          if(['masterKecamatanPage','masterAspPage','trafficPage','routePlannerPage'].includes(active)){
+            try{setPage(active);}catch(error){console.warn('Refresh halaman modul setelah backfill:',error.message||error);}
+          }
+        }
+      }
       if(!result.available){
-        v95SetCloudStatus('Online · cache lokal aktif · jalankan migrasi sinkronisasi V95 untuk update cloud otomatis',false);
+        v95SetCloudStatus('Turso terhubung · log sinkronisasi belum tersedia pada database ini.',false);
         return result;
       }
       const status=result.applied
         ?`Online · ${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan`
-        :result.externalChanged?'Online · metadata foto/survey diperbarui dari Supabase':'Online · cache lokal tersinkron dengan Supabase';
+        :result.externalChanged?'Online · metadata foto/survey diperbarui dari Turso':'Online · cache lokal tersinkron dengan Turso';
       v95SetCloudStatus(status,true);
       const runtime=document.getElementById('runtimeStatus');
       if(runtime)runtime.textContent=result.applied
         ?`${result.applied.toLocaleString('id-ID')} perubahan terbaru Supabase diterapkan ke cache IndexedDB.`
         :'Cache IndexedDB sudah diperiksa; tidak ada perubahan cloud baru.';
-      if(result.externalChanged){v95DashboardCache.at=0;}
+      if(result.externalChanged){
+        v95DashboardCache.at=0;
+        try{await window.v95MasterAspReloadFromCloud?.();}catch(error){console.warn('Refresh Master ASP dari Turso:',error.message||error);}
+      }
       if(result.applied){window.__v95BaseFiltersReady=false;}
       if((result.applied||result.externalChanged)&&document.getElementById('dashboard')?.classList.contains('active')){
         try{dashboard();}catch(e){console.warn('Refresh dashboard setelah sync:',e.message||e);}
       }
       if(result.applied){
         const active=document.querySelector('.page.active')?.id;
-        if(['customers','sales','cover','routeRecap'].includes(active)){
+        if(['customers','sales','cover','routeRecap','masterKecamatanPage','masterAspPage','trafficPage','routePlannerPage'].includes(active)){
           try{setPage(active);}catch(e){console.warn('Refresh modul setelah sinkronisasi:',e.message||e);}
         }else if(active==='inputSurveyPage'){
           try{v95FieldOpenPage();}catch(e){console.warn('Refresh Input Survey setelah sinkronisasi:',e.message||e);}
@@ -600,6 +741,15 @@ function v95ScheduleBackgroundSync(delay=900,reason='scheduled'){
   },delay);
 }
 function v95StartRealtimeSync(){
+  if(V95_CFG.TURSO_WORKER_URL){
+    if(v95RealtimeChannel){
+      try{v95Client?.removeChannel(v95RealtimeChannel)?.catch?.(()=>{});}catch(_){}
+      v95RealtimeChannel=null;
+    }
+    // The Worker bridge currently uses authenticated polling; do not present
+    // a stub Realtime channel as a live subscription.
+    return;
+  }
   if(!v95Client||!v95Session||!v95CloudReady||!v95Client.channel)return;
   try{
     if(v95RealtimeChannel){v95Client.removeChannel(v95RealtimeChannel).catch(()=>{});v95RealtimeChannel=null;}
@@ -635,6 +785,90 @@ async function v95FetchFullRemoteDatabase(){
     return {database:nextDb,total};
   }catch(e){try{nextDb.close()}catch(_){}throw e;}
 }
+function v95CopyLocalOnlyTables(sourceDb,targetDb){
+  const shared=new Set([...Object.keys(V95_TABLES),'_v95_change_queue','_v95_local_meta']);
+  const quoteName=name=>'"'+String(name).replace(/"/g,'""')+'"';
+  const tables=rowsFromDb(sourceDb,"SELECT name,sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
+  let copiedTables=0,copiedRows=0;
+  for(const table of tables){
+    const name=String(table.name||'');
+    if(!name||shared.has(name)||!table.sql)continue;
+    const exists=rowsFromDb(targetDb,"SELECT 1 AS yes FROM sqlite_master WHERE type='table' AND name=?",[name]).length>0;
+    if(exists)continue;
+    targetDb.exec(table.sql);
+    const columns=rowsFromDb(sourceDb,'PRAGMA table_info('+quoteName(name)+')').map(x=>String(x.name));
+    if(columns.length){
+      const read=sourceDb.prepare('SELECT * FROM '+quoteName(name));
+      const write=targetDb.prepare('INSERT OR REPLACE INTO '+quoteName(name)+' ('+columns.map(quoteName).join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')');
+      try{
+        while(read.step()){
+          const row=read.getAsObject();
+          write.run(columns.map(col=>row[col]===undefined?null:row[col]));
+          copiedRows++;
+        }
+      }finally{read.free();write.free();}
+    }
+    const indexes=rowsFromDb(sourceDb,"SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL",[name]);
+    for(const index of indexes)if(index.sql)targetDb.exec(index.sql);
+    const triggers=rowsFromDb(sourceDb,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? AND sql IS NOT NULL",[name]);
+    for(const trigger of triggers){
+      if(trigger.sql&&!String(trigger.name||'').startsWith('v95q_'))targetDb.exec(trigger.sql);
+    }
+    copiedTables++;
+  }
+  return {tables:copiedTables,rows:copiedRows};
+}
+
+function v95MergeLegacyModuleRows(sourceDb,targetDb){
+  const candidates=['master_kecamatan','traffic_asp','traffic_asp_area','traffic_asp_tobe','traffic_asp_area_tobe','traffic_da_cover','traffic_dbll_sample','traffic_plan_dbll_source','traffic_plans','traffic_plan_items'];
+  const quoteName=name=>'"'+String(name).replace(/"/g,'""')+'"';
+  let mergedTables=0,mergedRows=0,cloudPreferred=0;
+  for(const table of candidates){
+    const sourceExists=rowsFromDb(sourceDb,"SELECT 1 AS yes FROM sqlite_master WHERE type='table' AND name=?",[table]).length>0;
+    const targetExists=rowsFromDb(targetDb,"SELECT 1 AS yes FROM sqlite_master WHERE type='table' AND name=?",[table]).length>0;
+    if(!sourceExists||!targetExists)continue;
+    const pk=V95_TABLES[table]?.pk;
+    if(!pk)continue;
+    const sourceColumns=rowsFromDb(sourceDb,'PRAGMA table_info('+quoteName(table)+')').map(x=>String(x.name));
+    const targetColumns=rowsFromDb(targetDb,'PRAGMA table_info('+quoteName(table)+')').map(x=>String(x.name));
+    const columns=sourceColumns.filter(c=>targetColumns.includes(c));
+    if(!columns.includes(pk))continue;
+    const read=sourceDb.prepare('SELECT * FROM '+quoteName(table));
+    const write=targetDb.prepare('INSERT OR REPLACE INTO '+quoteName(table)+' ('+columns.map(quoteName).join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')');
+    let tableMerged=0;
+    try{
+      while(read.step()){
+        const local=read.getAsObject();
+        const existing=rowsFromDb(targetDb,'SELECT * FROM '+quoteName(table)+' WHERE '+quoteName(pk)+'=? LIMIT 1',[local[pk]])[0];
+        let shouldMerge=!existing;
+        if(existing){
+          const changed=columns.some(col=>String(local[col]??'')!==String(existing[col]??''));
+          if(changed){
+            const localTime=Date.parse(local.updated_at||local.created_at||local.imported_at||'')||0;
+            const cloudTime=Date.parse(existing.updated_at||existing.created_at||'')||0;
+            if(localTime>cloudTime)shouldMerge=true;
+            else cloudPreferred++; // equal or missing timestamps: preserve the current cloud value
+          }
+        }
+        if(shouldMerge){
+          write.run(columns.map(col=>local[col]===undefined?null:local[col]));
+          tableMerged++;
+          mergedRows++;
+        }
+      }
+    }finally{read.free();write.free();}
+    if(tableMerged)mergedTables++;
+  }
+  return {tables:mergedTables,rows:mergedRows,cloudPreferred};
+}
+
+function v95TursoCacheBackendKey(session){
+  return 'cdsV95CacheBackend:'+String(session?.user?.id||'');
+}
+function v95MarkTursoCacheBackend(session){
+  if(!V95_CFG.TURSO_WORKER_URL)return;
+  try{localStorage.setItem(v95TursoCacheBackendKey(session),'turso-worker-v1');}catch(e){console.warn('Simpan penanda backend cache:',e.message||e);}
+}
 async function v95BootSession(session){
   v95Session=session;
   v95AccessProfile=null;
@@ -645,28 +879,25 @@ async function v95BootSession(session){
   v95ShowAuthWall(true);
   document.getElementById('v95LoginForm').style.display='none';
   document.getElementById('v95LoadProgress').style.display='block';
-  v95SetLoadProgress(2,'Memverifikasi hak akses pengguna…');
   if(db){try{db.close()}catch(_){}db=null;}
   try{
     const profile=await v95LoadCurrentAccess(session);
-    const routePlannerOnly = v95IsRoutePlannerOnly(profile);
-    const noAllowedModules = v95IsUserWithoutModules(profile);
-    console.info('[CustomerStudio V20.12.22] startup access decision:', {
-      role: profile.role,
-      allowed_modules: profile.allowed_modules,
-      routePlannerOnly,
-      noAllowedModules
+    const routePlannerOnly=v95IsRoutePlannerOnly(profile);
+    const noAllowedModules=v95IsUserWithoutModules(profile);
+    console.info('[CustomerStudio V95] startup access decision:',{
+      role:profile.role,allowed_modules:profile.allowed_modules,routePlannerOnly,noAllowedModules
     });
-    if(routePlannerOnly || noAllowedModules){
-      v95EnterNoDatabaseMode(profile);
-      return;
-    }
-    // Only users who can open database-backed modules reach this point.
+    if(routePlannerOnly||noAllowedModules){v95EnterNoDatabaseMode(profile);return;}
+
     const cached=await v95TryRestoreLocalCache(session);
-    if(cached){
+    const backendKey=v95TursoCacheBackendKey(session);
+    let cacheBackendReady=!V95_CFG.TURSO_WORKER_URL;
+    try{cacheBackendReady=cacheBackendReady||localStorage.getItem(backendKey)==='turso-worker-v1';}catch(_){}
+    
+    if(cached&&cacheBackendReady){
       db=cached.database;
       const queueUpgraded=v95InstallChangeQueue(db);
-      v95SetLoadProgress(65,`Membuka cache lokal: ${cached.assignmentCount.toLocaleString('id-ID')} penugasan…`);
+      v95SetLoadProgress(65,'Membuka cache lokal: '+cached.assignmentCount.toLocaleString('id-ID')+' penugasan…');
       afterOpen();
       if(cached.schemaUpgraded||queueUpgraded){
         v95SetLoadProgress(82,'Menyimpan peningkatan cache lokal…');
@@ -676,24 +907,81 @@ async function v95BootSession(session){
       v95CloudReady=true;
       v95SetOnlineReady(session,cached.assignmentCount,true);
       window.v95ApplyUserAccessUi?.(profile);
-      // Do not make the login wait for the cloud round trip. The local DB is
-      // already usable; pending edits are pushed and cloud deltas pulled lazily.
       v95ScheduleBackgroundSync(700,'cache-open');
       return;
     }
 
-    // First use on this browser/account (or an incompatible/other-owner cache):
-    // get the changelog high-water mark before the one-time full snapshot.
-    v95SetLoadProgress(4,(v95CacheRestoreReason?'Cache lokal dilewati: '+v95CacheRestoreReason+'. ':'Cache lokal belum tersedia. ')+'Mengambil database awal dari Supabase…');
+    // One-time safe switch from a legacy Supabase cache to the Turso backend.
+    // Preserve its pending local changes first; then replace the snapshot from Turso.
+    if(cached&&!cacheBackendReady){
+      const legacyDb=cached.database;
+      db=legacyDb;
+      v95InstallChangeQueue(db);
+      v95SetLoadProgress(8,'Menyiapkan perpindahan cache lama ke Turso…');
+      try{
+        v95Hydrating=false;
+        v95CloudReady=true;
+        const pending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+        if(pending){
+          v95SetLoadProgress(12,'Mengirim '+pending.toLocaleString('id-ID')+' perubahan lokal yang belum tersinkron…');
+          await v95SyncChanges();
+        }
+        v95Hydrating=true;
+        v95CloudReady=false;
+        const baselineCursor=await v95ReadCloudHighWater();
+        v95SetLoadProgress(18,'Menyelaraskan seluruh database dari Turso untuk pertama kali…');
+        const fresh=await v95FetchFullRemoteDatabase();
+        const localOnly=v95CopyLocalOnlyTables(legacyDb,fresh.database);
+        db=fresh.database;
+        v95InstallChangeQueue(db);
+        const moduleMerge=v95MergeLegacyModuleRows(legacyDb,db);
+        v95SetLoadProgress(93,'Baseline Turso diterima: '+fresh.total.toLocaleString('id-ID')+' baris · '+localOnly.tables+' tabel lokal dipertahankan · '+moduleMerge.rows+' perubahan modul lokal dijaga. Menyiapkan Dashboard…');
+        afterOpen();
+        await v95OriginalPersist();
+        try{legacyDb.close();}catch(_){}
+        v95MarkTursoCacheBackend(session);
+        v95Hydrating=false;
+        v95CloudReady=true;
+        const assignmentCount=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
+        v95SetOnlineReady(session,assignmentCount,false);
+        window.v95ApplyUserAccessUi?.(profile);
+        if(baselineCursor!==null){
+          try{
+            const delta=await v95PullCloudChanges(baselineCursor);
+            if(delta.available)v95SaveLocalCloudCursor(delta.cursor);
+          }catch(e){
+            console.warn('Perubahan selama baseline Turso akan diambil ulang:',e.message||e);
+            v95ScheduleBackgroundSync(1200,'turso-baseline-retry');
+          }
+        }
+        if(moduleMerge.rows)v95ScheduleBackgroundSync(700,'legacy-module-table-migration');
+        return;
+      }catch(migrationError){
+        if(db&&db!==legacyDb){try{db.close()}catch(_){}}
+        db=legacyDb;
+        v95Hydrating=false;
+        v95CloudReady=true;
+        try{afterOpen();}catch(_){}
+        v95SetOnlineReady(session,cached.assignmentCount,true);
+        window.v95ApplyUserAccessUi?.(profile);
+        v95SetCloudStatus('Cache lama tetap aman · penyelarasan awal Turso tertunda: '+(migrationError.message||migrationError),false);
+        console.warn('Perpindahan backend Turso ditunda; cache lama dipertahankan:',migrationError);
+        return;
+      }
+    }
+
+    // No compatible cache exists: first-use full snapshot from the current cloud backend.
+    v95SetLoadProgress(4,(v95CacheRestoreReason?'Cache lokal dilewati: '+v95CacheRestoreReason+'. ':'Cache lokal belum tersedia. ')+'Mengambil database awal dari Turso…');
     let baselineCursor=null;
     try{baselineCursor=await v95ReadCloudHighWater();}
-    catch(e){console.warn('Penanda sinkronisasi cloud belum dapat dibaca:',e.message||e);}
+    catch(e){console.warn('Penanda sinkronisasi Turso belum dapat dibaca:',e.message||e);}
     const fresh=await v95FetchFullRemoteDatabase();
     db=fresh.database;
-    const queueUpgraded=v95InstallChangeQueue(db);
-    v95SetLoadProgress(93,`Data awal diterima: ${fresh.total.toLocaleString('id-ID')} baris. Menyiapkan Dashboard…`);
+    v95InstallChangeQueue(db);
+    v95SetLoadProgress(93,'Data awal Turso diterima: '+fresh.total.toLocaleString('id-ID')+' baris. Menyiapkan Dashboard…');
     afterOpen();
     await v95OriginalPersist();
+    v95MarkTursoCacheBackend(session);
     v95Hydrating=false;
     v95CloudReady=true;
     const assignmentCount=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
@@ -703,19 +991,18 @@ async function v95BootSession(session){
       try{
         const delta=await v95PullCloudChanges(baselineCursor);
         if(delta.available)v95SaveLocalCloudCursor(delta.cursor);
-      }catch(e){console.warn('Perubahan saat baseline akan disinkronkan ulang:',e.message||e);v95ScheduleBackgroundSync(900,'baseline-retry');}
-    }else{
-      // Keep the local cursor unset when the sync migration was not visible at
-      // baseline start. Once installed, the next delta pass will replay all
-      // changes captured since migration installation rather than skip a race.
+      }catch(e){
+        console.warn('Perubahan saat baseline Turso akan disinkronkan ulang:',e.message||e);
+        v95ScheduleBackgroundSync(1200,'baseline-retry');
+      }
     }
   }catch(e){
     v95Hydrating=false;v95CloudReady=false;
-    try{db?.close()}catch(_){} db=null;
+    try{db?.close()}catch(_){}db=null;
     document.getElementById('v95LoginForm').style.display='block';
     document.getElementById('v95LoadProgress').style.display='none';
-    v95SetAuthStatus('Gagal menyiapkan database: '+(e.message||String(e))+'\nData Supabase tidak dihapus. Cache lama tetap dipertahankan jika ada.',true);
-    console.error('V95 cloud boot failed:',e);
+    v95SetAuthStatus('Gagal menyiapkan database: '+(e.message||String(e))+'\\nCache lokal lama tetap dipertahankan jika tersedia.',true);
+    console.error('V95 Turso boot failed:',e);
     throw e;
   }
 }
@@ -725,12 +1012,232 @@ async function v95RefreshCloudDatabase(){
   if(button){button.disabled=true;button.textContent='Memeriksa perubahan…';}
   try{
     const result=await v95RunBackgroundSync('manual');
-    if(!result.available)throw new Error('Sinkronisasi delta belum aktif. Jalankan V95_LocalFirst_Sync_Migration.sql satu kali di Supabase.');
+    if(!result.available)throw new Error('Log perubahan Turso belum tersedia atau tidak dapat dibaca oleh Worker.');
     toast(result.applied?`${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan.`:'Data sudah terbaru. Tidak perlu mengunduh ulang assignments.');
   }finally{
     if(button){button.disabled=!v95CloudReady;button.textContent='↻ Periksa update';}
   }
 }
+
+function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
+  const base = String(workerUrl || "").replace(/\/+$/, "");
+  if (!base) return authClient;
+
+  async function request(path, method = "POST", body = null) {
+    try {
+      const { data: sessionData, error: sessionError } = await authClient.auth.getSession();
+      if (sessionError) throw sessionError;
+      const token = sessionData?.session?.access_token;
+      if (!token) throw new Error("Sesi login Supabase tidak tersedia.");
+      const response = await fetch(base + path, {
+        method,
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json"
+        },
+        ...(body === null ? {} : { body: JSON.stringify(body) })
+      });
+      let payload = {};
+      try { payload = await response.json(); } catch (_) {}
+      if (!response.ok) {
+        const error = new Error(payload.error || ("Worker HTTP " + response.status));
+        error.status = response.status;
+        error.code = payload.code || "WORKER_ERROR";
+        return { data: null, error, count: payload.count ?? null, status: response.status };
+      }
+      return { data: payload, error: null, count: payload.count ?? null, status: response.status };
+    } catch (error) {
+      return {
+        data: null,
+        error: { message: error?.message || String(error), code: error?.code || "NETWORK_ERROR", status: error?.status || 0 },
+        count: null,
+        status: 0
+      };
+    }
+  }
+
+  class TursoQuery {
+    constructor(table) {
+      this.table = String(table);
+      this.columns = "*";
+      this.filters = [];
+      this.orders = [];
+      this.limitValue = 100;
+      this.offsetValue = 0;
+      this.countMode = null;
+      this.headOnly = false;
+      this.singleMode = "";
+      this.operation = "select";
+      this.payload = null;
+      this.onConflict = null;
+    }
+    select(columns = "*", options = {}) {
+      this.columns = String(columns || "*").trim() || "*";
+      this.countMode = options?.count || this.countMode;
+      this.headOnly = options?.head === true || this.headOnly;
+      return this;
+    }
+    eq(column, value) { this.filters.push({column, op:"eq", value}); return this; }
+    neq(column, value) { this.filters.push({column, op:"neq", value}); return this; }
+    gt(column, value) { this.filters.push({column, op:"gt", value}); return this; }
+    gte(column, value) { this.filters.push({column, op:"gte", value}); return this; }
+    lt(column, value) { this.filters.push({column, op:"lt", value}); return this; }
+    lte(column, value) { this.filters.push({column, op:"lte", value}); return this; }
+    like(column, value) { this.filters.push({column, op:"like", value}); return this; }
+    ilike(column, value) { this.filters.push({column, op:"ilike", value}); return this; }
+    is(column, value) { this.filters.push({column, op:"is", value}); return this; }
+    in(column, values) { this.filters.push({column, op:"in", value:Array.isArray(values)?values:[]}); return this; }
+    match(values = {}) {
+      for (const [column, value] of Object.entries(values || {})) this.eq(column, value);
+      return this;
+    }
+    order(column, options = {}) {
+      this.orders.push({column, direction:options?.ascending === false ? "desc" : "asc"});
+      return this;
+    }
+    limit(value) {
+      this.limitValue = Math.max(1, Math.min(1000, Number(value) || 100));
+      return this;
+    }
+    range(from, to) {
+      const start = Math.max(0, Number(from) || 0);
+      const end = Math.max(start, Number(to) || start);
+      this.offsetValue = start;
+      this.limitValue = Math.max(1, Math.min(1000, end - start + 1));
+      return this;
+    }
+    maybeSingle() { this.singleMode = "maybe"; return this; }
+    single() { this.singleMode = "single"; return this; }
+    insert(rows) { this.operation = "insert"; this.payload = rows; return this; }
+    upsert(rows, options = {}) {
+      this.operation = "upsert";
+      this.payload = rows;
+      this.onConflict = options?.onConflict || null;
+      return this;
+    }
+    update(values) { this.operation = "update"; this.payload = values; return this; }
+    delete() { this.operation = "delete"; return this; }
+    async execute() {
+      const columns = this.columns === "*" ? undefined : this.columns.split(",").map(x => x.trim()).filter(Boolean);
+      let response;
+      const tablePath = encodeURIComponent(this.table);
+      if (this.operation === "select") {
+        response = await request("/v1/data/" + tablePath + "/search", "POST", {
+          columns,
+          filters: this.filters,
+          order: this.orders,
+          limit: this.limitValue,
+          offset: this.offsetValue,
+          count: this.countMode,
+          head: this.headOnly
+        });
+      } else if (this.operation === "insert") {
+        const rows = Array.isArray(this.payload) ? this.payload : [this.payload];
+        response = await request("/v1/data/" + tablePath + "/insert", "POST", {rows});
+      } else if (this.operation === "upsert") {
+        const rows = Array.isArray(this.payload) ? this.payload : [this.payload];
+        response = await request("/v1/data/" + tablePath + "/bulk-upsert", "POST", {rows, onConflict:this.onConflict});
+      } else if (this.operation === "update") {
+        response = await request("/v1/data/" + tablePath + "/bulk-update", "POST", {values:this.payload, filters:this.filters});
+      } else {
+        response = await request("/v1/data/" + tablePath + "/bulk-delete-filter", "POST", {filters:this.filters});
+      }
+
+      if (response.error) return {data:null,error:response.error,count:response.count,status:response.status};
+      let data = this.operation === "select" ? (response.data?.data || []) : (response.data?.data || null);
+      const count = response.data?.count ?? response.count ?? null;
+
+      if (this.singleMode) {
+        if (!Array.isArray(data)) data = data == null ? [] : [data];
+        if (this.singleMode === "single" && data.length !== 1) {
+          return {data:null,error:{message:"Expected exactly one row, received " + data.length + ".",code:"PGRST116",status:406},count,status:406};
+        }
+        if (this.singleMode === "maybe" && data.length > 1) {
+          return {data:null,error:{message:"Expected zero or one row, received " + data.length + ".",code:"PGRST116",status:406},count,status:406};
+        }
+        data = data[0] || null;
+      }
+      if (this.operation === "delete" && !this.singleMode) data = null;
+      return {data,error:null,count,status:response.status};
+    }
+    then(resolve, reject) { return this.execute().then(resolve, reject); }
+    catch(reject) { return this.execute().catch(reject); }
+  }
+
+  function channelStub() {
+    const channel = {
+      on() { return channel; },
+      subscribe(callback) {
+        if (typeof callback === "function") queueMicrotask(() => callback("SUBSCRIBED"));
+        return channel;
+      },
+      unsubscribe() { return Promise.resolve("ok"); }
+    };
+    return channel;
+  }
+
+  return {
+    auth: authClient.auth,
+    from(table) { return new TursoQuery(table); },
+    rpc(name, args = {}) {
+      const promise = (async () => {
+        if (name === "v95_get_my_access") {
+          const result = await request("/v1/me", "GET");
+          return {data:result.data?.user || null,error:result.error};
+        }
+        if (name === "v95_current_owner_id") {
+          const result = await request("/v1/me", "GET");
+          return {data:result.data?.user?.owner_id || null,error:result.error};
+        }
+        if (name === "v95_current_user_role") {
+          const result = await request("/v1/me", "GET");
+          return {data:result.data?.user?.role || null,error:result.error};
+        }
+        if (name === "v95_user_has_any_module") {
+          const result = await request("/v1/me", "GET");
+          if (result.error) return {data:null,error:result.error};
+          const profile = result.data?.user;
+          const wanted = Array.isArray(args.p_modules) ? args.p_modules : [];
+          return {data:profile?.role === "OWNER" || wanted.some(m => profile?.allowed_modules?.includes(m)),error:null};
+        }
+        if (name === "v95_admin_set_user_access") {
+          const result = await request("/v1/admin/users", "POST", args);
+          return {data:result.data?.data || null,error:result.error};
+        }
+        if (name === "v95_insert_assignment_cr") {
+          const payload = Object.assign({}, args.p_payload || {});
+          // The Worker binds the verified tenant owner_id and allocates assignment_id.
+          delete payload.owner_id;
+          delete payload.assignment_id;
+          const result = await request("/v1/data/assignments/insert", "POST", {rows:[payload]});
+          const inserted = result.data?.data || [];
+          return {data:inserted[0] || null,error:result.error};
+        }
+        return {data:null,error:{message:"RPC " + name + " belum tersedia pada Worker Turso.",code:"RPC_NOT_SUPPORTED"}};
+      })();
+      return {
+        then(resolve,reject) { return promise.then(resolve,reject); },
+        catch(reject) { return promise.catch(reject); },
+        single() {
+          return promise.then(result => ({
+            ...result,
+            data:Array.isArray(result.data) ? (result.data[0] || null) : result.data
+          }));
+        },
+        maybeSingle() {
+          return promise.then(result => ({
+            ...result,
+            data:Array.isArray(result.data) ? (result.data[0] || null) : result.data
+          }));
+        }
+      };
+    },
+    channel() { return channelStub(); },
+    removeChannel() { return Promise.resolve("ok"); },
+    realtime: { setAuth() {} }
+  };
+}
+
 async function v95Init(){
   try{
     if(!window.initSqlJs)throw new Error('SQLite WASM belum termuat.');
@@ -738,7 +1245,10 @@ async function v95Init(){
     const missing=v95ConfigCheck();
     if(missing.length){v95ShowAuthWall(true);v95SetAuthStatus('Konfigurasi belum lengkap: '+missing.join(', ')+'. Isi file v95-config.js terlebih dahulu.',true);return;}
     if(!window.supabase?.createClient)throw new Error('Supabase JS library belum termuat.');
-    v95Client=window.supabase.createClient(V95_CFG.SUPABASE_URL,V95_CFG.SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+    const v95AuthClient=window.supabase.createClient(V95_CFG.SUPABASE_URL,V95_CFG.SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+    v95Client=V95_CFG.TURSO_WORKER_URL
+      ?v95CreateTursoSupabaseBridge(v95AuthClient,V95_CFG.TURSO_WORKER_URL)
+      :v95AuthClient;
     const form=document.getElementById('v95LoginForm');
     form.addEventListener('submit',async e=>{
       e.preventDefault();
@@ -753,7 +1263,7 @@ async function v95Init(){
       }catch(err){document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Login / persiapan database gagal: '+(err.message||err),true);}
       finally{btn.disabled=false;}
     });
-    document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Supabase.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
+    document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Turso.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
     const refreshButton=document.getElementById('v95RefreshData');
     if(refreshButton)refreshButton.onclick=()=>v95RefreshCloudDatabase().catch(e=>alert('Pembaruan database gagal: '+(e.message||e)));
     document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;if(v95RealtimeChannel){try{await v95Client.removeChannel(v95RealtimeChannel)}catch(_){}v95RealtimeChannel=null;}await v95Client.auth.signOut();v95CloudReady=false;v95Session=null;v95AccessProfile=null;v95StandaloneRoutePlannerOnly=false;window.v95RoutePlannerStandaloneOnly=false;window.v95RoutePlannerSetStandaloneMode?.(false);window.v95ApplyUserAccessUi?.(null);v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk membuka cache lokal.');};
@@ -840,7 +1350,7 @@ async function v95GetSetting(key){
   return data?.setting_value||'';
 }
 async function v95SaveSetting(key,value){
-  const row={setting_key:key,setting_value:value,owner_id:v95Session.user.id,updated_at:new Date().toISOString()};
+  const row={setting_key:key,setting_value:value,owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),updated_at:new Date().toISOString()};
   const {error}=await v95Client.from('app_settings').upsert(row,{onConflict:'setting_key'});
   if(error)throw new Error(error.message);
 }
@@ -900,7 +1410,7 @@ async function v95ChooseDriveFolder(kind){
     const doc=data.docs&&data.docs[0];if(!doc?.id)return;
     try{
       await v95SaveSetting(kind==='STORE'?'drive_folder_store':'drive_folder_visit',doc.id);
-      await v95ShowFolderStatus();toast('Folder Google Drive berhasil disimpan ke Supabase.');
+      await v95ShowFolderStatus();toast('Folder Google Drive berhasil disimpan ke Turso.');
     }catch(e){alert('Gagal menyimpan folder: '+e.message);}
   }).build();
   picker.setVisible(true);
@@ -976,7 +1486,7 @@ async function v95UploadPhoto(code,type,categoryOverride=null,fileOverride=null)
       const suffix=isStore?`#${targetCat}`:`#KUNJUNGAN_${v95FileStamp(photoDate)}`;
       const fileName=`${code}-${label}${suffix}.jpg`;
       uploaded=await v95DriveUpload(token,folderId,fileName,compressed);
-      const meta={owner_id:v95Session.user.id,customer_code:code,photo_type:type,category:isStore?targetCat:null,drive_file_id:uploaded.id,file_name:fileName,mime_type:'image/jpeg',file_size_bytes:compressed.size,captured_at:photoDate.toISOString(),notes:isStore?null:(document.getElementById('v95VisitNotes')?.value||'').trim(),is_latest:isStore};
+      const meta={owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:code,photo_type:type,category:isStore?targetCat:null,drive_file_id:uploaded.id,file_name:fileName,mime_type:'image/jpeg',file_size_bytes:compressed.size,captured_at:photoDate.toISOString(),notes:isStore?null:(document.getElementById('v95VisitNotes')?.value||'').trim(),is_latest:isStore};
       const {error:insertError}=await v95Client.from('customer_photos').insert(meta);
       if(insertError)throw insertError;
       v95DriveBlobCache.set(uploaded.id,compressed);
@@ -1421,7 +1931,7 @@ dashboard=function(){
 
 async function v95UpsertSurveyRecord(code,date,source='Input manual',notes='',sourceFile=''){
   const normalized=v95SurveyParseDate(date);if(!normalized)throw new Error('Tanggal survey tidak valid.');
-  const record={owner_id:v95Session.user.id,customer_code:String(code),survey_date:normalized,survey_source:source,notes:notes||null,source_file:sourceFile||null,updated_at:new Date().toISOString()};
+  const record={owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:String(code),survey_date:normalized,survey_source:source,notes:notes||null,source_file:sourceFile||null,updated_at:new Date().toISOString()};
   const {data,error}=await v95Client.from('customer_survey_history').upsert(record,{onConflict:'owner_id,customer_code,survey_date'}).select('id,customer_code,survey_date,survey_source,notes,created_at,updated_at').single();
   if(error)throw new Error(error.message);return data;
 }
@@ -1499,7 +2009,7 @@ async function v95UploadIdentityPhoto(code,category,fileOverride=null){
   const oldRows=previous||[];const uploaded=await v95DriveUpload(token,folderId,name,blob);
   try{
     if(oldRows.length){const {error:updateError}=await v95Client.from('customer_photos').update({is_latest:false}).eq('customer_code',code).eq('photo_type','IDENTITY').eq('category',category).eq('is_latest',true);if(updateError)throw updateError;}
-    const meta={owner_id:v95Session.user.id,customer_code:code,photo_type:'IDENTITY',category,drive_file_id:uploaded.id,file_name:name,mime_type:'image/jpeg',file_size_bytes:blob.size,captured_at:new Date().toISOString(),notes:null,is_latest:true};
+    const meta={owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:code,photo_type:'IDENTITY',category,drive_file_id:uploaded.id,file_name:name,mime_type:'image/jpeg',file_size_bytes:blob.size,captured_at:new Date().toISOString(),notes:null,is_latest:true};
     const {error:insertError}=await v95Client.from('customer_photos').insert(meta);if(insertError)throw insertError;
     v95DriveBlobCache.set(uploaded.id,blob);
   }catch(e){
@@ -1537,13 +2047,13 @@ async function v95SurveyOnFile(file){
   const headerSel=document.getElementById('v95SurveyHeaderRow');headerSel.innerHTML=v95SurveyMatrix.slice(0,20).map((r,i)=>`<option value="${i}">Baris ${i+1}</option>`).join('');headerSel.disabled=false;headerSel.value=String(v95SurveyHeaderIndex);v95SurveyBuildColumnOptions();
 }
 async function v95SurveyImport(){
-  if(!v95CloudReady)throw new Error('Login ke Supabase terlebih dahulu.');
+  if(!v95CloudReady)throw new Error('Login ke Turso terlebih dahulu.');
   const ci=Number(document.getElementById('v95SurveyCodeCol').value),di=Number(document.getElementById('v95SurveyDateCol').value);if(!(ci>=0&&di>=0&&ci!==di))throw new Error('Pilih kolom kode customer dan tanggal survey.');
   const known=new Set(rows('SELECT customer_code FROM customers').map(x=>String(x.customer_code)));
   const out=new Map();let invalid=0,notFound=0,empty=0;
   for(const row of v95SurveyMatrix.slice(v95SurveyHeaderIndex+1)){
     const code=v95SurveyExtractCode(row[ci]);if(!code){empty++;continue;}const date=v95SurveyParseDate(row[di]);if(!date){invalid++;continue;}if(!known.has(code)){notFound++;continue;}
-    const key=code+'|'+date;out.set(key,{owner_id:v95Session.user.id,customer_code:code,survey_date:date,survey_source:'Import web pusat',notes:'Diimpor dari hasil tarikan web pusat',source_file:v95SurveyImportName,updated_at:new Date().toISOString()});
+    const key=code+'|'+date;out.set(key,{owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:code,survey_date:date,survey_source:'Import web pusat',notes:'Diimpor dari hasil tarikan web pusat',source_file:v95SurveyImportName,updated_at:new Date().toISOString()});
   }
   const records=[...out.values()];if(!records.length)throw new Error(`Tidak ada baris valid. Kosong: ${empty}; tanggal invalid: ${invalid}; kode tidak ditemukan: ${notFound}.`);
   let saved=0;
@@ -1620,7 +2130,7 @@ function v95SurveyEnsureEntryModal(){
   modal=document.createElement('div');
   modal.id='v95SurveyEntryEditModal';
   modal.className='modal';
-  modal.innerHTML=`<div class="modalbox" style="max-width:680px"><div class="modalhead"><div><h2 id="v95SurveyEntryEditTitle">Edit Hasil Input Survey</h2><div id="v95SurveyEntryEditCustomer" class="hint"></div></div><button type="button" id="v95SurveyEntryEditClose">Tutup</button></div><form id="v95SurveyEntryEditForm"><div class="v95-survey-edit-grid"><label>Kategori Toko<select id="v95SurveyEditCategory" required></select></label><label>Tipe Jalan<select id="v95SurveyEditRoad" required></select></label><label>Lokasi<select id="v95SurveyEditLocation" required></select></label><label>Input Angka (6 digit)<input id="v95SurveyEditNumber" type="text" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" placeholder="Contoh: 011000" required></label></div><div class="v95-survey-edit-note" id="v95SurveyEntryEditStatus">Perubahan akan disimpan ke Supabase.</div><div class="v95-survey-edit-actions"><button type="button" id="v95SurveyEntryEditCancel">Batal</button><button type="submit" class="primary" id="v95SurveyEntryEditSave">Simpan Perubahan</button></div></form></div>`;
+  modal.innerHTML=`<div class="modalbox" style="max-width:680px"><div class="modalhead"><div><h2 id="v95SurveyEntryEditTitle">Edit Hasil Input Survey</h2><div id="v95SurveyEntryEditCustomer" class="hint"></div></div><button type="button" id="v95SurveyEntryEditClose">Tutup</button></div><form id="v95SurveyEntryEditForm"><div class="v95-survey-edit-grid"><label>Kategori Toko<select id="v95SurveyEditCategory" required></select></label><label>Tipe Jalan<select id="v95SurveyEditRoad" required></select></label><label>Lokasi<select id="v95SurveyEditLocation" required></select></label><label>Input Angka (6 digit)<input id="v95SurveyEditNumber" type="text" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" placeholder="Contoh: 011000" required></label></div><div class="v95-survey-edit-note" id="v95SurveyEntryEditStatus">Perubahan akan disimpan ke Turso.</div><div class="v95-survey-edit-actions"><button type="button" id="v95SurveyEntryEditCancel">Batal</button><button type="submit" class="primary" id="v95SurveyEntryEditSave">Simpan Perubahan</button></div></form></div>`;
   document.body.appendChild(modal);
   const close=()=>modal.classList.remove('show');
   modal.addEventListener('click',e=>{if(e.target===modal)close();});
@@ -1664,22 +2174,22 @@ async function v95SurveySaveEntryFromModal(event){
   if(!store_category||!road_type||!location_type)throw new Error('Lengkapi kategori toko, tipe jalan, dan lokasi.');
   if(!/^\d{6}$/.test(number_code))throw new Error('Input angka harus tepat 6 digit.');
   const save=document.getElementById('v95SurveyEntryEditSave'),status=document.getElementById('v95SurveyEntryEditStatus');
-  save.disabled=true;save.textContent='Menyimpan…';status.textContent='Menyimpan perubahan ke Supabase…';
+  save.disabled=true;save.textContent='Menyimpan…';status.textContent='Menyimpan perubahan ke Turso…';
   try{
     const payload={store_category,road_type,location_type,number_code,updated_at:new Date().toISOString()};
     if(row.entry){
       const {error}=await v95Client.from('customer_survey_entries').update(payload)
-        .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+        .eq('owner_id',v95AccessProfile?.owner_id||v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
       if(error)throw new Error('Gagal memperbarui hasil Input Survey: '+error.message);
     }else{
       const {error}=await v95Client.from('customer_survey_entries').insert({
-        owner_id:v95Session.user.id,customer_code:row.code,survey_date:row.date,...payload
+        owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:row.code,survey_date:row.date,...payload
       });
       if(error)throw new Error('Gagal membuat hasil Input Survey: '+error.message);
     }
     const note=`Kategori toko: ${store_category}; Tipe jalan: ${road_type}; Lokasi: ${location_type}; Angka: ${number_code}`;
     const {error:historyError}=await v95Client.from('customer_survey_history').update({notes:note,updated_at:new Date().toISOString()})
-      .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+      .eq('owner_id',v95AccessProfile?.owner_id||v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
     if(historyError)console.warn('Hasil Input Survey sudah tersimpan, tetapi catatan riwayat tanggal tidak terbarui:',historyError.message);
     document.getElementById('v95SurveyEntryEditModal').classList.remove('show');
     v95DashboardCache.at=0;
@@ -1696,10 +2206,10 @@ async function v95SurveyDeleteRow(index){
   try{
     // Delete the structured survey first, then remove the history row that feeds this date's export list.
     const {error:entryError}=await v95Client.from('customer_survey_entries').delete()
-      .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+      .eq('owner_id',v95AccessProfile?.owner_id||v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
     if(entryError)throw new Error('Gagal menghapus hasil Input Survey: '+entryError.message);
     const {error:historyError}=await v95Client.from('customer_survey_history').delete()
-      .eq('owner_id',v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
+      .eq('owner_id',v95AccessProfile?.owner_id||v95Session.user.id).eq('customer_code',row.code).eq('survey_date',row.date);
     if(historyError)throw new Error('Hasil Input Survey terhapus, tetapi catatan tanggal survey belum terhapus: '+historyError.message);
     v95DashboardCache.at=0;
     await v95SurveyRefreshDates();
@@ -2144,7 +2654,7 @@ async function v95FieldSaveSurvey(){
   if(!v95CloudReady||!v95Session||!v95Client)throw new Error('Koneksi Supabase belum siap. Login kembali.');
   const data=v95FieldValidateSurvey();
   button.disabled=true;button.textContent='Menyimpan…';
-  const record={owner_id:v95Session.user.id,...data,updated_at:new Date().toISOString()};
+  const record={owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),...data,updated_at:new Date().toISOString()};
   const {error}=await v95Client.from('customer_survey_entries').upsert(record,{onConflict:'owner_id,customer_code,survey_date'});
   if(error)throw new Error('Penyimpanan data survey gagal: '+error.message);
   const gpsNote=data.survey_lat!==null?`; GPS: ${data.survey_lat},${data.survey_lon}`:'';

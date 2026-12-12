@@ -1,5 +1,5 @@
 /* CustomerStudio V95 add-on: lightweight photo editor + processed-aware move-route export.
-   No new Supabase tables or SQL columns are required. Photo edit is applied before
+   No new Turso tables or SQL columns are required. Photo edit is applied before
    existing upload listeners receive the File. Move-route flags live in result_json. */
 (function () {
   'use strict';
@@ -443,7 +443,7 @@
         :'Tanda proses tersimpan lokal; sinkronisasi cloud belum tersedia.');
     }catch(e){
       if(typeof mvShowHistory==='function')mvShowHistory();
-      alert('Tanda proses tersimpan di perangkat ini, tetapi belum terkonfirmasi di Supabase: '+(e.message||e)+'. Coba Muat ulang riwayat saat koneksi tersedia.');
+      alert('Tanda proses tersimpan di perangkat ini, tetapi belum terkonfirmasi di Turso: '+(e.message||e)+'. Coba Muat ulang riwayat saat koneksi tersedia.');
     }
   };
 
@@ -581,7 +581,7 @@
   // 3) Apply CR / PR history rows into the canonical Customer Data assignments.
   //    CR inserts a NEW assignment row for the same customer code (customers is
   //    a unique master table and must not be duplicated). PR updates the exact
-  //    existing assignment on the target DA. The Supabase server supplies the
+  //    existing assignment on the target DA. The Turso server supplies the
   //    assignment_id for CR so two devices cannot invent colliding IDs.
   // ---------------------------------------------------------------------------
   function mvApplyNormalizeWeek(value) {
@@ -682,7 +682,7 @@
   }
   function mvApplyLocalUpsertAssignment(remoteRow) {
     const cols = mvApplyTableColumns('assignments');
-    if (!remoteRow || remoteRow.assignment_id === undefined || remoteRow.assignment_id === null) throw new Error('Supabase tidak mengembalikan assignment_id.');
+    if (!remoteRow || remoteRow.assignment_id === undefined || remoteRow.assignment_id === null) throw new Error('Turso tidak mengembalikan assignment_id.');
     const values = cols.map(col => remoteRow[col] === undefined ? null : remoteRow[col]);
     db.run(`INSERT OR REPLACE INTO assignments (${cols.map(c => `"${c}"`).join(',')}) VALUES (${cols.map(() => '?').join(',')})`, values);
   }
@@ -703,7 +703,7 @@
   async function mvApplyRemoteTargetRows(code, da) {
     const { data, error } = await v95Client.from('assignments').select('*')
       .eq('customer_code', String(code)).eq('da_code', String(da));
-    if (error) throw new Error('Gagal memeriksa penugasan Supabase: ' + error.message);
+    if (error) throw new Error('Gagal memeriksa penugasan Turso: ' + error.message);
     return data || [];
   }
   async function mvApplyOneHistoryRecord(record) {
@@ -724,11 +724,11 @@
       // Cloud already has the exact target route/week; repair local cache and
       // mark the proposal complete without creating a duplicate assignment.
       mvApplyLocalUpsertAssignment(remoteExact);
-      return { kind: 'already', assignmentId: Number(remoteExact.assignment_id), message: 'Penugasan target sudah ada di Supabase; cache lokal diselaraskan.' };
+      return { kind: 'already', assignmentId: Number(remoteExact.assignment_id), message: 'Penugasan target sudah ada di Turso; cache lokal diselaraskan.' };
     }
 
     if (String(detail.proses).toUpperCase() === 'CR') {
-      if (remoteRows.length) throw new Error('Supabase sudah memiliki penugasan pada DA Tobe, tetapi Rute/Pekan berbeda. Muat ulang riwayat agar klasifikasi CR/PR diperbarui; baris tidak ditambahkan untuk mencegah duplikasi.');
+      if (remoteRows.length) throw new Error('Turso sudah memiliki penugasan pada DA Tobe, tetapi Rute/Pekan berbeda. Muat ulang riwayat agar klasifikasi CR/PR diperbarui; baris tidak ditambahkan untuk mencegah duplikasi.');
       const source = mvApplySourceAssignment(detail);
       const payload = mvApplyPayloadForCR(detail, customer, source, sales);
       // Never trust the local SQLite primary key. Strip it explicitly even
@@ -736,11 +736,11 @@
       // INSERT column list server-side and omits assignment_id completely,
       // forcing PostgreSQL's identity generator to allocate a fresh ID.
       delete payload.assignment_id;
-      payload.owner_id = v95Session?.user?.id;
+      payload.owner_id = v95AccessProfile?.owner_id||v95Session?.user?.id;
       const { data, error } = await v95Client
         .rpc('v95_insert_assignment_cr', { p_payload: payload })
         .single();
-      if (error) throw new Error('Gagal menambahkan assignment CR ke Supabase melalui RPC aman: ' + error.message);
+      if (error) throw new Error('Gagal menambahkan assignment CR ke Turso melalui RPC aman: ' + error.message);
       if (!data?.assignment_id) throw new Error('Assignment CR berhasil dikirim tetapi ID baru tidak diterima. Periksa Data Customer sebelum mengulangi.');
       mvApplyLocalUpsertAssignment(data);
       return { kind: 'created', assignmentId: Number(data.assignment_id), message: 'Assignment CR baru ditambahkan dari customer sumber dan Master Sales.' };
@@ -755,10 +755,10 @@
       if (candidates.length > 1) throw new Error(`Ada ${candidates.length} assignment DA ${da} dengan Rute/Pekan asal yang sama. Tidak diubah otomatis agar penugasan lain tidak tertimpa.`);
       current = candidates[0] || null;
     }
-    if (!current) throw new Error('Assignment asal untuk PR tidak ditemukan di Supabase. Muat ulang data dan proses ulang usulan ini.');
+    if (!current) throw new Error('Assignment asal untuk PR tidak ditemukan di Turso. Muat ulang data dan proses ulang usulan ini.');
     if (String(current.hp ?? '').trim() !== String(detail.asis_route ?? '').trim()
         || mvApplyNormalizeWeek(current.minggu) !== mvApplyNormalizeWeek(detail.asis_week)) {
-      throw new Error(`Assignment ${current.assignment_id} sudah berubah di Supabase sejak usulan dibuat (sekarang Rute ${current.hp || '-'} · Pekan ${current.minggu || '-'}). Tidak ditimpa otomatis.`);
+      throw new Error(`Assignment ${current.assignment_id} sudah berubah di Turso sejak usulan dibuat (sekarang Rute ${current.hp || '-'} · Pekan ${current.minggu || '-'}). Tidak ditimpa otomatis.`);
     }
     const patch = mvApplyPayloadForPR(detail, current, customer, sales);
     const { data, error } = await v95Client.from('assignments').update(patch)
@@ -766,7 +766,7 @@
       .eq('customer_code', code)
       .eq('da_code', da)
       .select('*').maybeSingle();
-    if (error) throw new Error('Gagal memperbarui assignment PR di Supabase: ' + error.message);
+    if (error) throw new Error('Gagal memperbarui assignment PR di Turso: ' + error.message);
     if (!data) throw new Error('Assignment PR tidak berubah karena baris sudah diubah/dihapus oleh proses lain. Muat ulang riwayat.');
     mvApplyLocalUpsertAssignment(data);
     return { kind: 'updated', assignmentId: Number(data.assignment_id), message: 'Assignment pada DA Tobe diperbarui ke Rute/Pekan usulan.' };
@@ -793,7 +793,7 @@
     const date = document.getElementById('mvHistoryDate')?.value || '';
     if (!date || !db) return alert('Pilih tanggal riwayat terlebih dahulu.');
     if (typeof v95Client === 'undefined' || !v95Client || !v95CloudReady || !v95Session?.user?.id) {
-      return alert('Supabase belum tersambung. Login/refresh sesi dan pastikan status aplikasi Online sebelum menerapkan CR/PR.');
+      return alert('Turso belum tersambung. Login/refresh sesi dan pastikan status aplikasi Online sebelum menerapkan CR/PR.');
     }
     const records = mvGetFilteredHistory();
     // Apply CR/PR based exclusively on Data Customer route validation.
@@ -809,7 +809,7 @@
       `PR: ${prCount} assignment lama diperbarui pada DA Tobe.\n` +
       `Filter: ${site}\n\n` +
       `CR mengisi NUK 0-0, atau 0-0-0-0 untuk Pekan 1-2-3-4.\n` +
-      `Perubahan dikirim ke Supabase dan disimpan pada riwayat. Lanjutkan?`
+      `Perubahan dikirim ke Turso dan disimpan pada riwayat. Lanjutkan?`
     );
     if (!ok) return;
 
@@ -843,7 +843,7 @@
       await persist();
       let cloudMessage = 'Perubahan lokal tersimpan.';
       if (typeof v95SyncChanges === 'function') {
-        try { await v95SyncChanges(); cloudMessage = 'Sinkronisasi Supabase berhasil.'; }
+        try { await v95SyncChanges(); cloudMessage = 'Sinkronisasi Turso berhasil.'; }
         catch (e) { cloudMessage = 'Perubahan tersimpan di cache dan menunggu sinkronisasi: ' + (e.message || e); }
       }
       if (typeof mvShowHistory === 'function') mvShowHistory();
@@ -904,7 +904,7 @@
   updateApplyButtonState();
 
   // ---------------------------------------------------------------------------
-  // 4) Realtime, date-scoped Move Route synchronization.
+  // 4) Date-scoped Move Route synchronization via the shared Turso change log.
   //    Do not fetch the whole history table or drain the global changelog when
   //    the user opens this page. Each write is pushed by persist() and the
   //    shared V95 changelog notifies other devices about that exact key.
@@ -954,8 +954,8 @@
 
   async function mvFetchCloudHistoryRows(date) {
     const targetDate = String(date || '').trim();
-    const ownerId = String(v95Session?.user?.id || '');
-    if (!v95Client || !ownerId) throw new Error('Sesi Supabase belum tersedia.');
+    const ownerId = String(v95AccessProfile?.owner_id||v95Session?.user?.id||'');
+    if (!v95Client || !ownerId) throw new Error('Sesi Turso belum tersedia.');
     if (!targetDate) return [];
     const all = [];
     let offset = 0;
@@ -978,7 +978,7 @@
   }
 
   async function mvFetchLatestCloudHistoryDate() {
-    const ownerId = String(v95Session?.user?.id || '');
+    const ownerId = String(v95AccessProfile?.owner_id||v95Session?.user?.id||'');
     const { data, error } = await v95Client.from('move_route_history')
       .select('process_date').eq('owner_id', ownerId)
       .order('process_date', { ascending: false }).limit(1);
@@ -1060,7 +1060,7 @@
     const cloudIds = new Set((cloudRows || []).map(x => String(x.id)));
     const missing = (localRows || []).filter(x => !cloudIds.has(String(x.id)));
     if (!missing.length) return { deleted: 0, pendingDeletes: 0 };
-    const ownerId = String(v95Session?.user?.id || '');
+    const ownerId = String(v95AccessProfile?.owner_id||v95Session?.user?.id||'');
     const ids = missing.map(x => String(x.id));
     const tombstones = new Map();
     for (let i = 0; i < ids.length; i += 100) {
@@ -1101,7 +1101,7 @@
       .map(r => String(r.customer_code || '').trim()).filter(Boolean))];
     if (!customerCodes.length) return { refreshed: 0, deleted: 0, skippedPending: 0 };
 
-    const ownerId = String(v95Session?.user?.id || '');
+    const ownerId = String(v95AccessProfile?.owner_id||v95Session?.user?.id||'');
     const remoteRows = [];
     for (let i = 0; i < customerCodes.length; i += 60) {
       const { data, error } = await v95Client.from('assignments').select('*')
@@ -1148,10 +1148,10 @@
   async function mvSyncHistoryAcrossDevices(options = {}) {
     if (mvCloudHistorySyncPromise) return mvCloudHistorySyncPromise;
     if (!db) throw new Error('Database lokal belum siap.');
-    if (!v95Client || !v95CloudReady || !v95Session?.user?.id) throw new Error('Supabase belum tersambung. Login kembali dan pastikan status Online.');
+    if (!v95Client || !v95CloudReady || !v95Session?.user?.id) throw new Error('Turso belum tersambung. Login kembali dan pastikan status Online.');
 
     mvCloudHistorySyncPromise = (async () => {
-      const ownerId = String(v95Session.user.id);
+      const ownerId = String(v95AccessProfile?.owner_id||v95Session.user.id);
       const selectedBefore = document.getElementById('mvHistoryDate')?.value || '';
       let targetDate = String(options.publishDate || selectedBefore || '').trim();
       if (options.preferLatest || !targetDate) {
@@ -1162,7 +1162,7 @@
       }
       if (!targetDate) {
         const status = document.getElementById('mvStatus');
-        if (status) status.textContent = 'Belum ada riwayat proses di Supabase maupun cache lokal.';
+        if (status) status.textContent = 'Belum ada riwayat proses di Turso maupun cache lokal.';
         return { date:'', cloudRows:0, changed:0, published:0, assignments:0 };
       }
 
@@ -1239,7 +1239,7 @@
 
       const status = document.getElementById('mvStatus');
       const storageStatus = document.getElementById('mvHistoryCloudStatus');
-      if (storageStatus) storageStatus.textContent = 'Realtime Supabase · SQLite lokal sebagai cache';
+      if (storageStatus) storageStatus.textContent = 'Polling Turso · SQLite lokal sebagai cache';
       if (status) status.textContent = `Sinkron tanggal ${targetDate} · ${cloudRows.length} riwayat cloud · diperbarui ${reconcile.changed} · dikirim ${published} · assignment diperbarui ${assignmentRefresh.refreshed} · tombstone diterapkan ${tombstones.deleted}.`;
       return {date:targetDate,cloudRows:cloudRows.length,changed:reconcile.changed,published,clearedStaleQueue:reconcile.clearedStaleQueue,keptNewerLocal:reconcile.keptNewerLocal,assignments:assignmentRefresh.refreshed};
     })();
@@ -1283,8 +1283,8 @@
           v95ScheduleCloudMirrorPersist(1200);
         } else {
           const { data, error } = await v95Client.from('move_route_history')
-            .select(mvHistoryColumns.join(',')).eq('owner_id',v95Session.user.id).eq('id',id).maybeSingle();
-          if (error) throw new Error('Realtime riwayat '+id+': '+error.message);
+            .select(mvHistoryColumns.join(',')).eq('owner_id',(v95AccessProfile?.owner_id||v95Session.user.id)).eq('id',id).maybeSingle();
+          if (error) throw new Error('Sinkronisasi riwayat '+id+': '+error.message);
           if (data) {
             await mvReconcileCloudHistoryRows([data]);
             const dateEl = document.getElementById('mvHistoryDate');
@@ -1306,8 +1306,8 @@
       const local = rows('SELECT * FROM assignments WHERE assignment_id=?',[id])[0];
       const pending = rows("SELECT op FROM _v95_change_queue WHERE table_name='assignments' AND pk_json=? LIMIT 1",[JSON.stringify(id)])[0];
       const { data, error } = await v95Client.from('assignments').select('*')
-        .eq('owner_id',v95Session.user.id).eq('assignment_id',id).maybeSingle();
-      if (error) throw new Error('Realtime assignment '+id+': '+error.message);
+        .eq('owner_id',(v95AccessProfile?.owner_id||v95Session.user.id)).eq('assignment_id',id).maybeSingle();
+      if (error) throw new Error('Sinkronisasi assignment '+id+': '+error.message);
       const cols = rows('PRAGMA table_info("assignments")').map(x=>x.name);
       const same = local && data && cols.every(c => String(local[c] ?? '') === String(data[c] ?? ''));
       if (pending && pending.op !== 'D' && local && data && !same) return;
@@ -1324,7 +1324,7 @@
   }
   window.mvHandleRealtimeLogChange = mvHandleRealtimeLogChange;
 
-  // PC: persist() sends each local row to Supabase; this date-scoped check
+  // PC: persist() sends each local row to Turso; this date-scoped check
   // confirms only today's batch instead of downloading all history/deltas.
   if (typeof mvProcess === 'function') {
     const mvProcessBeforeCloudHistory = mvProcess;
@@ -1332,10 +1332,10 @@
       await mvProcessBeforeCloudHistory.apply(this,args);
       try {
         await mvSyncHistoryAcrossDevices({publishDate:typeof mvToday==='function'?mvToday():'',preferLatest:true});
-        if (typeof toast === 'function') toast('Riwayat tanggal ini tersinkron ke Supabase. Perangkat lain menerima perubahan secara realtime.');
+        if (typeof toast === 'function') toast('Riwayat tanggal ini tersinkron ke Turso. Perangkat lain menerima perubahan melalui polling saat aplikasi aktif.');
       } catch (e) {
         const status = document.getElementById('mvStatus');
-        if (status) status.textContent = 'Riwayat tersimpan di SQLite lokal, tetapi belum terkonfirmasi di Supabase: ' + (e.message || e);
+        if (status) status.textContent = 'Riwayat tersimpan di SQLite lokal, tetapi belum terkonfirmasi di Turso: ' + (e.message || e);
         console.error('Move-route history cloud publish failed:',e);
       }
     };
