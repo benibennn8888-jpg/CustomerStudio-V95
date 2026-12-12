@@ -662,6 +662,40 @@ async function v95FetchFullRemoteDatabase(){
     return {database:nextDb,total};
   }catch(e){try{nextDb.close()}catch(_){}throw e;}
 }
+function v95CopyLocalOnlyTables(sourceDb,targetDb){
+  const shared=new Set([...Object.keys(V95_TABLES),'_v95_change_queue','_v95_local_meta']);
+  const quoteName=name=>'"'+String(name).replace(/"/g,'""')+'"';
+  const tables=rowsFromDb(sourceDb,"SELECT name,sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
+  let copiedTables=0,copiedRows=0;
+  for(const table of tables){
+    const name=String(table.name||'');
+    if(!name||shared.has(name)||!table.sql)continue;
+    const exists=rowsFromDb(targetDb,"SELECT 1 AS yes FROM sqlite_master WHERE type='table' AND name=?",[name]).length>0;
+    if(exists)continue;
+    targetDb.exec(table.sql);
+    const columns=rowsFromDb(sourceDb,'PRAGMA table_info('+quoteName(name)+')').map(x=>String(x.name));
+    if(columns.length){
+      const read=sourceDb.prepare('SELECT * FROM '+quoteName(name));
+      const write=targetDb.prepare('INSERT OR REPLACE INTO '+quoteName(name)+' ('+columns.map(quoteName).join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')');
+      try{
+        while(read.step()){
+          const row=read.getAsObject();
+          write.run(columns.map(col=>row[col]===undefined?null:row[col]));
+          copiedRows++;
+        }
+      }finally{read.free();write.free();}
+    }
+    const indexes=rowsFromDb(sourceDb,"SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL",[name]);
+    for(const index of indexes)if(index.sql)targetDb.exec(index.sql);
+    const triggers=rowsFromDb(sourceDb,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? AND sql IS NOT NULL",[name]);
+    for(const trigger of triggers){
+      if(trigger.sql&&!String(trigger.name||'').startsWith('v95q_'))targetDb.exec(trigger.sql);
+    }
+    copiedTables++;
+  }
+  return {tables:copiedTables,rows:copiedRows};
+}
+
 function v95TursoCacheBackendKey(session){
   return 'cdsV95CacheBackend:'+String(session?.user?.id||'');
 }
@@ -731,9 +765,10 @@ async function v95BootSession(session){
         const baselineCursor=await v95ReadCloudHighWater();
         v95SetLoadProgress(18,'Menyelaraskan seluruh database dari Turso untuk pertama kali…');
         const fresh=await v95FetchFullRemoteDatabase();
+        const localOnly=v95CopyLocalOnlyTables(legacyDb,fresh.database);
         db=fresh.database;
         v95InstallChangeQueue(db);
-        v95SetLoadProgress(93,'Baseline Turso diterima: '+fresh.total.toLocaleString('id-ID')+' baris. Menyiapkan Dashboard…');
+        v95SetLoadProgress(93,'Baseline Turso diterima: '+fresh.total.toLocaleString('id-ID')+' baris · '+localOnly.tables+' tabel lokal dipertahankan. Menyiapkan Dashboard…');
         afterOpen();
         await v95OriginalPersist();
         try{legacyDb.close();}catch(_){}
