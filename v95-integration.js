@@ -731,8 +731,8 @@ function v95MergeLegacyModuleRows(sourceDb,targetDb){
           if(changed){
             const localTime=Date.parse(local.updated_at||local.created_at||local.imported_at||'')||0;
             const cloudTime=Date.parse(existing.updated_at||existing.created_at||'')||0;
-            if(!cloudTime||localTime>=cloudTime)shouldMerge=true;
-            else cloudPreferred++;
+            if(localTime>cloudTime)shouldMerge=true;
+            else cloudPreferred++; // equal or missing timestamps: preserve the current cloud value
           }
         }
         if(shouldMerge){
