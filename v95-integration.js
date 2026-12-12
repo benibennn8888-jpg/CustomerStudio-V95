@@ -696,6 +696,49 @@ function v95CopyLocalOnlyTables(sourceDb,targetDb){
   return {tables:copiedTables,rows:copiedRows};
 }
 
+function v95MergeLegacyModuleRows(sourceDb,targetDb){
+  const candidates=['master_kecamatan','traffic_asp','traffic_asp_area','traffic_asp_tobe','traffic_asp_area_tobe','traffic_da_cover','traffic_plans','traffic_plan_items'];
+  const quoteName=name=>'"'+String(name).replace(/"/g,'""')+'"';
+  let mergedTables=0,mergedRows=0,cloudPreferred=0;
+  for(const table of candidates){
+    const sourceExists=rowsFromDb(sourceDb,"SELECT 1 AS yes FROM sqlite_master WHERE type='table' AND name=?",[table]).length>0;
+    const targetExists=rowsFromDb(targetDb,"SELECT 1 AS yes FROM sqlite_master WHERE type='table' AND name=?",[table]).length>0;
+    if(!sourceExists||!targetExists)continue;
+    const pk=V95_TABLES[table]?.pk;
+    if(!pk)continue;
+    const sourceColumns=rowsFromDb(sourceDb,'PRAGMA table_info('+quoteName(table)+')').map(x=>String(x.name));
+    const targetColumns=rowsFromDb(targetDb,'PRAGMA table_info('+quoteName(table)+')').map(x=>String(x.name));
+    const columns=sourceColumns.filter(c=>targetColumns.includes(c));
+    if(!columns.includes(pk))continue;
+    const read=sourceDb.prepare('SELECT * FROM '+quoteName(table));
+    const write=targetDb.prepare('INSERT OR REPLACE INTO '+quoteName(table)+' ('+columns.map(quoteName).join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')');
+    let tableMerged=0;
+    try{
+      while(read.step()){
+        const local=read.getAsObject();
+        const existing=rowsFromDb(targetDb,'SELECT * FROM '+quoteName(table)+' WHERE '+quoteName(pk)+'=? LIMIT 1',[local[pk]])[0];
+        let shouldMerge=!existing;
+        if(existing){
+          const changed=columns.some(col=>String(local[col]??'')!==String(existing[col]??''));
+          if(changed){
+            const localTime=Date.parse(local.updated_at||local.created_at||'')||0;
+            const cloudTime=Date.parse(existing.updated_at||existing.created_at||'')||0;
+            if(!cloudTime||localTime>=cloudTime)shouldMerge=true;
+            else cloudPreferred++;
+          }
+        }
+        if(shouldMerge){
+          write.run(columns.map(col=>local[col]===undefined?null:local[col]));
+          tableMerged++;
+          mergedRows++;
+        }
+      }
+    }finally{read.free();write.free();}
+    if(tableMerged)mergedTables++;
+  }
+  return {tables:mergedTables,rows:mergedRows,cloudPreferred};
+}
+
 function v95TursoCacheBackendKey(session){
   return 'cdsV95CacheBackend:'+String(session?.user?.id||'');
 }
@@ -768,7 +811,8 @@ async function v95BootSession(session){
         const localOnly=v95CopyLocalOnlyTables(legacyDb,fresh.database);
         db=fresh.database;
         v95InstallChangeQueue(db);
-        v95SetLoadProgress(93,'Baseline Turso diterima: '+fresh.total.toLocaleString('id-ID')+' baris · '+localOnly.tables+' tabel lokal dipertahankan. Menyiapkan Dashboard…');
+        const moduleMerge=v95MergeLegacyModuleRows(legacyDb,db);
+        v95SetLoadProgress(93,'Baseline Turso diterima: '+fresh.total.toLocaleString('id-ID')+' baris · '+localOnly.tables+' tabel lokal dipertahankan · '+moduleMerge.rows+' perubahan modul lokal dijaga. Menyiapkan Dashboard…');
         afterOpen();
         await v95OriginalPersist();
         try{legacyDb.close();}catch(_){}
@@ -787,6 +831,7 @@ async function v95BootSession(session){
             v95ScheduleBackgroundSync(1200,'turso-baseline-retry');
           }
         }
+        if(moduleMerge.rows)v95ScheduleBackgroundSync(700,'legacy-module-table-migration');
         return;
       }catch(migrationError){
         if(db&&db!==legacyDb){try{db.close()}catch(_){}}
