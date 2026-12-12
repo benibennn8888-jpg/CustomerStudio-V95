@@ -2601,6 +2601,7 @@ function mainCoreSchema(d){
  CREATE INDEX IF NOT EXISTS idx_assign_customer ON assignments(customer_code);
  CREATE INDEX IF NOT EXISTS idx_assign_da ON assignments(da_code);
  CREATE INDEX IF NOT EXISTS idx_assign_depo_div ON assignments(depo,divisi);
+ CREATE INDEX IF NOT EXISTS idx_assign_route_week ON assignments(hp,minggu,divisi,da_code,depo);
  CREATE INDEX IF NOT EXISTS idx_customer_kec ON customers(kecamatan);`);
 }
 function mainSalesMapFromDb(d){
@@ -2872,47 +2873,53 @@ function v95RenderDailyDaRoute(sourceDb=db){
  const context=v95GetDailyDaRouteContext();
  title.textContent=`Rute DA Hari ini ${context.dateLabel} (Rute ${context.route}.${context.week})`;
  const sql=`
-  SELECT s.depo,s.da_code,s.nama_da,s.team,
-         COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)') AS kecamatan,
-         COUNT(DISTINCT a.customer_code) AS jumlah,
-         COALESCE(s.display_order,s.rowid) AS da_order,s.rowid AS da_rowid
-  FROM assignments a
-  JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
-  WHERE upper(trim(s.depo)) IN ('2612-CLC','2613-PWK')
-    AND upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')
-    AND CAST(trim(a.hp) AS INTEGER)=?
-    AND a.minggu IN (?, '1-2-3-4')
-  GROUP BY s.depo,s.da_code,s.nama_da,s.team,
-           COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)'),
-           s.display_order,s.rowid
-  ORDER BY CASE upper(trim(s.depo)) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 ELSE 3 END,
-           da_order,da_rowid,jumlah DESC,kecamatan COLLATE NOCASE
+  WITH per_kecamatan AS (
+   SELECT upper(trim(s.depo)) AS depo,s.da_code,s.nama_da,
+          COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)') AS kecamatan,
+          COUNT(DISTINCT a.customer_code) AS jumlah,
+          COALESCE(s.display_order,s.rowid) AS da_order,s.rowid AS da_rowid
+   FROM assignments a
+   JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
+   WHERE upper(trim(s.depo)) IN ('2612-CLC','2613-PWK')
+     AND upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')
+     AND a.hp=?
+     AND (a.minggu=? OR a.minggu='1-2-3-4')
+   GROUP BY upper(trim(s.depo)),s.da_code,s.nama_da,
+            COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)'),
+            s.display_order,s.rowid
+  ),
+  ranked AS (
+   SELECT *,ROW_NUMBER() OVER(
+    PARTITION BY depo,da_code
+    ORDER BY jumlah DESC,kecamatan COLLATE NOCASE
+   ) AS rn
+   FROM per_kecamatan
+  )
+  SELECT depo,da_code,nama_da,kecamatan,jumlah,da_order,da_rowid
+  FROM ranked WHERE rn=1
+  ORDER BY CASE depo WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 ELSE 3 END,
+           da_order,da_rowid
  `;
- const byDepot={'2612-CLC':[],'2613-PWK':[]},seen=new Set();
+ const byDepot={'2612-CLC':[],'2613-PWK':[]};
  try{
-  // Seperti Rekap Rute DA, jumlah merupakan customer unik per DA dan kecamatan.
-  // Baris pertama untuk setiap DA adalah kecamatan dominan pada rute/pekan terpilih.
-  const grouped=rows(sql,[context.route,context.week]);
+  const grouped=rows(sql,[String(context.route),context.week]);
   grouped.forEach(r=>{
    const depo=String(r.depo??'').trim().toUpperCase(),code=String(r.da_code??'').trim();
    if(!byDepot[depo]||!code)return;
-   const key=depo+'|'+code.toUpperCase();
-   if(seen.has(key))return;
-   seen.add(key);
    byDepot[depo].push({
     name:String(r.nama_da??'').trim()||code,
     district:String(r.kecamatan??'').trim()||'(Kecamatan tidak tercatat)',
     count:Number(r.jumlah)||0
    });
   });
-  const render=(items)=>items.length?items.map(x=>`<div class="v95-daily-route-item"><span class="v95-daily-route-da-name">${esc(x.name)}</span> = <span>${esc(x.district)} (${x.count.toLocaleString('id-ID')})</span></div>`).join(''):'<div class="v95-daily-route-empty">Tidak ada penugasan DA untuk rute ini.</div>';
+  const render=items=>items.length?items.map(x=>`<div class="v95-daily-route-item"><span class="v95-daily-route-da-name">${esc(x.name)}</span> = <span>${esc(x.district)} (${x.count.toLocaleString('id-ID')})</span></div>`).join(''):'<div class="v95-daily-route-empty">Tidak ada penugasan DA untuk rute ini.</div>';
   clcList.innerHTML=render(byDepot['2612-CLC']);
   pwkList.innerHTML=render(byDepot['2613-PWK']);
   $('v95DailyRouteCLCCount').textContent=byDepot['2612-CLC'].length.toLocaleString('id-ID')+' DA';
   $('v95DailyRoutePWKCount').textContent=byDepot['2613-PWK'].length.toLocaleString('id-ID')+' DA';
  }catch(error){
   console.warn('Rute harian DA:',error);
-  const msg='<div class="v95-daily-route-empty">Gagal memuat penugasan rute harian.</div>';
+  const msg='<div class="v95-daily-route-empty">Gagal memuat rute harian. Periksa data HP, pekan, dan Master Sales.</div>';
   clcList.innerHTML=msg;pwkList.innerHTML=msg;
   $('v95DailyRouteCLCCount').textContent='— DA';$('v95DailyRoutePWKCount').textContent='— DA';
  }
@@ -2930,6 +2937,8 @@ function dashboard(){
   try{v95RenderDailyDaRoute(sourceDb)}catch(error){console.warn('Rute harian DA:',error)}
  };
  const queueDailyRoute=()=>setTimeout(paintDailyRoute,120);
+ // Render the daily route immediately; it must not wait for dashboard totals.
+ paintDailyRoute();
  const key=String(sourceRev)+'|'+(sourceDb? 'db':'none');
  const isCurrent=run=>run===dashboardPaintSequence&&db===sourceDb&&sourceRev===Number(window.__v95PerfRevision||0)&&$('dashboard')?.classList.contains('active');
  if(!sourceDb)return Promise.resolve(false);
