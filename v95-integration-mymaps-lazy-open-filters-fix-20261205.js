@@ -1691,10 +1691,9 @@ function v95RequestGoogleTokenFromGesture(){
       callback:resp=>{
         v95GoogleTokenRequestPromise=null;
         if(resp.error){reject(new Error(resp.error_description||resp.error));return;}
-        if(resp.scope&&!String(resp.scope).split(/\s+/).includes('https://www.googleapis.com/auth/drive.readonly')){
-          reject(new Error('Izin baca Google Drive (drive.readonly) belum disetujui. Setujui izin tersebut agar foto lama dapat dipindai.'));
-          return;
-        }
+        // This token request intentionally asks only for drive.file. Do not
+        // reject it because it does not include drive.readonly: app-created
+        // uploads and folder operations do not require the broader read scope.
         v95GoogleAccessToken=resp.access_token;
         v95GoogleTokenExpires=Date.now()+(Number(resp.expires_in||3600)*1000);
         v95GoogleTokenOwnerId=String(v95Session?.user?.id||'');
@@ -1753,6 +1752,10 @@ function v95RequestGoogleDriveReadTokenFromGesture(){
       callback:resp=>{
         v95GoogleDriveReadTokenRequestPromise=null;
         if(resp.error){reject(new Error(resp.error_description||resp.error));return;}
+        if(resp.scope&&!String(resp.scope).split(/\s+/).includes('https://www.googleapis.com/auth/drive.readonly')){
+          reject(new Error('Google belum memberikan izin drive.readonly. Izinkan akses baca Google Drive agar foto lama dapat dibuka.'));
+          return;
+        }
         v95GoogleAccessToken=resp.access_token;
         v95GoogleTokenExpires=Date.now()+(Number(resp.expires_in||3600)*1000);
         v95GoogleTokenOwnerId=String(v95Session?.user?.id||'');
@@ -1954,7 +1957,11 @@ async function v95UploadPhoto(code,type,categoryOverride=null,fileOverride=null)
   return savedNames.join(' + ');
 }
 async function v95DriveDownload(fileId,tokenOverride=null){
-  const token=tokenOverride||(v95GoogleTokenIsValid()?v95GoogleAccessToken:await v95RequestGoogleDriveReadTokenFromGesture());
+  const token=tokenOverride||(
+    v95GoogleTokenIsValid()&&v95GoogleDriveReadScopeInSession()
+      ?v95GoogleAccessToken
+      :await v95RequestGoogleDriveReadTokenFromGesture()
+  );
   const response=await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,{headers:{Authorization:'Bearer '+token}});
   if(!response.ok){let t='';try{t=(await response.json()).error?.message||''}catch(_){}throw new Error(t||`Gagal membaca foto dari Drive (${response.status}).`);}
   return await response.blob();
@@ -2071,15 +2078,17 @@ function v95BindCustomerPhotos(code){
   if(v95PreviewUrl){URL.revokeObjectURL(v95PreviewUrl);v95PreviewUrl='';}
   v95ClearCardThumbUrls();
   const preview=document.getElementById('v95PhotoPreview');if(preview)preview.classList.remove('show');
-  // showCustomer() is invoked by a customer-code click. Ask for a Drive token
-  // in this direct user gesture so the existing photos can load as thumbnails.
-  if(!v95GoogleTokenIsValid()){
-    v95RequestGoogleTokenFromGesture()
+  // showCustomer() is invoked by the user's customer-code click. Request the
+  // read scope in this gesture so existing Drive photos (including files
+  // uploaded outside CustomerStudio) can be opened as thumbnails.
+  if(!v95GoogleTokenIsValid()||!v95GoogleDriveReadScopeInSession()){
+    const status=document.getElementById('v95DriveAutoStatus');
+    if(status)status.textContent='Meminta izin baca Google Drive agar foto lama dapat ditampilkan…';
+    v95RequestGoogleDriveReadTokenFromGesture()
       .then(()=>v95RenderCustomerPhotos(code))
       .catch(err=>{
-        console.warn('Google Drive token not available:',err.message||err);
-        const status=document.getElementById('v95DriveAutoStatus');
-        if(status)status.textContent='Klik tombol Upload pada salah satu kartu untuk mengizinkan Google Drive. Setelah izin, thumbnail tampil otomatis.';
+        console.warn('Google Drive read permission not available:',err.message||err);
+        if(status)status.textContent='Foto Drive belum dapat dibaca: '+(err.message||err)+'. Setujui izin baca Google Drive lalu buka detail customer kembali.';
       });
   }
   v95RenderCustomerPhotos(code);
