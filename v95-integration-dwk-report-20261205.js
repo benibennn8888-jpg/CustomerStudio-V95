@@ -893,23 +893,43 @@
   }
 
   function splitCanvasText(ctx, text, maxWidth, maxLines = 3) {
-    const words = String(text || '').split(/\s+/).filter(Boolean);
-    if (!words.length) return [];
+    const source = String(text || '').trim();
+    if (!source) return [];
     const lines = [];
     let line = '';
-    for (const word of words) {
-      const candidate = line ? `${line} ${word}` : word;
-      if (ctx.measureText(candidate).width > maxWidth && line) {
-        lines.push(line);
-        line = word;
-      } else line = candidate;
+    // DWK names/team values often contain long hyphenated tokens without spaces.
+    // Break those tokens too, otherwise canvas clips the entire value.
+    const tokens = source.split(/\\s+/).filter(Boolean);
+    const splitLongToken = (token) => {
+      let rest = token;
+      while (rest && ctx.measureText(rest).width > maxWidth) {
+        let cut = 1;
+        for (let i = 1; i <= rest.length; i++) {
+          if (ctx.measureText(rest.slice(0, i)).width > maxWidth) break;
+          cut = i;
+        }
+        const hyphen = rest.slice(0, cut + 1).lastIndexOf('-');
+        if (hyphen > 0) cut = hyphen + 1;
+        lines.push(rest.slice(0, cut));
+        rest = rest.slice(cut);
+      }
+      return rest;
+    };
+    for (const token of tokens) {
+      const candidate = line ? line + ' ' + token : token;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        line = candidate;
+      } else {
+        if (line) { lines.push(line); line = ''; }
+        line = splitLongToken(token);
+      }
     }
     if (line) lines.push(line);
     const shown = lines.slice(0, maxLines);
     if (lines.length > maxLines && shown.length) {
       let last = shown[shown.length - 1];
-      while (last && ctx.measureText(`${last}…`).width > maxWidth) last = last.slice(0, -1);
-      shown[shown.length - 1] = (last || '').replace(/[\s.,;:]+$/, '') + '…';
+      while (last && ctx.measureText(last + '…').width > maxWidth) last = last.slice(0, -1);
+      shown[shown.length - 1] = last.replace(/[\\s.,;:]+$/, '') + '…';
     }
     return shown;
   }
