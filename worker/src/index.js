@@ -29,6 +29,8 @@ const TABLES = {
   traffic_asp_area_tobe: ["id", ["trafficPage","routePlannerPage","masterAspPage"]],
   traffic_asp_tobe: ["id", ["trafficPage","routePlannerPage","masterAspPage"]],
   traffic_da_cover: ["id", ["trafficPage","routePlannerPage"]],
+  traffic_dbll_sample: ["id", ["trafficPage","routePlannerPage"]],
+  traffic_plan_dbll_source: ["plan_id", ["trafficPage","routePlannerPage"]],
   traffic_plan_items: ["id", ["trafficPage","routePlannerPage"]],
   traffic_plans: ["id", ["trafficPage","routePlannerPage"]]
 };
