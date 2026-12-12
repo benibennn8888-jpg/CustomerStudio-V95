@@ -1,0 +1,310 @@
+import { createClient } from "@libsql/client/web";
+
+const TABLES = {
+  app_settings: ["setting_key", ["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan"]],
+  area_cover: ["id", ["dashboard","cover","pecahWilayah","trafficPage","routePlannerPage"]],
+  assignments: ["assignment_id", ["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan"]],
+  customer_lb_entries: ["id", ["lpdPage","surveyLangganan"]],
+  customer_photos: ["id", ["customers","inputSurveyPage","surveyLangganan"]],
+  customer_problem_proposals: ["id", ["surveyLangganan"]],
+  customer_survey_entries: ["id", ["inputSurveyPage","surveyLangganan"]],
+  customer_survey_history: ["id", ["inputSurveyPage","surveyLangganan"]],
+  customers: ["customer_code", ["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan"]],
+  lpd_records: ["id", ["lpdPage"]],
+  master_kecamatan: ["id", ["cover","pecahWilayah","trafficPage","routePlannerPage"]],
+  move_route_history: ["id", ["moveRoutePage"]],
+  pw_area_adjustment_approval: ["id", ["pecahWilayah","trafficPage","routePlannerPage"]],
+  pw_area_history: ["id", ["pecahWilayah","trafficPage","routePlannerPage"]],
+  pw_area_map: ["id", ["pecahWilayah","trafficPage","routePlannerPage"]],
+  pw_exclusions: ["id", ["pecahWilayah","trafficPage","routePlannerPage"]],
+  pw_pw_review: ["id", ["pecahWilayah","trafficPage","routePlannerPage"]],
+  pw_range_settings: ["setting_key", ["pecahWilayah","trafficPage","routePlannerPage"]],
+  pw_records: ["id", ["pecahWilayah","trafficPage","routePlannerPage"]],
+  pw_runs: ["id", ["pecahWilayah","trafficPage","routePlannerPage"]],
+  pw_uploads: ["id", ["pecahWilayah","trafficPage","routePlannerPage"]],
+  sales: ["da_code", ["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan"]],
+  sales_name_update_log: ["id", ["sales","importPage"]],
+  traffic_asp: ["id", ["trafficPage","routePlannerPage"]],
+  traffic_asp_area: ["id", ["trafficPage","routePlannerPage"]],
+  traffic_asp_area_tobe: ["id", ["trafficPage","routePlannerPage","masterAspPage"]],
+  traffic_asp_tobe: ["id", ["trafficPage","routePlannerPage","masterAspPage"]],
+  traffic_da_cover: ["id", ["trafficPage","routePlannerPage"]],
+  traffic_plan_items: ["id", ["trafficPage","routePlannerPage"]],
+  traffic_plans: ["id", ["trafficPage","routePlannerPage"]]
+};
+
+const PRIVATE_TABLES = new Set(["v95_user_access","v95_change_log","v95_sync_changes"]);
+const VALID_MODULES = new Set(["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","masterAspPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan","about"]);
+const MAX_LIMIT = 500, MAX_ROWS = 100, MAX_KEYS = 500;
+let dbClient, dbKey = "";
+
+const quote = s => '"' + String(s).replaceAll('"','""') + '"';
+const json = (value, status, headers) => new Response(JSON.stringify(value), {
+  status: status || 200,
+  headers: Object.assign({"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}, headers || {})
+});
+function cors(request, env) {
+  const origin = request.headers.get("Origin") || "";
+  const allowed = String(env.CORS_ORIGINS || "*").split(",").map(x => x.trim()).filter(Boolean);
+  const headers = {
+    "access-control-allow-methods":"GET,POST,PATCH,DELETE,OPTIONS",
+    "access-control-allow-headers":"authorization,content-type,apikey",
+    "access-control-max-age":"86400",
+    "vary":"Origin"
+  };
+  if (allowed.includes("*")) headers["access-control-allow-origin"] = "*";
+  else if (allowed.includes(origin)) headers["access-control-allow-origin"] = origin;
+  return headers;
+}
+function database(env) {
+  const url = env.TURSO_URL || env.TURSO_DATABASE_URL;
+  const token = env.TURSO_AUTH_TOKEN;
+  if (!url || !token) throw new Error("Secret Turso Worker belum lengkap.");
+  const key = url + "|" + token.slice(0,12);
+  if (!dbClient || key !== dbKey) {
+    dbClient = createClient({url:url, authToken:token});
+    dbKey = key;
+  }
+  return dbClient;
+}
+async function readBody(request, maxBytes) {
+  const max = maxBytes || 1048576;
+  if (Number(request.headers.get("content-length") || 0) > max) throw new Error("Ukuran request terlalu besar.");
+  const body = await request.json();
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Body harus berupa object JSON.");
+  return body;
+}
+async function verifyUser(request, env) {
+  const auth = request.headers.get("Authorization") || "";
+  const token = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : "";
+  if (!token) return {error:"Token login tidak ditemukan.",status:401};
+  if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) return {error:"Konfigurasi Supabase Auth Worker belum lengkap.",status:500};
+  const response = await fetch(env.SUPABASE_URL.replace(/\/$/,"") + "/auth/v1/user", {
+    headers: {apikey:env.SUPABASE_PUBLISHABLE_KEY, authorization:"Bearer " + token}
+  });
+  if (!response.ok) return {error:"Sesi Supabase tidak valid atau sudah kedaluwarsa.",status:401};
+  const user = await response.json();
+  return user && user.id ? {user:user} : {error:"Identitas pengguna tidak valid.",status:401};
+}
+function parseModules(value) {
+  if (Array.isArray(value)) return value.map(String);
+  if (typeof value !== "string") return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch (_) {
+    return value.replace(/^\{|\}$/g,"").split(",").map(x=>x.trim().replace(/^"|"$/g,"")).filter(Boolean);
+  }
+}
+async function getContext(request, env) {
+  const verified = await verifyUser(request, env);
+  if (verified.error) return verified;
+  const db = database(env);
+  const result = await db.execute({
+    sql:"SELECT user_id,owner_id,email,display_name,role,allowed_modules,is_active FROM v95_user_access WHERE user_id=? LIMIT 1",
+    args:[verified.user.id]
+  });
+  const row = result.rows[0];
+  if (!row || !(row.is_active === 1 || row.is_active === true)) return {error:"Akun belum terdaftar atau sudah dinonaktifkan.",status:403};
+  if (!row.owner_id) return {error:"Profil akun tidak memiliki owner_id.",status:403};
+  return {
+    db:db,
+    user:verified.user,
+    profile:{
+      user_id:String(row.user_id),
+      owner_id:String(row.owner_id),
+      email:row.email || verified.user.email || "",
+      display_name:row.display_name || "",
+      role:String(row.role || "USER").toUpperCase(),
+      allowed_modules:parseModules(row.allowed_modules),
+      is_active:true
+    }
+  };
+}
+function isManager(profile) { return profile.role === "OWNER" || profile.role === "ADMIN"; }
+function canAccess(profile, table) {
+  if (profile.role === "OWNER") return true;
+  const item = TABLES[table];
+  return !!item && item[1].some(module => profile.allowed_modules.includes(module));
+}
+async function getColumns(db, table) {
+  const result = await db.execute("PRAGMA table_info(" + quote(table) + ")");
+  return result.rows.map(row => String(row.name));
+}
+function whereClause(filters, columns, ownerId) {
+  if (filters !== undefined && !Array.isArray(filters)) throw new Error("filters harus berupa array.");
+  const clauses = ["owner_id = ?"];
+  const args = [ownerId];
+  for (const filter of filters || []) {
+    const column = String(filter.column || "");
+    const op = String(filter.op || "eq").toLowerCase();
+    if (!columns.includes(column) || column === "owner_id") throw new Error("Kolom filter tidak diizinkan: " + column);
+    const q = quote(column);
+    if (op === "in") {
+      if (!Array.isArray(filter.value) || !filter.value.length || filter.value.length > MAX_KEYS) throw new Error("Filter IN harus berisi 1–500 nilai.");
+      clauses.push(q + " IN (" + filter.value.map(() => "?").join(",") + ")");
+      args.push(...filter.value);
+    } else if (op === "is" && filter.value === null) {
+      clauses.push(q + " IS NULL");
+    } else if (op === "is" && typeof filter.value === "boolean") {
+      clauses.push(q + " IS ?");
+      args.push(filter.value ? 1 : 0);
+    } else if (["eq","neq","gt","gte","lt","lte","like","ilike"].includes(op)) {
+      const sqlOp = {eq:"=",neq:"<>",gt:">",gte:">=",lt:"<",lte:"<=",like:"LIKE",ilike:"LIKE"}[op];
+      clauses.push(q + " " + sqlOp + " ?");
+      args.push(filter.value);
+    } else {
+      throw new Error("Operator filter tidak didukung: " + op);
+    }
+  }
+  return {where:clauses.join(" AND "), args:args};
+}
+async function readRows(ctx, table, body) {
+  if (!TABLES[table] || PRIVATE_TABLES.has(table)) throw new Error("Tabel tidak tersedia melalui API umum.");
+  if (!canAccess(ctx.profile, table)) throw Object.assign(new Error("Tidak memiliki hak akses modul untuk tabel ini."), {status:403});
+  const columns = await getColumns(ctx.db, table);
+  const selected = body.columns || columns;
+  if (!Array.isArray(selected) || !selected.length || selected.some(c => !columns.includes(c))) throw new Error("Daftar kolom tidak valid.");
+  const filter = whereClause(body.filters, columns, ctx.profile.owner_id);
+  const order = (Array.isArray(body.order) ? body.order : []).map(item => {
+    if (!columns.includes(String(item.column))) throw new Error("Kolom pengurutan tidak valid.");
+    return quote(item.column) + (String(item.direction).toLowerCase() === "desc" ? " DESC" : " ASC");
+  });
+  const limit = Math.max(1, Math.min(MAX_LIMIT, Number(body.limit || 100)));
+  const offset = Math.max(0, Math.min(1000000, Number(body.offset || 0)));
+  const sql = "SELECT " + selected.map(quote).join(",") + " FROM " + quote(table) +
+    " WHERE " + filter.where + (order.length ? " ORDER BY " + order.join(",") : " ORDER BY " + quote(TABLES[table][0])) +
+    " LIMIT ? OFFSET ?";
+  const result = await ctx.db.execute({sql:sql,args:[...filter.args,limit,offset]});
+  return result.rows;
+}
+async function upsertRows(ctx, table, rows) {
+  if (!TABLES[table] || PRIVATE_TABLES.has(table)) throw new Error("Tabel tidak tersedia untuk penulisan umum.");
+  if (!canAccess(ctx.profile, table)) throw Object.assign(new Error("Tidak memiliki hak tulis untuk tabel ini."), {status:403});
+  if (!Array.isArray(rows) || !rows.length || rows.length > MAX_ROWS) throw new Error("rows harus berisi 1–100 object.");
+  const columns = await getColumns(ctx.db, table);
+  const pk = TABLES[table][0];
+  const out = [];
+  for (const input of rows) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Setiap row harus berupa object.");
+    if (input.owner_id && String(input.owner_id) !== ctx.profile.owner_id) throw Object.assign(new Error("owner_id tidak cocok dengan sesi login."), {status:403});
+    const row = Object.assign({},input,{owner_id:ctx.profile.owner_id});
+    const keys = Object.keys(row);
+    if (!keys.includes(pk)) throw new Error("Primary key wajib disertakan: " + pk);
+    if (keys.some(k => !columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
+    const values = keys.map(k => Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]);
+    const mutable = keys.filter(k => k !== pk && k !== "owner_id");
+    const conflict = mutable.length
+      ? " DO UPDATE SET " + mutable.map(k => quote(k) + "=excluded." + quote(k)).join(",") + " WHERE " + quote(table) + ".owner_id=excluded.owner_id"
+      : " DO NOTHING";
+    const sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ") ON CONFLICT(" + quote(pk) + ")" + conflict + " RETURNING *";
+    const result = await ctx.db.execute({sql:sql,args:values});
+    if (result.rows[0]) out.push(result.rows[0]);
+  }
+  return out;
+}
+async function updateOne(ctx, table, key, values) {
+  if (!TABLES[table] || PRIVATE_TABLES.has(table)) throw new Error("Tabel tidak tersedia untuk perubahan umum.");
+  if (!canAccess(ctx.profile, table)) throw Object.assign(new Error("Tidak memiliki hak tulis modul."), {status:403});
+  if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error("values harus berupa object.");
+  const columns = await getColumns(ctx.db, table);
+  const keys = Object.keys(values);
+  if (!keys.length || keys.some(k => !columns.includes(k) || k === "owner_id" || k === TABLES[table][0])) throw new Error("Kolom perubahan tidak valid.");
+  const valuesArgs = keys.map(k => Array.isArray(values[k]) || (values[k] && typeof values[k] === "object") ? JSON.stringify(values[k]) : values[k]);
+  const sql = "UPDATE " + quote(table) + " SET " + keys.map(k => quote(k) + "=?").join(",") +
+    " WHERE " + quote(TABLES[table][0]) + "=? AND owner_id=? RETURNING *";
+  const result = await ctx.db.execute({sql:sql,args:[...valuesArgs,key,ctx.profile.owner_id]});
+  return result.rows[0] || null;
+}
+async function deleteMany(ctx, table, keys) {
+  if (!TABLES[table] || PRIVATE_TABLES.has(table)) throw new Error("Tabel tidak tersedia untuk penghapusan umum.");
+  if (!canAccess(ctx.profile, table)) throw Object.assign(new Error("Tidak memiliki hak hapus modul."), {status:403});
+  if (!Array.isArray(keys) || !keys.length || keys.length > MAX_KEYS) throw new Error("keys harus berisi 1–500 primary key.");
+  const sql = "DELETE FROM " + quote(table) + " WHERE " + quote(TABLES[table][0]) +
+    " IN (" + keys.map(() => "?").join(",") + ") AND owner_id=?";
+  const result = await ctx.db.execute({sql:sql,args:[...keys,ctx.profile.owner_id]});
+  return Number(result.rowsAffected || 0);
+}
+async function listUsers(ctx) {
+  if (!isManager(ctx.profile)) throw Object.assign(new Error("Hanya Owner/Admin yang dapat melihat daftar pengguna."), {status:403});
+  const result = await ctx.db.execute({
+    sql:"SELECT user_id,owner_id,email,display_name,role,allowed_modules,is_active,created_at,updated_at FROM v95_user_access WHERE owner_id=? ORDER BY created_at",
+    args:[ctx.profile.owner_id]
+  });
+  return result.rows.map(row => ({
+    ...row,
+    allowed_modules:parseModules(row.allowed_modules),
+    is_active:row.is_active === 1 || row.is_active === true
+  }));
+}
+export default {
+  async fetch(request, env) {
+    const headers = cors(request,env);
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/,"") || "/";
+    const send = (data,status) => json(data,status,headers);
+    if (request.method === "OPTIONS") {
+      if (!headers["access-control-allow-origin"]) return send({error:"Origin tidak diizinkan."},403);
+      return new Response(null,{status:204,headers:headers});
+    }
+    if (path === "/health" && request.method === "GET") {
+      try {
+        await database(env).execute("SELECT 1");
+        return send({ok:true,service:"customerstudio-v95-api",database:"connected"});
+      } catch (_) {
+        return send({ok:false,error:"Database belum dapat dihubungi."},503);
+      }
+    }
+    if (!path.startsWith("/v1/")) return send({error:"Endpoint tidak ditemukan."},404);
+    try {
+      const ctx = await getContext(request,env);
+      if (ctx.error) return send({error:ctx.error},ctx.status);
+      if (path === "/v1/me" && request.method === "GET") return send({user:ctx.profile});
+      if (path === "/v1/admin/users" && request.method === "GET") return send({data:await listUsers(ctx)});
+      const parts = path.split("/").filter(Boolean);
+      if (parts[1] !== "data" || !parts[2]) return send({error:"Endpoint tidak ditemukan."},404);
+      const table = parts[2];
+      if (!TABLES[table] || PRIVATE_TABLES.has(table)) return send({error:"Tabel tidak tersedia melalui API umum."},404);
+      if (parts.length === 3 && request.method === "GET") {
+        const columns = await getColumns(ctx.db,table);
+        const orderBy = url.searchParams.get("order_by") || TABLES[table][0];
+        if (!columns.includes(orderBy)) return send({error:"order_by tidak valid."},400);
+        const data = await readRows(ctx,table,{
+          columns:columns, filters:[],
+          order:[{column:orderBy,direction:url.searchParams.get("order_dir") || "asc"}],
+          limit:url.searchParams.get("limit") || 100,
+          offset:url.searchParams.get("offset") || 0
+        });
+        return send({data:data});
+      }
+      if (parts.length === 4 && parts[3] === "search" && request.method === "POST") {
+        return send({data:await readRows(ctx,table,await readBody(request))});
+      }
+      if (parts.length === 4 && parts[3] === "bulk-upsert" && request.method === "POST") {
+        const body = await readBody(request,2*1024*1024);
+        return send({data:await upsertRows(ctx,table,body.rows)});
+      }
+      if (parts.length === 4 && parts[3] === "bulk-delete" && request.method === "POST") {
+        const body = await readBody(request,256*1024);
+        return send({deleted:await deleteMany(ctx,table,body.keys)});
+      }
+      if (parts.length === 3 && request.method === "POST") {
+        const body = await readBody(request,256*1024);
+        return send({data:await upsertRows(ctx,table,Array.isArray(body.rows)?body.rows:[body.row || body])});
+      }
+      if (parts.length === 4 && request.method === "PATCH") {
+        const body = await readBody(request,256*1024);
+        const row = await updateOne(ctx,table,decodeURIComponent(parts[3]),body.values);
+        return row ? send({data:row}) : send({error:"Data tidak ditemukan pada tenant ini."},404);
+      }
+      if (parts.length === 4 && request.method === "DELETE") {
+        const count = await deleteMany(ctx,table,[decodeURIComponent(parts[3])]);
+        return count ? send({deleted:count}) : send({error:"Data tidak ditemukan pada tenant ini."},404);
+      }
+      return send({error:"Method atau endpoint tidak didukung."},405);
+    } catch (error) {
+      console.error("CustomerStudio Worker:",error.message || error);
+      return send({error:error.message || "Permintaan gagal."},Number(error.status) || 400);
+    }
+  }
+};
