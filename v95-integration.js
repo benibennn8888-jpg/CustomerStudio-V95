@@ -1,5 +1,5 @@
 /* CustomerStudio V95 cloud bridge.
-   Supabase is the canonical database; SQLite WASM is a local query/cache engine.
+   Turso is the canonical database; SQLite WASM / IndexedDB is the local offline cache and query engine.
    Google Drive stores private image files. Never add secret/service_role credentials here.
 */
 'use strict';
@@ -285,7 +285,7 @@ async function v95SyncChanges(){
   let pushCompleted=false;
   v95SyncPromise=(async()=>{
     const snapshot=rows('SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue ORDER BY id');
-    if(!snapshot.length){v95SetCloudStatus('Supabase tersambung · semua perubahan tersinkron',true);return;}
+    if(!snapshot.length){v95SetCloudStatus('Turso tersambung · semua perubahan tersinkron',true);return;}
     v95SetCloudStatus(`Mengirim ${snapshot.length.toLocaleString('id-ID')} perubahan…`,false);
     try{
       const groups=new Map();
@@ -323,7 +323,7 @@ async function v95SyncChanges(){
       }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
       await v95OriginalPersist();
       pushCompleted=true;
-      v95SetCloudStatus('Supabase tersambung · semua perubahan tersinkron',true);
+      v95SetCloudStatus('Turso tersambung · semua perubahan tersinkron',true);
     }catch(e){
       // Queue has deliberately not been cleared on failure. Retrying is idempotent.
       v95SetCloudStatus('Belum tersinkron · '+(e.message||String(e)),false);
@@ -359,17 +359,17 @@ function v95SetOnlineReady(session, assignmentCount, fromCache){
   const refresh=document.getElementById('v95RefreshData');if(refresh)refresh.disabled=false;
   v95SetCloudStatus(fromCache
     ?`IndexedDB aktif · ${Number(assignmentCount||0).toLocaleString('id-ID')} penugasan · cek cloud berjalan di latar belakang`
-    :'Baseline Supabase selesai · cache lokal tersimpan',true);
+    :'Baseline Turso selesai · cache lokal tersimpan',true);
   const runtime=document.getElementById('runtimeStatus');
   if(runtime)runtime.textContent=fromCache
-    ?'Aplikasi dibuka dari IndexedDB. Pemeriksaan perubahan Supabase berjalan di latar belakang.'
-    :'Data awal diambil dari Supabase dan disimpan ke IndexedDB untuk pembukaan berikutnya.';
+    ?'Aplikasi dibuka dari IndexedDB. Pemeriksaan perubahan Turso berjalan di latar belakang.'
+    :'Data awal diambil dari Turso dan disimpan ke IndexedDB untuk pembukaan berikutnya.';
   v95StartRealtimeSync();
   const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
   const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=true;
   const about=document.getElementById('dbDetails');
   if(about){
-    const tag='<p><b>Sumber utama:</b> Supabase Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
+    const tag='<p><b>Sumber utama:</b> Turso Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
     if(!about.innerHTML.includes('Cache browser'))about.innerHTML+=tag;
   }
   // Paint the dashboard explicitly after IndexedDB/Supabase is ready.
@@ -439,7 +439,7 @@ async function v95TryRestoreLocalCache(session){
   }catch(e){
     try{candidate?.close()}catch(_){}
     v95CacheRestoreReason='snapshot lama tidak kompatibel: '+(e.message||String(e));
-    console.warn('Cache lokal belum kompatibel; baseline Supabase diperlukan:',e.message||e);
+    console.warn('Cache lokal belum kompatibel; baseline Supabase Auth diperlukan:',e.message||e);
     return null;
   }
 }
@@ -683,7 +683,7 @@ async function v95BootSession(session){
       v95CloudReady=true;
       v95SetOnlineReady(session,cached.assignmentCount,true);
       window.v95ApplyUserAccessUi?.(profile);
-      // Do not make the login wait for the cloud round trip. The local DB is
+      // Do not make the login wait for the Turso round trip. The local DB is
       // already usable; pending edits are pushed and cloud deltas pulled lazily.
       v95ScheduleBackgroundSync(700,'cache-open');
       return;
