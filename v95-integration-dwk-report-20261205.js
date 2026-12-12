@@ -636,7 +636,7 @@
   function drawReportCanvas(report) {
     // Match the workbook layout: weekday is only a merged cyan band, never a data column.
     const columns = [
-      ['NO', 48, 'no'], ['Kode DA', 96, 'code'], ['Nama DA', 270, 'name'], ['Tim', 205, 'team'],
+      ['NO', 48, 'no'], ['Kode DA', 96, 'code'], ['Nama DA', 350, 'name'], ['Tim', 270, 'team'],
       ['LL', 55, 'll'], ['CALL', 64, 'calls'], ['% CALL', 72, 'callPct'], ['FLAG 3', 68, 'flag3'],
       ['% FLAG 3 VS CALL', 86, 'flagPct'], ['EC SESUAI RUTE', 88, 'ec'],
       ['Jam Berangkat Dagang', 120, 'departure'], ['Jam Call Pertama', 120, 'firstCall'],
@@ -651,6 +651,8 @@
     const rowFont = 17;
     const noteLineHeight = 22;
     const noteWidth = columns[19][1] - 16;
+    const textProbe = document.createElement('canvas').getContext('2d');
+    textProbe.font = `${rowFont}px Arial`;
     const noteLines = report.rows.map(r => {
       const probe = document.createElement('canvas').getContext('2d');
       probe.font = `${rowFont}px Arial`;
@@ -658,7 +660,9 @@
       // Keep every line; long reasons increase the row height instead of being cut off.
       return splitCanvasText(probe, note, noteWidth, Math.max(3, note.split(/\s+/).length));
     });
-    const rowHeights = noteLines.map(lines => Math.max(32, lines.length * noteLineHeight + 10));
+    const nameLines = report.rows.map(r => splitCanvasText(textProbe, String(r.name ?? ''), columns[2][1] - 16, 20));
+    const teamLines = report.rows.map(r => splitCanvasText(textProbe, String(r.team ?? ''), columns[3][1] - 16, 20));
+    const rowHeights = report.rows.map((r, i) => Math.max(36, noteLines[i].length * noteLineHeight + 10, nameLines[i].length * noteLineHeight + 10, teamLines[i].length * noteLineHeight + 10));
     const bodyH = rowHeights.reduce((sum, h) => sum + h, 0);
     const totalH = titleH + subH + headerH + bodyH + footerH + 18;
 
@@ -831,8 +835,9 @@
         ctx.textBaseline = 'middle';
         ctx.textAlign = [2, 3, 19].includes(colIndex) ? 'left' : 'center';
         const textX = ctx.textAlign === 'left' ? cx + 6 : cx + col[1] / 2;
-        if (colIndex === 19) {
-          wrapCanvasText(ctx, String(values[colIndex] ?? ''), textX, y, col[1] - 12, noteLineHeight, Math.max(3, noteLines[index].length), rowH);
+        if (colIndex === 2 || colIndex === 3 || colIndex === 19) {
+          const lines = colIndex === 2 ? nameLines[index] : colIndex === 3 ? teamLines[index] : noteLines[index];
+          wrapCanvasText(ctx, String(values[colIndex] ?? ''), textX, y, col[1] - 12, noteLineHeight, Math.max(1, lines.length), rowH);
         } else {
           ctx.fillText(String(values[colIndex] ?? ''), textX, y + rowH / 2, col[1] - 10);
         }
