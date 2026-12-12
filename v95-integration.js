@@ -362,7 +362,7 @@ function v95SetOnlineReady(session, assignmentCount, fromCache){
     :'Baseline Turso selesai · cache lokal tersimpan',true);
   const runtime=document.getElementById('runtimeStatus');
   if(runtime)runtime.textContent=fromCache
-    ?'Aplikasi dibuka dari IndexedDB. Pemeriksaan perubahan Turso berjalan di latar belakang.'
+    ?'Aplikasi dibuka dari IndexedDB. Pemeriksaan perubahan Turso berjalan melalui polling saat aplikasi aktif.'
     :'Data awal diambil dari Turso dan disimpan ke IndexedDB untuk pembukaan berikutnya.';
   v95StartRealtimeSync();
   const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
@@ -607,6 +607,15 @@ function v95ScheduleBackgroundSync(delay=900,reason='scheduled'){
   },delay);
 }
 function v95StartRealtimeSync(){
+  if(V95_CFG.TURSO_WORKER_URL){
+    if(v95RealtimeChannel){
+      try{v95Client?.removeChannel(v95RealtimeChannel)?.catch?.(()=>{});}catch(_){}
+      v95RealtimeChannel=null;
+    }
+    // The Worker bridge currently uses authenticated polling; do not present
+    // a stub Realtime channel as a live subscription.
+    return;
+  }
   if(!v95Client||!v95Session||!v95CloudReady||!v95Client.channel)return;
   try{
     if(v95RealtimeChannel){v95Client.removeChannel(v95RealtimeChannel).catch(()=>{});v95RealtimeChannel=null;}
