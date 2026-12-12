@@ -736,7 +736,7 @@
       // INSERT column list server-side and omits assignment_id completely,
       // forcing PostgreSQL's identity generator to allocate a fresh ID.
       delete payload.assignment_id;
-      payload.owner_id = v95Session?.user?.id;
+      payload.owner_id = v95AccessProfile?.owner_id||v95Session?.user?.id;
       const { data, error } = await v95Client
         .rpc('v95_insert_assignment_cr', { p_payload: payload })
         .single();
@@ -904,7 +904,7 @@
   updateApplyButtonState();
 
   // ---------------------------------------------------------------------------
-  // 4) Realtime, date-scoped Move Route synchronization.
+  // 4) Date-scoped Move Route synchronization via the shared Turso change log.
   //    Do not fetch the whole history table or drain the global changelog when
   //    the user opens this page. Each write is pushed by persist() and the
   //    shared V95 changelog notifies other devices about that exact key.
@@ -1151,7 +1151,7 @@
     if (!v95Client || !v95CloudReady || !v95Session?.user?.id) throw new Error('Turso belum tersambung. Login kembali dan pastikan status Online.');
 
     mvCloudHistorySyncPromise = (async () => {
-      const ownerId = String(v95AccessProfile?.owner_id||(v95AccessProfile?.owner_id||v95Session.user.id));
+      const ownerId = String(v95AccessProfile?.owner_id||v95Session.user.id);
       const selectedBefore = document.getElementById('mvHistoryDate')?.value || '';
       let targetDate = String(options.publishDate || selectedBefore || '').trim();
       if (options.preferLatest || !targetDate) {
@@ -1239,7 +1239,7 @@
 
       const status = document.getElementById('mvStatus');
       const storageStatus = document.getElementById('mvHistoryCloudStatus');
-      if (storageStatus) storageStatus.textContent = 'Realtime Turso · SQLite lokal sebagai cache';
+      if (storageStatus) storageStatus.textContent = 'Polling Turso · SQLite lokal sebagai cache';
       if (status) status.textContent = `Sinkron tanggal ${targetDate} · ${cloudRows.length} riwayat cloud · diperbarui ${reconcile.changed} · dikirim ${published} · assignment diperbarui ${assignmentRefresh.refreshed} · tombstone diterapkan ${tombstones.deleted}.`;
       return {date:targetDate,cloudRows:cloudRows.length,changed:reconcile.changed,published,clearedStaleQueue:reconcile.clearedStaleQueue,keptNewerLocal:reconcile.keptNewerLocal,assignments:assignmentRefresh.refreshed};
     })();
@@ -1283,7 +1283,7 @@
           v95ScheduleCloudMirrorPersist(1200);
         } else {
           const { data, error } = await v95Client.from('move_route_history')
-            .select(mvHistoryColumns.join(',')).eq('owner_id',(v95AccessProfile?.owner_id||(v95AccessProfile?.owner_id||v95Session.user.id))).eq('id',id).maybeSingle();
+            .select(mvHistoryColumns.join(',')).eq('owner_id',(v95AccessProfile?.owner_id||v95Session.user.id)).eq('id',id).maybeSingle();
           if (error) throw new Error('Sinkronisasi riwayat '+id+': '+error.message);
           if (data) {
             await mvReconcileCloudHistoryRows([data]);
