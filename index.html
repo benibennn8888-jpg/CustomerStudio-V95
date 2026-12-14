@@ -10220,8 +10220,8 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   window.setPage=function(p){
     if(p!=='customers'){requestSequence++;return baseSetPage.apply(this,arguments)}
     clearTimeout(searchTimer);requestSequence++;page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';
-    // Every entry starts in fast mode. Priority/custom sorting remains available
-    // as an explicit user action from the toolbar and never blocks module opening.
+    // Restore the last applied sort preference. The sort query runs with the
+    // normal customer load; opening the module does not clear the saved choice.
     syncCustomerSortControls();
     const saved={fill:window.fillFilters,scoped:window.refreshScopedFilters,linked:window.v95RefreshCustomerLinkedFilters,routes:window.refreshRouteWeekFilters,loader:window.loadCustomers,ready:window.__v95BaseFiltersReady};
     window.fillFilters=function(){};window.refreshScopedFilters=function(){};window.v95RefreshCustomerLinkedFilters=function(){};window.refreshRouteWeekFilters=function(){};window.loadCustomers=function(){};
@@ -10259,7 +10259,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     Object.keys(fieldMap).forEach(id=>{if(el(id)){setMulti(id,[]);loadedFilters.delete(id);el(id).innerHTML=`<option value="">${defaultLabels[id]}</option>`}});
     if(el('fStatus'))el('fStatus').value='';
     page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';scheduleLoad(true);
-    if(window.toast)window.toast('Filter dan urutan Data Customer direset');
+    if(window.toast)window.toast('Filter Data Customer direset; urutan tersimpan tetap digunakan');
   };
   syncCustomerSortControls();
   setPrompt(db?'Menyiapkan data customer…':'Database belum dibuka.');
