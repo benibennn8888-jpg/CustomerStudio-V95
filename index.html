@@ -10097,6 +10097,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     try{
       db.run(sql);
       if(syncId)db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('customer_sort_sync_id',?)",[String(syncId)]);
+      if(syncId)db.run("DELETE FROM _v95_local_meta WHERE key='customer_sort_sync_pending_id'");
       db.run('COMMIT');
     }catch(error){try{db.run('ROLLBACK')}catch(_){}throw error;}
     return true;
