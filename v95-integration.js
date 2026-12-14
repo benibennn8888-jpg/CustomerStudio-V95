@@ -1924,20 +1924,28 @@ function v95PaintActiveDashboard(x){
 }
 const v95DashboardBeforeRelease=dashboard;
 let v95ActiveDashboardTimer=null;
+function v95ScheduleActiveDashboardWhenReady(attempt=0){
+  if(!document.getElementById('dashboard')?.classList.contains('active'))return;
+  if(db&&v95Client&&v95Session&&v95CloudReady){
+    v95ActiveDashboardTimer=null;
+    v95RenderActiveDashboard().catch(e=>console.warn('Rekap customer aktif:',e));
+    return;
+  }
+  // afterOpen() may invoke Dashboard before v95BootSession finishes the cloud
+  // baseline/cache restore. Retry only while this Dashboard is still visible.
+  if(attempt<40){
+    v95ActiveDashboardTimer=setTimeout(()=>{
+      v95ActiveDashboardTimer=null;
+      v95ScheduleActiveDashboardWhenReady(attempt+1);
+    },250);
+  }
+}
 dashboard=function(){
   const primary=v95DashboardBeforeRelease();
   if(v95ActiveDashboardTimer)clearTimeout(v95ActiveDashboardTimer);
-  if(v95Client&&v95Session&&v95CloudReady){
-    const startEnrichment=()=>{
-      v95ActiveDashboardTimer=setTimeout(()=>{
-        v95ActiveDashboardTimer=null;
-        if(document.getElementById('dashboard')?.classList.contains('active'))
-          v95RenderActiveDashboard().catch(e=>console.warn('Rekap customer aktif:',e));
-      },450);
-    };
-    if(primary&&typeof primary.then==='function')primary.then(startEnrichment,startEnrichment);
-    else startEnrichment();
-  }
+  const startEnrichment=()=>v95ScheduleActiveDashboardWhenReady(0);
+  if(primary&&typeof primary.then==='function')primary.then(startEnrichment,startEnrichment);
+  else startEnrichment();
   return primary;
 };
 
