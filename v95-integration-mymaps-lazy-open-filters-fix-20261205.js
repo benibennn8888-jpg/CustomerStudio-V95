@@ -872,7 +872,10 @@ async function v95RunBackgroundSync(reason='startup'){
       const cursor=v95GetWorkingCloudCursor();
       const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
       const lowMemory=Number(navigator.deviceMemory||0)>0&&Number(navigator.deviceMemory)<=4;
-      const result=await v95PullCloudChanges(cursor,{batchSize:(mobile||lowMemory)?100:200});
+      // Keep every cloud catch-up page bounded to 100 records, including desktop.
+      // SQLite applies each page synchronously; smaller pages reduce the longest
+      // uninterrupted main-thread task on large customer databases.
+      const result=await v95PullCloudChanges(cursor,{batchSize:100});
       if(!result.hasMore&&!document.hidden&&Date.now()-v95IntegrityAuditLastAt>110000){
         v95RunIntegrityAudit(reason).catch(e=>console.warn('V95 integrity audit deferred:',e.message||e));
       }
@@ -1111,7 +1114,14 @@ async function v95FinishCachedBootWarmup(session,options={}){
   try{return await v95CachedBootWarmupPromise;}
   finally{
     v95CachedBootWarmupPromise=null;
-    if(v95CloudReady&&db)v95ScheduleBackgroundSync(500,'cache-open-after-warmup');
+    if(v95CloudReady&&db){
+      // Let the local Dashboard and its first paint settle before the first cloud
+      // catch-up. The local cache is already available; this short delay does not
+      // block data access or manual sync and avoids competing with startup queries.
+      const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
+      const lowMemory=Number(navigator.deviceMemory||0)>0&&Number(navigator.deviceMemory)<=4;
+      v95ScheduleBackgroundSync((mobile||lowMemory)?4500:2500,'cache-open-after-warmup');
+    }
   }
 }
 
