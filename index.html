@@ -10287,7 +10287,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
  'use strict';
  const names={dashboard:'Dashboard',customers:'Data Customer',importPage:'Import Data',sales:'Master Sales',routeRecap:'Rekap Rute DA',cover:'Area Cover',mapPage:'Peta Persebaran',myMapsPage:'My Maps Generator',moveRoutePage:'Pindah Rute',trafficPage:'Trafik Kiriman',masterAspPage:'Master ASP',masterKecamatanPage:'Master Kecamatan',routePlannerPage:'Route Planner ASP',lpdPage:'LPD',dwkPage:'Laporan DWK',inputSurveyPage:'Input Survey',surveyLangganan:'Survey Langganan',about:'Status & Bantuan',userAccessPage:'Manajemen User',noAccessPage:'Akses Belum Diberikan'};
  const el=()=>document.getElementById('v95ModuleStatus');
- let sequence=0,currentPage='dashboard',pending=0;
+ let sequence=0,currentPage='dashboard',pending=0,failed=false;
  function paint(page,state){
   const node=el();if(!node)return;
   const label=names[page]||'CustomerStudio';
@@ -10296,7 +10296,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   node.title='Status pemuatan modul aktif. Status siap diberikan setelah fungsi pemuatan modul yang terpantau selesai. Persentase tidak ditampilkan jika modul tidak menyediakan progres terukur.';
  }
  function finishIfIdle(id,page){
-  if(id!==sequence||page!==currentPage||pending>0)return;
+  if(id!==sequence||page!==currentPage||pending>0||failed)return;
   const done=()=>{if(id===sequence&&page===currentPage&&pending===0)paint(page,'ready')};
   if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>requestAnimationFrame(done));else setTimeout(done,0);
  }
@@ -10307,9 +10307,9 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
    const relevant=currentPage===page,id=sequence;
    if(relevant){pending++;paint(page,'loading')}
    let result;
-   try{result=fn.apply(this,args)}catch(error){if(relevant){pending=Math.max(0,pending-1);paint(page,'error')}throw error}
+   try{result=fn.apply(this,args)}catch(error){if(relevant){pending=Math.max(0,pending-1);failed=true;paint(page,'error')}throw error}
    const done=()=>{if(relevant&&id===sequence){pending=Math.max(0,pending-1);finishIfIdle(id,page)}};
-   if(result&&typeof result.then==='function')return result.then(value=>{done();return value},error=>{if(relevant&&id===sequence){pending=Math.max(0,pending-1);paint(page,'error')}throw error});
+   if(result&&typeof result.then==='function')return result.then(value=>{done();return value},error=>{if(relevant&&id===sequence){pending=Math.max(0,pending-1);failed=true;paint(page,'error')}throw error});
    done();return result;
   }
   wrapped.__v95StatusTracked=true;
@@ -10320,7 +10320,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   if(typeof window.setPage!=='function'||window.setPage.__v95ModuleStatusWrapped)return;
   const original=window.setPage;
   function wrapped(page,...args){
-   const id=++sequence;currentPage=page;pending=0;paint(page,'loading');
+   const id=++sequence;currentPage=page;pending=0;failed=false;paint(page,'loading');
    let result;
    try{result=original.apply(this,[page,...args])}
    catch(error){if(id===sequence)paint(page,'error');throw error}
