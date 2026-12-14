@@ -405,6 +405,16 @@ function v95SetOnlineReady(session, assignmentCount, fromCache){
   v95PreloadGoogleIdentity().catch(e=>console.warn('Google Identity preload:',e.message||e));
   v95AutoConnectDrive().catch(e=>console.warn('Drive auto-connect:',e.message||e));
 }
+function v95EnsureQueryIndexes(candidate){
+  candidate.exec(`
+    CREATE INDEX IF NOT EXISTS idx_assign_customer ON assignments(customer_code);
+    CREATE INDEX IF NOT EXISTS idx_assign_da ON assignments(da_code);
+    CREATE INDEX IF NOT EXISTS idx_assign_depo_div ON assignments(depo,divisi);
+    CREATE INDEX IF NOT EXISTS idx_assign_route_week ON assignments(hp,minggu,divisi,da_code,depo);
+    CREATE INDEX IF NOT EXISTS idx_assign_hp_numeric ON assignments(CAST(trim(COALESCE(hp,'')) AS INTEGER),customer_code,da_code);
+    CREATE INDEX IF NOT EXISTS idx_customer_kec ON customers(kecamatan);
+  `);
+}
 function v95EnsureLocalSchema(candidate){
   const before=Number(rowsFromDb(candidate,"SELECT COUNT(*) AS n FROM sqlite_master WHERE type IN ('table','index')")[0]?.n||0);
   const safeSchema=V95_SQLITE_SCHEMA
@@ -412,6 +422,7 @@ function v95EnsureLocalSchema(candidate){
     .replace(/\bCREATE\s+UNIQUE\s+INDEX\s+/gi,'CREATE UNIQUE INDEX IF NOT EXISTS ')
     .replace(/\bCREATE\s+INDEX\s+/gi,'CREATE INDEX IF NOT EXISTS ');
   candidate.exec(safeSchema);
+  v95EnsureQueryIndexes(candidate);
   // Older IndexedDB caches already have these DB LL tables but without the
   // cloud tenant column. Add it in place; preserve every imported DB LL row.
   for(const table of ['traffic_dbll_sample','traffic_plan_dbll_source']){
@@ -789,6 +800,9 @@ async function v95FetchFullRemoteDatabase(){
       const loaded=await v95LoadRemoteTable(nextDb,needed[i],i,needed.length);
       total+=loaded;
     }
+    // Build local query indexes after bulk loading, before Dashboard can query
+    // hundreds of thousands of assignments on Android's main thread.
+    v95EnsureQueryIndexes(nextDb);
     return {database:nextDb,total};
   }catch(e){try{nextDb.close()}catch(_){}throw e;}
 }
@@ -1760,6 +1774,30 @@ async function v95FetchAllSupabaseRows(table,columns,configure){
   return all;
 }
 
+function v95WaitForDashboardIdle(quietMs=850,maxWaitMs=10000){
+  return new Promise(resolve=>{
+    let quietTimer=null,hardTimer=null,finished=false;
+    const done=()=>{
+      if(finished)return;finished=true;
+      clearTimeout(quietTimer);clearTimeout(hardTimer);
+      window.removeEventListener('scroll',onActivity);
+      window.removeEventListener('touchstart',onActivity);
+      window.removeEventListener('touchmove',onActivity);
+      window.removeEventListener('wheel',onActivity);
+      resolve(!!document.getElementById('dashboard')?.classList.contains('active'));
+    };
+    const onActivity=()=>{
+      clearTimeout(quietTimer);
+      quietTimer=setTimeout(done,quietMs);
+    };
+    window.addEventListener('scroll',onActivity,{passive:true});
+    window.addEventListener('touchstart',onActivity,{passive:true});
+    window.addEventListener('touchmove',onActivity,{passive:true});
+    window.addEventListener('wheel',onActivity,{passive:true});
+    onActivity();
+    hardTimer=setTimeout(done,maxWaitMs);
+  });
+}
 let v95ActiveDashboardPromise=null;
 async function v95RenderActiveDashboard(force=false){
   if(!db||!v95Client||!v95Session)return;
@@ -1784,9 +1822,9 @@ async function v95RenderActiveDashboard(force=false){
   const dbRef=db;
   const task=(async()=>{
     try{
-      // Yield to Android so Dashboard cards and the daily route panel can paint first.
-      await new Promise(resolve=>setTimeout(resolve,80));
-      if(!db||db!==dbRef||String(v95Session?.user?.id||'')!==ownerId)return;
+      // Let Android finish scroll/touch gestures before the grouped SQLite read.
+      const dashboardStillVisible=await v95WaitForDashboardIdle(850,10000);
+      if(!dashboardStillVisible||!db||db!==dbRef||String(v95Session?.user?.id||'')!==ownerId)return;
 
       // Aggregate in SQLite. The old implementation materialized every DISTINCT
       // customer/depo/division join row into JavaScript before counting.
