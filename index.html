@@ -10074,19 +10074,41 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     try{localStorage.removeItem(CUSTOMER_SORT_PREF_KEY)}catch(_){}
     syncCustomerSortControls();
   }
+  let customerSortRunToken=0;
   function applyCustomerSort(){
     const key=el('customerSortBy')?.value||'default';
-    // Older local databases may predate the Master Sales status/order columns.
-    // Reuse the app's existing schema guard only after the user requests sorting.
-    if(key!=='fast'&&typeof ensureSalesStatusColumn==='function'){
-      try{ensureSalesStatusColumn()}catch(e){setPrompt('Gagal menyiapkan kolom Master Sales untuk pengurutan: '+(e.message||e));return}
-    }
-    appliedSortKey=key;
-    appliedSortDir=el('customerSortDir')?.value==='DESC'?'DESC':'ASC';
-    if(key==='fast'||key==='default')appliedSortDir='ASC';
-    persistCustomerSortPreference();syncCustomerSortControls();
-    page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';
-    scheduleLoad(true);
+    const dir=['fast','default'].includes(key)?'ASC':(el('customerSortDir')?.value==='DESC'?'DESC':'ASC');
+    const button=el('customerSortApply');
+    const previous={key:appliedSortKey,dir:appliedSortDir};
+    const token=++customerSortRunToken;
+    if(button){button.disabled=true;button.textContent='Mengurutkan…'}
+    if(el('filterSummary'))el('filterSummary').textContent='Sedang menyiapkan urutan '+(el('customerSortBy')?.selectedOptions[0]?.textContent||key)+'…';
+    // Yield once so the progress message and disabled button are painted
+    // before sql.js performs the synchronous sort query.
+    setTimeout(()=>{
+      if(token!==customerSortRunToken)return;
+      if(!customerPageActive()||!db){
+        if(button){button.disabled=false;button.textContent='↕ Urutkan Ulang'}
+        if(el('filterSummary'))el('filterSummary').textContent='Data Customer tidak aktif atau database belum siap. Buka kembali modul lalu coba lagi.';
+        return;
+      }
+      try{
+        if(key!=='fast'&&typeof ensureSalesStatusColumn==='function')ensureSalesStatusColumn();
+        appliedSortKey=key;appliedSortDir=dir;
+        page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';
+        syncCustomerSortControls();
+        const ok=runCustomerLoad();
+        if(!ok)throw new Error('Query pengurutan tidak berhasil diselesaikan. Periksa pesan pada tabel.');
+        persistCustomerSortPreference();
+        if(window.toast)window.toast('Urutan Data Customer berhasil diterapkan');
+      }catch(e){
+        appliedSortKey=previous.key;appliedSortDir=previous.dir;syncCustomerSortControls();
+        setPrompt('Gagal mengurutkan Data Customer: '+(e?.message||e));
+        console.error('Customer sort failed:',e);
+      }finally{
+        if(button){button.disabled=false;button.textContent='↕ Urutkan Ulang'}
+      }
+    },40);
   }
   function customerPageActive(){return !!el('customers')?.classList.contains('active')}
   function setMulti(id,values){
@@ -10166,8 +10188,8 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     return {sql:'WHERE '+terms.join(' OR '),params};
   }
   function runCustomerLoad(){
-    if(!db){setPrompt('Database belum dibuka.');return}
-    if(!customerPageActive())return;
+    if(!db){setPrompt('Database belum dibuka.');return false}
+    if(!customerPageActive())return false;
     try{window.dispatchEvent(new Event('v95:customer-data-ready'))}catch(_){}
     const run=++requestSequence;
     const {filter,q}=getFilter(),order=activeSort(),sig=signatureOf(filter,q,order);
@@ -10199,8 +10221,8 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
       params=[...filter.params,...cursorWhere.params,Number(pageSize||50)+1];
     }
     let found;
-    try{found=rows(query,params)}catch(e){console.error('Data Customer query:',e);setPrompt('Gagal memuat Data Customer: '+(e.message||e));return}
-    if(run!==requestSequence||!customerPageActive())return;
+    try{found=rows(query,params)}catch(e){console.error('Data Customer query:',e);setPrompt('Gagal memuat Data Customer: '+(e.message||e));return false}
+    if(run!==requestSequence||!customerPageActive())return false;
     const hasNext=found.length>Number(pageSize||50),data=found.slice(0,Number(pageSize||50));hasNextPage=hasNext;
     renderRows(data);
     if(hasNext&&data.length){cursorByPage[Number(page||0)+1]={keys:order.map((o,i)=>data[data.length-1]['_k'+i]),id:data[data.length-1]._cursor_id}}
@@ -10212,6 +10234,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     el('filterSummary').textContent=`${data.length} baris dimuat dari database${activeFilters.length?' · '+activeFilters.join(' · '):' · Tanpa filter'} · Urutan aktif: ${appliedSortLabel()}${appliedSortKey!=='fast'&&appliedSortDir==='DESC'?' (turun)':''}${pendingSort?' · pilihan belum diterapkan':''}`;
     el('prevPage').disabled=Number(page||0)===0;el('nextPage').disabled=!hasNext;el('exportCustomer').disabled=!data.length;
     lastCustomerQuery=JSON.stringify({where:filter.where,params:filter.params,order:orderSignature(order)});
+    return true;
   }
   function scheduleLoad(immediate=false){clearTimeout(searchTimer);if(immediate)runCustomerLoad();else searchTimer=setTimeout(runCustomerLoad,140)}
   function optimizedLoadCustomers(){scheduleLoad(false)}
@@ -10250,7 +10273,13 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   if(el('customerSortDir'))el('customerSortDir').addEventListener('change',()=>{
     if(el('filterSummary'))el('filterSummary').textContent=`Arah ${el('customerSortDir').selectedOptions[0]?.text||'Naik'} dipilih. Klik tombol Urutkan Ulang untuk menerapkan.`;
   });
-  if(el('customerSortApply'))el('customerSortApply').addEventListener('click',applyCustomerSort);
+  // Delegated capture listener remains active even if the toolbar is rebuilt.
+  document.addEventListener('click',event=>{
+    const target=event.target instanceof Element?event.target.closest('#customerSortApply'):null;
+    if(!target)return;
+    event.preventDefault();
+    applyCustomerSort();
+  },true);
   if(el('prevPage'))el('prevPage').onclick=()=>{if(Number(page||0)>0){page--;scheduleLoad(true)}};
   if(el('nextPage'))el('nextPage').onclick=()=>{if(hasNextPage){page++;scheduleLoad(true)}};
   const reset=el('resetFilters');
