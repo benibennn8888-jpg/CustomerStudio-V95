@@ -8,6 +8,7 @@
   const MODULE_ID = 'v95-dwk-module';
   const STORAGE_KEY = 'v95_dwk_reason_overrides_v1';
   const LL_STORAGE_KEY = 'v95_dwk_ll_overrides_v1';
+  const ARCHIVE_STORAGE_KEY = 'v95_dwk_nonstandard_da_archive_v1';
   const MONTHS = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
   const DIVISIONS_OT = ['AB2', 'AB3'];
   const DIVISION_AB4 = ['AB4'];
@@ -26,6 +27,7 @@
     canvases: {},
     reasons: {},
     llOverrides: {},
+    archive: [],
     ready: false,
     thresholds: { departure: '08:00', firstCall: '09:15', suggestionLate: '08:20' },
   };
@@ -95,6 +97,11 @@
         #dwkPage .dwk-ll-diff{color:#b45309}
         #dwkPage .dwk-ll-no-file{color:var(--muted);font-size:10px}
         #dwkPage .dwk-ll-reset{padding:5px 8px;font-size:10px}
+        #dwkPage .dwk-archive-table{min-width:1480px}
+        #dwkPage .dwk-archive-table th,#dwkPage .dwk-archive-table td{vertical-align:top}
+        #dwkPage .dwk-archive-note{width:100%;min-width:260px;min-height:54px;resize:vertical;padding:7px 8px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink);font:inherit;font-size:11px;white-space:normal}
+        #dwkPage .dwk-archive-flags{white-space:normal;min-width:220px;line-height:1.55}
+        #dwkPage .dwk-archive-flag{display:inline-block;margin:1px 3px 2px 0;padding:3px 6px;border-radius:6px;background:#fff4df;color:#92400e;font-size:10px;font-weight:700}
         #dwkPage .dwk-section-title{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
         #dwkPage .dwk-section-title h3{margin:0;font-size:14px}
         #dwkPage .dwk-badge{display:inline-flex;padding:3px 7px;border-radius:999px;font-size:10px;font-weight:700;background:#e8f5e9;color:#166534}
@@ -158,6 +165,22 @@
             <div class="dwk-section-title"><div><h3>4. Output laporan untuk WhatsApp</h3><div class="hint" style="margin-top:4px">Empat gambar mengikuti sheet <b>ot clp</b>, <b>ot pwk</b>, <b>ab4 clp</b>, dan <b>ab4 pwk</b>.</div></div><span id="dwkOutputDate" class="hint">Belum diproses.</span></div>
             <div class="dwk-output-grid" id="dwkOutputGrid">
               <div class="dwk-status">Output akan muncul setelah TXT diproses.</div>
+            </div>
+          </div>
+
+          <div class="card dwk-card" id="dwkArchiveCard">
+            <div class="dwk-section-title">
+              <div><h3>5. Arsip DA Tidak Sesuai Standar</h3>
+                <div class="hint" style="margin-top:4px">Arsip hanya menampilkan DA yang memiliki minimal satu ketidaksesuaian standar. LL mengikuti nilai <b>LL Dipakai</b> terakhir pada Crosscheck, termasuk koreksi manual.</div>
+              </div>
+              <span id="dwkArchiveCount" class="hint">Belum ada arsip.</span>
+            </div>
+            <div class="dwk-ll-check-intro">Kriteria otomatis: (1) % CALL bukan 100%, (2) berangkat dagang lebih dari 08:00, atau (3) call pertama lebih dari 09:00. Isi kolom Keterangan untuk mencatat alasan/penjelasan. Arsip tetap tersimpan saat tombol Reset olah DWK digunakan.</div>
+            <div class="dwk-table-wrap">
+              <table class="dwk-table dwk-archive-table">
+                <thead><tr><th>Depo</th><th>Kode DA</th><th>Nama DA</th><th>Tanggal</th><th>LL Dipakai</th><th>CALL</th><th>% CALL</th><th>Jam Berangkat Dagang</th><th>Call Pertama</th><th>Ketidaksesuaian</th><th>Keterangan</th></tr></thead>
+                <tbody id="dwkArchiveRows"><tr><td colspan="11" class="dwk-muted">Belum ada arsip ketidaksesuaian.</td></tr></tbody>
+              </table>
             </div>
           </div>
         </section>`;
@@ -444,6 +467,105 @@
     try { localStorage.setItem(LL_STORAGE_KEY, JSON.stringify(state.llOverrides)); }
     catch (e) { console.warn('DWK LL override storage:', e); }
   }
+  function archiveStorageLoad() {
+    try {
+      const value = JSON.parse(localStorage.getItem(ARCHIVE_STORAGE_KEY) || '[]');
+      return Array.isArray(value) ? value.filter(item => item && item.key && item.date && item.code) : [];
+    } catch (_) { return []; }
+  }
+  function archiveStorageSave() {
+    try { localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(state.archive || [])); }
+    catch (error) {
+      console.warn('DWK archive storage:', error);
+      notify('Arsip DWK tidak dapat disimpan. Periksa ruang penyimpanan browser.', 'error');
+    }
+  }
+  function archiveEntryKey(date, depo, code) { return `${date}|${depo}|${code}`; }
+  function archiveViolationReasons(metric) {
+    const reasons = [];
+    const ll = Math.max(0, Number(metric?.ll) || 0);
+    const calls = Math.max(0, Number(metric?.calls) || 0);
+    if (ll <= 0 || calls !== ll) reasons.push('Call tidak 100%');
+    const departureSeconds = timeToSeconds(metric?.departure);
+    if (departureSeconds !== null && departureSeconds > 8 * 3600) reasons.push('Berangkat dagang > 08:00');
+    const firstCallSeconds = timeToSeconds(metric?.firstCall);
+    if (firstCallSeconds !== null && firstCallSeconds > 9 * 3600) reasons.push('Call pertama > 09:00');
+    return reasons;
+  }
+  function archivePercentText(item) {
+    const ll = Number(item?.ll) || 0, calls = Number(item?.calls) || 0;
+    if (ll <= 0) return '—';
+    const percent = (calls / ll) * 100;
+    return Number.isFinite(percent) ? percent.toFixed(2).replace('.', ',') + '%' : '—';
+  }
+  function refreshDWKArchiveFromCurrentReport() {
+    if (!state.ready || !state.date) return;
+    const processedDepots = new Set((state.sourceInfo || []).map(source => source.depo));
+    if (!processedDepots.size) return;
+    const previous = new Map((state.archive || []).map(item => [item.key, item]));
+    const keep = (state.archive || []).filter(item => !(item.date === state.date && processedDepots.has(item.depo)));
+    for (const report of Object.values(state.reports || {})) {
+      for (const row of report.rows || []) {
+        if (!processedDepots.has(row.depo)) continue;
+        const violations = archiveViolationReasons(row.metric);
+        if (!violations.length) continue;
+        const key = archiveEntryKey(state.date, row.depo, row.code);
+        const old = previous.get(key);
+        keep.push({
+          key, date: state.date, depo: row.depo, code: row.code, name: row.name,
+          displayOrder: Number(row.displayOrder) || 999999,
+          ll: Number(row.metric.ll) || 0, calls: Number(row.metric.calls) || 0,
+          departure: String(row.metric.departure || ''), firstCall: String(row.metric.firstCall || ''),
+          violations, note: String(old?.note || ''), updatedAt: new Date().toISOString()
+        });
+      }
+    }
+    state.archive = keep;
+    archiveStorageSave();
+    renderDWKArchive();
+  }
+  function renderDWKArchive() {
+    const host = $('dwkArchiveRows');
+    if (!host) return;
+    const entries = [...(state.archive || [])].sort((a, b) =>
+      String(b.date).localeCompare(String(a.date)) ||
+      ({'2612-CLC':1,'2613-PWK':2}[a.depo] || 9) - ({'2612-CLC':1,'2613-PWK':2}[b.depo] || 9) ||
+      (Number(a.displayOrder) || 999999) - (Number(b.displayOrder) || 999999) ||
+      String(a.code).localeCompare(String(b.code))
+    );
+    const dates = new Set(entries.map(item => item.date));
+    $('dwkArchiveCount').textContent = entries.length
+      ? `${entries.length.toLocaleString('id-ID')} DA · ${dates.size.toLocaleString('id-ID')} tanggal`
+      : 'Belum ada arsip.';
+    if (!entries.length) {
+      host.innerHTML = '<tr><td colspan="11" class="dwk-muted">Belum ada DA yang masuk kriteria ketidaksesuaian. Arsip akan terisi setelah DWK diproses.</td></tr>';
+      return;
+    }
+    host.innerHTML = entries.map(item => {
+      const flags = (Array.isArray(item.violations) ? item.violations : []).map(flag =>
+        `<span class="dwk-archive-flag">${esc(flag)}</span>`
+      ).join('');
+      const key = esc(item.key);
+      return `<tr>
+        <td>${esc(item.depo)}</td><td><b>${esc(item.code)}</b></td><td>${esc(item.name)}</td>
+        <td>${esc(dateDisplay(item.date))}</td><td>${Number(item.ll || 0).toLocaleString('id-ID')}</td>
+        <td>${Number(item.calls || 0).toLocaleString('id-ID')}</td><td><b>${archivePercentText(item)}</b></td>
+        <td>${esc(formatClock(item.departure))}</td><td>${esc(formatClock(item.firstCall))}</td>
+        <td class="dwk-archive-flags">${flags}</td>
+        <td><textarea class="dwk-archive-note" rows="2" data-dwk-archive-note="${key}" placeholder="Isi keterangan / alasan ketidaksesuaian…">${esc(item.note || '')}</textarea></td>
+      </tr>`;
+    }).join('');
+  }
+  function onDWKArchiveNoteInput(event) {
+    const input = event.target.closest('[data-dwk-archive-note]');
+    if (!input) return;
+    const item = (state.archive || []).find(entry => entry.key === input.dataset.dwkArchiveNote);
+    if (!item) return;
+    item.note = input.value;
+    clearTimeout(state._archiveSaveTimer);
+    state._archiveSaveTimer = setTimeout(archiveStorageSave, 220);
+  }
+
   function llOverrideKey(date, depo, daCode) { return `${date}|${depo}|${daCode}`; }
   function setMetricLL(metric, value, manual = false) {
     const n = Number(value);
@@ -522,6 +644,7 @@
     state.salesByDepot = salesByDepot;
     state.reports = reports;
     state.ready = true;
+    refreshDWKArchiveFromCurrentReport();
     renderLLCrosscheck();
     renderSummary(combined, derived);
     renderReasonTable();
@@ -1007,6 +1130,7 @@
       const derived = deriveRouteWeek(combined.date);
       state.reasons = storageLoad();
       state.llOverrides = storageLoadLL();
+      state.archive = archiveStorageLoad();
       buildState(combined);
       storageSave();
       const missingMaster = [];
@@ -1069,6 +1193,7 @@
     renderReasonTable();
     refreshSummaryLL();
     renderOutputs();
+    refreshDWKArchiveFromCurrentReport();
   }
 
   function onReasonInput(event) {
@@ -1119,6 +1244,7 @@
     $('dwkLlCheckRows').innerHTML = '<tr><td colspan="10" class="dwk-muted">Proses file TXT untuk membandingkan LL.</td></tr>';
     $('dwkReasonRows').innerHTML = '<tr><td colspan="9" class="dwk-muted">Belum ada rekap DWK.</td></tr>';
     $('dwkOutputGrid').innerHTML = '<div class="dwk-status">Output akan muncul setelah TXT diproses.</div>';
+    renderDWKArchive();
   }
 
   function bindUI() {
@@ -1132,6 +1258,7 @@
     $('dwkReasonRows').addEventListener('input', onReasonInput);
     $('dwkLlCheckRows').addEventListener('change', onLLChange);
     $('dwkLlCheckRows').addEventListener('click', onLLChange);
+    $('dwkArchiveRows').addEventListener('input', onDWKArchiveNoteInput);
     ['dwkThresholdDeparture', 'dwkThresholdFirstCall', 'dwkThresholdLate'].forEach(id => $(id).addEventListener('change', onThresholdChange));
     const prevSetPage = setPage;
     setPage = function (p) {
@@ -1152,7 +1279,9 @@
   }
 
   function init() {
+    state.archive = archiveStorageLoad();
     styleAndMarkup(); bindUI();
+    renderDWKArchive();
     // Make sure DWK does not trigger the expensive global filter-fill logic on page open.
     // It only queries active sales and active LL once the user explicitly processes TXT.
   }
