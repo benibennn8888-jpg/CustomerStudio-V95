@@ -551,6 +551,7 @@ async function v95PullCloudChanges(afterId=null){
   const latest=new Map();
   let externalChanged=false;
   let dashboardRelevantChanged=false;
+  let masterAspChanged=false;
   let customerSortSyncId=0;
   const externalTables=new Set(['customer_photos','customer_survey_history','customer_survey_entries','app_settings','traffic_asp_tobe','traffic_asp_area_tobe']);
   for(;;){
@@ -570,6 +571,7 @@ async function v95PullCloudChanges(afterId=null){
       if(!V95_TABLES[table]){
         if(externalTables.has(table))externalChanged=true;
         if(table==='customer_photos'||table==='customer_survey_history')dashboardRelevantChanged=true;
+        if(table==='traffic_asp_tobe'||table==='traffic_asp_area_tobe')masterAspChanged=true;
         continue;
       }
       if(table==='assignments'||table==='customers'||table==='sales')dashboardRelevantChanged=true;
@@ -577,7 +579,7 @@ async function v95PullCloudChanges(afterId=null){
     }
     if(data.length<1000)break;
   }
-  if(readCursor===cursor){v95CloudDeltaAvailable=true;return {available:true,applied:0,externalChanged:false,dashboardRelevantChanged:false,customerSortChanged:false,customerSortSyncId:0,cursor};}
+  if(readCursor===cursor){v95CloudDeltaAvailable=true;return {available:true,applied:0,externalChanged:false,dashboardRelevantChanged:false,masterAspChanged:false,customerSortChanged:false,customerSortSyncId:0,cursor};}
   const localPending=new Set(rows('SELECT table_name,pk_json FROM _v95_change_queue').map(x=>{
     let v;try{v=JSON.parse(x.pk_json)}catch(_){v=x.pk_json;}
     return String(x.table_name)+'|'+String(v);
@@ -637,7 +639,7 @@ async function v95PullCloudChanges(afterId=null){
     await v95OriginalPersist();
   }
   v95SaveLocalCloudCursor(readCursor);
-  return {available:true,applied,externalChanged,dashboardRelevantChanged,customerSortChanged,customerSortSyncId,cursor:readCursor};
+  return {available:true,applied,externalChanged,dashboardRelevantChanged,masterAspChanged,customerSortChanged,customerSortSyncId,cursor:readCursor};
 }
 const V95_MODULE_BACKFILL_TABLES=[
   'master_kecamatan',
@@ -798,7 +800,7 @@ async function v95RunBackgroundSync(reason='startup'){
         ?`${result.applied.toLocaleString('id-ID')} perubahan terbaru Turso diterapkan ke cache IndexedDB.`
         :'Cache IndexedDB sudah diperiksa; tidak ada perubahan cloud baru.';
       if(result.dashboardRelevantChanged)v95DashboardCache.at=0;
-      if(result.externalChanged){
+      if(result.masterAspChanged){
         try{await window.v95MasterAspReloadFromCloud?.();}catch(error){console.warn('Refresh Master ASP dari Turso:',error.message||error);}
       }
       if(result.applied){window.__v95BaseFiltersReady=false;}
