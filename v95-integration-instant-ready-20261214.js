@@ -232,11 +232,8 @@
       if(index>=FILTER_IDS.length){filterWarmReady=true;return;}
       const id=FILTER_IDS[index++];
       try{
-        if(typeof window.__v95WarmCustomerFilter==='function')window.__v95WarmCustomerFilter(id);
-        else{
-          const element=document.getElementById(id);
-          if(element)element.dispatchEvent(new Event('focus'));
-        }
+        const element=document.getElementById(id);
+        if(element)element.dispatchEvent(new Event('focus'));
       }catch(error){console.warn('V95 warm filter '+id+':',error.message||error);}
       setTimeout(next,22);
     };
