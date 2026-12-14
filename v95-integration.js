@@ -438,6 +438,7 @@ function v95EnsureQueryIndexes(candidate){
 }
 function v95EnsureLocalSchema(candidate){
   const before=Number(rowsFromDb(candidate,"SELECT COUNT(*) AS n FROM sqlite_master WHERE type IN ('table','index')")[0]?.n||0);
+  let schemaChanged=false;
   const safeSchema=V95_SQLITE_SCHEMA
     .replace(/\bCREATE\s+TABLE\s+/gi,'CREATE TABLE IF NOT EXISTS ')
     .replace(/\bCREATE\s+UNIQUE\s+INDEX\s+/gi,'CREATE UNIQUE INDEX IF NOT EXISTS ')
@@ -447,6 +448,7 @@ function v95EnsureLocalSchema(candidate){
   if(!assignmentColumns.includes('customer_sort_order')){
     candidate.run('ALTER TABLE assignments ADD COLUMN customer_sort_order INTEGER NOT NULL DEFAULT 2147483647');
     candidate.run('UPDATE assignments SET customer_sort_order=assignment_id');
+    schemaChanged=true;
   }else{
     candidate.run('UPDATE assignments SET customer_sort_order=assignment_id WHERE customer_sort_order IS NULL');
   }
@@ -457,10 +459,13 @@ function v95EnsureLocalSchema(candidate){
     const exists=rowsFromDb(candidate,"SELECT 1 AS yes FROM sqlite_master WHERE type='table' AND name=?",[table]).length>0;
     if(!exists)continue;
     const cols=rowsFromDb(candidate,'PRAGMA table_info("'+table+'")').map(x=>String(x.name));
-    if(!cols.includes('owner_id'))candidate.run('ALTER TABLE "'+table+'" ADD COLUMN owner_id TEXT');
+    if(!cols.includes('owner_id')){
+      candidate.run('ALTER TABLE "'+table+'" ADD COLUMN owner_id TEXT');
+      schemaChanged=true;
+    }
   }
   const after=Number(rowsFromDb(candidate,"SELECT COUNT(*) AS n FROM sqlite_master WHERE type IN ('table','index')")[0]?.n||0);
-  return after>before;
+  return schemaChanged||after>before;
 }
 function v95ValidateCachedDatabase(candidate){
   const names=rowsFromDb(candidate,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name);
