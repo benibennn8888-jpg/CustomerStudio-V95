@@ -2873,19 +2873,19 @@ async function v95RenderDailyDaRoute(sourceDb=db){
  const title=$('v95DailyRouteTitle'),clcList=$('v95DailyRouteCLCList'),pwkList=$('v95DailyRoutePWKList');
  if(!title||!clcList||!pwkList||!sourceDb)return;
  const context=v95GetDailyDaRouteContext();
- title.textContent=\`Rute DA Hari ini \${context.dateLabel} (Rute \${context.route}.\${context.week})\`;
+ title.textContent=`Rute DA Hari ini ${context.dateLabel} (Rute ${context.route}.${context.week})`;
  const byDepot={'2612-CLC':[],'2613-PWK':[]};
  try{
   // Get the small Master Sales list first, then aggregate only a few DA at a time.
   // This avoids one large GROUP BY/window query monopolizing the browser thread.
-  const das=rows(\`
+  const das=rows(`
    SELECT s.da_code,s.nama_da,upper(trim(s.depo)) AS depo,
           COALESCE(s.display_order,s.rowid) AS da_order,s.rowid AS da_rowid
    FROM sales s
    WHERE upper(trim(s.depo)) IN ('2612-CLC','2613-PWK')
    ORDER BY CASE upper(trim(s.depo)) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 ELSE 3 END,
             COALESCE(s.display_order,s.rowid),s.rowid
-  \`);
+  `);
   const bestByDa=new Map();
   const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
   const chunkSize=mobile?3:6;
@@ -2893,7 +2893,7 @@ async function v95RenderDailyDaRoute(sourceDb=db){
    if(db!==sourceDb||!$('dashboard')?.classList.contains('active'))return;
    const chunk=das.slice(i,i+chunkSize),codes=chunk.map(x=>String(x.da_code||'').trim()).filter(Boolean);
    if(codes.length){
-    const found=rows(\`
+    const found=rows(`
      SELECT upper(trim(s.depo)) AS depo,s.da_code,s.nama_da,
             COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)') AS kecamatan,
             COUNT(DISTINCT a.customer_code) AS jumlah
@@ -2903,12 +2903,12 @@ async function v95RenderDailyDaRoute(sourceDb=db){
        AND upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')
        AND a.hp=?
        AND (a.minggu=? OR a.minggu='1-2-3-4')
-       AND a.da_code IN (\${codes.map(()=>'?').join(',')})
+       AND a.da_code IN (${codes.map(()=>'?').join(',')})
      GROUP BY upper(trim(s.depo)),s.da_code,s.nama_da,
               COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)')
      ORDER BY s.da_code,COUNT(DISTINCT a.customer_code) DESC,
               kecamatan COLLATE NOCASE
-    \`,[String(context.route),context.week,...codes]);
+    `,[String(context.route),context.week,...codes]);
     for(const row of found){
      const key=String(row.depo||'').toUpperCase()+'|'+String(row.da_code||'');
      if(!bestByDa.has(key))bestByDa.set(key,row);
@@ -2928,7 +2928,7 @@ async function v95RenderDailyDaRoute(sourceDb=db){
     count:Number(item.jumlah)||0
    });
   }
-  const render=items=>items.length?items.map(x=>\`<div class="v95-daily-route-item"><span class="v95-daily-route-da-name">\${esc(x.name)}</span> = <span>\${esc(x.district)} (\${x.count.toLocaleString('id-ID')})</span></div>\`).join(''):'<div class="v95-daily-route-empty">Tidak ada penugasan DA untuk rute ini.</div>';
+  const render=items=>items.length?items.map(x=>`<div class="v95-daily-route-item"><span class="v95-daily-route-da-name">${esc(x.name)}</span> = <span>${esc(x.district)} (${x.count.toLocaleString('id-ID')})</span></div>`).join(''):'<div class="v95-daily-route-empty">Tidak ada penugasan DA untuk rute ini.</div>';
   clcList.innerHTML=render(byDepot['2612-CLC']);
   pwkList.innerHTML=render(byDepot['2613-PWK']);
   $('v95DailyRouteCLCCount').textContent=byDepot['2612-CLC'].length.toLocaleString('id-ID')+' DA';
