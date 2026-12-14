@@ -301,11 +301,11 @@ async function reorderCustomerAssignments(ctx) {
     minggu,
     nukRank,
     nuk,
-    "upper(trim(COALESCE(a.customer_code,'')))",
-    "upper(trim(COALESCE(c.customer_label,a.customer_label,'')))",
-    "upper(trim(COALESCE(c.kecamatan,a.kecamatan,'')))",
+    "upper(trim(COALESCE(c.customer_code,'')))",
+    "upper(trim(COALESCE(c.customer_label,'')))",
+    "upper(trim(COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')))",
     "upper(trim(COALESCE(c.kelurahan,a.kelurahan,'')))",
-    "upper(trim(COALESCE(a.nama_da,s.nama_da,'')))",
+    "upper(trim(COALESCE(NULLIF(trim(a.nama_da),''),s.nama_da,'')))",
     "upper(trim(COALESCE(c.gps,a.gps,'')))",
     "a.assignment_id"
   ].join(", ");
