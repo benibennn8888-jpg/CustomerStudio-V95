@@ -279,6 +279,37 @@
     });
   });
 
+  // A completed cloud catch-up can change assignments, customers, or Master Sales.
+  // Invalidate derived in-memory lists only after the bounded sync has finished.
+  function invalidateDerivedCachesAfterSync(){
+    surveyBuildToken++;
+    surveyBuildState=null;
+    surveyCacheDb=null;
+    surveyCacheRevision=-1;
+    filterWarmToken++;
+    filterWarmDb=null;
+    filterWarmRevision=-1;
+    filterWarmReady=false;
+    if(typeof window.__v95InvalidateCustomerFilterOptions==='function'){
+      window.__v95InvalidateCustomerFilterOptions();
+    }
+    setTimeout(()=>{
+      if(getDb()&&cloudReady()){
+        refreshSurveyCustomers(false).catch(error=>console.warn('V95 survey refresh after sync:',error.message||error));
+      }
+      if(isCustomerPage())warmCustomerFilters(true);
+    },450);
+  }
+  if(typeof window.v95RunBackgroundSync==='function'){
+    const originalBackgroundSync=window.v95RunBackgroundSync;
+    window.v95RunBackgroundSync=async function(...args){
+      const result=await originalBackgroundSync.apply(this,args);
+      const changed=Number(result?.totalApplied||result?.applied||0)>0||!!result?.externalChanged;
+      if(changed&&!result?.catchup)invalidateDerivedCachesAfterSync();
+      return result;
+    };
+  }
+
   // Handle the rare case where authentication completed before this layer loaded.
   if(getDb()&&cloudReady())scheduleStartupWarmup();
   if(isCustomerPage())warmCustomerFilters(false);
