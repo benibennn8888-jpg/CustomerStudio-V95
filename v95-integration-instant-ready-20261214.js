@@ -65,6 +65,10 @@
     setTimeout(next,50);
   }
 
+  window.addEventListener('v95:customer-data-ready',()=>{
+    if(isCustomerPage())warmCustomerFilters(false);
+  });
+
   if(typeof window.setPage==='function'){
     const originalSetPage=window.setPage;
     window.setPage=function(page,...args){
