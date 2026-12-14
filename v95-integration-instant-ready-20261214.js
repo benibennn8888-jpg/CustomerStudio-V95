@@ -83,6 +83,20 @@
     };
   }
 
+  // If a user opens a filter after an earlier warm-up error, let its native
+  // focus handler retry populateFilter() and promote status when all seven exist.
+  FILTER_IDS.forEach(id=>{
+    document.getElementById(id)?.addEventListener('focus',()=>{
+      setTimeout(()=>{
+        const state=window.__v95CustomerFilterState?.();
+        if(isCustomerPage()&&state?.ready){
+          filterWarmReady=true;filterWarmErrors=[];
+          paintFilterStatus('Semua filter siap digunakan.','ready');
+        }
+      },0);
+    });
+  });
+
   // After a filter changes, dependent options cleared by invalidateBelow()
   // are immediately rebuilt in order; already loaded options are reused.
   FILTER_IDS.forEach(id=>{
