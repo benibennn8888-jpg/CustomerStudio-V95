@@ -10117,6 +10117,8 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
         return;
       }
       try{
+        if(typeof window.v95PrepareCustomerSort!=='function')throw new Error('Komponen sinkronisasi urutan permanen belum dimuat. Muat ulang aplikasi dan coba kembali.');
+        await window.v95PrepareCustomerSort();
         const cloud=await window.v95PersistCustomerSortToCloud?.();
         if(!cloud||cloud.error)throw new Error(cloud?.error?.message||'Worker Turso belum menyediakan operasi penyimpanan urutan. Deploy Worker V95 terbaru terlebih dahulu.');
         const syncId=Number(cloud.data?.sync_id||0);
