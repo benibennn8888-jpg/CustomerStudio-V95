@@ -134,37 +134,30 @@ async function getColumns(db, table) {
   return result.rows.map(row => String(row.name));
 }
 let customerSortSchemaPromise = null;
-const customerSortSchemaReadyOwners = new Set();
-async function ensureCustomerSortSchema(db, ownerId) {
+async function ensureCustomerSortSchema(db) {
+  // This helper is called from the assignments read path. Keep it metadata-only:
+  // never build a large index or rewrite the tenant's full assignments table
+  // while the app is loading its initial snapshot.
   if (!customerSortSchemaPromise) {
     customerSortSchemaPromise = (async () => {
-      let columns = await getColumns(db, "assignments");
-      if (!columns.includes("customer_sort_order")) {
-        try {
-          await db.execute("ALTER TABLE assignments ADD COLUMN customer_sort_order INTEGER NOT NULL DEFAULT 2147483647");
-        } catch (alterError) {
-          // Another warm Worker instance may have completed the same migration.
-          columns = await getColumns(db, "assignments");
-          if (!columns.includes("customer_sort_order")) throw alterError;
-        }
+      const columns = await getColumns(db, "assignments");
+      if (columns.includes("customer_sort_order")) return;
+      try {
+        // SQLite/Turso ADD COLUMN with a constant DEFAULT is metadata-only.
+        // Unsorted legacy rows retain the default sentinel and are displayed
+        // in stable assignment_id order until the user explicitly reorders.
+        await db.execute("ALTER TABLE assignments ADD COLUMN customer_sort_order INTEGER NOT NULL DEFAULT 2147483647");
+      } catch (alterError) {
+        // A concurrent Worker instance may have completed the same migration.
+        const refreshed = await getColumns(db, "assignments");
+        if (!refreshed.includes("customer_sort_order")) throw alterError;
       }
-      await db.execute("CREATE INDEX IF NOT EXISTS idx_assign_owner_customer_sort ON assignments(owner_id,customer_sort_order,assignment_id)");
     })().catch(error => {
       customerSortSchemaPromise = null;
       throw error;
     });
   }
   await customerSortSchemaPromise;
-  const owner = String(ownerId || "");
-  if (owner && !customerSortSchemaReadyOwners.has(owner)) {
-    // First touch per tenant only: older rows get a stable initial position;
-    // any already-saved order is preserved.
-    await db.execute({
-      sql:"UPDATE assignments SET customer_sort_order=assignment_id WHERE owner_id=? AND (customer_sort_order IS NULL OR customer_sort_order=2147483647)",
-      args:[owner]
-    });
-    customerSortSchemaReadyOwners.add(owner);
-  }
 }
 function whereClause(filters, columns, ownerId) {
   if (filters !== undefined && !Array.isArray(filters)) throw new Error("filters harus berupa array.");
