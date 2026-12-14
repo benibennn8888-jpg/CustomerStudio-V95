@@ -1,0 +1,27 @@
+name: Validate CustomerStudio V95 scripts
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "v95-integration.js"
+      - "worker/src/**"
+      - "worker/sql/**"
+      - ".github/workflows/validate-v95-scripts.yml"
+
+jobs:
+  syntax:
+    name: JavaScript syntax
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check V95 integration and Worker syntax
+        run: |
+          node --check v95-integration.js
+          node --check worker/src/index.js
