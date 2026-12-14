@@ -1566,7 +1566,7 @@ body.v95-tools-modal-open{overflow:hidden}
   </div>
  </div>
 </section>
-<section id="customers" class="page"><div class="sectiontitle"><h2>Data Customer & Penugasan</h2><div class="actions"><button id="exportCustomer" disabled>Ekspor hasil ke CSV</button><button id="exportAllExcel" class="primary" disabled>⇩ Export semua data (.xlsx)</button></div></div><div id="exportAllProgress" class="card" style="display:none;margin-bottom:12px"><b id="exportAllLabel">Menyiapkan export…</b><div class="progress" style="margin-top:8px"><span id="exportAllBar" style="width:0%"></span></div><div id="exportAllInfo" class="hint" style="margin-top:6px">Semua penugasan akan diekspor tanpa mengikuti filter tabel.</div></div><div class="filters customer-filters"><input id="q" placeholder="⌕  Cari kode, nama toko, alamat, DA…"><select id="fDepo"><option value="">Semua Depo</option></select><select id="fDiv"><option value="">Semua Divisi</option></select><select id="fTeam"><option value="">Semua Tim</option></select><select id="fDA"><option value="">Semua DA</option></select><select id="fKecamatan"><option value="">Semua Kecamatan</option></select><select id="fKelurahan" aria-hidden="true" disabled style="display:none!important"><option value="">Semua Kelurahan</option></select><select id="fHp"><option value="">Semua Rute/HP</option></select><select id="fMinggu"><option value="">Semua Pekan/Minggu</option></select><select id="fStatus"><option value="">Semua Status</option><option value="aktif">Customer Aktif</option><option value="tidak_aktif">Customer Tidak Aktif (HP 7)</option><option value="tampungan">Customer Tampungan</option></select><button type="button" id="resetFilters">Reset filter</button></div><div class="customer-sort-toolbar"><span id="filterSummary" class="hint grow">Gunakan pencarian dan filter untuk menyaring data.</span><label class="hint">Baris <select id="pageSize" disabled title="Paging tetap 50 baris per halaman"><option selected>50</option></select></label><label class="hint">Pola urutan <select id="customerSortBy" title="Pilih pola urutan yang akan dijalankan dengan tombol Urutkan Ulang"><option value="default" selected>Prioritas utama (Depo → Divisi → DA → HP → Pekan → NUK)</option><option value="fast">Urutan cepat (tanpa sortir)</option><option value="depo">Depo</option><option value="divisi">Divisi</option><option value="da">Kode DA · Master Sales</option><option value="hp">HP</option><option value="minggu">Pekan</option><option value="nuk">NUK</option><option value="customer">Kode Customer</option><option value="nama">Nama Toko</option><option value="kecamatan">Kecamatan</option></select></label><label class="hint">Arah <select id="customerSortDir" title="Arah untuk pola urutan terpilih" disabled><option value="ASC">Naik</option><option value="DESC">Turun</option></select></label><button type="button" id="customerSortApply" class="primary" title="Jalankan urutan yang dipilih. Pembukaan modul tetap menggunakan mode cepat.">↕ Urutkan Ulang</button></div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama Toko</th><th>Kecamatan</th><th>Kelurahan</th><th>Kode DA</th><th>Nama DA</th><th>Depo</th><th>Divisi</th><th>HP</th><th>Minggu</th><th>GPS</th></tr></thead><tbody id="customerRows"><tr><td colspan="11" class="muted">Database belum dibuka.</td></tr></tbody></table></div><div class="pager"><span id="customerInfo" class="muted">—</span><div class="actions"><button id="prevPage">Sebelumnya</button><button id="nextPage">Berikutnya</button></div></div></section>
+<section id="customers" class="page"><div class="sectiontitle"><h2>Data Customer & Penugasan</h2><div class="actions"><button id="exportCustomer" disabled>Ekspor hasil ke CSV</button><button id="exportAllExcel" class="primary" disabled>⇩ Export semua data (.xlsx)</button></div></div><div id="exportAllProgress" class="card" style="display:none;margin-bottom:12px"><b id="exportAllLabel">Menyiapkan export…</b><div class="progress" style="margin-top:8px"><span id="exportAllBar" style="width:0%"></span></div><div id="exportAllInfo" class="hint" style="margin-top:6px">Semua penugasan akan diekspor tanpa mengikuti filter tabel.</div></div><div class="filters customer-filters"><input id="q" placeholder="⌕  Cari kode, nama toko, alamat, DA…"><select id="fDepo"><option value="">Semua Depo</option></select><select id="fDiv"><option value="">Semua Divisi</option></select><select id="fTeam"><option value="">Semua Tim</option></select><select id="fDA"><option value="">Semua DA</option></select><select id="fKecamatan"><option value="">Semua Kecamatan</option></select><select id="fKelurahan" aria-hidden="true" disabled style="display:none!important"><option value="">Semua Kelurahan</option></select><select id="fHp"><option value="">Semua Rute/HP</option></select><select id="fMinggu"><option value="">Semua Pekan/Minggu</option></select><select id="fStatus"><option value="">Semua Status</option><option value="aktif">Customer Aktif</option><option value="tidak_aktif">Customer Tidak Aktif (HP 7)</option><option value="tampungan">Customer Tampungan</option></select><button type="button" id="resetFilters">Reset filter</button></div><div id="v95CustomerFilterStatus" class="hint" role="status" aria-live="polite" style="margin:6px 0 8px">Opsi filter akan disiapkan saat Data Customer dibuka.</div><div class="customer-sort-toolbar"><span id="filterSummary" class="hint grow">Gunakan pencarian dan filter untuk menyaring data.</span><label class="hint">Baris <select id="pageSize" disabled title="Paging tetap 50 baris per halaman"><option selected>50</option></select></label><label class="hint">Pola urutan <select id="customerSortBy" title="Pilih pola urutan yang akan dijalankan dengan tombol Urutkan Ulang"><option value="default" selected>Prioritas utama (Depo → Divisi → DA → HP → Pekan → NUK)</option><option value="fast">Urutan cepat (tanpa sortir)</option><option value="depo">Depo</option><option value="divisi">Divisi</option><option value="da">Kode DA · Master Sales</option><option value="hp">HP</option><option value="minggu">Pekan</option><option value="nuk">NUK</option><option value="customer">Kode Customer</option><option value="nama">Nama Toko</option><option value="kecamatan">Kecamatan</option></select></label><label class="hint">Arah <select id="customerSortDir" title="Arah untuk pola urutan terpilih" disabled><option value="ASC">Naik</option><option value="DESC">Turun</option></select></label><button type="button" id="customerSortApply" class="primary" title="Jalankan urutan yang dipilih. Pembukaan modul tetap menggunakan mode cepat.">↕ Urutkan Ulang</button></div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama Toko</th><th>Kecamatan</th><th>Kelurahan</th><th>Kode DA</th><th>Nama DA</th><th>Depo</th><th>Divisi</th><th>HP</th><th>Minggu</th><th>GPS</th></tr></thead><tbody id="customerRows"><tr><td colspan="11" class="muted">Database belum dibuka.</td></tr></tbody></table></div><div class="pager"><span id="customerInfo" class="muted">—</span><div class="actions"><button id="prevPage">Sebelumnya</button><button id="nextPage">Berikutnya</button></div></div></section>
 <section id="importPage" class="page"><div class="sectiontitle"><h2>Import Data Mentah</h2><span class="hint">TXT + Excel → SQLite otomatis</span></div>
 <div class="card" id="lpdRawImportPanel" style="margin-top:12px">
  <div class="sectiontitle"><h3>IMPORT DATA LPD — TEXT FILE AR025</h3><span class="status">Tempat Import LPD</span></div>
@@ -3111,7 +3111,7 @@ function v95CustomerScopedDAData(state,includeDistrict=[]){
   upper(trim(COALESCE(NULLIF(trim(a.depo),''),NULLIF(trim(s.depo),''),''))) depo_key,
   upper(trim(COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(s.divisi),''),''))) divisi_key,
   upper(trim(COALESCE(NULLIF(trim(a.team),''),NULLIF(trim(s.team),''),''))) team_key
-  FROM assignments a JOIN customers c USING(customer_code) LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))
+  FROM assignments a JOIN customers c USING(customer_code) LEFT JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
   ${where}${where?' AND':'WHERE'} a.da_code IS NOT NULL AND trim(a.da_code)<>''
   GROUP BY a.da_code ORDER BY COALESCE(MIN(s.display_order),2147483647),a.da_code`,p);
 }
@@ -3143,7 +3143,7 @@ function v95CustomerDistrictOptions(state){
  }
  const where=w.length?'WHERE '+w.join(' AND '):'';
  const actual=rows(`SELECT DISTINCT COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),'')) v
-  FROM assignments a JOIN customers c USING(customer_code) LEFT JOIN sales s ON upper(trim(s.da_code))=upper(trim(a.da_code))
+  FROM assignments a JOIN customers c USING(customer_code) 
   ${where}${where?' AND':'WHERE'} COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')<>''`,p);
  for(const r of actual)addDistrict(r.v);
  return [...map.entries()].map(([name,x])=>({v:x.label,label:x.label,name})).sort((a,b)=>a.label.localeCompare(b.label,'id'));
@@ -10107,25 +10107,32 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     return {sql:clauses.length?'WHERE '+clauses.join(' AND '):'',params};
   }
   function populateFilter(id){
-    if(!el(id)||loadedFilters.has(id)||!db) return;
+    if(!el(id)||loadedFilters.has(id)||!db) return false;
     const old=selectedValues(id), scope=scopeSql(id); let options=[];
     if(id==='fKecamatan' && typeof v95CustomerDistrictOptions==='function' && typeof v95CustomerScopeState==='function'){
       options=v95CustomerDistrictOptions(v95CustomerScopeState()).map(x=>({v:x.v,label:x.label||x.v}));
     } else if(id==='fDA'){
-      options=rows(`SELECT a.da_code v,COALESCE(MAX(NULLIF(trim(s.nama_da),'')),MAX(NULLIF(trim(a.nama_da),'')),'') label ${fromSql} ${scope.sql}${scope.sql?' AND':'WHERE'} a.da_code IS NOT NULL AND trim(a.da_code)<>'' GROUP BY a.da_code ORDER BY COALESCE(MIN(s.display_order),2147483647),COALESCE(MIN(s.rowid),2147483647),a.da_code`,scope.params);
+      const optionFrom='FROM assignments a JOIN customers c USING(customer_code) LEFT JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE';
+      options=rows(`SELECT a.da_code v,COALESCE(MAX(NULLIF(trim(s.nama_da),'')),MAX(NULLIF(trim(a.nama_da),'')),'') label ${optionFrom} ${scope.sql}${scope.sql?' AND':'WHERE'} a.da_code IS NOT NULL AND trim(a.da_code)<>'' GROUP BY a.da_code ORDER BY COALESCE(MIN(s.display_order),2147483647),COALESCE(MIN(s.rowid),2147483647),a.da_code`,scope.params);
       options=options.map(x=>({v:x.v,label:x.v+(x.label?' — '+x.label:'')}));
     } else {
-      const col=fieldMap[id]; if(!col)return;
+      const col=fieldMap[id]; if(!col)return false;
       const expr=id==='fDepo'?"COALESCE(NULLIF(trim(a.depo),''),s.depo)":col;
-      options=rows(`SELECT DISTINCT ${expr} v ${fromSql} ${scope.sql}${scope.sql?' AND':'WHERE'} ${expr} IS NOT NULL AND trim(${expr})<>'' ORDER BY ${expr} COLLATE NOCASE`,scope.params).map(x=>({v:x.v,label:x.v}));
+      const optionFrom=id==='fDepo'
+        ?'FROM assignments a JOIN customers c USING(customer_code) LEFT JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE'
+        :'FROM assignments a JOIN customers c USING(customer_code)';
+      options=rows(`SELECT DISTINCT ${expr} v ${optionFrom} ${scope.sql}${scope.sql?' AND':'WHERE'} ${expr} IS NOT NULL AND trim(${expr})<>'' ORDER BY ${expr} COLLATE NOCASE`,scope.params).map(x=>({v:x.v,label:x.v}));
     }
-    const select=el(id); if(!select)return;
+    const select=el(id); if(!select)return false;
     const escOpt=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
     select.innerHTML=`<option value="">${defaultLabels[id]}</option>`+options.map(x=>`<option value="${escOpt(x.v)}">${escOpt(x.label??x.v)}</option>`).join('');
-    setMulti(id,old.filter(v=>options.some(x=>String(x.v)===String(v)))); loadedFilters.add(id);
+    setMulti(id,old.filter(v=>options.some(x=>String(x.v)===String(v))));
+    loadedFilters.add(id);
+    return true;
   }
-  // Public, narrow hooks for the deferred V95 filter warmup layer.
-  window.__v95WarmCustomerFilter=function(id){if(fieldMap[id])populateFilter(id);};
+  // Public hooks used by the deferred filter warmup layer.
+  window.__v95WarmCustomerFilter=function(id){if(!fieldMap[id]||!el(id)||!db)return false;populateFilter(id);return loadedFilters.has(id);};
+  window.__v95CustomerFilterState=function(){return {loaded:[...loadedFilters],total:Object.keys(fieldMap).length,ready:Object.keys(fieldMap).every(id=>loadedFilters.has(id))};};
   window.__v95InvalidateCustomerFilterOptions=function(){loadedFilters.clear();};
   function invalidateBelow(id){
     const below={fDepo:['fDiv','fTeam','fDA','fKecamatan','fHp','fMinggu'],fDiv:['fTeam','fDA','fKecamatan','fHp','fMinggu'],fTeam:['fDA','fKecamatan','fHp','fMinggu'],fDA:['fKecamatan','fHp','fMinggu'],fHp:['fMinggu']}[id]||[];
