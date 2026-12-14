@@ -2879,19 +2879,24 @@ function v95RenderDailyDaRoute(sourceDb=db){
   // Filter through the leading columns of idx_assign_route_week before grouping.
   // Avoid the previous window-function ranking over the entire grouped result.
   const grouped=rows(`
-   SELECT s.depo,s.da_code,s.nama_da,
+   SELECT
+          upper(trim(COALESCE(NULLIF(trim(s.depo),''),NULLIF(trim(a.depo),''),''))) AS depo,
+          s.da_code,
+          COALESCE(NULLIF(trim(s.nama_da),''),NULLIF(trim(a.nama_da),''),s.da_code) AS nama_da,
           COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)') AS kecamatan,
           COUNT(DISTINCT a.customer_code) AS jumlah,
-          COALESCE(s.display_order,s.rowid) AS da_order,s.rowid AS da_rowid
+          s.rowid AS da_order,s.rowid AS da_rowid
    FROM assignments a
    JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
    WHERE a.hp=?
      AND a.minggu IN (?, '1-2-3-4')
-     AND a.divisi IN ('AB2','AB3','AB4','SPC BB')
-     AND s.depo IN ('2612-CLC','2613-PWK')
-   GROUP BY s.depo,s.da_code,s.nama_da,
+     AND upper(trim(COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(s.divisi),''),''))) IN ('AB2','AB3','AB4','SPC BB')
+     AND upper(trim(COALESCE(NULLIF(trim(s.depo),''),NULLIF(trim(a.depo),''),''))) IN ('2612-CLC','2613-PWK')
+   GROUP BY upper(trim(COALESCE(NULLIF(trim(s.depo),''),NULLIF(trim(a.depo),''),''))),
+            s.da_code,
+            COALESCE(NULLIF(trim(s.nama_da),''),NULLIF(trim(a.nama_da),''),s.da_code),
             COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)'),
-            s.display_order,s.rowid
+            s.rowid
   `,[String(context.route),context.week]);
   // Keep only the largest customer-count kecamatan for each DA; ties use
   // alphabetical kecamatan, matching the previous SQL ranking behavior.
@@ -10243,18 +10248,28 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 </script>
 
 <!-- Turso Worker bridge is integrated into the active V95 bundle; do not load the duplicate global integration script. -->
-<script src="v95-integration.js?v=20261214-sync-controls-1"></script>
+<script src="v95-integration.js?v=20261214-android-dashboard-scroll-fix-3"></script>
 <script src="v95-integration-user-access-20261211.js?v=20261211-v95-dwk-access-module-2"></script>
 <script src="v95-integration-instant-ready-20261214.js?v=20261214-instant-ready-1"></script>
-<script src="v95-integration-android-performance-20261214.js?v=20261214-android-nav-survey-1"></script>
+<script src="v95-integration-android-performance-20261214.js?v=20261214-android-nav-survey-2"></script>
 
 <style id="v95-android-nav-performance">
 @media(max-width:620px){
- .side{overflow:hidden!important;overscroll-behavior:contain}
- .side .nav{display:flex;flex-direction:row;flex-wrap:nowrap;width:100%;max-width:100%;overflow-x:auto;overflow-y:hidden;white-space:nowrap;touch-action:pan-x;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;scroll-behavior:auto;scrollbar-width:none;contain:layout paint;padding:2px 0 5px}
+ /* Keep the sticky module header from capturing vertical page gestures. */
+ .side{overflow:visible!important;overscroll-behavior:auto!important}
+ .side .nav{
+  display:flex;flex-direction:row;flex-wrap:nowrap;width:100%;max-width:100%;
+  overflow-x:auto;overflow-y:hidden;white-space:nowrap;
+  touch-action:auto!important;-webkit-overflow-scrolling:touch;
+  overscroll-behavior:auto!important;scroll-behavior:auto;scrollbar-width:none;
+  contain:none!important;padding:2px 0 5px
+ }
  .side .nav::-webkit-scrollbar{display:none}
- .side .nav button{flex:0 0 auto;width:auto;touch-action:pan-x;user-select:none;-webkit-user-select:none}
- .side .side-toggle{touch-action:manipulation}
+ .side .nav button{
+  flex:0 0 auto;width:auto;touch-action:auto!important;
+  user-select:none;-webkit-user-select:none
+ }
+ .side .side-toggle{touch-action:auto!important}
 }
 </style>
 </body></html>
