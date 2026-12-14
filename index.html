@@ -1477,7 +1477,7 @@ body.v95-tools-modal-open{overflow:hidden}
 </nav><div class="sidefoot">Turso Cloud · Google Drive<br>Customer Data Studio V95</div></aside>
 <main class="main">
 <header class="top"><div><div class="eyebrow">Customer data management</div><div class="title" id="pageTitle">Dashboard</div><div class="desc">Ringkasan data customer, sales, dan persebaran wilayah.</div></div>
-<div class="actions"><span class="status" id="dbStatus">Turso belum terhubung</span><span class="status v95-module-status" id="v95ModuleStatus" title="Status tampilan modul aktif">Modul: Dashboard · Menyiapkan</span><span id="v95UserIdentity" class="v95-user-identity" style="display:none"></span><div class="v95-cloud-actions"><button id="v95SyncNow" type="button" title="Kirim perubahan lokal ke Turso" disabled>↥ Sinkronkan</button><button id="v95RefreshData" type="button" title="Unduh perubahan database terbaru dari Turso. Hanya dijalankan saat diminta." disabled>↻ Periksa update</button><button id="v95SignOut" type="button" disabled>Keluar</button></div><button id="themeBtn">☾ Tema</button></div></header>
+<div class="actions"><span class="status" id="dbStatus">Turso belum terhubung</span><span class="status v95-app-readiness" id="v95AppReadiness" data-state="loading" title="Kesiapan aplikasi secara keseluruhan">Aplikasi: Menyiapkan…</span><span id="v95UserIdentity" class="v95-user-identity" style="display:none"></span><div class="v95-cloud-actions"><button id="v95SyncNow" type="button" title="Kirim perubahan lokal ke Turso" disabled>↥ Sinkronkan</button><button id="v95RefreshData" type="button" title="Unduh perubahan database terbaru dari Turso. Hanya dijalankan saat diminta." disabled>↻ Periksa update</button><button id="v95SignOut" type="button" disabled>Keluar</button></div><button id="themeBtn">☾ Tema</button></div></header>
 <div class="toolbar"><span id="runtimeStatus" class="muted small">Menyiapkan SQLite WASM…</span></div>
 <section id="dashboard" class="page active">
  <div class="sectiontitle"><h2>Ringkasan Database</h2><span class="hint">Klik kartu untuk membuka data terkait</span></div>
@@ -10275,63 +10275,68 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 }
 </style>
 
-<style id="v95-module-status-style">
-.v95-module-status{white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
-.v95-module-status[data-state="loading"]{color:#9a6700;background:rgba(217,153,34,.10)}
-.v95-module-status[data-state="ready"]{color:#16834a;background:rgba(22,163,74,.09)}
-.v95-module-status[data-state="error"]{color:#bd3347;background:rgba(189,51,71,.09)}
-@media(max-width:900px){.v95-module-status{max-width:150px}}
+<style id="v95-app-readiness-style">
+.v95-app-readiness{white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis}
+.v95-app-readiness[data-state="loading"]{color:#946200;background:rgba(217,153,34,.10)}
+.v95-app-readiness[data-state="ready"]{color:#16834a;background:rgba(22,163,74,.09)}
+.v95-app-readiness[data-state="error"]{color:#bd3347;background:rgba(189,51,71,.09)}
+@media(max-width:900px){.v95-app-readiness{max-width:160px}}
 </style>
-<script id="v95-lightweight-module-status">
+<script id="v95-global-app-readiness">
 (function(){
  'use strict';
- const names={dashboard:'Dashboard',customers:'Data Customer',importPage:'Import Data',sales:'Master Sales',routeRecap:'Rekap Rute DA',cover:'Area Cover',mapPage:'Peta Persebaran',myMapsPage:'My Maps Generator',moveRoutePage:'Pindah Rute',trafficPage:'Trafik Kiriman',masterAspPage:'Master ASP',masterKecamatanPage:'Master Kecamatan',routePlannerPage:'Route Planner ASP',lpdPage:'LPD',dwkPage:'Laporan DWK',inputSurveyPage:'Input Survey',surveyLangganan:'Survey Langganan',about:'Status & Bantuan',userAccessPage:'Manajemen User',noAccessPage:'Akses Belum Diberikan'};
- const el=()=>document.getElementById('v95ModuleStatus');
- let sequence=0,currentPage='dashboard',pending=0,failed=false;
- function paint(page,state){
-  const node=el();if(!node)return;
-  const label=names[page]||'CustomerStudio';
-  node.dataset.state=state;
-  node.textContent='Modul: '+label+' · '+(state==='loading'?'Memuat…':state==='error'?'Gagal memuat':'Siap digunakan');
-  node.title='Status pemuatan modul aktif. Status siap diberikan setelah fungsi pemuatan modul yang terpantau selesai. Persentase tidak ditampilkan jika modul tidak menyediakan progres terukur.';
+ const node=()=>document.getElementById('v95AppReadiness');
+ let databaseReady=false,dashboardReady=false,dashboardFailed=false,watchdog=null;
+ function paint(state,message){
+  const el=node();if(!el)return;
+  el.dataset.state=state;el.textContent='Aplikasi: '+message;
+  el.title='Status kesiapan aplikasi. Modul khusus tetap dimuat saat pertama kali dibuka agar startup tidak membebani browser.';
  }
- function finishIfIdle(id,page){
-  if(id!==sequence||page!==currentPage||pending>0||failed)return;
-  const done=()=>{if(id===sequence&&page===currentPage&&pending===0)paint(page,'ready')};
-  if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>requestAnimationFrame(done));else setTimeout(done,0);
+ function evaluate(){
+  if(dashboardFailed){paint('error','Ringkasan awal gagal dimuat');return}
+  if(databaseReady&&dashboardReady){if(watchdog){clearTimeout(watchdog);watchdog=null}paint('ready','Siap digunakan');return}
+  if(databaseReady)paint('loading','Menyiapkan tampilan awal…');
  }
- const loaders={dashboard:'dashboard',customers:'loadCustomers',sales:'loadSales',cover:'loadCover',trafficPage:'v95TrafficOpen',masterAspPage:'v95MasterAspOpen',routePlannerPage:'v95RoutePlannerOpen'};
- function trackLoader(page,name){
-  const fn=window[name];if(typeof fn!=='function'||fn.__v95StatusTracked)return;
-  function wrapped(...args){
-   const relevant=currentPage===page,id=sequence;
-   if(relevant){pending++;paint(page,'loading')}
-   let result;
-   try{result=fn.apply(this,args)}catch(error){if(relevant){pending=Math.max(0,pending-1);failed=true;paint(page,'error')}throw error}
-   const done=()=>{if(relevant&&id===sequence){pending=Math.max(0,pending-1);finishIfIdle(id,page)}};
-   if(result&&typeof result.then==='function')return result.then(value=>{done();return value},error=>{if(relevant&&id===sequence){pending=Math.max(0,pending-1);failed=true;paint(page,'error')}throw error});
-   done();return result;
-  }
-  wrapped.__v95StatusTracked=true;
-  window[name]=wrapped;
- }
- function install(){
-  Object.entries(loaders).forEach(([page,name])=>trackLoader(page,name));
-  if(typeof window.setPage!=='function'||window.setPage.__v95ModuleStatusWrapped)return;
-  const original=window.setPage;
-  function wrapped(page,...args){
-   const id=++sequence;currentPage=page;pending=0;failed=false;paint(page,'loading');
-   let result;
-   try{result=original.apply(this,[page,...args])}
-   catch(error){if(id===sequence)paint(page,'error');throw error}
-   finishIfIdle(id,page);
+ window.addEventListener('v95:database-ready',()=>{
+  databaseReady=true;dashboardReady=false;dashboardFailed=false;
+  paint('loading','Menyiapkan data awal…');
+  // 30 seconds is a diagnostic window, not an artificial sleep or a forced delay.
+  // If initial rendering takes longer, keep the state honest and do not claim ready.
+  if(watchdog)clearTimeout(watchdog);
+  watchdog=setTimeout(()=>{
+   if(databaseReady&&!dashboardReady&&!dashboardFailed)paint('loading','Masih memuat data awal…');
+  },30000);
+  evaluate();
+ });
+ window.addEventListener('v95:database-error',()=>{
+  databaseReady=false;dashboardReady=false;dashboardFailed=true;
+  if(watchdog){clearTimeout(watchdog);watchdog=null}
+  paint('error','Database belum siap');
+ });
+ // Track only the existing initial dashboard summary promise; no new query is added.
+ if(typeof window.dashboard==='function'&&!window.dashboard.__v95ReadinessTracked){
+  const original=window.dashboard;
+  function tracked(...args){
+   const result=original.apply(this,args);
+   if(result&&typeof result.then==='function'){
+    result.then(ok=>{
+     if(!databaseReady)return;
+     if(ok===false){dashboardFailed=true;dashboardReady=false}
+     else{dashboardReady=true;dashboardFailed=false}
+     evaluate();
+    },error=>{
+     if(!databaseReady)return;
+     dashboardFailed=true;dashboardReady=false;
+     console.warn('V95 initial dashboard readiness:',error);
+     evaluate();
+    });
+   }else if(databaseReady){dashboardReady=true;evaluate()}
    return result;
   }
-  wrapped.__v95ModuleStatusWrapped=true;window.setPage=wrapped;
-  const active=document.querySelector('.page.active');
-  if(active){currentPage=active.id;paint(active.id,'loading');finishIfIdle(sequence,active.id)}
+  tracked.__v95ReadinessTracked=true;
+  window.dashboard=tracked;
  }
- install();
+ paint('loading','Menunggu database…');
 })();
 </script>
 </body></html>
