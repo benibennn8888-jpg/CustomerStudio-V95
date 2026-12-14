@@ -529,7 +529,9 @@
   function archiveViolationReasons(metric) {
     const ll=Math.max(0,Number(metric&&metric.ll)||0), calls=Math.max(0,Number(metric&&metric.calls)||0);
     const dep=timeToSeconds(metric&&metric.departure), first=timeToSeconds(metric&&metric.firstCall);
-    return {call:ll<=0||calls!==ll,departure:dep!==null&&dep>8*3600,firstCall:first!==null&&first>9*3600};
+    // CALL is below standard only when LL is known and CALL < LL.
+    // Exactly 100% and above 100% do not require a CALL note.
+    return {call:ll>0&&calls<ll,departure:dep!==null&&dep>8*3600,firstCall:first!==null&&first>9*3600};
   }
   function archiveReasonLabels(flags) {
     const out=[];
@@ -641,10 +643,14 @@
     notify('Arsip DWK '+dateDisplay(state.date)+' tersimpan: '+added.length.toLocaleString('id-ID')+' DA tidak standar.','success');
   }
   function getArchiveFlags(item) {
-    return item.flags || {
-      call:(item.violations||[]).some(v=>/Call tidak 100%/.test(v)),
-      departure:(item.violations||[]).some(v=>/Berangkat dagang/.test(v)),
-      firstCall:(item.violations||[]).some(v=>/Call pertama/.test(v))
+    const stored=item.flags||{};
+    const ll=Math.max(0,Number(item&&item.ll)||0), calls=Math.max(0,Number(item&&item.calls)||0);
+    // Recalculate CALL from the archived numbers so older archives that
+    // treated >100% as a violation are displayed correctly as well.
+    return {
+      call:ll>0&&calls<ll,
+      departure:stored.departure!==undefined?!!stored.departure:(item.violations||[]).some(v=>/Berangkat dagang/.test(v)),
+      firstCall:stored.firstCall!==undefined?!!stored.firstCall:(item.violations||[]).some(v=>/Call pertama/.test(v))
     };
   }
   function archiveCompletion(entries) {
