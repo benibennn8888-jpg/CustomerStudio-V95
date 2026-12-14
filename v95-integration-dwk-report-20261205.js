@@ -553,6 +553,51 @@
     }
     return notes;
   }
+  function autoArchiveNotesFromPoint2(metric, flags) {
+    // Reuse the exact automatic wording from Point 2:
+    // suggestionFor() and finalKeterangan() are the source of truth.
+    const text = finalKeterangan(metric, '');
+    const suggestion = suggestionFor(metric);
+    const callMatch = text.match(/Call [0-9]+% Jam Terakhir [^ ]+/);
+    const departureMatch = text.match(/Jam Berangkat [^ ]+/);
+    const firstCallMatch = text.match(/Call Pertama [^ ]+/);
+    return {
+      call: flags.call ? (metric.calls === 0 ? 'DA Tidak Masuk' : (callMatch ? callMatch[0] : '')) : '',
+      departure: flags.departure
+        ? (suggestion === 'Menunggu aprove atasan' || suggestion === 'Kendala sinkron ulang tablet'
+            ? suggestion : (departureMatch ? departureMatch[0] : ''))
+        : '',
+      firstCall: flags.firstCall
+        ? (suggestion === 'Rute jauh' ? suggestion : (firstCallMatch ? firstCallMatch[0] : ''))
+        : ''
+    };
+  }
+  function applyPoint2AutoNotesToExistingArchive() {
+    let changed = false;
+    for (const item of (state.archive || [])) {
+      if (Number(item.autoNotesVersion) >= 1) continue;
+      const flags = getArchiveFlags(item);
+      const metric = {
+        ll: Number(item.ll) || 0,
+        calls: Number(item.calls) || 0,
+        departure: String(item.departure || ''),
+        firstCall: String(item.firstCall || ''),
+        lastCall: String(item.lastCall || '')
+      };
+      const automatic = autoArchiveNotesFromPoint2(metric, flags);
+      const notes = normalizeArchiveNotes(item);
+      for (const category of ['call','departure','firstCall']) {
+        if (flags[category] && !String(notes[category] || '').trim() && automatic[category]) {
+          notes[category] = automatic[category];
+        }
+      }
+      item.notes = notes;
+      item.autoNotesVersion = 1;
+      changed = true;
+    }
+    if (changed) archiveStorageSave();
+  }
+
   function saveCurrentReportToArchive() {
     if(!state.ready||!state.date){notify('Proses file DWK terlebih dahulu sebelum menyimpan arsip.','error');return;}
     const processedDepots=[...new Set((state.sourceInfo||[]).map(source=>source.depo))];
@@ -569,11 +614,13 @@
       const flags=archiveViolationReasons(row.metric);
       if(!flags.call&&!flags.departure&&!flags.firstCall)continue;
       const key=archiveEntryKey(state.date,row.depo,row.code);
+      const autoNotes=autoArchiveNotesFromPoint2(row.metric,flags);
       added.push({
         key,date:state.date,depo:row.depo,code:row.code,name:row.name,
         displayOrder:Number(row.displayOrder)||999999,ll:Number(row.metric.ll)||0,calls:Number(row.metric.calls)||0,
         departure:String(row.metric.departure||''),firstCall:String(row.metric.firstCall||''),
-        flags,violations:archiveReasonLabels(flags),notes:normalizeArchiveNotes(null),updatedAt:new Date().toISOString()
+        lastCall:String(row.metric.lastCall||''),
+        flags,violations:archiveReasonLabels(flags),notes:autoNotes,autoNotesVersion:1,updatedAt:new Date().toISOString()
       });
     }
     // Mark each date/depot as processed even when no DA violates the criteria.
@@ -1302,6 +1349,7 @@
       state.llOverrides = storageLoadLL();
       state.archive = archiveStorageLoad();
       state.archiveRuns = archiveRunsStorageLoad();
+      applyPoint2AutoNotesToExistingArchive();
       if ($('dwkArchiveSave')) $('dwkArchiveSave').disabled = true;
       buildState(combined);
       storageSave();
@@ -1462,7 +1510,9 @@
   function init() {
     state.archive = archiveStorageLoad();
     state.archiveRuns = archiveRunsStorageLoad();
-    styleAndMarkup(); bindUI();
+    styleAndMarkup();
+    applyPoint2AutoNotesToExistingArchive();
+    bindUI();
     renderDWKArchive();
     // Make sure DWK does not trigger the expensive global filter-fill logic on page open.
     // It only queries active sales and active LL once the user explicitly processes TXT.
