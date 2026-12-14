@@ -612,14 +612,16 @@ async function v95PullCloudChanges(afterId=null){
   // Persist changed SQLite rows before advancing the cursor. If the browser
   // closes during export/write, the next launch can safely replay the same delta.
   if(applied)await v95OriginalPersist();
-  v95SaveLocalCloudCursor(readCursor);
   v95CloudDeltaAvailable=true;
   const localSortSyncId=Number(rows("SELECT value FROM _v95_local_meta WHERE key='customer_sort_sync_id'")[0]?.value||0);
   const customerSortChanged=customerSortSyncId>localSortSyncId;
   if(customerSortChanged){
     db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('customer_sort_sync_pending_id',?)",[String(customerSortSyncId)]);
+    // Persist the pending marker before advancing the cloud cursor. If local
+    // persistence fails, the same cloud event will be replayed next time.
     await v95OriginalPersist();
   }
+  v95SaveLocalCloudCursor(readCursor);
   return {available:true,applied,externalChanged,customerSortChanged,customerSortSyncId,cursor:readCursor};
 }
 const V95_MODULE_BACKFILL_TABLES=[
