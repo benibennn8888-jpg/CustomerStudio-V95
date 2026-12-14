@@ -2595,14 +2595,23 @@ async function preflightMainCustomerTxt(files){
 function mainCoreSchema(d){
  d.exec(`PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF;
  CREATE TABLE IF NOT EXISTS customers(customer_code TEXT PRIMARY KEY,customer_label TEXT NOT NULL,status_customer TEXT,no_identitas TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);
- CREATE TABLE IF NOT EXISTS assignments(assignment_id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,customer_label TEXT NOT NULL,da_code TEXT NOT NULL,hp TEXT,hb TEXT,minggu TEXT,depo TEXT,area TEXT,team TEXT,divisi TEXT,nama_da TEXT,urut TEXT,status_customer TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);
+ CREATE TABLE IF NOT EXISTS assignments(assignment_id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,customer_label TEXT NOT NULL,da_code TEXT NOT NULL,hp TEXT,hb TEXT,minggu TEXT,depo TEXT,area TEXT,team TEXT,divisi TEXT,nama_da TEXT,urut TEXT,status_customer TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL,customer_sort_order INTEGER NOT NULL DEFAULT 2147483647);
  CREATE TABLE IF NOT EXISTS sales(da_code TEXT PRIMARY KEY,depo TEXT,area TEXT,team TEXT,urut TEXT,divisi TEXT,nama_da TEXT,display_order INTEGER,status_da TEXT DEFAULT '');
  CREATE TABLE IF NOT EXISTS area_cover(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kecamatan1 TEXT,kecamatan2 TEXT,kode_kec TEXT,podes TEXT,cover_ab2 TEXT,cover_ab3 TEXT,team_ot_ab2 TEXT,team_ot_ab3 TEXT,pilot_ab4 TEXT);
  CREATE INDEX IF NOT EXISTS idx_assign_customer ON assignments(customer_code);
  CREATE INDEX IF NOT EXISTS idx_assign_da ON assignments(da_code);
  CREATE INDEX IF NOT EXISTS idx_assign_depo_div ON assignments(depo,divisi);
  CREATE INDEX IF NOT EXISTS idx_assign_route_week ON assignments(hp,minggu,divisi,da_code,depo);
+ CREATE INDEX IF NOT EXISTS idx_assign_customer_sort ON assignments(customer_sort_order,assignment_id);
  CREATE INDEX IF NOT EXISTS idx_customer_kec ON customers(kecamatan);`);
+ const assignmentColumns=rowsFromDb(d,'PRAGMA table_info("assignments")').map(x=>String(x.name));
+ if(!assignmentColumns.includes('customer_sort_order')){
+  d.run('ALTER TABLE assignments ADD COLUMN customer_sort_order INTEGER NOT NULL DEFAULT 2147483647');
+  d.run('UPDATE assignments SET customer_sort_order=assignment_id');
+ }else{
+  d.run('UPDATE assignments SET customer_sort_order=assignment_id WHERE customer_sort_order IS NULL');
+ }
+ d.run('CREATE INDEX IF NOT EXISTS idx_assign_customer_sort ON assignments(customer_sort_order,assignment_id)');
 }
 function mainSalesMapFromDb(d){
  const out=new Map(),st=d.prepare('SELECT da_code,depo,area,team,urut,divisi,nama_da FROM sales');
@@ -9998,12 +10007,8 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   window.__v95CustomerImmediateV209 = true;
   const el=id=>document.getElementById(id);
   let searchTimer=null, requestSequence=0, lastFilterSignature='', hasNextPage=false;
-  // Applied sorting is separate from the UI selection: only the Urutkan Ulang
-  // button is allowed to run a global sort. The initial query remains fast.
-  const CUSTOMER_SORT_PREF_KEY='v95_customer_sort_preference_v1';
-  function readCustomerSortPreference(){try{const v=JSON.parse(localStorage.getItem(CUSTOMER_SORT_PREF_KEY)||'null');if(v?.version===2&&v.key==='default')return {key:'default',dir:'ASC'};if(v&&v.key&&v.key!=='fast')return {key:'default',dir:'ASC'};return {key:'fast',dir:'ASC'}}catch(_){return {key:'fast',dir:'ASC'}}}
-  const savedCustomerSort=readCustomerSortPreference();
-  let appliedSortKey=savedCustomerSort.key, appliedSortDir=savedCustomerSort.dir;
+  // Read a precomputed position from the database; module opening does not sort.
+  let appliedSortKey='default', appliedSortDir='ASC';
   const cursorByPage=[null];
   const loadedFilters=new Set();
   const defaultLabels={fDepo:'Semua Depo',fDiv:'Semua Divisi',fTeam:'Semua Tim',fDA:'Semua DA',fKecamatan:'Semua Kecamatan',fHp:'Semua Rute/HP',fMinggu:'Semua Pekan/Minggu'};
@@ -10061,13 +10066,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     kecamatan:[{expr:districtText}]
   };
   function activeSort(){
-    const key=appliedSortKey;
-    const dir=appliedSortDir;
-    if(key==='fast')return [];
-    if(key==='default')return defaultOrder;
-    const primary=(sortExpressions[key]||[]).map(x=>({expr:x.expr,dir}));
-    const used=new Set(primary.map(x=>x.expr));
-    return [...primary,...defaultOrder.filter(x=>!used.has(x.expr))];
+    return [{expr:'a.customer_sort_order',dir:'ASC'}];
   }
   function orderSignature(order){return order.map(x=>x.expr+':'+x.dir).join('|')}
   function appliedSortLabel(){
@@ -10078,38 +10077,60 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     if(el('customerSortBy'))el('customerSortBy').value='default';
     if(el('customerSortDir')){el('customerSortDir').value='ASC';el('customerSortDir').disabled=true}
   }
-  function persistCustomerSortPreference(){try{localStorage.setItem(CUSTOMER_SORT_PREF_KEY,JSON.stringify({version:2,key:'default',dir:'ASC',algorithm:'depo-divisi-da-hp-minggu-nuk-v2',savedAt:new Date().toISOString()}))}catch(e){console.warn('Preferensi urutan baku Data Customer tidak dapat disimpan:',e)}}
+
+  function applyCustomerSortToLocal(syncId=0){
+    if(!db)return false;
+    const columns=rows('PRAGMA table_info("assignments")').map(x=>String(x.name));
+    if(!columns.includes('customer_sort_order')){
+      db.run('ALTER TABLE assignments ADD COLUMN customer_sort_order INTEGER NOT NULL DEFAULT 2147483647');
+      db.run('UPDATE assignments SET customer_sort_order=assignment_id');
+    }
+    const orderSql=defaultOrder.map(x=>x.expr+' '+x.dir).join(',');
+    const sql=`WITH ranked AS (
+      SELECT a.assignment_id,ROW_NUMBER() OVER (ORDER BY ${orderSql},a.assignment_id ASC) AS sort_rank
+      FROM assignments a
+      LEFT JOIN customers c ON c.customer_code=a.customer_code
+      LEFT JOIN sales s ON s.da_code=a.da_code COLLATE NOCASE
+    )
+    UPDATE assignments
+    SET customer_sort_order=(SELECT ranked.sort_rank FROM ranked WHERE ranked.assignment_id=assignments.assignment_id)`;
+    db.run('BEGIN');
+    try{
+      db.run(sql);
+      if(syncId)db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('customer_sort_sync_id',?)",[String(syncId)]);
+      db.run('COMMIT');
+    }catch(error){try{db.run('ROLLBACK')}catch(_){}throw error;}
+    return true;
+  }
+  window.__v95ApplyCustomerSortToLocal=applyCustomerSortToLocal;
+
   let customerSortRunToken=0;
   function applyCustomerSort(){
-    const key=el('customerSortBy')?.value||'default';
-    const dir=['fast','default'].includes(key)?'ASC':(el('customerSortDir')?.value==='DESC'?'DESC':'ASC');
     const button=el('customerSortApply');
-    const previous={key:appliedSortKey,dir:appliedSortDir};
     const token=++customerSortRunToken;
-    if(button){button.disabled=true;button.textContent='Mengurutkan…'}
-    if(el('filterSummary'))el('filterSummary').textContent='Sedang menyiapkan urutan '+(el('customerSortBy')?.selectedOptions[0]?.textContent||key)+'…';
-    // Yield once so the progress message and disabled button are painted
-    // before sql.js performs the synchronous sort query.
-    setTimeout(()=>{
+    if(button){button.disabled=true;button.textContent='Mengurutkan & menyimpan…'}
+    if(el('filterSummary'))el('filterSummary').textContent='Mengurutkan seluruh Data Customer dan menyimpan nomor urut ke Turso…';
+    setTimeout(async()=>{
       if(token!==customerSortRunToken)return;
       if(!customerPageActive()||!db){
         if(button){button.disabled=false;button.textContent='↕ Urutkan Ulang'}
-        if(el('filterSummary'))el('filterSummary').textContent='Data Customer tidak aktif atau database belum siap. Buka kembali modul lalu coba lagi.';
+        if(el('filterSummary'))el('filterSummary').textContent='Data Customer tidak aktif atau database belum siap.';
         return;
       }
       try{
-        if(key!=='fast'&&typeof ensureSalesStatusColumn==='function')ensureSalesStatusColumn();
-        appliedSortKey=key;appliedSortDir=dir;
+        const cloud=await window.v95PersistCustomerSortToCloud?.();
+        if(!cloud||cloud.error)throw new Error(cloud?.error?.message||'Worker Turso belum menyediakan operasi penyimpanan urutan. Deploy Worker V95 terbaru terlebih dahulu.');
+        const syncId=Number(cloud.data?.sync_id||0);
+        applyCustomerSortToLocal(syncId);
+        await persist();
+        appliedSortKey='default';appliedSortDir='ASC';
         page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';
-        syncCustomerSortControls();
         const ok=runCustomerLoad();
-        if(!ok)throw new Error('Query pengurutan tidak berhasil diselesaikan. Periksa pesan pada tabel.');
-        persistCustomerSortPreference();
-        if(window.toast)window.toast('Urutan Data Customer berhasil diterapkan');
-      }catch(e){
-        appliedSortKey=previous.key;appliedSortDir=previous.dir;syncCustomerSortControls();
-        setPrompt('Gagal mengurutkan Data Customer: '+(e?.message||e));
-        console.error('Customer sort failed:',e);
+        if(!ok)throw new Error('Nomor urut sudah tersimpan, tetapi tabel belum berhasil dimuat ulang.');
+        if(window.toast)window.toast('Urutan baku tersimpan permanen di Turso');
+      }catch(error){
+        setPrompt('Gagal menyimpan urutan permanen: '+(error?.message||error));
+        console.error('Customer persistent sort failed:',error);
       }finally{
         if(button){button.disabled=false;button.textContent='↕ Urutkan Ulang'}
       }
