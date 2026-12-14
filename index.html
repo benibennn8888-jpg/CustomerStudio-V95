@@ -1477,7 +1477,7 @@ body.v95-tools-modal-open{overflow:hidden}
 </nav><div class="sidefoot">Turso Cloud · Google Drive<br>Customer Data Studio V95</div></aside>
 <main class="main">
 <header class="top"><div><div class="eyebrow">Customer data management</div><div class="title" id="pageTitle">Dashboard</div><div class="desc">Ringkasan data customer, sales, dan persebaran wilayah.</div></div>
-<div class="actions"><span class="status" id="dbStatus">Turso belum terhubung</span><span class="status v95-module-status" id="v95ModuleStatus" data-state="loading" title="Persiapan seluruh modul aplikasi">Aplikasi: Menunggu database…</span><span id="v95UserIdentity" class="v95-user-identity" style="display:none"></span><div class="v95-cloud-actions"><button id="v95SyncNow" type="button" title="Kirim perubahan lokal ke Turso" disabled>↥ Sinkronkan</button><button id="v95RefreshData" type="button" title="Unduh perubahan database terbaru dari Turso. Hanya dijalankan saat diminta." disabled>↻ Periksa update</button><button id="v95SignOut" type="button" disabled>Keluar</button></div><button id="themeBtn">☾ Tema</button></div></header>
+<div class="actions"><span class="status" id="dbStatus">Turso belum terhubung</span><span class="status v95-module-status" id="v95ModuleStatus" title="Status tampilan modul aktif">Modul: Dashboard · Menyiapkan</span><span id="v95UserIdentity" class="v95-user-identity" style="display:none"></span><div class="v95-cloud-actions"><button id="v95SyncNow" type="button" title="Kirim perubahan lokal ke Turso" disabled>↥ Sinkronkan</button><button id="v95RefreshData" type="button" title="Unduh perubahan database terbaru dari Turso. Hanya dijalankan saat diminta." disabled>↻ Periksa update</button><button id="v95SignOut" type="button" disabled>Keluar</button></div><button id="themeBtn">☾ Tema</button></div></header>
 <div class="toolbar"><span id="runtimeStatus" class="muted small">Menyiapkan SQLite WASM…</span></div>
 <section id="dashboard" class="page active">
  <div class="sectiontitle"><h2>Ringkasan Database</h2><span class="hint">Klik kartu untuk membuka data terkait</span></div>
@@ -10334,54 +10334,4 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
  install();
 })();
 </script>
-<style id="v95-startup-warmup-style">
-#v95StartupWarmup{position:fixed;inset:0;z-index:99999;background:rgba(10,18,35,.82);display:none;align-items:center;justify-content:center;padding:20px}
-#v95StartupWarmup .panel{width:min(460px,94vw);background:var(--card,#fff);color:var(--text,#172033);border-radius:14px;padding:22px;box-shadow:0 18px 60px rgba(0,0,0,.28)}
-#v95StartupWarmup .bar{height:9px;background:var(--line,#e5e7eb);border-radius:20px;overflow:hidden;margin:14px 0}
-#v95StartupWarmup .fill{height:100%;width:0;background:#16a36a;transition:width .2s}
-#v95StartupWarmup .muted{font-size:12px;opacity:.72}
-</style>
-<div id="v95StartupWarmup" role="status" aria-live="polite"><div class="panel"><b>Menyiapkan seluruh modul CustomerStudio</b><div id="v95StartupWarmupText" style="margin-top:10px">Menunggu database…</div><div class="bar"><div class="fill" id="v95StartupWarmupBar"></div></div><div class="muted" id="v95StartupWarmupCount">Modul akan disiapkan satu per satu agar beban tidak menumpuk.</div></div></div>
-<script id="v95-startup-warmup-script">
-(function(){
- 'use strict';
- const pages=['dashboard','customers','importPage','sales','routeRecap','cover','mapPage','myMapsPage','moveRoutePage','pecahWilayah','trafficPage','masterAspPage','routePlannerPage','lpdPage','dwkPage','inputSurveyPage','surveyLangganan','about','userAccessPage'];
- const labels={dashboard:'Dashboard',customers:'Data Customer',importPage:'Import Data',sales:'Master Sales',routeRecap:'Rekap Rute DA',cover:'Area Cover',mapPage:'Peta Persebaran',myMapsPage:'My Maps Generator',moveRoutePage:'Pindah Rute & Cross Divisi',pecahWilayah:'Pecah Wilayah',trafficPage:'Trafik Kiriman',masterAspPage:'Master ASP',routePlannerPage:'Route Planner ASP',lpdPage:'LPD',dwkPage:'Laporan DWK',inputSurveyPage:'Input Survey',surveyLangganan:'Survey Langganan',about:'Status & Bantuan',userAccessPage:'Manajemen User'};
- let started=false,finished=false;
- const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
- function setStatus(state,text){const e=document.getElementById('v95ModuleStatus');if(e){e.dataset.state=state;e.textContent='Aplikasi: '+text}}
- function progress(i,page){const pct=Math.round(i/pages.length*100);const bar=document.getElementById('v95StartupWarmupBar');const txt=document.getElementById('v95StartupWarmupText');const count=document.getElementById('v95StartupWarmupCount');if(bar)bar.style.width=pct+'%';if(txt)txt.textContent='Menyiapkan '+(labels[page]||page)+'…';if(count)count.textContent=(i+1)+' dari '+pages.length+' modul · '+pct+'%';setStatus('loading','Menyiapkan '+(labels[page]||page)+'…')}
- async function run(){
-  if(started||finished||typeof db==='undefined'||!db)return;
-  started=true;
-  const overlay=document.getElementById('v95StartupWarmup');if(overlay)overlay.style.display='flex';
-  setStatus('loading','Menyiapkan seluruh modul…');
-  const startedAt=Date.now(),errors=[];
-  try{
-   if(typeof window.setPage!=='function')throw new Error('Navigasi modul belum tersedia');
-   for(let i=0;i<pages.length;i++){
-    if(Date.now()-startedAt>58000)break;
-    const page=pages[i];
-    progress(i,page);
-    try{window.setPage(page)}catch(error){errors.push((labels[page]||page)+': '+(error.message||error));console.warn('Warmup modul '+page,error)}
-    // Allow browser paint and queued module work between pages; no parallel preload.
-    await wait(2100);
-   }
-   window.setPage('dashboard');
-   await wait(500);
-   const elapsed=Math.round((Date.now()-startedAt)/1000);
-   if(overlay)overlay.style.display='none';
-   if(errors.length){setStatus('error','Selesai dengan '+errors.length+' modul bermasalah');}
-   else setStatus('ready','Siap digunakan · '+elapsed+' detik');
-   finished=true;
-  }catch(error){
-   console.error('V95 startup warmup:',error);
-   if(overlay)overlay.style.display='none';
-   setStatus('error','Persiapan gagal · aplikasi tetap dapat dibuka');
-   finished=true;
-  }
- }
- window.addEventListener('v95:database-ready',()=>{run()},{once:true});
- window.addEventListener('v95:database-error',()=>{const overlay=document.getElementById('v95StartupWarmup');if(overlay)overlay.style.display='none';setStatus('error','Database belum siap')});
-})();
-</script></body></html>
+</body></html>
