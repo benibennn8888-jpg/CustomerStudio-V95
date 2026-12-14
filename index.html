@@ -10079,11 +10079,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 
   function applyCustomerSortToLocal(syncId=0){
     if(!db)return false;
-    const columns=rows('PRAGMA table_info("assignments")').map(x=>String(x.name));
-    if(!columns.includes('customer_sort_order')){
-      db.run('ALTER TABLE assignments ADD COLUMN customer_sort_order INTEGER NOT NULL DEFAULT 2147483647');
-      db.run('UPDATE assignments SET customer_sort_order=assignment_id');
-    }
+    ensureCustomerSortSchema();
     const orderSql=defaultOrder.map(x=>x.expr+' '+x.dir).join(',');
     const sql=`WITH ranked AS (
       SELECT a.assignment_id,ROW_NUMBER() OVER (ORDER BY ${orderSql},a.assignment_id ASC) AS sort_rank
@@ -10137,6 +10133,27 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
         if(button){button.disabled=false;button.textContent='↕ Urutkan Ulang'}
       }
     },40);
+  }
+  let customerSortSchemaDb=null;
+  function ensureCustomerSortSchema(){
+    if(!db)throw new Error('Database lokal belum siap.');
+    if(customerSortSchemaDb===db)return false;
+    const columns=rows('PRAGMA table_info("assignments")').map(x=>String(x.name));
+    let changed=false;
+    if(!columns.includes('customer_sort_order')){
+      db.run('ALTER TABLE assignments ADD COLUMN customer_sort_order INTEGER NOT NULL DEFAULT 2147483647');
+      changed=true;
+    }
+    db.run('CREATE INDEX IF NOT EXISTS idx_assign_customer_sort ON assignments(customer_sort_order,assignment_id)');
+    customerSortSchemaDb=db;
+    if(changed){
+      const targetDb=db;
+      setTimeout(()=>{
+        if(db!==targetDb||typeof persist!=='function')return;
+        Promise.resolve(persist()).catch(error=>console.warn('Penyimpanan peningkatan skema urutan customer tertunda:',error?.message||error));
+      },0);
+    }
+    return changed;
   }
   function customerPageActive(){return !!el('customers')?.classList.contains('active')}
   function setMulti(id,values){
@@ -10219,6 +10236,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     if(!db){setPrompt('Database belum dibuka.');return false}
     if(!customerPageActive())return false;
     try{window.dispatchEvent(new Event('v95:customer-data-ready'))}catch(_){}
+    try{ensureCustomerSortSchema()}catch(error){console.error('Customer sort schema:',error);setPrompt('Gagal menyiapkan skema urutan Data Customer: '+(error?.message||error));return false}
     const run=++requestSequence;
     const {filter,q}=getFilter(),order=activeSort(),sig=signatureOf(filter,q,order);
     if(sig!==lastFilterSignature){page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature=sig}
