@@ -2883,7 +2883,7 @@ function v95RenderDailyDaRoute(sourceDb=db){
           COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)') AS kecamatan,
           COUNT(DISTINCT a.customer_code) AS jumlah,
           COALESCE(s.display_order,s.rowid) AS da_order,s.rowid AS da_rowid
-   FROM assignments a INDEXED BY idx_assign_route_week
+   FROM assignments a
    JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
    WHERE a.hp=?
      AND a.minggu IN (?, '1-2-3-4')
@@ -2916,7 +2916,7 @@ function v95RenderDailyDaRoute(sourceDb=db){
   $('v95DailyRoutePWKCount').textContent=byDepot['2613-PWK'].size.toLocaleString('id-ID')+' DA';
  }catch(error){
   console.warn('Rute harian DA:',error);
-  const msg='<div class="v95-daily-route-empty">Gagal memuat rute harian. Periksa data HP, pekan, dan Master Sales.</div>';
+  const msg='<div class="v95-daily-route-empty">Gagal memuat rute harian: '+esc(String(error?.message||error).slice(0,150))+'</div>';
   clcList.innerHTML=msg;pwkList.innerHTML=msg;
   $('v95DailyRouteCLCCount').textContent='— DA';$('v95DailyRoutePWKCount').textContent='— DA';
  }
