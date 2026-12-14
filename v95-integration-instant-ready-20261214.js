@@ -44,7 +44,7 @@
     const areaIndex=new Map();
     const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
     const lowMemory=Number(navigator.deviceMemory||0)>0&&Number(navigator.deviceMemory)<=4;
-    const batchSize=(mobile||lowMemory)?600:1600;
+    const batchSize=(mobile||lowMemory)?120:250;
     let cursor=0;
     let scanned=0;
 
@@ -110,7 +110,7 @@
       scanned+=page.length;
       const count=document.getElementById('v95FieldSurveyActiveCount');
       if(isSurveyPage()&&count)count.textContent='Menyiapkan… '+scanned.toLocaleString('id-ID');
-      await yieldUI();
+      await new Promise(resolve=>setTimeout(resolve,8));
       if(page.length<batchSize)break;
     }
 
@@ -241,21 +241,17 @@
   }
 
   function scheduleStartupWarmup(){
+    // Do not compete with the first dashboard paint. Begin only after the user
+    // has had time to interact, and let requestIdleCallback yield to user input.
     setTimeout(()=>{
       if(!getDb()||!cloudReady())return;
-      // Warm the survey list before the first visit; the work yields between SQLite pages.
-      refreshSurveyCustomers(false).catch(error=>console.warn('V95 survey preload:',error.message||error));
-    },650);
-  }
-
-  // Database is already usable at this point; all heavy preparation is deferred.
-  if(typeof window.v95SetOnlineReady==='function'){
-    const originalReady=window.v95SetOnlineReady;
-    window.v95SetOnlineReady=function(...args){
-      const result=originalReady.apply(this,args);
-      scheduleStartupWarmup();
-      return result;
-    };
+      const run=()=>{
+        if(!getDb()||!cloudReady())return;
+        refreshSurveyCustomers(false).catch(error=>console.warn('V95 survey preload:',error.message||error));
+      };
+      if('requestIdleCallback' in window)requestIdleCallback(run,{timeout:12000});
+      else setTimeout(run,5000);
+    },5000);
   }
 
   // Keep Data Customer's dropdown choices ready as soon as its local page is opened.
