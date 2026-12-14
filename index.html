@@ -10001,7 +10001,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   // Applied sorting is separate from the UI selection: only the Urutkan Ulang
   // button is allowed to run a global sort. The initial query remains fast.
   const CUSTOMER_SORT_PREF_KEY='v95_customer_sort_preference_v1';
-  function readCustomerSortPreference(){try{const v=JSON.parse(localStorage.getItem(CUSTOMER_SORT_PREF_KEY)||'null');return v?.version===2&&v.key==='default'?{key:'default',dir:'ASC'}:{key:'fast',dir:'ASC'}}catch(_){return {key:'fast',dir:'ASC'}}}
+  function readCustomerSortPreference(){try{const v=JSON.parse(localStorage.getItem(CUSTOMER_SORT_PREF_KEY)||'null');if(v?.version===2&&v.key==='default')return {key:'default',dir:'ASC'};if(v&&v.key&&v.key!=='fast')return {key:'default',dir:'ASC'};return {key:'fast',dir:'ASC'}}catch(_){return {key:'fast',dir:'ASC'}}}
   const savedCustomerSort=readCustomerSortPreference();
   let appliedSortKey=savedCustomerSort.key, appliedSortDir=savedCustomerSort.dir;
   const cursorByPage=[null];
@@ -10079,11 +10079,6 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     if(el('customerSortDir')){el('customerSortDir').value='ASC';el('customerSortDir').disabled=true}
   }
   function persistCustomerSortPreference(){try{localStorage.setItem(CUSTOMER_SORT_PREF_KEY,JSON.stringify({version:2,key:'default',dir:'ASC',algorithm:'depo-divisi-da-hp-minggu-nuk-v2',savedAt:new Date().toISOString()}))}catch(e){console.warn('Preferensi urutan baku Data Customer tidak dapat disimpan:',e)}}
-  function resetCustomerSortState(){
-    appliedSortKey='fast';appliedSortDir='ASC';
-    try{localStorage.removeItem(CUSTOMER_SORT_PREF_KEY)}catch(_){}
-    syncCustomerSortControls();
-  }
   let customerSortRunToken=0;
   function applyCustomerSort(){
     const key=el('customerSortBy')?.value||'default';
