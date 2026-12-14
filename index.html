@@ -2934,11 +2934,13 @@ function dashboard(){
   const dailyContext=v95GetDailyDaRouteContext();
   if(dailyTitle)dailyTitle.textContent=`Rute DA Hari ini ${dailyContext.dateLabel} (Rute ${dailyContext.route}.${dailyContext.week})`;
  }catch(error){console.warn('Tanggal Rute DA:',error)}
- const paintDailyRoute=()=>{
+ const paintDailyRoute=async()=>{
   if(!sourceDb||db!==sourceDb||!$('dashboard')?.classList.contains('active'))return;
-  Promise.resolve(v95RenderDailyDaRoute(sourceDb)).catch(error=>console.warn('Rute harian DA:',error))
+  const idle=typeof v95WaitForDashboardIdle==='function'?await v95WaitForDashboardIdle(700,9000):true;
+  if(!idle||!sourceDb||db!==sourceDb||!$('dashboard')?.classList.contains('active'))return;
+  v95RenderDailyDaRoute(sourceDb);
  };
- const queueDailyRoute=()=>setTimeout(paintDailyRoute,650);
+ const queueDailyRoute=()=>setTimeout(()=>paintDailyRoute().catch(error=>console.warn('Rute harian DA:',error)),650);
  // The daily route is now loaded once, in small DA groups, after the dashboard summary.
  const key=String(sourceRev)+'|'+(sourceDb? 'db':'none');
  const isCurrent=run=>run===dashboardPaintSequence&&db===sourceDb&&sourceRev===Number(window.__v95PerfRevision||0)&&$('dashboard')?.classList.contains('active');
@@ -2960,9 +2962,9 @@ function dashboard(){
  $('dbDetails').innerHTML='<p>Ringkasan diproses oleh SQLite agar tidak memindahkan seluruh penugasan ke JavaScript.</p>';
  const task=(async()=>{
   try{
-   // Let the skeleton render before SQLite performs its grouped read.
-   await new Promise(resolve=>setTimeout(resolve,260));
-   if(!isCurrent(run))return false;
+   // Keep dashboard summary SQL out of active Android scroll/touch gestures.
+   const dashboardIdle=typeof v95WaitForDashboardIdle==='function'?await v95WaitForDashboardIdle(700,9000):true;
+   if(!dashboardIdle||!isCurrent(run))return false;
    const totals=val(`SELECT
      (SELECT COUNT(*) FROM customers) AS customers,
      (SELECT COUNT(*) FROM sales) AS sales,
