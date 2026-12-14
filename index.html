@@ -10246,4 +10246,15 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration.js?v=20261214-sync-controls-1"></script>
 <script src="v95-integration-user-access-20261211.js?v=20261211-v95-dwk-access-module-2"></script>
 <script src="v95-integration-instant-ready-20261214.js?v=20261214-instant-ready-1"></script>
+<script src="v95-integration-android-performance-20261214.js?v=20261214-android-nav-survey-1"></script>
+
+<style id="v95-android-nav-performance">
+@media(max-width:620px){
+ .side{overflow:hidden!important;overscroll-behavior:contain}
+ .side .nav{display:flex;flex-direction:row;flex-wrap:nowrap;width:100%;max-width:100%;overflow-x:auto;overflow-y:hidden;white-space:nowrap;touch-action:pan-x;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;scroll-behavior:auto;scrollbar-width:none;contain:layout paint;padding:2px 0 5px}
+ .side .nav::-webkit-scrollbar{display:none}
+ .side .nav button{flex:0 0 auto;width:auto;touch-action:pan-x;user-select:none;-webkit-user-select:none}
+ .side .side-toggle{touch-action:manipulation}
+}
+</style>
 </body></html>
