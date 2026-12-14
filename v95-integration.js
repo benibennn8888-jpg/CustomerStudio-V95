@@ -365,6 +365,7 @@ persist=async function(){
   }
 };
 function v95SetOnlineReady(session, assignmentCount, fromCache){
+  try{window.dispatchEvent(new CustomEvent('v95:database-ready',{detail:{fromCache:!!fromCache,assignmentCount:Number(assignmentCount)||0}}));}catch(e){}
   v95Hydrating=false;
   v95CloudReady=true;
   try{localStorage.setItem('cdsV95CacheOwner',String(session?.user?.id||''));}catch(e){console.warn('Cache owner marker:',e.message||e);}
