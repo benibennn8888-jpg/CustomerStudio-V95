@@ -515,6 +515,11 @@
   }
   function updateArchiveSaveButton() {
     const button=$('dwkArchiveSave');if(!button)return;
+    if(!state.ready||!state.date){
+      button.disabled=true;
+      button.textContent='▣ Simpan ke Arsip';
+      return;
+    }
     const depots=[...new Set((state.sourceInfo||[]).map(source=>source.depo))];
     const pending=state.ready&&state.date?depots.filter(depo=>!isArchiveRunSaved(state.date,depo)):[];
     button.disabled=pending.length===0;
