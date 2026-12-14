@@ -175,7 +175,7 @@
               </div>
               <span id="dwkArchiveCount" class="hint">Belum ada arsip.</span>
             </div>
-            <div class="dwk-ll-check-intro">Kriteria otomatis: (1) % CALL bukan 100%, (2) berangkat dagang lebih dari 08:00, atau (3) call pertama lebih dari 09:00. Isi kolom Keterangan untuk mencatat alasan/penjelasan. Arsip tetap tersimpan saat tombol Reset olah DWK digunakan.</div>
+            <div class="dwk-ll-check-intro">Kriteria otomatis: (1) % CALL bukan 100%, (2) berangkat dagang lebih dari 08:00, atau (3) call pertama lebih dari 09:00. Isi kolom Keterangan untuk mencatat alasan/penjelasan. Arsip tetap tersimpan saat tombol Reset olah DWK digunakan dan disimpan pada browser/perangkat ini.</div>
             <div class="dwk-table-wrap">
               <table class="dwk-table dwk-archive-table">
                 <thead><tr><th>Depo</th><th>Kode DA</th><th>Nama DA</th><th>Tanggal</th><th>LL Dipakai</th><th>CALL</th><th>% CALL</th><th>Jam Berangkat Dagang</th><th>Call Pertama</th><th>Ketidaksesuaian</th><th>Keterangan</th></tr></thead>
@@ -485,7 +485,8 @@
     const reasons = [];
     const ll = Math.max(0, Number(metric?.ll) || 0);
     const calls = Math.max(0, Number(metric?.calls) || 0);
-    if (ll <= 0 || calls !== ll) reasons.push('Call tidak 100%');
+    if (ll <= 0) reasons.push('Call tidak 100% (LL Dipakai 0; rasio tidak dapat dihitung)');
+    else if (calls !== ll) reasons.push('Call tidak 100%');
     const departureSeconds = timeToSeconds(metric?.departure);
     if (departureSeconds !== null && departureSeconds > 8 * 3600) reasons.push('Berangkat dagang > 08:00');
     const firstCallSeconds = timeToSeconds(metric?.firstCall);
@@ -1170,6 +1171,9 @@
     const input = event.target.closest('[data-dwk-ll]');
     const key = reset?.dataset.dwkLlReset || input?.dataset.dwkLl;
     if (!key) return;
+    // The click handler is only for the reset button. Let a text/number input
+    // stay focused until its change event so LL Dipakai can actually be edited.
+    if (event.type === 'click' && !reset) return;
     const row = Object.values(state.reports).flatMap(report => report.rows).find(item => llOverrideKey(state.date, item.depo, item.code) === key);
     if (!row) return;
     if (reset) {
