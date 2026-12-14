@@ -133,6 +133,28 @@ async function getColumns(db, table) {
   const result = await db.execute("PRAGMA table_info(" + quote(table) + ")");
   return result.rows.map(row => String(row.name));
 }
+let customerSortSchemaReady = false;
+let customerSortSchemaPromise = null;
+async function ensureCustomerSortSchema(db) {
+  if (customerSortSchemaReady) return;
+  if (!customerSortSchemaPromise) {
+    customerSortSchemaPromise = (async () => {
+      let columns = await getColumns(db, "assignments");
+      if (!columns.includes("customer_sort_order")) {
+        await db.execute("ALTER TABLE assignments ADD COLUMN customer_sort_order INTEGER NOT NULL DEFAULT 2147483647");
+      }
+      // Newly imported rows keep their normal append position without forcing
+      // a full re-sort. Existing saved ranks are never overwritten here.
+      await db.execute("UPDATE assignments SET customer_sort_order=assignment_id WHERE customer_sort_order IS NULL OR customer_sort_order=2147483647");
+      await db.execute("CREATE INDEX IF NOT EXISTS idx_assign_owner_customer_sort ON assignments(owner_id,customer_sort_order,assignment_id)");
+      customerSortSchemaReady = true;
+    })().catch(error => {
+      customerSortSchemaPromise = null;
+      throw error;
+    });
+  }
+  await customerSortSchemaPromise;
+}
 function whereClause(filters, columns, ownerId) {
   if (filters !== undefined && !Array.isArray(filters)) throw new Error("filters harus berupa array.");
   const clauses = ["owner_id = ?"];
@@ -250,20 +272,7 @@ async function reorderCustomerAssignments(ctx) {
   if (!canAccess(ctx.profile, "assignments")) {
     throw Object.assign(new Error("Tidak memiliki hak akses untuk mengurutkan Data Customer."), {status:403});
   }
-  let columns = await getColumns(ctx.db, "assignments");
-  if (!columns.includes("customer_sort_order")) {
-    await ctx.db.execute("ALTER TABLE assignments ADD COLUMN customer_sort_order INTEGER NOT NULL DEFAULT 2147483647");
-    await ctx.db.execute({
-      sql:"UPDATE assignments SET customer_sort_order=assignment_id WHERE owner_id=?",
-      args:[ctx.profile.owner_id]
-    });
-    columns = await getColumns(ctx.db, "assignments");
-  }
-  if (!columns.includes("customer_sort_order")) {
-    throw new Error("Kolom urutan permanen assignments belum berhasil disiapkan.");
-  }
-  await ctx.db.execute("CREATE INDEX IF NOT EXISTS idx_assign_owner_customer_sort ON assignments(owner_id,customer_sort_order,assignment_id)");
-
+  await ensureCustomerSortSchema(ctx.db);
   const owner = ctx.profile.owner_id;
   const depo = "upper(trim(COALESCE(NULLIF(trim(a.depo),''),NULLIF(trim(s.depo),''),'')))";
   const divisi = "upper(trim(COALESCE(NULLIF(trim(s.divisi),''),NULLIF(trim(a.divisi),''),'')))";
@@ -519,6 +528,7 @@ export default {
       const parts = path.split("/").filter(Boolean);
       if (parts[1] !== "data" || !parts[2]) return send({error:"Endpoint tidak ditemukan."},404);
       const table = parts[2];
+      if (table === "assignments") await ensureCustomerSortSchema(ctx.db);
       if (table === "assignments" && parts.length === 4 && parts[3] === "reorder-customer-list" && request.method === "POST") {
         const body = await readBody(request,8*1024);
         if (body.algorithm !== "customer-order-v1") return send({error:"Versi aturan urutan Data Customer tidak dikenal."},400);
