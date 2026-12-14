@@ -10000,7 +10000,10 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   let searchTimer=null, requestSequence=0, lastFilterSignature='', hasNextPage=false;
   // Applied sorting is separate from the UI selection: only the Urutkan Ulang
   // button is allowed to run a global sort. The initial query remains fast.
-  let appliedSortKey='fast', appliedSortDir='ASC';
+  const CUSTOMER_SORT_PREF_KEY='v95_customer_sort_preference_v1';
+  function readCustomerSortPreference(){try{const v=JSON.parse(localStorage.getItem(CUSTOMER_SORT_PREF_KEY)||'null');return v&&['fast','default','depo','divisi','da','hp','minggu','nuk','customer','nama','kecamatan'].includes(v.key)?{key:v.key,dir:v.dir==='DESC'?'DESC':'ASC'}:{key:'fast',dir:'ASC'}}catch(_){return {key:'fast',dir:'ASC'}}}
+  const savedCustomerSort=readCustomerSortPreference();
+  let appliedSortKey=savedCustomerSort.key, appliedSortDir=savedCustomerSort.dir;
   const cursorByPage=[null];
   const loadedFilters=new Set();
   const defaultLabels={fDepo:'Semua Depo',fDiv:'Semua Divisi',fTeam:'Semua Tim',fDA:'Semua DA',fKecamatan:'Semua Kecamatan',fHp:'Semua Rute/HP',fMinggu:'Semua Pekan/Minggu'};
@@ -10061,10 +10064,15 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     const select=el('customerSortBy');
     return select?.querySelector(`option[value="${appliedSortKey}"]`)?.textContent||'Urutan cepat';
   }
+  function syncCustomerSortControls(){
+    if(el('customerSortBy'))el('customerSortBy').value=appliedSortKey;
+    if(el('customerSortDir')){el('customerSortDir').value=appliedSortDir;el('customerSortDir').disabled=['fast','default'].includes(appliedSortKey)}
+  }
+  function persistCustomerSortPreference(){try{localStorage.setItem(CUSTOMER_SORT_PREF_KEY,JSON.stringify({key:appliedSortKey,dir:appliedSortDir,savedAt:new Date().toISOString()}))}catch(e){console.warn('Preferensi urutan Data Customer tidak dapat disimpan:',e)}}
   function resetCustomerSortState(){
     appliedSortKey='fast';appliedSortDir='ASC';
-    if(el('customerSortBy'))el('customerSortBy').value='default';
-    if(el('customerSortDir')){el('customerSortDir').value='ASC';el('customerSortDir').disabled=true}
+    try{localStorage.removeItem(CUSTOMER_SORT_PREF_KEY)}catch(_){}
+    syncCustomerSortControls();
   }
   function applyCustomerSort(){
     const key=el('customerSortBy')?.value||'default';
@@ -10076,6 +10084,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     appliedSortKey=key;
     appliedSortDir=el('customerSortDir')?.value==='DESC'?'DESC':'ASC';
     if(key==='fast'||key==='default')appliedSortDir='ASC';
+    persistCustomerSortPreference();syncCustomerSortControls();
     page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';
     scheduleLoad(true);
   }
@@ -10159,6 +10168,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   function runCustomerLoad(){
     if(!db){setPrompt('Database belum dibuka.');return}
     if(!customerPageActive())return;
+    try{window.dispatchEvent(new Event('v95:customer-data-ready'))}catch(_){}
     const run=++requestSequence;
     const {filter,q}=getFilter(),order=activeSort(),sig=signatureOf(filter,q,order);
     if(sig!==lastFilterSignature){page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature=sig}
@@ -10210,9 +10220,9 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   window.setPage=function(p){
     if(p!=='customers'){requestSequence++;return baseSetPage.apply(this,arguments)}
     clearTimeout(searchTimer);requestSequence++;page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';
-    // Every entry starts in fast mode. Priority/custom sorting remains available
-    // as an explicit user action from the toolbar and never blocks module opening.
-    resetCustomerSortState();
+    // Restore the last applied sort preference. The sort query runs with the
+    // normal customer load; opening the module does not clear the saved choice.
+    syncCustomerSortControls();
     const saved={fill:window.fillFilters,scoped:window.refreshScopedFilters,linked:window.v95RefreshCustomerLinkedFilters,routes:window.refreshRouteWeekFilters,loader:window.loadCustomers,ready:window.__v95BaseFiltersReady};
     window.fillFilters=function(){};window.refreshScopedFilters=function(){};window.v95RefreshCustomerLinkedFilters=function(){};window.refreshRouteWeekFilters=function(){};window.loadCustomers=function(){};
     const result=baseSetPage.apply(this,arguments);
@@ -10221,7 +10231,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     return result;
   };
   const baseAfterOpen=window.afterOpen;
-  if(typeof baseAfterOpen==='function')window.afterOpen=function(){const r=baseAfterOpen.apply(this,arguments);if(customerPageActive()&&db){page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';resetCustomerSortState();runCustomerLoad()}return r};
+  if(typeof baseAfterOpen==='function')window.afterOpen=function(){const r=baseAfterOpen.apply(this,arguments);if(customerPageActive()&&db){page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';syncCustomerSortControls();runCustomerLoad()}return r};
   const baseScoped=window.refreshScopedFilters,baseLinked=window.v95RefreshCustomerLinkedFilters,baseRoutes=window.refreshRouteWeekFilters;
   window.refreshScopedFilters=function(){if(customerPageActive())return;return baseScoped.apply(this,arguments)};
   window.v95RefreshCustomerLinkedFilters=function(){if(customerPageActive())return;return baseLinked.apply(this,arguments)};
@@ -10247,11 +10257,11 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   if(reset)reset.onclick=()=>{
     clearTimeout(searchTimer);requestSequence++;if(qInput)qInput.value='';
     Object.keys(fieldMap).forEach(id=>{if(el(id)){setMulti(id,[]);loadedFilters.delete(id);el(id).innerHTML=`<option value="">${defaultLabels[id]}</option>`}});
-    if(el('fStatus'))el('fStatus').value='';resetCustomerSortState();
+    if(el('fStatus'))el('fStatus').value='';
     page=0;cursorByPage.length=1;cursorByPage[0]=null;lastFilterSignature='';scheduleLoad(true);
-    if(window.toast)window.toast('Filter dan urutan Data Customer direset');
+    if(window.toast)window.toast('Filter Data Customer direset; urutan tersimpan tetap digunakan');
   };
-  resetCustomerSortState();
+  syncCustomerSortControls();
   setPrompt(db?'Menyiapkan data customer…':'Database belum dibuka.');
 })();
 </script>
@@ -10259,7 +10269,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <!-- Turso Worker bridge is integrated into the active V95 bundle; do not load the duplicate global integration script. -->
 <script src="v95-integration.js?v=20261214-android-dashboard-scroll-fix-3"></script>
 <script src="v95-integration-user-access-20261211.js?v=20261211-v95-dwk-access-module-2"></script>
-<script src="v95-integration-instant-ready-20261214.js?v=20261214-customer-filter-warm-fix-1"></script>
+<script src="v95-integration-instant-ready-20261214.js?v=20261214-customer-filter-auto-warm-sort-persist-1"></script>
 <script src="v95-integration-android-performance-20261214.js?v=20261214-android-nav-survey-2"></script>
 
 <style id="v95-android-nav-performance">
