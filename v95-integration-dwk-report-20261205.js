@@ -581,6 +581,10 @@
     archiveStorageSave();
     archiveRunsStorageSave();
     updateArchiveSaveButton();
+    // After saving, show the date just archived rather than leaving the
+    // operator on a different historical date filter.
+    const archiveDateSelect=$('dwkArchiveExportDate');
+    if(archiveDateSelect)archiveDateSelect.value='';
     renderDWKArchive();
     notify('Arsip DWK '+dateDisplay(state.date)+' tersimpan: '+added.length.toLocaleString('id-ID')+' DA tidak standar.','success');
   }
@@ -684,6 +688,11 @@
     item.notes=normalizeArchiveNotes(item);
     const category=input.dataset.dwkArchiveCategory;if(!['call','departure','firstCall'].includes(category))return;
     item.notes[category]=input.value;
+    // Update the completion percentage immediately without rerendering the
+    // table, so the active textarea keeps focus while the user is typing.
+    const allEntries=state.archive||[];
+    const dates=[...new Set(allEntries.map(entry=>entry.date).concat((state.archiveRuns||[]).map(run=>run.date)))];
+    updateArchiveCompletionUI(allEntries,dates,$('dwkArchiveExportDate')&&$('dwkArchiveExportDate').value||'');
     clearTimeout(state._archiveSaveTimer);
     if(event.type==='change')archiveStorageSave();
     else state._archiveSaveTimer=setTimeout(archiveStorageSave,220);
