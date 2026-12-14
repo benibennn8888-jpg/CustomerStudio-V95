@@ -254,6 +254,16 @@
     },5000);
   }
 
+  // Schedule, but do not execute, prewarming when the local database becomes ready.
+  if(typeof window.v95SetOnlineReady==='function'){
+    const originalReady=window.v95SetOnlineReady;
+    window.v95SetOnlineReady=function(...args){
+      const result=originalReady.apply(this,args);
+      scheduleStartupWarmup();
+      return result;
+    };
+  }
+
   // Keep Data Customer's dropdown choices ready as soon as its local page is opened.
   if(typeof window.setPage==='function'){
     const originalSetPage=window.setPage;
