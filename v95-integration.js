@@ -367,6 +367,15 @@ async function v95SyncChanges(){
     }
   }
 }
+window.v95PrepareCustomerSort = async function(){
+  if(!db || !v95CloudReady || !v95Client || !v95Session){
+    throw new Error('Database Turso belum siap. Urutan belum disimpan.');
+  }
+  await v95SyncChanges();
+  const pending=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue")[0]?.n||0);
+  if(pending)throw new Error(pending.toLocaleString('id-ID')+' perubahan lokal belum tersinkron. Coba urutkan lagi setelah sinkronisasi berhasil.');
+  return true;
+};
 persist=async function(){
   if(!db)return;
   if(v95AutoPersistTimer){clearTimeout(v95AutoPersistTimer);v95AutoPersistTimer=null;}
