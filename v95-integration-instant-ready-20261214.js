@@ -279,6 +279,10 @@
     });
   });
 
+  // Handle the rare case where authentication completed before this layer loaded.
+  if(getDb()&&cloudReady())scheduleStartupWarmup();
+  if(isCustomerPage())warmCustomerFilters(false);
+
   // Expose a small diagnostic state without exposing or mutating any customer data.
   window.CDS_V95_INSTANT_READY={version:1,get surveyReady(){return surveyCacheDb===getDb()&&surveyCacheRevision===revision();},get filtersReady(){return filterWarmReady;}};
 })();
