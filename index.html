@@ -1566,7 +1566,7 @@ body.v95-tools-modal-open{overflow:hidden}
   </div>
  </div>
 </section>
-<section id="customers" class="page"><div class="sectiontitle"><h2>Data Customer & Penugasan</h2><div class="actions"><button id="exportCustomer" disabled>Ekspor hasil ke CSV</button><button id="exportAllExcel" class="primary" disabled>⇩ Export semua data (.xlsx)</button></div></div><div id="exportAllProgress" class="card" style="display:none;margin-bottom:12px"><b id="exportAllLabel">Menyiapkan export…</b><div class="progress" style="margin-top:8px"><span id="exportAllBar" style="width:0%"></span></div><div id="exportAllInfo" class="hint" style="margin-top:6px">Semua penugasan akan diekspor tanpa mengikuti filter tabel.</div></div><div class="filters customer-filters"><input id="q" placeholder="⌕  Cari kode, nama toko, alamat, DA…"><select id="fDepo"><option value="">Semua Depo</option></select><select id="fDiv"><option value="">Semua Divisi</option></select><select id="fTeam"><option value="">Semua Tim</option></select><select id="fDA"><option value="">Semua DA</option></select><select id="fKecamatan"><option value="">Semua Kecamatan</option></select><select id="fKelurahan" aria-hidden="true" disabled style="display:none!important"><option value="">Semua Kelurahan</option></select><select id="fHp"><option value="">Semua Rute/HP</option></select><select id="fMinggu"><option value="">Semua Pekan/Minggu</option></select><select id="fStatus"><option value="">Semua Status</option><option value="aktif">Customer Aktif</option><option value="tidak_aktif">Customer Tidak Aktif (HP 7)</option><option value="tampungan">Customer Tampungan</option></select><button type="button" id="resetFilters">Reset filter</button></div><style id="v95-customer-filter-status-style">#v95CustomerFilterStatus[data-state="ready"]{color:#16834a}#v95CustomerFilterStatus[data-state="error"]{color:#bd3347}</style><div id="v95CustomerFilterStatus" class="hint" role="status" aria-live="polite" style="margin:6px 0 8px">Opsi filter akan disiapkan saat Data Customer dibuka.</div><div class="customer-sort-toolbar"><span id="filterSummary" class="hint grow">Gunakan pencarian dan filter untuk menyaring data.</span><label class="hint">Baris <select id="pageSize" disabled title="Paging tetap 50 baris per halaman"><option selected>50</option></select></label><label class="hint">Pola urutan <select id="customerSortBy" title="Pilih pola urutan yang akan dijalankan dengan tombol Urutkan Ulang"><option value="default" selected>Prioritas utama (Depo → Divisi → DA → HP → Pekan → NUK)</option><option value="fast">Urutan cepat (tanpa sortir)</option><option value="depo">Depo</option><option value="divisi">Divisi</option><option value="da">Kode DA · Master Sales</option><option value="hp">HP</option><option value="minggu">Pekan</option><option value="nuk">NUK</option><option value="customer">Kode Customer</option><option value="nama">Nama Toko</option><option value="kecamatan">Kecamatan</option></select></label><label class="hint">Arah <select id="customerSortDir" title="Arah untuk pola urutan terpilih" disabled><option value="ASC">Naik</option><option value="DESC">Turun</option></select></label><button type="button" id="customerSortApply" class="primary" title="Jalankan urutan yang dipilih. Pembukaan modul tetap menggunakan mode cepat.">↕ Urutkan Ulang</button></div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama Toko</th><th>Kecamatan</th><th>Kelurahan</th><th>Kode DA</th><th>Nama DA</th><th>Depo</th><th>Divisi</th><th>HP</th><th>Minggu</th><th>GPS</th></tr></thead><tbody id="customerRows"><tr><td colspan="11" class="muted">Database belum dibuka.</td></tr></tbody></table></div><div class="pager"><span id="customerInfo" class="muted">—</span><div class="actions"><button id="prevPage">Sebelumnya</button><button id="nextPage">Berikutnya</button></div></div></section>
+<section id="customers" class="page"><div class="sectiontitle"><h2>Data Customer & Penugasan</h2><div class="actions"><button id="exportCustomer" disabled>Ekspor hasil ke CSV</button><button id="exportAllExcel" class="primary" disabled>⇩ Export semua data (.xlsx)</button></div></div><div id="exportAllProgress" class="card" style="display:none;margin-bottom:12px"><b id="exportAllLabel">Menyiapkan export…</b><div class="progress" style="margin-top:8px"><span id="exportAllBar" style="width:0%"></span></div><div id="exportAllInfo" class="hint" style="margin-top:6px">Semua penugasan akan diekspor tanpa mengikuti filter tabel.</div></div><div class="filters customer-filters"><input id="q" placeholder="⌕  Cari kode, nama toko, alamat, DA…"><select id="fDepo"><option value="">Semua Depo</option></select><select id="fDiv"><option value="">Semua Divisi</option></select><select id="fTeam"><option value="">Semua Tim</option></select><select id="fDA"><option value="">Semua DA</option></select><select id="fKecamatan"><option value="">Semua Kecamatan</option></select><select id="fKelurahan" aria-hidden="true" disabled style="display:none!important"><option value="">Semua Kelurahan</option></select><select id="fHp"><option value="">Semua Rute/HP</option></select><select id="fMinggu"><option value="">Semua Pekan/Minggu</option></select><select id="fStatus"><option value="">Semua Status</option><option value="aktif">Customer Aktif</option><option value="tidak_aktif">Customer Tidak Aktif (HP 7)</option><option value="tampungan">Customer Tampungan</option></select><button type="button" id="resetFilters">Reset filter</button></div><style id="v95-customer-filter-status-style">#v95CustomerFilterStatus[data-state="ready"]{color:#16834a}#v95CustomerFilterStatus[data-state="error"]{color:#bd3347}</style><div id="v95CustomerFilterStatus" class="hint" role="status" aria-live="polite" style="margin:6px 0 8px">Opsi filter akan disiapkan saat Data Customer dibuka.</div><div class="customer-sort-toolbar"><span id="filterSummary" class="hint grow">Gunakan pencarian dan filter untuk menyaring data.</span><label class="hint">Baris <select id="pageSize" disabled title="Paging tetap 50 baris per halaman"><option selected>50</option></select></label><label class="hint">Pola urutan <select id="customerSortBy" title="Pola urutan baku Data Customer" disabled><option value="default" selected>Urutan baku: Depo → Divisi → DA → HP → Minggu → NUK</option></select></label><label class="hint">Arah <select id="customerSortDir" title="Arah untuk pola urutan terpilih" disabled><option value="ASC">Naik</option><option value="DESC">Turun</option></select></label><button type="button" id="customerSortApply" class="primary" title="Jalankan urutan yang dipilih. Pembukaan modul tetap menggunakan mode cepat.">↕ Urutkan Ulang</button></div><div class="tablewrap"><table><thead><tr><th>Customer</th><th>Nama Toko</th><th>Kecamatan</th><th>Kelurahan</th><th>Kode DA</th><th>Nama DA</th><th>Depo</th><th>Divisi</th><th>HP</th><th>Minggu</th><th>GPS</th></tr></thead><tbody id="customerRows"><tr><td colspan="11" class="muted">Database belum dibuka.</td></tr></tbody></table></div><div class="pager"><span id="customerInfo" class="muted">—</span><div class="actions"><button id="prevPage">Sebelumnya</button><button id="nextPage">Berikutnya</button></div></div></section>
 <section id="importPage" class="page"><div class="sectiontitle"><h2>Import Data Mentah</h2><span class="hint">TXT + Excel → SQLite otomatis</span></div>
 <div class="card" id="lpdRawImportPanel" style="margin-top:12px">
  <div class="sectiontitle"><h3>IMPORT DATA LPD — TEXT FILE AR025</h3><span class="status">Tempat Import LPD</span></div>
@@ -10001,7 +10001,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   // Applied sorting is separate from the UI selection: only the Urutkan Ulang
   // button is allowed to run a global sort. The initial query remains fast.
   const CUSTOMER_SORT_PREF_KEY='v95_customer_sort_preference_v1';
-  function readCustomerSortPreference(){try{const v=JSON.parse(localStorage.getItem(CUSTOMER_SORT_PREF_KEY)||'null');return v&&['fast','default','depo','divisi','da','hp','minggu','nuk','customer','nama','kecamatan'].includes(v.key)?{key:v.key,dir:v.dir==='DESC'?'DESC':'ASC'}:{key:'fast',dir:'ASC'}}catch(_){return {key:'fast',dir:'ASC'}}}
+  function readCustomerSortPreference(){try{const v=JSON.parse(localStorage.getItem(CUSTOMER_SORT_PREF_KEY)||'null');if(v?.version===2&&v.key==='default')return {key:'default',dir:'ASC'};if(v&&v.key&&v.key!=='fast')return {key:'default',dir:'ASC'};return {key:'fast',dir:'ASC'}}catch(_){return {key:'fast',dir:'ASC'}}}
   const savedCustomerSort=readCustomerSortPreference();
   let appliedSortKey=savedCustomerSort.key, appliedSortDir=savedCustomerSort.dir;
   const cursorByPage=[null];
@@ -10020,24 +10020,34 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   const hpOrder="CASE WHEN trim(COALESCE(a.hp,'')) GLOB '[0-9]*' THEN CAST(trim(a.hp) AS INTEGER) ELSE 999 END";
   const hpText="upper(trim(COALESCE(a.hp,'')))";
   const weekText="lower(trim(COALESCE(a.minggu,'')))";
-  const nukText="replace(upper(trim(COALESCE(NULLIF(trim(a.nuk),''),NULLIF(trim(c.nuk),''),''))),' ','')";
-  const nukRank=`CASE ${nukText} WHEN '1-1-1-1' THEN 0 WHEN '1-1' THEN 1 WHEN '2-2' THEN 2 WHEN '3-3' THEN 3 ELSE 4 END`;
+  const nukRaw="replace(upper(trim(COALESCE(NULLIF(trim(a.nuk),''),NULLIF(trim(c.nuk),''),''))),' ','')";
+  // Treat NUK 1 as 1-1 and NUK 2 as 2-2. Four-part weekly patterns
+  // always precede the corresponding two-part patterns.
+  const nukText=`CASE ${nukRaw} WHEN '1' THEN '1-1' WHEN '2' THEN '2-2' ELSE ${nukRaw} END`;
+  const nukRank=`CASE ${nukText} WHEN '1-1-1-1' THEN 1 WHEN '2-2-2-2' THEN 2 WHEN '1-1' THEN 3 WHEN '2-2' THEN 4 ELSE 9 END`;
   const districtText="upper(trim(COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')))";
   const customerText="upper(trim(COALESCE(c.customer_code,'')))";
   const storeText="upper(trim(COALESCE(c.customer_label,'')))";
+  const weekOrder=`CASE WHEN ${weekText} GLOB 'p[0-9]*' THEN CAST(substr(${weekText},2) AS INTEGER) WHEN ${weekText} GLOB '[0-9]*' THEN CAST(${weekText} AS INTEGER) ELSE 999 END`;
+  const villageText="upper(trim(COALESCE(c.kelurahan,a.kelurahan,'')))";
+  const daNameText="upper(trim(COALESCE(NULLIF(trim(a.nama_da),''),s.nama_da,'')))";
+  const gpsText="upper(trim(COALESCE(c.gps,a.gps,'')))";
   const defaultOrder=[
-    // 1. Depo priority, then other depots alphabetically.
+    // 1. Depo priority: 2612-CLC, 2613-PWK, 2443-PWK, 2751-PWK, then others.
     {expr:depoRank,dir:'ASC'}, {expr:depoName,dir:'ASC'},
-    // 2. Active Master Sales first, then the requested division sequence.
-    {expr:daActiveRank,dir:'ASC'}, {expr:divRank,dir:'ASC'}, {expr:divName,dir:'ASC'},
-    // 3. Exact Master Sales order (display_order, rowid fallback).
-    {expr:daOrder,dir:'ASC'}, {expr:daRowOrder,dir:'ASC'}, {expr:daCode,dir:'ASC'},
-    // 4–6. HP, Pekan, then the explicit NUK priority.
+    // 2. Division priority: AB2, AB3, AB23, AB4, SPC BB, HGT.
+    {expr:divRank,dir:'ASC'}, {expr:divName,dir:'ASC'},
+    // 3. Master Sales order; use DA code only as a stable fallback.
+    {expr:daOrder,dir:'ASC'}, {expr:daCode,dir:'ASC'},
+    // 4. HP, 5. Week, 6. NUK (weekly four-part patterns first).
     {expr:hpOrder,dir:'ASC'}, {expr:hpText,dir:'ASC'},
-    {expr:weekText,dir:'ASC'},
+    {expr:weekOrder,dir:'ASC'}, {expr:weekText,dir:'ASC'},
     {expr:nukRank,dir:'ASC'}, {expr:nukText,dir:'ASC'},
-    // Stable tie-breakers after all requested sort levels.
-    {expr:districtText,dir:'ASC'}, {expr:customerText,dir:'ASC'}
+    // Stable tie-breakers: identical input data always gets the same visible order,
+    // including after re-import/merge when SQLite rowids may be different.
+    {expr:customerText,dir:'ASC'}, {expr:storeText,dir:'ASC'},
+    {expr:districtText,dir:'ASC'}, {expr:villageText,dir:'ASC'},
+    {expr:daNameText,dir:'ASC'}, {expr:gpsText,dir:'ASC'}
   ];
   const sortExpressions={
     depo:[{expr:depoRank},{expr:depoName}],
@@ -10065,15 +10075,10 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     return select?.querySelector(`option[value="${appliedSortKey}"]`)?.textContent||'Urutan cepat';
   }
   function syncCustomerSortControls(){
-    if(el('customerSortBy'))el('customerSortBy').value=appliedSortKey;
-    if(el('customerSortDir')){el('customerSortDir').value=appliedSortDir;el('customerSortDir').disabled=['fast','default'].includes(appliedSortKey)}
+    if(el('customerSortBy'))el('customerSortBy').value='default';
+    if(el('customerSortDir')){el('customerSortDir').value='ASC';el('customerSortDir').disabled=true}
   }
-  function persistCustomerSortPreference(){try{localStorage.setItem(CUSTOMER_SORT_PREF_KEY,JSON.stringify({key:appliedSortKey,dir:appliedSortDir,savedAt:new Date().toISOString()}))}catch(e){console.warn('Preferensi urutan Data Customer tidak dapat disimpan:',e)}}
-  function resetCustomerSortState(){
-    appliedSortKey='fast';appliedSortDir='ASC';
-    try{localStorage.removeItem(CUSTOMER_SORT_PREF_KEY)}catch(_){}
-    syncCustomerSortControls();
-  }
+  function persistCustomerSortPreference(){try{localStorage.setItem(CUSTOMER_SORT_PREF_KEY,JSON.stringify({version:2,key:'default',dir:'ASC',algorithm:'depo-divisi-da-hp-minggu-nuk-v2',savedAt:new Date().toISOString()}))}catch(e){console.warn('Preferensi urutan baku Data Customer tidak dapat disimpan:',e)}}
   let customerSortRunToken=0;
   function applyCustomerSort(){
     const key=el('customerSortBy')?.value||'default';
