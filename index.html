@@ -2602,7 +2602,6 @@ function mainCoreSchema(d){
  CREATE INDEX IF NOT EXISTS idx_assign_da ON assignments(da_code);
  CREATE INDEX IF NOT EXISTS idx_assign_depo_div ON assignments(depo,divisi);
  CREATE INDEX IF NOT EXISTS idx_assign_route_week ON assignments(hp,minggu,divisi,da_code,depo);
- CREATE INDEX IF NOT EXISTS idx_assign_customer_sort ON assignments(customer_sort_order,assignment_id);
  CREATE INDEX IF NOT EXISTS idx_customer_kec ON customers(kecamatan);`);
  const assignmentColumns=rowsFromDb(d,'PRAGMA table_info("assignments")').map(x=>String(x.name));
  if(!assignmentColumns.includes('customer_sort_order')){
