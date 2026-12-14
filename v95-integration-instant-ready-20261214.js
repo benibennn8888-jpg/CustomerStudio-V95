@@ -178,6 +178,10 @@
     const promise=(async()=>{
       try{
         if(typeof v95FieldRestoreSurveyStatusCache==='function')v95FieldRestoreSurveyStatusCache();
+        // Start the status lookup alongside local index building; cached status paints immediately.
+        if(typeof v95FieldLoadSurveyStatusMap==='function'){
+          v95FieldLoadSurveyStatusMap(false).catch(error=>console.warn('Status survey background:',error.message||error));
+        }
         const ready=await buildSurveyIndex(targetDb,targetRevision,token);
         if(!ready)return false;
         surveyCacheDb=targetDb;
@@ -188,10 +192,6 @@
         if(typeof v95FieldSurveyStatusPaintState==='function')v95FieldSurveyStatusPaintState();
         if(isSurveyPage()&&typeof v95FieldRenderCustomerResults==='function'){
           v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
-        }
-        // Survey dates use their own local cache first; cloud refresh never blocks the customer list.
-        if(typeof v95FieldLoadSurveyStatusMap==='function'){
-          v95FieldLoadSurveyStatusMap(false).catch(error=>console.warn('Status survey background:',error.message||error));
         }
         return true;
       }catch(error){
