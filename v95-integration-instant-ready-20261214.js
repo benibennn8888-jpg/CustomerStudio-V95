@@ -263,8 +263,16 @@
     const originalSetPage=window.setPage;
     window.setPage=function(page,...args){
       const result=originalSetPage.apply(this,[page,...args]);
-      if(page==='customers')warmCustomerFilters(false);
-      else if(page!=='customers')filterWarmToken++;
+      if(page==='customers'){
+        // The V20.11 entry layer intentionally waits for a manual click.
+        // Start its first indexed local page now so the module opens with data.
+        const loadButton=document.getElementById('v95CustomerLoadNow');
+        if(loadButton&&!loadButton.dataset.v95AutoStarted){
+          loadButton.dataset.v95AutoStarted='1';
+          loadButton.click();
+        }
+        warmCustomerFilters(false);
+      }else if(page!=='customers')filterWarmToken++;
       if(page==='inputSurveyPage')refreshSurveyCustomers(false).catch(error=>console.warn('V95 survey open:',error.message||error));
       return result;
     };
