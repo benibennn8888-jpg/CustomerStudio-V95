@@ -2903,7 +2903,7 @@ async function v95RenderDailyDaRoute(sourceDb=db){
        AND upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')
        AND a.hp=?
        AND (a.minggu=? OR a.minggu='1-2-3-4')
-       AND a.da_code IN (${codes.map(()=>'?').join(',')})
+       AND a.da_code COLLATE NOCASE IN (${codes.map(()=>'?').join(',')})
      GROUP BY upper(trim(s.depo)),s.da_code,s.nama_da,
               COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)')
      ORDER BY s.da_code,COUNT(DISTINCT a.customer_code) DESC,
