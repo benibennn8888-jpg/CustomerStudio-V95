@@ -165,12 +165,15 @@ async function v95LoadRemoteTable(nextDb, table, index, total){
   const meta=V95_TABLES[table];
   const cols=rowsFromDb(nextDb,`PRAGMA table_info("${table}")`).map(x=>x.name);
   const statement=nextDb.prepare(`INSERT INTO "${table}" (${cols.map(c=>'"'+c+'"').join(',')}) VALUES (${cols.map(()=>'?').join(',')})`);
-  let offset=0,loaded=0;
+  let lastKey=null,loaded=0;
   try{
     for(;;){
       let query=v95Client.from(table).select(cols.join(','));
-      for(const col of meta.order)query=query.order(col,{ascending:true,nullsFirst:false});
-      const {data,error}=await query.range(offset,offset+999);
+      // Use the primary key as a stable cursor. OFFSET pagination makes SQLite
+      // revisit all preceding rows on every page and can multiply Rows Read.
+      if(lastKey!==null)query=query.gt(meta.pk,lastKey);
+      query=query.order(meta.pk,{ascending:true});
+      const {data,error}=await query.range(0,999);
       if(error){
         // The Worker deliberately denies tables outside this user's module grants.
         // Keep the shared SQLite schema, but leave inaccessible module tables empty.
@@ -187,7 +190,8 @@ async function v95LoadRemoteTable(nextDb, table, index, total){
         nextDb.run('COMMIT');
       }catch(e){try{nextDb.run('ROLLBACK')}catch(_){}throw e;}
       loaded+=data.length;
-      offset+=data.length;
+      lastKey=data[data.length-1]?.[meta.pk];
+      if(lastKey===null||lastKey===undefined)throw new Error(`${table}: cursor primary key tidak tersedia.`);
       v95SetLoadProgress(Math.min(92,4+Math.round((index/total)*88)),`Mengambil ${table}: ${loaded.toLocaleString('id-ID')} baris…`);
       await new Promise(resolve=>setTimeout(resolve,0));
       if(data.length<1000)break;
@@ -665,12 +669,13 @@ async function v95BackfillNewModuleTables(){
     const localColumns=rows('PRAGMA table_info("'+table+'")').map(x=>String(x.name));
     if(!localColumns.includes(meta.pk))continue;
     const cloudIds=new Set();
-    let offset=0,tableFetched=0;
+    let lastKey=null,tableFetched=0;
     try{
       for(;;){
-        const query=v95Client.from(table).select('*').eq('owner_id',owner)
-          .order(meta.pk,{ascending:true}).range(offset,offset+199);
-        const {data,error}=await query;
+        let query=v95Client.from(table).select('*').eq('owner_id',owner);
+        // Keyset pagination avoids re-scanning all previously returned rows.
+        if(lastKey!==null)query=query.gt(meta.pk,lastKey);
+        const {data,error}=await query.order(meta.pk,{ascending:true}).range(0,199);
         if(error){
           if(Number(error.status)===403){skipped++;throw Object.assign(new Error('Akses modul belum diberikan'),{code:'MODULE_FORBIDDEN'});}
           throw new Error(table+': '+error.message);
@@ -702,8 +707,10 @@ async function v95BackfillNewModuleTables(){
           db.run('COMMIT');
         }catch(error){try{db.run('ROLLBACK')}catch(_){}throw error;}
         tableFetched+=batch.length;
-        offset+=batch.length;
+        lastKey=batch[batch.length-1]?.[meta.pk];
+        if(lastKey===null||lastKey===undefined)throw new Error(table+': cursor primary key tidak tersedia.');
         if(batch.length<200)break;
+        await new Promise(resolve=>setTimeout(resolve,0));
       }
     }catch(error){
       if(error?.code==='MODULE_FORBIDDEN')continue;
@@ -732,7 +739,6 @@ async function v95BackfillNewModuleTables(){
   if(changed||tables)await v95OriginalPersist();
   return {tables,downloaded,queued,skipped,localOnlyKept};
 }
-
 async function v95RunBackgroundSync(reason='startup'){
   if(!v95CloudReady||!v95Session||!v95Client||!db)return {available:false,applied:0};
   if(v95DeltaSyncPromise)return v95DeltaSyncPromise;
@@ -762,6 +768,10 @@ async function v95RunBackgroundSync(reason='startup'){
           }
         }catch(sortError){console.warn('Materialisasi urutan Data Customer dari Turso tertunda:',sortError.message||sortError);}
       }
+      if(!result.available){
+        v95SetCloudStatus('Turso terhubung, tetapi log sinkronisasi belum tersedia pada database ini.',false);
+        return result;
+      }
       const backfill=await v95BackfillNewModuleTables();
       if(backfill.tables||backfill.downloaded||backfill.queued||backfill.localOnlyKept){
         console.info('[V95] Hasil backfill tabel modul Turso:',backfill);
@@ -772,10 +782,6 @@ async function v95RunBackgroundSync(reason='startup'){
             try{setPage(active);}catch(error){console.warn('Refresh halaman modul setelah backfill:',error.message||error);}
           }
         }
-      }
-      if(!result.available){
-        v95SetCloudStatus('Turso terhubung, tetapi log sinkronisasi belum tersedia pada database ini.',false);
-        return result;
       }
       const status=result.applied
         ?`Turso Online · ${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan`
@@ -840,11 +846,11 @@ if(!window.__v95SyncLifecycleBound){
   window.__v95SyncLifecycleBound=true;
   window.addEventListener('online',()=>v95ScheduleBackgroundSync(300,'online'));
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&v95CloudReady)v95ScheduleBackgroundSync(250,'visible');});
-  // Backup polling every two minutes. It reads only the tiny change log; it never
-  // re-downloads the 47k assignments snapshot. Realtime remains the fast path.
+  // Backup polling every five minutes. IndexedDB remains the primary local source;
+  // the cursor index keeps each cloud check proportional to the pending changes. Realtime remains the fast path.
   v95BackgroundPollTimer=setInterval(()=>{
     if(v95CloudReady&&navigator.onLine&&!document.hidden)v95ScheduleBackgroundSync(0,'periodic');
-  },120000);
+  },300000);
 }
 
 async function v95FetchFullRemoteDatabase(){
@@ -1833,8 +1839,35 @@ function v95SurveyNormalizeHeader(value){return String(value??'').toLowerCase().
 function v95SurveyGuessCodeHeader(value){const x=v95SurveyNormalizeHeader(value);return ['kode customer','kode toko','kd customer','kd cust','customer code','kode pelanggan','kode langganan'].includes(x)||/(kode|kd) (customer|cust|toko|pelanggan|langganan)/.test(x);}
 function v95SurveyGuessDateHeader(value){const x=v95SurveyNormalizeHeader(value);return ['tanggal survey','tgl survey','tanggal survei','tgl survei','tanggal kunjungan','tgl kunjungan','survey date','visit date'].includes(x)||/(survey|survei|kunjung|visit).*(tanggal|tgl|date)|(tanggal|tgl|date).*(survey|survei|kunjung|visit)/.test(x);}
 async function v95FetchAllSupabaseRows(table,columns,configure){
-  const all=[];let from=0;
-  for(;;){let q=v95Client.from(table).select(columns);if(configure)q=configure(q);if(table==='customer_photos'||table==='customer_survey_history')q=q.order('id',{ascending:true});q=q.range(from,from+999);const {data,error}=await q;if(error)throw new Error(`${table}: ${error.message}`);if(!data?.length)break;all.push(...data);from+=data.length;if(data.length<1000)break;}
+  const all=[];
+  const cursorTable=table==='customer_photos'||table==='customer_survey_history';
+  const requested=String(columns||'*').split(',').map(x=>x.trim()).filter(Boolean);
+  const selectColumns=columns==='*'||!cursorTable?'*':[...new Set([...requested,'id'])].join(',');
+  let lastId=null,offset=0;
+  for(;;){
+    let q=v95Client.from(table).select(selectColumns);
+    if(configure)q=configure(q);
+    if(cursorTable){
+      if(lastId!==null)q=q.gt('id',lastId);
+      q=q.order('id',{ascending:true}).range(0,999);
+    }else{
+      q=q.range(offset,offset+999);
+    }
+    const {data,error}=await q;
+    if(error)throw new Error(`${table}: ${error.message}`);
+    if(!data?.length)break;
+    if(cursorTable){
+      lastId=data[data.length-1]?.id;
+      if(lastId===null||lastId===undefined)throw new Error(`${table}: cursor id tidak tersedia.`);
+      if(columns!=='*'&&!requested.includes('id'))all.push(...data.map(row=>{const copy={...row};delete copy.id;return copy;}));
+      else all.push(...data);
+    }else{
+      all.push(...data);
+      offset+=data.length;
+    }
+    if(data.length<1000)break;
+    await new Promise(resolve=>setTimeout(resolve,0));
+  }
   return all;
 }
 
@@ -1875,7 +1908,7 @@ async function v95RenderActiveDashboard(force=false){
       if(cached?.value){v95DashboardCache={at:Number(cached.at)||0,value:cached.value};v95PaintActiveDashboard(cached.value);}
     }catch(e){}
   }
-  if(!force&&v95DashboardCache.value&&Date.now()-v95DashboardCache.at<5*60*1000){
+  if(!force&&v95DashboardCache.value&&Date.now()-v95DashboardCache.at<24*60*60*1000){
     v95PaintActiveDashboard(v95DashboardCache.value);return;
   }
   if(!v95DashboardCache.value){
