@@ -584,7 +584,9 @@
     item.notes=normalizeArchiveNotes(item);
     const category=input.dataset.dwkArchiveCategory;if(!['call','departure','firstCall'].includes(category))return;
     item.notes[category]=input.value;
-    clearTimeout(state._archiveSaveTimer);state._archiveSaveTimer=setTimeout(archiveStorageSave,220);
+    clearTimeout(state._archiveSaveTimer);
+    if(event.type==='change')archiveStorageSave();
+    else state._archiveSaveTimer=setTimeout(archiveStorageSave,220);
   }
   function exportDWKArchiveExcel() {
     if(!window.XLSX){notify('Library Excel belum siap. Periksa koneksi internet lalu muat ulang aplikasi.','error');return;}
@@ -606,6 +608,11 @@
         archiveReasonLabels(flags).join('; '),notes.call,notes.departure,notes.firstCall];
     }));
     const ws=XLSX.utils.aoa_to_sheet(rows);
+    // Store % CALL as a numeric Excel percentage, not a decimal-looking fraction.
+    for(let rowIndex=2;rowIndex<=rows.length;rowIndex++){
+      const percentCell=ws['G'+rowIndex];
+      if(percentCell&&typeof percentCell.v==='number')percentCell.z='0.00%';
+    }
     ws['!cols']=[{wch:14},{wch:14},{wch:34},{wch:14},{wch:12},{wch:10},{wch:12},{wch:22},{wch:18},{wch:36},{wch:36},{wch:38},{wch:36}];
     ws['!autofilter']={ref:XLSX.utils.encode_range({s:{r:0,c:0},e:{r:rows.length-1,c:headers.length-1}})};
     ws['!freeze']={xSplit:0,ySplit:1};
@@ -1313,6 +1320,7 @@
     $('dwkLlCheckRows').addEventListener('change', onLLChange);
     $('dwkLlCheckRows').addEventListener('click', onLLChange);
     $('dwkArchiveRows').addEventListener('input', onDWKArchiveNoteInput);
+    $('dwkArchiveRows').addEventListener('change', onDWKArchiveNoteInput);
     $('dwkArchiveSave').addEventListener('click', saveCurrentReportToArchive);
     $('dwkArchiveExport').addEventListener('click', exportDWKArchiveExcel);
     ['dwkThresholdDeparture', 'dwkThresholdFirstCall', 'dwkThresholdLate'].forEach(id => $(id).addEventListener('change', onThresholdChange));
