@@ -546,7 +546,6 @@ async function v95PullCloudChanges(afterId=null){
       if(!pk)continue;
       if(table==='customer_sort_order'){
         customerSortSyncId=Math.max(customerSortSyncId,id);
-        externalChanged=true;
         continue;
       }
       if(!V95_TABLES[table]){if(externalTables.has(table))externalChanged=true;continue;}
@@ -732,7 +731,12 @@ async function v95RunBackgroundSync(reason='startup'){
       if(result.customerSortChanged&&typeof window.__v95ApplyCustomerSortToLocal==='function'){
         try{
           const appliedSort=window.__v95ApplyCustomerSortToLocal(result.customerSortSyncId);
-          if(appliedSort)await v95OriginalPersist();
+          if(appliedSort){
+            await v95OriginalPersist();
+            if(document.getElementById('customers')?.classList.contains('active')){
+              try{setPage('customers');}catch(refreshError){console.warn('Refresh Data Customer setelah urutan cloud:',refreshError.message||refreshError);}
+            }
+          }
         }catch(sortError){console.warn('Materialisasi urutan Data Customer dari Turso tertunda:',sortError.message||sortError);}
       }
       const backfill=await v95BackfillNewModuleTables();
