@@ -80,6 +80,17 @@ Deploy Worker produksi terlebih dahulu; setelah endpoint `/health` merespons suk
 - `GET/POST /v1/data/v95_sync_changes/search`: hanya pencatatan perubahan tenant aktif yang dapat dibaca; endpoint umum tidak bisa menulis tabel sistem.
 - `GET/POST /v1/data/v95_user_access/search`: daftar pengguna hanya untuk Owner/Admin dan hanya dalam tenant aktif.
 
+## Optimasi Rows Read untuk paket Turso Free
+Versi V95 menggunakan cursor berbasis primary key untuk baseline snapshot dan backfill tabel modul. Ini menghindari pemindaian ulang baris sebelumnya yang terjadi pada pagination OFFSET. Cache Dashboard juga dipakai kembali hingga ada perubahan terkait pada assignments, customers, sales, foto, atau riwayat survey; polling Worker menjadi setiap lima menit.
+
+Satu kali, saat kuota database sudah aktif kembali, buat indeks tenant untuk mempercepat query bertahap dan sinkronisasi. Pastikan nama database yang dipilih sama dengan URL database pada secret `TURSO_URL` di Cloudflare Worker. Dari folder `worker` jalankan:
+
+```bash
+turso db shell default < sql/004_free_plan_read_optimization.sql
+```
+
+Jika nama database di organisasi Turso bukan `default`, ganti `default` dengan nama yang benar. Script ini idempotent: aman dijalankan ulang, hanya membuat indeks, tidak mengubah atau menghapus baris bisnis. Pembuatan indeks memakai kuota saat dijalankan, jadi jangan menjalankannya ketika dashboard Turso masih menunjukkan database diblokir karena kuota.
+
 ## Backfill tabel modul pada cache browser yang sudah ada
 Browser yang sudah memakai cache Turso sebelum penambahan tabel Master Kecamatan/Trafik tidak perlu mengunduh ulang seluruh database customer. Pada sinkronisasi latar belakang, `v95-integration.js` menarik sepuluh tabel modul baru secara bertahap (200 row per halaman), menyimpan marker per tabel, dan mempertahankan perubahan lokal yang lebih baru. Baris lokal yang tidak ditemukan di cloud tetap dipertahankan lokal dan tidak otomatis diunggah, untuk mencegah menghidupkan kembali baris yang mungkin sengaja dihapus di cloud. Jika akses modul belum diberikan (HTTP 403), backfill tabel tersebut dilewati dan akan dicoba kembali pada sinkronisasi berikutnya setelah izin tersedia.
 
