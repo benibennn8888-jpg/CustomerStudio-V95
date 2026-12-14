@@ -10287,36 +10287,49 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
  'use strict';
  const names={dashboard:'Dashboard',customers:'Data Customer',importPage:'Import Data',sales:'Master Sales',routeRecap:'Rekap Rute DA',cover:'Area Cover',mapPage:'Peta Persebaran',myMapsPage:'My Maps Generator',moveRoutePage:'Pindah Rute',trafficPage:'Trafik Kiriman',masterAspPage:'Master ASP',masterKecamatanPage:'Master Kecamatan',routePlannerPage:'Route Planner ASP',lpdPage:'LPD',dwkPage:'Laporan DWK',inputSurveyPage:'Input Survey',surveyLangganan:'Survey Langganan',about:'Status & Bantuan',userAccessPage:'Manajemen User',noAccessPage:'Akses Belum Diberikan'};
  const el=()=>document.getElementById('v95ModuleStatus');
- let sequence=0;
+ let sequence=0,currentPage='dashboard',pending=0;
  function paint(page,state){
   const node=el();if(!node)return;
   const label=names[page]||'CustomerStudio';
   node.dataset.state=state;
-  node.textContent='Modul: '+label+' · '+(state==='loading'?'Memuat…':state==='error'?'Perlu diperiksa':'Terbuka');
-  node.title='Status pemuatan tampilan modul '+label+'. Indikator ini tidak menjalankan query atau proses pemuatan tambahan.';
+  node.textContent='Modul: '+label+' · '+(state==='loading'?'Memuat…':state==='error'?'Gagal memuat':'Siap digunakan');
+  node.title='Status pemuatan modul aktif. Status siap diberikan setelah fungsi pemuatan modul yang terpantau selesai. Persentase tidak ditampilkan jika modul tidak menyediakan progres terukur.';
+ }
+ function finishIfIdle(id,page){
+  if(id!==sequence||page!==currentPage||pending>0)return;
+  const done=()=>{if(id===sequence&&page===currentPage&&pending===0)paint(page,'ready')};
+  if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>requestAnimationFrame(done));else setTimeout(done,0);
+ }
+ const loaders={dashboard:'dashboard',customers:'loadCustomers',sales:'loadSales',cover:'loadCover',trafficPage:'v95TrafficOpen',masterAspPage:'v95MasterAspOpen',routePlannerPage:'v95RoutePlannerOpen'};
+ function trackLoader(page,name){
+  const fn=window[name];if(typeof fn!=='function'||fn.__v95StatusTracked)return;
+  function wrapped(...args){
+   const relevant=currentPage===page,id=sequence;
+   if(relevant){pending++;paint(page,'loading')}
+   let result;
+   try{result=fn.apply(this,args)}catch(error){if(relevant){pending=Math.max(0,pending-1);paint(page,'error')}throw error}
+   const done=()=>{if(relevant&&id===sequence){pending=Math.max(0,pending-1);finishIfIdle(id,page)}};
+   if(result&&typeof result.then==='function')return result.then(value=>{done();return value},error=>{if(relevant&&id===sequence){pending=Math.max(0,pending-1);paint(page,'error')}throw error});
+   done();return result;
+  }
+  wrapped.__v95StatusTracked=true;
+  window[name]=wrapped;
  }
  function install(){
+  Object.entries(loaders).forEach(([page,name])=>trackLoader(page,name));
   if(typeof window.setPage!=='function'||window.setPage.__v95ModuleStatusWrapped)return;
   const original=window.setPage;
   function wrapped(page,...args){
-   const id=++sequence;
-   paint(page,'loading');
+   const id=++sequence;currentPage=page;pending=0;paint(page,'loading');
    let result;
-   try{result=original.apply(this,[page,...args]);}
-   catch(error){if(id===sequence)paint(page,'error');throw error;}
-   if(result&&typeof result.then==='function'){
-    result.then(()=>{if(id===sequence)paint(page,'ready')},error=>{console.warn('V95 module status:',error);if(id===sequence)paint(page,'error')});
-   }else{
-    const finish=()=>{if(id===sequence)paint(page,'ready')};
-    if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>requestAnimationFrame(finish));
-    else setTimeout(finish,0);
-   }
+   try{result=original.apply(this,[page,...args])}
+   catch(error){if(id===sequence)paint(page,'error');throw error}
+   finishIfIdle(id,page);
    return result;
   }
-  wrapped.__v95ModuleStatusWrapped=true;
-  window.setPage=wrapped;
+  wrapped.__v95ModuleStatusWrapped=true;window.setPage=wrapped;
   const active=document.querySelector('.page.active');
-  if(active)paint(active.id,'ready');
+  if(active){currentPage=active.id;paint(active.id,'loading');finishIfIdle(sequence,active.id)}
  }
  install();
 })();
