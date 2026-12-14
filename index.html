@@ -2869,51 +2869,65 @@ function v95GetDailyDaRouteContext(date=new Date()){
  const week=((cycle%2)+2)%2===0?'1-3':'2-4';
  return {route,week,dateLabel:date.toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'})};
 }
-function v95RenderDailyDaRoute(sourceDb=db){
+async function v95RenderDailyDaRoute(sourceDb=db){
  const title=$('v95DailyRouteTitle'),clcList=$('v95DailyRouteCLCList'),pwkList=$('v95DailyRoutePWKList');
  if(!title||!clcList||!pwkList||!sourceDb)return;
  const context=v95GetDailyDaRouteContext();
  title.textContent=`Rute DA Hari ini ${context.dateLabel} (Rute ${context.route}.${context.week})`;
- const sql=`
-  WITH per_kecamatan AS (
-   SELECT upper(trim(s.depo)) AS depo,s.da_code,s.nama_da,
-          COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)') AS kecamatan,
-          COUNT(DISTINCT a.customer_code) AS jumlah,
-          COALESCE(s.display_order,s.rowid) AS da_order,s.rowid AS da_rowid
-   FROM assignments a
-   JOIN sales s ON s.da_code = a.da_code COLLATE NOCASE
-   WHERE upper(trim(s.depo)) IN ('2612-CLC','2613-PWK')
-     AND upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')
-     AND a.hp=?
-     AND (a.minggu=? OR a.minggu='1-2-3-4')
-   GROUP BY upper(trim(s.depo)),s.da_code,s.nama_da,
-            COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)'),
-            s.display_order,s.rowid
-  ),
-  ranked AS (
-   SELECT *,ROW_NUMBER() OVER(
-    PARTITION BY depo,da_code
-    ORDER BY jumlah DESC,kecamatan COLLATE NOCASE
-   ) AS rn
-   FROM per_kecamatan
-  )
-  SELECT depo,da_code,nama_da,kecamatan,jumlah,da_order,da_rowid
-  FROM ranked WHERE rn=1
-  ORDER BY CASE depo WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 ELSE 3 END,
-           da_order,da_rowid
- `;
  const byDepot={'2612-CLC':[],'2613-PWK':[]};
  try{
-  const grouped=rows(sql,[String(context.route),context.week]);
-  grouped.forEach(r=>{
-   const depo=String(r.depo??'').trim().toUpperCase(),code=String(r.da_code??'').trim();
-   if(!byDepot[depo]||!code)return;
+  // Get the small Master Sales list first, then aggregate only a few DA at a time.
+  // This avoids one large GROUP BY/window query monopolizing the browser thread.
+  const das=rows(`
+   SELECT s.da_code,s.nama_da,upper(trim(s.depo)) AS depo,
+          COALESCE(s.display_order,s.rowid) AS da_order,s.rowid AS da_rowid
+   FROM sales s
+   WHERE upper(trim(s.depo)) IN ('2612-CLC','2613-PWK')
+   ORDER BY CASE upper(trim(s.depo)) WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 ELSE 3 END,
+            COALESCE(s.display_order,s.rowid),s.rowid
+  `);
+  const bestByDa=new Map();
+  const mobile=window.matchMedia?.('(max-width: 760px)')?.matches||false;
+  const chunkSize=mobile?3:6;
+  for(let i=0;i<das.length;i+=chunkSize){
+   if(db!==sourceDb||!$('dashboard')?.classList.contains('active'))return;
+   const chunk=das.slice(i,i+chunkSize),codes=chunk.map(x=>String(x.da_code||'').trim()).filter(Boolean);
+   if(codes.length){
+    const found=rows(`
+     SELECT upper(trim(s.depo)) AS depo,s.da_code,s.nama_da,
+            COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)') AS kecamatan,
+            COUNT(DISTINCT a.customer_code) AS jumlah
+     FROM assignments a
+     JOIN sales s ON s.da_code=a.da_code COLLATE NOCASE
+     WHERE upper(trim(s.depo)) IN ('2612-CLC','2613-PWK')
+       AND upper(trim(a.divisi)) IN ('AB2','AB3','AB4','SPC BB')
+       AND a.hp=?
+       AND (a.minggu=? OR a.minggu='1-2-3-4')
+       AND a.da_code COLLATE NOCASE IN (${codes.map(()=>'?').join(',')})
+     GROUP BY upper(trim(s.depo)),s.da_code,s.nama_da,
+              COALESCE(NULLIF(trim(a.kecamatan),''),'(Kecamatan tidak tercatat)')
+     ORDER BY s.da_code,COUNT(DISTINCT a.customer_code) DESC,
+              kecamatan COLLATE NOCASE
+    `,[String(context.route),context.week,...codes]);
+    for(const row of found){
+     const key=String(row.depo||'').toUpperCase()+'|'+String(row.da_code||'');
+     if(!bestByDa.has(key))bestByDa.set(key,row);
+    }
+   }
+   // Give input, click, and paint events a chance to run between DA groups.
+   await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  if(db!==sourceDb||!$('dashboard')?.classList.contains('active'))return;
+  for(const da of das){
+   const depo=String(da.depo||'').toUpperCase(),code=String(da.da_code||'').trim();
+   const item=bestByDa.get(depo+'|'+code);
+   if(!item||!byDepot[depo]||!code)continue;
    byDepot[depo].push({
-    name:String(r.nama_da??'').trim()||code,
-    district:String(r.kecamatan??'').trim()||'(Kecamatan tidak tercatat)',
-    count:Number(r.jumlah)||0
+    name:String(da.nama_da||code).trim()||code,
+    district:String(item.kecamatan||'').trim()||'(Kecamatan tidak tercatat)',
+    count:Number(item.jumlah)||0
    });
-  });
+  }
   const render=items=>items.length?items.map(x=>`<div class="v95-daily-route-item"><span class="v95-daily-route-da-name">${esc(x.name)}</span> = <span>${esc(x.district)} (${x.count.toLocaleString('id-ID')})</span></div>`).join(''):'<div class="v95-daily-route-empty">Tidak ada penugasan DA untuk rute ini.</div>';
   clcList.innerHTML=render(byDepot['2612-CLC']);
   pwkList.innerHTML=render(byDepot['2613-PWK']);
@@ -2936,11 +2950,10 @@ function dashboard(){
  }catch(error){console.warn('Tanggal Rute DA:',error)}
  const paintDailyRoute=()=>{
   if(!sourceDb||db!==sourceDb||!$('dashboard')?.classList.contains('active'))return;
-  try{v95RenderDailyDaRoute(sourceDb)}catch(error){console.warn('Rute harian DA:',error)}
+  Promise.resolve(v95RenderDailyDaRoute(sourceDb)).catch(error=>console.warn('Rute harian DA:',error))
  };
- const queueDailyRoute=()=>setTimeout(paintDailyRoute,120);
- // Keep first paint responsive. The daily route query runs only after the dashboard shell is visible.
- if('requestIdleCallback' in window)requestIdleCallback(paintDailyRoute,{timeout:2800});else setTimeout(paintDailyRoute,500);
+ const queueDailyRoute=()=>setTimeout(paintDailyRoute,650);
+ // The daily route is now loaded once, in small DA groups, after the dashboard summary.
  const key=String(sourceRev)+'|'+(sourceDb? 'db':'none');
  const isCurrent=run=>run===dashboardPaintSequence&&db===sourceDb&&sourceRev===Number(window.__v95PerfRevision||0)&&$('dashboard')?.classList.contains('active');
  if(!sourceDb)return Promise.resolve(false);
@@ -10123,6 +10136,9 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     select.innerHTML=`<option value="">${defaultLabels[id]}</option>`+options.map(x=>`<option value="${escOpt(x.v)}">${escOpt(x.label??x.v)}</option>`).join('');
     setMulti(id,old.filter(v=>options.some(x=>String(x.v)===String(v)))); loadedFilters.add(id);
   }
+  // Public, narrow hooks for the deferred V95 filter warmup layer.
+  window.__v95WarmCustomerFilter=function(id){if(fieldMap[id])populateFilter(id);};
+  window.__v95InvalidateCustomerFilterOptions=function(){loadedFilters.clear();};
   function invalidateBelow(id){
     const below={fDepo:['fDiv','fTeam','fDA','fKecamatan','fHp','fMinggu'],fDiv:['fTeam','fDA','fKecamatan','fHp','fMinggu'],fTeam:['fDA','fKecamatan','fHp','fMinggu'],fDA:['fKecamatan','fHp','fMinggu'],fHp:['fMinggu']}[id]||[];
     below.forEach(k=>{loadedFilters.delete(k);const x=el(k);if(x){x.innerHTML=`<option value="">${defaultLabels[k]}</option>`;setMulti(k,[])}});
@@ -10247,4 +10263,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 
 <!-- Turso Worker bridge is integrated into the active V95 bundle; do not load the duplicate global integration script. -->
 <script src="v95-integration-user-access-20261211.js?v=20261211-v95-dwk-access-module-2"></script>
+<script src="v95-integration-instant-ready-20261214.js?v=20261214-instant-ready-1"></script>
 </body></html>

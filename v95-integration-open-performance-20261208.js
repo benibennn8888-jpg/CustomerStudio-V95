@@ -272,6 +272,12 @@
     $('v95FieldSurveyRefreshCustomers')?.addEventListener('click',()=>{window.__v95ForceSurveyRefresh=true;},true);
   }
 
+  // Cloud catch-up can update assignments/customers without passing through persist().
+  // Expose a narrow invalidator so Input Survey never keeps stale customer rows.
+  window.__v95InvalidateSurveyCache=function(){
+    surveyCache={db:null,rev:-1};
+  };
+
   // A small, lazy filter initializer replaces the old one-shot fillFilters() sweep across all modules.
   let myMapsFilterCache={db:null,rev:-1};
   const originalFillMyMapsFilters=window.fillMyMapsFilters;
