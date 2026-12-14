@@ -10352,7 +10352,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
  function setStatus(state,text){const e=document.getElementById('v95ModuleStatus');if(e){e.dataset.state=state;e.textContent='Aplikasi: '+text}}
  function progress(i,page){const pct=Math.round(i/pages.length*100);const bar=document.getElementById('v95StartupWarmupBar');const txt=document.getElementById('v95StartupWarmupText');const count=document.getElementById('v95StartupWarmupCount');if(bar)bar.style.width=pct+'%';if(txt)txt.textContent='Menyiapkan '+(labels[page]||page)+'…';if(count)count.textContent=(i+1)+' dari '+pages.length+' modul · '+pct+'%';setStatus('loading','Menyiapkan '+(labels[page]||page)+'…')}
  async function run(){
-  if(started||finished||!window.db)return;
+  if(started||finished||typeof db==='undefined'||!db)return;
   started=true;
   const overlay=document.getElementById('v95StartupWarmup');if(overlay)overlay.style.display='flex';
   setStatus('loading','Menyiapkan seluruh modul…');
