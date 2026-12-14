@@ -133,6 +133,39 @@ async function getColumns(db, table) {
   const result = await db.execute("PRAGMA table_info(" + quote(table) + ")");
   return result.rows.map(row => String(row.name));
 }
+let customerSortSchemaPromise = null;
+const customerSortSchemaReadyOwners = new Set();
+async function ensureCustomerSortSchema(db, ownerId) {
+  if (!customerSortSchemaPromise) {
+    customerSortSchemaPromise = (async () => {
+      let columns = await getColumns(db, "assignments");
+      if (!columns.includes("customer_sort_order")) {
+        try {
+          await db.execute("ALTER TABLE assignments ADD COLUMN customer_sort_order INTEGER NOT NULL DEFAULT 2147483647");
+        } catch (alterError) {
+          // Another warm Worker instance may have completed the same migration.
+          columns = await getColumns(db, "assignments");
+          if (!columns.includes("customer_sort_order")) throw alterError;
+        }
+      }
+      await db.execute("CREATE INDEX IF NOT EXISTS idx_assign_owner_customer_sort ON assignments(owner_id,customer_sort_order,assignment_id)");
+    })().catch(error => {
+      customerSortSchemaPromise = null;
+      throw error;
+    });
+  }
+  await customerSortSchemaPromise;
+  const owner = String(ownerId || "");
+  if (owner && !customerSortSchemaReadyOwners.has(owner)) {
+    // First touch per tenant only: older rows get a stable initial position;
+    // any already-saved order is preserved.
+    await db.execute({
+      sql:"UPDATE assignments SET customer_sort_order=assignment_id WHERE owner_id=? AND (customer_sort_order IS NULL OR customer_sort_order=2147483647)",
+      args:[owner]
+    });
+    customerSortSchemaReadyOwners.add(owner);
+  }
+}
 function whereClause(filters, columns, ownerId) {
   if (filters !== undefined && !Array.isArray(filters)) throw new Error("filters harus berupa array.");
   const clauses = ["owner_id = ?"];
@@ -188,6 +221,7 @@ async function readRows(ctx, table, body) {
     const visibleTables = Object.entries(TABLES)
       .filter(([, definition]) => definition[1].some(module => ctx.profile.allowed_modules.includes(module)))
       .map(([name]) => name);
+    if (canAccess(ctx.profile,"assignments")) visibleTables.push("customer_sort_order");
     if (visibleTables.length) {
       filter.where += " AND table_name IN (" + visibleTables.map(() => "?").join(",") + ")";
       filter.args.push(...visibleTables);
@@ -244,6 +278,69 @@ async function recordChange(ctx, table, pkValue, operation) {
     sql: "INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
     args: [ownerId,table,key,operation,stamp]
   });
+}
+
+async function reorderCustomerAssignments(ctx) {
+  if (!canAccess(ctx.profile, "assignments")) {
+    throw Object.assign(new Error("Tidak memiliki hak akses untuk mengurutkan Data Customer."), {status:403});
+  }
+  await ensureCustomerSortSchema(ctx.db, ctx.profile.owner_id);
+  const owner = ctx.profile.owner_id;
+  const depo = "upper(trim(COALESCE(NULLIF(trim(a.depo),''),NULLIF(trim(s.depo),''),'')))";
+  const divisi = "upper(trim(COALESCE(NULLIF(trim(s.divisi),''),NULLIF(trim(a.divisi),''),'')))";
+  const minggu = "lower(trim(COALESCE(a.minggu,'')))";
+  const nukRaw = "replace(upper(trim(COALESCE(NULLIF(trim(a.nuk),''),NULLIF(trim(c.nuk),''),''))),' ','')";
+  const nuk = "CASE " + nukRaw + " WHEN '1' THEN '1-1' WHEN '2' THEN '2-2' ELSE " + nukRaw + " END";
+  const hp = "CASE WHEN trim(COALESCE(a.hp,'')) GLOB '[0-9]*' THEN CAST(trim(a.hp) AS INTEGER) ELSE 999 END";
+  const weekRank = "CASE WHEN " + minggu + " GLOB 'p[0-9]*' THEN CAST(substr(" + minggu + ",2) AS INTEGER) WHEN " + minggu + " GLOB '[0-9]*' THEN CAST(" + minggu + " AS INTEGER) ELSE 999 END";
+  const nukRank = "CASE " + nuk + " WHEN '1-1-1-1' THEN 1 WHEN '2-2-2-2' THEN 2 WHEN '1-1' THEN 3 WHEN '2-2' THEN 4 ELSE 9 END";
+  const orderBy = [
+    "CASE " + depo + " WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 WHEN '2751-PWK' THEN 4 ELSE 5 END",
+    depo,
+    "CASE " + divisi + " WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB23' THEN 3 WHEN 'AB4' THEN 4 WHEN 'SPC BB' THEN 5 WHEN 'HGT' THEN 6 ELSE 7 END",
+    divisi,
+    "COALESCE(s.display_order,2147483647)",
+    "upper(trim(COALESCE(a.da_code,'')))",
+    hp,
+    "upper(trim(COALESCE(a.hp,'')))",
+    weekRank,
+    minggu,
+    nukRank,
+    nuk,
+    "upper(trim(COALESCE(c.customer_code,'')))",
+    "upper(trim(COALESCE(c.customer_label,'')))",
+    "upper(trim(COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')))",
+    "upper(trim(COALESCE(c.kelurahan,a.kelurahan,'')))",
+    "upper(trim(COALESCE(NULLIF(trim(a.nama_da),''),s.nama_da,'')))",
+    "upper(trim(COALESCE(c.gps,a.gps,'')))",
+    "a.assignment_id"
+  ].join(", ");
+
+  const countResult = await ctx.db.execute({
+    sql:"SELECT COUNT(*) AS total FROM assignments WHERE owner_id=?",
+    args:[owner]
+  });
+  const total = Number(countResult.rows?.[0]?.total || 0);
+  await ctx.db.execute({
+    sql:"WITH ranked AS (" +
+      " SELECT a.assignment_id, ROW_NUMBER() OVER (ORDER BY " + orderBy + ") AS sort_rank" +
+      " FROM assignments a" +
+      " LEFT JOIN customers c ON c.owner_id=a.owner_id AND c.customer_code=a.customer_code" +
+      " LEFT JOIN sales s ON s.owner_id=a.owner_id AND s.da_code=a.da_code COLLATE NOCASE" +
+      " WHERE a.owner_id=?" +
+      ") UPDATE assignments SET customer_sort_order=(" +
+      " SELECT ranked.sort_rank FROM ranked WHERE ranked.assignment_id=assignments.assignment_id" +
+      ") WHERE owner_id=?",
+    args:[owner,owner]
+  });
+
+  // One marker represents the operation, rather than thousands of per-row HTTP writes.
+  await recordChange(ctx,"customer_sort_order","default","U");
+  const marker = await ctx.db.execute({
+    sql:"SELECT id FROM v95_sync_changes WHERE owner_id=? AND table_name=? AND pk_value=? LIMIT 1",
+    args:[owner,"customer_sort_order","default"]
+  });
+  return {count:total,sync_id:Number(marker.rows?.[0]?.id || 0),column:"customer_sort_order"};
 }
 
 async function upsertRows(ctx, table, rows, options = {}) {
@@ -443,6 +540,12 @@ export default {
       const parts = path.split("/").filter(Boolean);
       if (parts[1] !== "data" || !parts[2]) return send({error:"Endpoint tidak ditemukan."},404);
       const table = parts[2];
+      if (table === "assignments" && canAccess(ctx.profile,"assignments")) await ensureCustomerSortSchema(ctx.db, ctx.profile.owner_id);
+      if (table === "assignments" && parts.length === 4 && parts[3] === "reorder-customer-list" && request.method === "POST") {
+        const body = await readBody(request,8*1024);
+        if (body.algorithm !== "customer-order-v1") return send({error:"Versi aturan urutan Data Customer tidak dikenal."},400);
+        return send(await reorderCustomerAssignments(ctx));
+      }
       const isReadOnlySystem = table === "v95_user_access" || table === "v95_sync_changes";
       if ((!TABLES[table] && !isReadOnlySystem) || table === "v95_change_log") return send({error:"Tabel tidak tersedia melalui API umum."},404);
       const isPrivateRead = request.method === "GET" || (request.method === "POST" && parts.length === 4 && parts[3] === "search");
