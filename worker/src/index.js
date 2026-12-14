@@ -138,9 +138,15 @@ const customerSortSchemaReadyOwners = new Set();
 async function ensureCustomerSortSchema(db, ownerId) {
   if (!customerSortSchemaPromise) {
     customerSortSchemaPromise = (async () => {
-      const columns = await getColumns(db, "assignments");
+      let columns = await getColumns(db, "assignments");
       if (!columns.includes("customer_sort_order")) {
-        await db.execute("ALTER TABLE assignments ADD COLUMN customer_sort_order INTEGER NOT NULL DEFAULT 2147483647");
+        try {
+          await db.execute("ALTER TABLE assignments ADD COLUMN customer_sort_order INTEGER NOT NULL DEFAULT 2147483647");
+        } catch (alterError) {
+          // Another warm Worker instance may have completed the same migration.
+          columns = await getColumns(db, "assignments");
+          if (!columns.includes("customer_sort_order")) throw alterError;
+        }
       }
       await db.execute("CREATE INDEX IF NOT EXISTS idx_assign_owner_customer_sort ON assignments(owner_id,customer_sort_order,assignment_id)");
     })().catch(error => {
@@ -320,7 +326,7 @@ async function reorderCustomerAssignments(ctx) {
       " SELECT a.assignment_id, ROW_NUMBER() OVER (ORDER BY " + orderBy + ") AS sort_rank" +
       " FROM assignments a" +
       " LEFT JOIN customers c ON c.owner_id=a.owner_id AND c.customer_code=a.customer_code" +
-      " LEFT JOIN sales s ON s.owner_id=a.owner_id AND s.da_code=a.da_code" +
+      " LEFT JOIN sales s ON s.owner_id=a.owner_id AND s.da_code=a.da_code COLLATE NOCASE" +
       " WHERE a.owner_id=?" +
       ") UPDATE assignments SET customer_sort_order=(" +
       " SELECT ranked.sort_rank FROM ranked WHERE ranked.assignment_id=assignments.assignment_id" +
