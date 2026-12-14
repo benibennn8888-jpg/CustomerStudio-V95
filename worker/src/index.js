@@ -215,6 +215,7 @@ async function readRows(ctx, table, body) {
     const visibleTables = Object.entries(TABLES)
       .filter(([, definition]) => definition[1].some(module => ctx.profile.allowed_modules.includes(module)))
       .map(([name]) => name);
+    if (canAccess(ctx.profile,"assignments")) visibleTables.push("customer_sort_order");
     if (visibleTables.length) {
       filter.where += " AND table_name IN (" + visibleTables.map(() => "?").join(",") + ")";
       filter.args.push(...visibleTables);
@@ -533,7 +534,7 @@ export default {
       const parts = path.split("/").filter(Boolean);
       if (parts[1] !== "data" || !parts[2]) return send({error:"Endpoint tidak ditemukan."},404);
       const table = parts[2];
-      if (table === "assignments") await ensureCustomerSortSchema(ctx.db, ctx.profile.owner_id);
+      if (table === "assignments" && canAccess(ctx.profile,"assignments")) await ensureCustomerSortSchema(ctx.db, ctx.profile.owner_id);
       if (table === "assignments" && parts.length === 4 && parts[3] === "reorder-customer-list" && request.method === "POST") {
         const body = await readBody(request,8*1024);
         if (body.algorithm !== "customer-order-v1") return send({error:"Versi aturan urutan Data Customer tidak dikenal."},400);
