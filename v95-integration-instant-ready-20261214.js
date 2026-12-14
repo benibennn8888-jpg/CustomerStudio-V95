@@ -11,6 +11,7 @@
   const yieldUI=()=>new Promise(resolve=>setTimeout(resolve,0));
   const getDb=()=>typeof db!=='undefined'?db:null;
   const revision=()=>Number(window.__v95PerfRevision||0);
+  const cloudReady=()=>typeof v95CloudReady!=='undefined'?!!v95CloudReady:!!window.v95CloudReady;
   const isSurveyPage=()=>!!document.getElementById('inputSurveyPage')?.classList.contains('active');
   const isCustomerPage=()=>!!document.getElementById('customers')?.classList.contains('active');
 
@@ -146,7 +147,7 @@
     const targetRevision=revision();
     const count=document.getElementById('v95FieldSurveyActiveCount');
     const results=document.getElementById('v95FieldSurveyCustomerResults');
-    if(!targetDb||!window.v95CloudReady){
+    if(!targetDb||!cloudReady()){
       if(count)count.textContent='—';
       setSurveyInfo('Menunggu cache database lokal siap.');
       if(results&&isSurveyPage())results.innerHTML='<div class="notice">Cache database belum siap.</div>';
@@ -244,7 +245,7 @@
 
   function scheduleStartupWarmup(){
     setTimeout(()=>{
-      if(!getDb()||!window.v95CloudReady)return;
+      if(!getDb()||!cloudReady())return;
       // Warm the survey list before the first visit; the work yields between SQLite pages.
       refreshSurveyCustomers(false).catch(error=>console.warn('V95 survey preload:',error.message||error));
     },650);
