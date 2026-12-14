@@ -616,6 +616,10 @@ async function v95PullCloudChanges(afterId=null){
   v95CloudDeltaAvailable=true;
   const localSortSyncId=Number(rows("SELECT value FROM _v95_local_meta WHERE key='customer_sort_sync_id'")[0]?.value||0);
   const customerSortChanged=customerSortSyncId>localSortSyncId;
+  if(customerSortChanged){
+    db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('customer_sort_sync_pending_id',?)",[String(customerSortSyncId)]);
+    await v95OriginalPersist();
+  }
   return {available:true,applied,externalChanged,customerSortChanged,customerSortSyncId,cursor:readCursor};
 }
 const V95_MODULE_BACKFILL_TABLES=[
@@ -737,9 +741,12 @@ async function v95RunBackgroundSync(reason='startup'){
         v95SaveLocalCloudCursor(cursor);
       }
       const result=await v95PullCloudChanges(cursor);
-      if(result.customerSortChanged&&typeof window.__v95ApplyCustomerSortToLocal==='function'){
+      const pendingSortSyncId=Number(rows("SELECT value FROM _v95_local_meta WHERE key='customer_sort_sync_pending_id'")[0]?.value||0);
+      const sortSyncId=Math.max(Number(result.customerSortSyncId||0),pendingSortSyncId);
+      const localSortSyncId=Number(rows("SELECT value FROM _v95_local_meta WHERE key='customer_sort_sync_id'")[0]?.value||0);
+      if(sortSyncId>localSortSyncId&&typeof window.__v95ApplyCustomerSortToLocal==='function'){
         try{
-          const appliedSort=window.__v95ApplyCustomerSortToLocal(result.customerSortSyncId);
+          const appliedSort=window.__v95ApplyCustomerSortToLocal(sortSyncId);
           if(appliedSort){
             await v95OriginalPersist();
             if(document.getElementById('customers')?.classList.contains('active')){
