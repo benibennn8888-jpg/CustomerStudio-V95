@@ -10123,6 +10123,9 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     select.innerHTML=`<option value="">${defaultLabels[id]}</option>`+options.map(x=>`<option value="${escOpt(x.v)}">${escOpt(x.label??x.v)}</option>`).join('');
     setMulti(id,old.filter(v=>options.some(x=>String(x.v)===String(v)))); loadedFilters.add(id);
   }
+  // Public, narrow hooks for the deferred V95 filter warmup layer.
+  window.__v95WarmCustomerFilter=function(id){if(fieldMap[id])populateFilter(id);};
+  window.__v95InvalidateCustomerFilterOptions=function(){loadedFilters.clear();};
   function invalidateBelow(id){
     const below={fDepo:['fDiv','fTeam','fDA','fKecamatan','fHp','fMinggu'],fDiv:['fTeam','fDA','fKecamatan','fHp','fMinggu'],fTeam:['fDA','fKecamatan','fHp','fMinggu'],fDA:['fKecamatan','fHp','fMinggu'],fHp:['fMinggu']}[id]||[];
     below.forEach(k=>{loadedFilters.delete(k);const x=el(k);if(x){x.innerHTML=`<option value="">${defaultLabels[k]}</option>`;setMulti(k,[])}});
@@ -10247,4 +10250,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 
 <!-- Turso Worker bridge is integrated into the active V95 bundle; do not load the duplicate global integration script. -->
 <script src="v95-integration-user-access-20261211.js?v=20261211-v95-dwk-access-module-2"></script>
+<script src="v95-integration-instant-ready-20261214.js?v=20261214-instant-ready-1"></script>
 </body></html>
