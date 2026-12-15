@@ -146,7 +146,7 @@ async function ensureCustomerSortSchema(db) {
   }
   await customerSortSchemaPromise;
 }
-function whereClause(filters, columns, ownerId) {
+function whereClause(filters, columns, ownerId, db) {
   if (filters !== undefined && !Array.isArray(filters)) throw new Error("filters harus berupa array.");
   const clauses = ["owner_id = ?"];
   const args = [ownerId];
@@ -163,12 +163,12 @@ function whereClause(filters, columns, ownerId) {
     if (op === "in") {
       if (!Array.isArray(filter.value) || !filter.value.length || filter.value.length > MAX_KEYS) throw new Error("Filter IN harus berisi 1–500 nilai.");
       clauses.push(q + " IN (" + filter.value.map(() => "?").join(",") + ")");
-      args.push(...filter.value.map(v => typeof v === "boolean" ? (v ? 1 : 0) : v));
+      args.push(...filter.value.map(v => typeof v === "boolean" ? db.boolean(v) : v));
     } else if (op === "is" && filter.value === null) {
       clauses.push(q + " IS NULL");
     } else if (op === "is" && typeof filter.value === "boolean") {
       clauses.push(q + " = ?");
-      args.push(filter.value ? 1 : 0);
+      args.push(db.boolean(filter.value));
     } else if (op === "ilike") {
       // lower() is supported by both SQLite and PostgreSQL-compatible backends.
       clauses.push("lower(" + q + ") LIKE lower(?)");
@@ -176,7 +176,7 @@ function whereClause(filters, columns, ownerId) {
     } else if (["eq","neq","gt","gte","lt","lte","like"].includes(op)) {
       const sqlOp = {eq:"=",neq:"<>",gt:">",gte:">=",lt:"<",lte:"<=",like:"LIKE"}[op];
       clauses.push(q + " " + sqlOp + " ?");
-      args.push(typeof filter.value === "boolean" ? (filter.value ? 1 : 0) : filter.value);
+      args.push(typeof filter.value === "boolean" ? db.boolean(filter.value) : filter.value);
     } else {
       throw new Error("Operator filter tidak didukung: " + op);
     }
@@ -200,7 +200,7 @@ async function readRows(ctx, table, body) {
   if (!Array.isArray(selected) || !selected.length || selected.some(c => !columns.includes(c))) {
     throw new Error("Daftar kolom tidak valid.");
   }
-  const filter = whereClause(body.filters, columns, ctx.profile.owner_id);
+  const filter = whereClause(body.filters, columns, ctx.profile.owner_id, ctx.db);
   if (isSyncTable && ctx.profile.role !== "OWNER") {
     const visibleTables = Object.entries(TABLES)
       .filter(([, definition]) => definition[1].some(module => ctx.profile.allowed_modules.includes(module)))
@@ -321,6 +321,11 @@ async function reorderCustomerAssignments(ctx) {
   return {count:total,sync_id:Number(marker.rows?.[0]?.id || 0),column:"customer_sort_order"};
 }
 
+function encodeDatabaseValue(db, value) {
+  if (typeof value === "boolean") return db.boolean(value);
+  if (Array.isArray(value) || (value && typeof value === "object")) return JSON.stringify(value);
+  return value;
+}
 async function upsertRows(ctx, table, rows, options = {}) {
   if (!TABLES[table] || PRIVATE_TABLES.has(table)) throw new Error("Tabel tidak tersedia untuk penulisan umum.");
   if (!canAccess(ctx.profile, table)) throw Object.assign(new Error("Tidak memiliki hak tulis untuk tabel ini."), {status:403});
@@ -362,7 +367,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
       throw new Error("Nilai kunci konflik upsert wajib disertakan.");
     }
     if (mode === "insert" && keys.length === 1 && keys[0] === "owner_id") throw new Error("Data kosong tidak dapat disimpan.");
-    const values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
+    const values = keys.map(k => encodeDatabaseValue(ctx.db,row[k]));
     let sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")";
     if (mode === "upsert") {
       const mutable = keys.filter(k => !conflictCols.includes(k) && k !== "owner_id");
@@ -403,8 +408,8 @@ async function updateWhere(ctx, table, values, filters) {
   if (!keys.length || keys.some(k => !columns.includes(k) || k === "owner_id" || k === TABLES[table][0])) {
     throw new Error("Kolom perubahan tidak valid.");
   }
-  const filter = whereClause(filters, columns, ctx.profile.owner_id);
-  const valuesArgs = keys.map(k => typeof values[k] === "boolean" ? (values[k] ? 1 : 0) : (Array.isArray(values[k]) || (values[k] && typeof values[k] === "object") ? JSON.stringify(values[k]) : values[k]));
+  const filter = whereClause(filters, columns, ctx.profile.owner_id, ctx.db);
+  const valuesArgs = keys.map(k => encodeDatabaseValue(ctx.db,values[k]));
   const sql = "UPDATE " + quote(table) + " SET " + keys.map(k => quote(k) + "=?").join(",") +
     " WHERE " + filter.where + " RETURNING *";
   const result = await ctx.db.execute({sql:sql,args:[...valuesArgs,...filter.args]});
@@ -470,7 +475,7 @@ async function saveAdminUser(ctx, env, args) {
            role=excluded.role,allowed_modules=excluded.allowed_modules,is_active=excluded.is_active,updated_at=CURRENT_TIMESTAMP
          WHERE v95_user_access.owner_id=excluded.owner_id
          RETURNING user_id,owner_id,email,display_name,role,allowed_modules,is_active`,
-    args:[userId,ctx.profile.owner_id,actualEmail,displayName,role,JSON.stringify(modules),active?1:0]
+    args:[userId,ctx.profile.owner_id,actualEmail,displayName,role,JSON.stringify(modules),ctx.db.boolean(active)]
   });
   if (!result.rows[0]) throw new Error("Hak akses tidak tersimpan. Periksa kepemilikan tenant.");
   return {...result.rows[0],allowed_modules:parseModules(result.rows[0].allowed_modules),is_active:!!result.rows[0].is_active};
