@@ -288,20 +288,29 @@ async function recordChange(ctx, table, pkValue, operation) {
   const stamp = new Date().toISOString();
   const ownerId = ctx.profile.owner_id;
   const key = String(pkValue);
-  // Reinsert the existing cursor row so PostgreSQL/TiDB identity allocation
-  // advances naturally and clients receive a new monotonically increasing ID.
-  await ctx.db.execute({
-    sql:"DELETE FROM v95_sync_changes WHERE owner_id=? AND table_name=? AND pk_value=?",
-    args:[ownerId,table,key]
-  });
-  await ctx.db.execute({
-    sql:"INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
-    args:[ownerId,table,key,operation,stamp]
-  });
-  await ctx.db.execute({
-    sql: "INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
-    args: [ownerId,table,key,operation,stamp]
-  });
+  // Keep cursor replacement and audit logging atomic. If any statement fails,
+  // restore the previous cursor row and do not leave a partial audit record.
+  await ctx.db.execute("BEGIN");
+  try {
+    // Reinsert the existing cursor row so PostgreSQL/TiDB identity allocation
+    // advances naturally and clients receive a new monotonically increasing ID.
+    await ctx.db.execute({
+      sql:"DELETE FROM v95_sync_changes WHERE owner_id=? AND table_name=? AND pk_value=?",
+      args:[ownerId,table,key]
+    });
+    await ctx.db.execute({
+      sql:"INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
+      args:[ownerId,table,key,operation,stamp]
+    });
+    await ctx.db.execute({
+      sql: "INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
+      args: [ownerId,table,key,operation,stamp]
+    });
+    await ctx.db.execute("COMMIT");
+  } catch (error) {
+    try { await ctx.db.execute("ROLLBACK"); } catch (_) {}
+    throw error;
+  }
 }
 
 async function reorderCustomerAssignments(ctx) {
