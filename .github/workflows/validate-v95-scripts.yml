@@ -34,8 +34,16 @@ jobs:
           node --check worker/src/database.js
           node --check worker/src/database-adapter-core.js
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Check migration script syntax
         run: python -m py_compile migration/verify_turso_export.py
+
+      - name: Test Turso export verifier (including WAL)
+        run: python -m unittest migration.test_verify_turso_export
 
       - name: Install Worker dependencies
         run: npm install --prefix worker
