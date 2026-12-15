@@ -5715,10 +5715,20 @@ init();
   function paintOffline(pending){
     document.documentElement.dataset.v95Mode='offline';
     let banner=document.getElementById('v95OfflineBanner');
-    if(!banner){banner=document.createElement('div');banner.id='v95OfflineBanner';banner.style.cssText='position:sticky;top:0;z-index:9998;padding:7px 12px;text-align:center;background:#fff2cc;color:#744b00;border-bottom:1px solid #e5c56c;font:600 12px/1.4 system-ui,sans-serif';banner.textContent='MODE OFFLINE · perubahan disimpan di komputer ini';document.body.prepend(banner);}
+    if(!banner){
+      banner=document.createElement('div');banner.id='v95OfflineBanner';
+      banner.style.cssText='position:sticky;top:0;z-index:9998;padding:7px 12px;text-align:center;background:#fff2cc;color:#744b00;border-bottom:1px solid #e5c56c;font:600 12px/1.4 system-ui,sans-serif';
+      const label=document.createElement('span');label.textContent='MODE OFFLINE · perubahan disimpan di komputer ini';
+      const back=document.createElement('button');back.type='button';back.textContent='Kembali ke Mode Online';back.style.cssText='margin-left:12px;padding:5px 10px;border:1px solid #9a7b35;border-radius:7px;background:#fff;color:#5b4510;font-weight:700;cursor:pointer';
+      back.addEventListener('click',()=>{
+        const ok=confirm('Kembali ke Mode Online? Perubahan lokal tetap disimpan di IndexedDB dan akan diproses melalui sinkronisasi setelah aplikasi berhasil terhubung kembali. Lanjutkan?');
+        if(ok){back.disabled=true;back.textContent='Membuka Mode Online…';location.reload();}
+      });
+      banner.append(label,back);document.body.prepend(banner);
+    }
     banner.hidden=false;
     const status=document.getElementById('dbStatus');if(status)status.textContent='MODE OFFLINE · SQLite lokal aktif · '+Number(pending||0).toLocaleString('id-ID')+' perubahan menunggu sinkronisasi';
-    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Data dibaca dan disimpan di komputer ini. Sinkronisasi cloud dan realtime ditahan. Setelah internet kembali, muat ulang aplikasi untuk memverifikasi akses dan melanjutkan sinkronisasi.';
+    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Semua proses database berjalan pada SQLite lokal dan tersimpan ke IndexedDB. Sinkronisasi cloud/realtime ditahan. Gunakan “Kembali ke Mode Online” saat siap menyambungkan kembali.';
     for(const id of ['v95SyncNow','v95RefreshData']){const button=document.getElementById(id);if(button)button.disabled=true;}
     const backup=document.getElementById('backupBtn');if(backup)backup.disabled=!db;
     const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=!db;
