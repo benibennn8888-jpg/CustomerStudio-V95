@@ -2998,6 +2998,57 @@ v95Init();
     if(!Number.isFinite(age)||age<0||age>ACCESS_MAX_AGE||rec.profile.is_active!==true)return null;
     return rec;
   }
+  // V95 versions before the offline feature already wrote these two markers
+  // only after Supabase access verification and successful database startup.
+  // They let a previously-authorized device enter a limited legacy offline path
+  // even though its exact module list was not persisted by those older builds.
+  function legacyVerifiedAt(){
+    try{
+      const stamp=Date.parse(localStorage.getItem('cdsV95CacheUpdatedAt')||'');
+      const age=Date.now()-stamp;
+      return Number.isFinite(stamp)&&age>=0&&age<=ACCESS_MAX_AGE?stamp:0;
+    }catch(_){return 0}
+  }
+  const LEGACY_OFFLINE_MODULES=[
+    'dashboard','customers','importPage','sales','routeRecap','cover','mapPage',
+    'myMapsPage','moveRoutePage','pecahWilayah','trafficPage','masterAspPage',
+    'masterKecamatanPage','routePlannerPage','lpdPage','dwkPage','inputSurveyPage',
+    'surveyLangganan','about'
+  ];
+  function localOwnerId(candidate,fallback){
+    for(const table of ['traffic_dbll_sample','traffic_plan_dbll_source','traffic_plans']){
+      try{
+        const exists=rowsFromDb(candidate,"SELECT 1 AS yes FROM sqlite_master WHERE type='table' AND name=?",[table]).length>0;
+        if(!exists)continue;
+        const columns=rowsFromDb(candidate,'PRAGMA table_info("'+table+'")').map(x=>String(x.name));
+        if(!columns.includes('owner_id'))continue;
+        const found=rowsFromDb(candidate,'SELECT owner_id FROM "'+table+'" WHERE trim(COALESCE(owner_id,\'\'))<>\'\' LIMIT 1');
+        if(found[0]?.owner_id)return String(found[0].owner_id);
+      }catch(_){}
+    }
+    return String(fallback||'');
+  }
+  function buildLegacyOfflineProfile(session,candidate,id){
+    const verifiedAt=legacyVerifiedAt();
+    if(!verifiedAt||cacheOwner()!==id)return null;
+    const meta=session?.user?.app_metadata||{};
+    const claimed=Array.isArray(meta.allowed_modules)?meta.allowed_modules.map(String):[];
+    const allowed=claimed.length
+      ?claimed.filter(name=>name!=='userAccessPage'&&LEGACY_OFFLINE_MODULES.includes(name))
+      :LEGACY_OFFLINE_MODULES.slice();
+    if(!allowed.length)return null;
+    return {
+      user_id:id,
+      email:String(session?.user?.email||''),
+      display_name:String(session?.user?.user_metadata?.full_name||session?.user?.email||'Pengguna'),
+      owner_id:String(meta.owner_id||localOwnerId(candidate,id)),
+      role:'OFFLINE',
+      allowed_modules:allowed,
+      is_active:true,
+      offline_legacy:true,
+      offline_verified_at:verifiedAt
+    };
+  }
   function storedSupabaseSession(){
     try{
       const ref=new URL(V95_CFG.SUPABASE_URL).hostname.split('.')[0];
@@ -3056,11 +3107,13 @@ v95Init();
     if(!id)throw new Error('Sesi Supabase lokal tidak ditemukan. Login online pada komputer ini terlebih dahulu.');
     if(cacheOwner()!==id)throw new Error('Cache lokal tidak cocok dengan akun Supabase yang tersimpan.');
     const access=cachedAccess(id);
-    if(!access)throw new Error('Verifikasi akses Supabase terakhir sudah lebih dari 30 hari atau profil lokal tidak tersedia. Login online terlebih dahulu.');
-    const profile=access.profile;
-    if(v95IsRoutePlannerOnly(profile)||v95IsUserWithoutModules(profile))throw new Error('Akun ini tidak memiliki akses ke database CustomerStudio.');
+    const verifiedAt=access?.verified_at||legacyVerifiedAt();
+    if(!verifiedAt)throw new Error('Verifikasi akses lokal sudah lebih dari 30 hari. Hubungkan internet dan login saat Supabase kembali tersedia.');
     const cached=await v95TryRestoreLocalCache(session);
     if(!cached)throw new Error('Database IndexedDB tidak dapat dibuka: '+(v95CacheRestoreReason||'snapshot lokal tidak tersedia.'));
+    const profile=access?.profile||buildLegacyOfflineProfile(session,cached.database,id);
+    if(!profile)throw new Error('Profil akses offline tidak tersedia untuk akun ini.');
+    if(v95IsRoutePlannerOnly(profile)||v95IsUserWithoutModules(profile))throw new Error('Akun ini tidak memiliki akses ke database CustomerStudio.');
     if(db){try{db.close()}catch(_){}}
     db=cached.database;v95Session=session;v95AccessProfile=profile;
     v95Hydrating=true;v95CloudReady=false;v95StandaloneRoutePlannerOnly=false;
@@ -3074,7 +3127,9 @@ v95Init();
     const progress=document.getElementById('v95LoadProgress');if(progress)progress.style.display='none';
     window.v95ApplyUserAccessUi?.(profile);
     paintOffline(pending);
-    v95SetAuthStatus('Mode Offline aktif · verifikasi Supabase terakhir: '+new Date(access.verified_at).toLocaleString('id-ID')+'.');
+    v95SetAuthStatus(profile.offline_legacy
+      ?'Mode Offline aktif · akses perangkat terakhir diverifikasi '+new Date(profile.offline_verified_at).toLocaleString('id-ID')+'. Daftar modul lama tidak tersimpan; Manajemen User tetap dikunci.'
+      :'Mode Offline aktif · verifikasi Supabase terakhir: '+new Date(access.verified_at).toLocaleString('id-ID')+'.');
     try{if(navigator.storage?.persist)await navigator.storage.persist()}catch(_){}
   }
 
@@ -3164,16 +3219,32 @@ v95Init();
     const wrap=document.getElementById('v95OfflineOpenWrap');if(!wrap)return;
     try{
       const session=await getLocalSession(),id=String(session?.user?.id||'');
-      const saved=id&&cacheOwner()===id&&cachedAccess(id)&&typeof idbGet==='function'?await idbGet():null;
+      const record=id?cachedAccess(id):null;
+      const legacyAt=legacyVerifiedAt();
+      const hasVerifiedAccess=!!record||!!legacyAt;
+      const saved=id&&cacheOwner()===id&&hasVerifiedAccess&&typeof idbGet==='function'?await idbGet():null;
       const present=!!(saved&&(saved.byteLength||saved.length));
       wrap.style.display=present?'block':'none';
       if(present){
-        const hint=document.getElementById('v95OfflineOpenHint'),record=cachedAccess(id);
-        if(hint)hint.textContent='Akun terakhir diverifikasi '+new Date(record.verified_at).toLocaleDateString('id-ID')+'. Database hanya tersedia pada browser dan alamat aplikasi yang sama; perubahan offline akan menunggu sinkronisasi.';
+        const hint=document.getElementById('v95OfflineOpenHint');
+        const stamp=record?.verified_at||legacyAt;
+        if(hint)hint.textContent='Database lokal dan sesi akun yang sama ditemukan. Verifikasi terakhir '+new Date(stamp).toLocaleDateString('id-ID')+'. '+(record?'Hak modul tersimpan secara lokal.':'Cache berasal dari versi lama; mode offline akan mengunci Manajemen User dan memakai akses operasional lokal.')+' Database hanya tersedia pada browser dan alamat aplikasi yang sama.';
       }
     }catch(_){wrap.style.display='none'}
   }
   refreshOfflineButton().catch(()=>{});
+
+  // A cloud access RPC can fail before the normal UI is made ready.
+  // Re-check the local eligibility button after that failure, including after
+  // a fresh password sign-in that has just written the Supabase session.
+  const v95BootSessionBeforeOfflineFallback=v95BootSession;
+  v95BootSession=async function(session){
+    try{return await v95BootSessionBeforeOfflineFallback(session)}
+    catch(error){
+      try{await refreshOfflineButton()}catch(_){}
+      throw error;
+    }
+  };
 
   window.addEventListener('online',async()=>{
     if(!offlineMode||!v95Session)return;
