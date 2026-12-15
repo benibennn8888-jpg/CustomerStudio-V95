@@ -3209,24 +3209,24 @@ v95Init();
   const offlineButton=document.getElementById('v95OfflineOpenButton');
   const offlineHint=document.getElementById('v95OfflineOpenHint');
   if(offlineWrap)offlineWrap.style.display='block';
-  if(offlineButton&&!offlineButton.dataset.v95Bound){
-    offlineButton.dataset.v95Bound='1';
-    offlineButton.addEventListener('click',async()=>{
-      offlineButton.disabled=true;
-      offlineButton.textContent='Memeriksa database lokal…';
-      try{
-        const session=await getCurrentOfflineSession();
-        if(!session)throw new Error('Sesi Supabase belum ditemukan. Login dahulu dengan akun yang biasa dipakai di komputer ini.');
-        await openOffline(session);
-      }catch(e){
-        v95SetAuthStatus('Mode Offline belum dapat dibuka: '+(e.message||String(e)),true);
-        try{await refreshOfflineButton()}catch(_){}
-      }finally{
-        offlineButton.disabled=false;
-        offlineButton.textContent='Buka Mode Offline · Database terakhir di komputer ini';
-      }
-    });
-  }
+  window.v95OpenOfflineMode=async function(button){
+    const control=button||offlineButton;
+    if(control){control.disabled=true;control.textContent='Memeriksa database lokal…';}
+    if(offlineHint)offlineHint.textContent='Memeriksa sesi Supabase, pemilik cache, dan snapshot SQLite…';
+    v95SetAuthStatus('Perintah Mode Offline diterima. Memeriksa sesi dan database lokal…');
+    try{
+      const session=await getCurrentOfflineSession();
+      if(!session)throw new Error('Sesi Supabase belum ditemukan. Login dahulu dengan akun yang biasa dipakai di komputer ini.');
+      await openOffline(session);
+    }catch(e){
+      const message=e?.message||String(e);
+      if(offlineHint)offlineHint.textContent='Mode Offline gagal dibuka: '+message+'. Database lokal tidak dihapus.';
+      v95SetAuthStatus('Mode Offline belum dapat dibuka: '+message,true);
+      try{await refreshOfflineButton()}catch(_){}
+    }finally{
+      if(control){control.disabled=false;control.textContent='Buka Mode Offline · Database terakhir di komputer ini';}
+    }
+  };
   async function refreshOfflineButton(){
     if(offlineWrap)offlineWrap.style.display='block';
     try{
