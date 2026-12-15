@@ -1,4 +1,4 @@
-name: Deploy CustomerStudio V95 Worker (Staging)
+name: Upload TiDB Test Version (Staging Only)
 
 on:
   workflow_dispatch:
@@ -7,12 +7,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: customerstudio-v95-worker-staging
+  group: customerstudio-v95-tidb-version-upload
   cancel-in-progress: false
 
 jobs:
-  deploy-staging:
-    name: Validate and deploy TiDB test Worker to staging
+  upload-version:
+    name: Validate and upload isolated TiDB test version
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -29,11 +29,11 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Validate Worker bundle
+      - name: Validate Worker bundle and Hyperdrive binding
         run: npm run check
 
-      - name: Deploy staging Worker only
-        run: npx wrangler deploy --name customerstudio-v95-api-staging
+      - name: Upload version without changing traffic
+        run: npx wrangler versions upload --name customerstudio-v95-api-staging --preview-alias tidbtest
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
