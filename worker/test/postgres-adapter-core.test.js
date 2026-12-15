@@ -39,3 +39,32 @@ test("PostgreSQL batch uses one transaction on the request-scoped client", async
   assert.equal(calls[2][0], "INSERT INTO t(id) VALUES($1)");
   assert.equal(calls.at(-1)[0], "COMMIT");
 });
+
+test("PostgreSQL adapter preserves native boolean values and closes its client", async () => {
+  let closed = false;
+  const client = {
+    async query() { return { rows: [] }; },
+    async end() { closed = true; }
+  };
+  const db = createPostgresAdapter(client);
+  assert.equal(db.boolean(true), true);
+  assert.equal(db.boolean(false), false);
+  await db.close();
+  assert.equal(closed, true);
+});
+
+test("PostgreSQL batch rolls back after a failed statement", async () => {
+  const calls = [];
+  let count = 0;
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      count++;
+      if (count === 2) throw new Error("simulated write failure");
+      return { rows: [] };
+    }
+  };
+  const db = createPostgresAdapter(client);
+  await assert.rejects(() => db.batch([{ sql: "UPDATE t SET x=?", args: [1] }]));
+  assert.deepEqual(calls, ["BEGIN", "UPDATE t SET x=$1", "ROLLBACK"]);
+});
