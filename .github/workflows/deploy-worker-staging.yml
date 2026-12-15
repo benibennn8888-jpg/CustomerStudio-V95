@@ -1,6 +1,12 @@
 name: Upload TiDB Test Version (Staging Only)
 
 on:
+  push:
+    branches:
+      - feat/v95-tidb-hyperdrive-migration
+    paths:
+      - "worker/**"
+      - ".github/workflows/deploy-worker-staging.yml"
   workflow_dispatch:
 
 permissions:
