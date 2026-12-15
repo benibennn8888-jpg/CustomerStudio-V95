@@ -119,8 +119,9 @@ export function createPostgresAdapter(pool) {
       return true;
     },
 
-    close() {
-      if (typeof pool.end === "function") return pool.end();
-    }
+    // Hyperdrive automatically cleans up the per-request Worker-side client
+    // when the invocation ends. Do not call Client.end() here: Hyperdrive
+    // retains and reuses the pooled origin connection.
+    close() {}
   });
 }
