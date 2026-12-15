@@ -65,7 +65,7 @@ Status: audit and preparation only. This document does not change production beh
 - Added `worker/src/database-adapter-core.js` for the current libSQL backend.
 - Added `worker/src/postgres-adapter-core.js` and `worker/src/database.js` for opt-in PostgreSQL/Hyperdrive staging. Production config pins `CUSTOMERSTUDIO_DB_BACKEND = "libsql"`.
 - Worker obtains backend connections through the adapter boundary. `/health` reports the active backend.
-- PostgreSQL client is request-scoped and closed in the Worker `finally` path; Hyperdrive handles origin connection pooling.
+- PostgreSQL client is request-scoped; Cloudflare automatically cleans up the Worker-side client when the invocation ends, while Hyperdrive retains the pooled origin connection. The adapter deliberately does not call `client.end()`.
 - Added adapter unit tests and expanded CI to install dependencies, run tests, and execute Wrangler dry-run bundling without deployment.
 - Made Worker SQL paths more portable by removing the remaining `GLOB`, `COLLATE NOCASE`, and SQLite `IS ?` usage; boolean parameters are encoded by the active adapter.
 - Changed sync cursor update to a batch transaction. Before production use, verify the actual `v95_sync_changes.id` identity/autoincrement definition and uniqueness constraints from a valid source schema.
