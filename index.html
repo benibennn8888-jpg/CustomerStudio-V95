@@ -2538,7 +2538,7 @@ body.v95-tools-modal-open{overflow:hidden}
   </form>
   <div id="v95AuthStatus" class="v95-auth-status">Memeriksa konfigurasi aplikasi…</div>
   <div id="v95OfflineOpenWrap" style="display:block;margin-top:14px;padding-top:12px;border-top:1px solid #d8dee8">
-   <button type="button" id="v95OfflineOpenButton" class="secondary" style="width:100%;background:#6b7280;border-color:#6b7280">Buka Mode Offline · Database terakhir di komputer ini</button>
+   <button type="button" id="v95OfflineOpenButton" class="secondary" style="width:100%;background:#334155;border-color:#334155;color:#fff;cursor:pointer;opacity:1" onclick="document.getElementById('v95AuthStatus').textContent='Perintah Mode Offline diterima. Memeriksa sesi dan database lokal…';if(typeof window.v95OpenOfflineMode==='function'){window.v95OpenOfflineMode(this)}else{document.getElementById('v95OfflineOpenHint').textContent='Fungsi offline belum dimuat oleh skrip aplikasi. Muat ulang halaman; database lokal tidak diubah.';document.getElementById('v95AuthStatus').textContent='Skrip Mode Offline belum siap. Coba muat ulang halaman.'}">Buka Mode Offline · Database terakhir di komputer ini</button>
    <div id="v95OfflineOpenHint" class="small muted" style="margin-top:7px;line-height:1.5">Memeriksa sesi akun dan database lokal dari komputer ini. Cache tidak akan dihapus.</div>
   </div>
   <div id="v95LoadProgress" style="display:none;margin-top:14px"><div class="progress"><span id="v95LoadBar" style="width:0%"></span></div><div id="v95LoadText" class="small muted" style="margin-top:7px">Menyiapkan database cloud…</div></div>
@@ -10346,7 +10346,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 </script>
 
 <!-- Turso Worker bridge is integrated into the active V95 bundle; do not load the duplicate global integration script. -->
-<script src="v95-integration.js?v=20261215-offline-static-login-1"></script>
+<script src="v95-integration.js?v=20261215-offline-click-feedback-1"></script>
 <script src="v95-integration-user-access-20261211.js?v=20261211-v95-dwk-access-module-2"></script>
 <script src="v95-integration-instant-ready-20261214.js?v=20261214-customer-filter-auto-warm-sort-persist-1"></script>
 <script src="v95-integration-android-performance-20261214.js?v=20261214-android-nav-survey-2"></script>
