@@ -19,12 +19,12 @@ Status: audit and preparation only. This document does not change production beh
 - `v95-integration.js` describes Turso as canonical cloud DB and SQLite WASM/IndexedDB as local cache/query engine. It embeds a SQLite schema for local cache initialization.
 - `v95-config.js` exposes the Worker URL and Supabase public Auth configuration. No database secret is in the browser config.
 - The Worker verifies Supabase access tokens through `/auth/v1/user`. This Auth verification should remain independent from the SQL database adapter.
-- The frontend still contains many direct Supabase data-table operations, not only Input Survey: the sync/hydration path reads and writes app tables, sync cursor/change records, settings, customer photo metadata, survey entries/history, and photo metadata queries. Examples occur throughout `v95-integration.js` (including sync functions near lines 171–683, settings near 1452, and survey/photo flows near 1575–2851). These must be inventoried and moved behind Worker endpoints if the target policy is Supabase Auth only. Google Drive binary files remain in Drive.
+- With `TURSO_WORKER_URL` configured, `v95Client` is a `v95CreateTursoSupabaseBridge` wrapper. Its `.from()` calls use the local `TursoQuery` builder and send `/v1/data/...` requests to the Worker; they are not direct Supabase PostgREST data calls. The underlying Supabase client is retained for `auth` methods. Therefore, do not mechanically rewrite the frontend `.from()` calls: first audit bridge method coverage and Worker endpoint behavior. Google Drive binary files remain in Drive.
 
 ## Migration blockers / compatibility work
-1. Separate the Worker HTTP/auth/authorization layer from the database driver behind a small repository adapter.
-2. Define a stable adapter contract for query, execute, batch/transaction, affected rows, returning rows, and metadata inspection.
-3. Implement a libSQL adapter first and preserve existing behavior; add a PostgreSQL adapter separately for staging.
+1. **Started in this branch:** separate Worker HTTP/auth/authorization logic from the database driver through a small adapter contract (`execute`, `batch`, `getColumns`, `ping`, `close`). Turso remains the only enabled backend; an explicit guard prevents accidentally selecting an unfinished backend.
+2. Complete the adapter boundary with a PostgreSQL/TiDB implementation and compatibility tests.
+3. Define/verify a stable adapter contract for query execution, batch/transaction, affected rows, returning rows, and metadata inspection.
 4. Replace SQLite-only SQL in cloud Worker paths:
    - `PRAGMA table_info` -> information_schema/catalog queries.
    - `GLOB` -> PostgreSQL-compatible predicates/regular expressions.
@@ -32,7 +32,7 @@ Status: audit and preparation only. This document does not change production beh
    - positional `?` placeholders -> safe PostgreSQL `$1..$n` binding in the PostgreSQL adapter.
    - verify boolean, JSON/array, timestamp, integer/autoincrement/identity, and conflict semantics.
 5. Audit every SQL statement and schema object, including partial/unique indexes, foreign keys, defaults, nullable fields, and IDs.
-6. Move remaining direct Supabase data-table operations to Worker endpoints; retain Supabase only for Auth/session verification and user identity.
+6. Audit bridge method coverage and all Worker endpoint authorization; keep Supabase for Auth/session verification and user identity.
 7. Preserve local SQLite schema/cache behavior separately; do not mechanically convert local SQLite SQL to PostgreSQL.
 8. Create a repeatable Turso export/import pipeline and data reconciliation report. The downloaded file supplied on 2026-12-15 failed SQLite integrity checking and had a file length inconsistent with its page count, so it is not approved as a migration source yet. Obtain a verified full export before data movement.
 9. Test TiDB connectivity from Cloudflare Worker in an isolated staging environment. Hyperdrive + `pg` is a candidate, not yet proven for this exact TiDB endpoint/preview.
