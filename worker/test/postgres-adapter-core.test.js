@@ -40,17 +40,17 @@ test("PostgreSQL batch uses one transaction on the request-scoped client", async
   assert.equal(calls.at(-1)[0], "COMMIT");
 });
 
-test("PostgreSQL adapter preserves native boolean values and closes its client", async () => {
-  let closed = false;
+test("PostgreSQL adapter preserves native boolean values and does not end Hyperdrive client", async () => {
+  let ended = false;
   const client = {
     async query() { return { rows: [] }; },
-    async end() { closed = true; }
+    async end() { ended = true; }
   };
   const db = createPostgresAdapter(client);
   assert.equal(db.boolean(true), true);
   assert.equal(db.boolean(false), false);
   await db.close();
-  assert.equal(closed, true);
+  assert.equal(ended, false);
 });
 
 test("PostgreSQL batch rolls back after a failed statement", async () => {
