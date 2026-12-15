@@ -29,16 +29,13 @@ test("PostgreSQL getColumns queries information_schema safely", async () => {
   await assert.rejects(() => db.getColumns("customers; DROP TABLE customers"));
 });
 
-test("PostgreSQL batch uses one transaction and releases its client", async () => {
+test("PostgreSQL batch uses one transaction on the request-scoped client", async () => {
   const calls = [];
-  let released = false;
-  const client = { async query(sql, args) { calls.push([sql, args]); return { rows: [] }; }, release() { released = true; } };
-  const pool = { async query() {}, async connect() { return client; } };
-  const db = createPostgresAdapter(pool);
+  const client = { async query(sql, args) { calls.push([sql, args]); return { rows: [] }; } };
+  const db = createPostgresAdapter(client);
   await db.batch([{ sql: "DELETE FROM t WHERE id=?", args: [1] }, { sql: "INSERT INTO t(id) VALUES(?)", args: [1] }]);
   assert.equal(calls[0][0], "BEGIN");
   assert.equal(calls[1][0], "DELETE FROM t WHERE id=$1");
   assert.equal(calls[2][0], "INSERT INTO t(id) VALUES($1)");
   assert.equal(calls.at(-1)[0], "COMMIT");
-  assert.equal(released, true);
 });
