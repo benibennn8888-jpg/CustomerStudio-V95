@@ -46,11 +46,15 @@ Jangan mengirim token Turso, password, atau connection string.
 
 Setelah manifest dan file lolos pemeriksaan, kita gunakan struktur database cloud yang benar untuk membuat DDL PostgreSQL-compatible TiDB. DDL tidak akan dibuat dari skema cache SQLite browser, karena cache lokal bukan sumber skema cloud yang otoritatif.
 
+## Catatan kuota TiDB PostgreSQL-compatible Starter
+
+Saat ini PostgreSQL-compatible Starter masih public preview. Dokumentasi TiDB menyebut gratis selama public preview untuk maksimal 10 instance pertama yang memenuhi syarat di organisasi, dengan kuota per instance 50 GiB row-based storage dan 500 juta RU per bulan. Setelah kuota gratis terlampaui, penggunaan berlebih dapat dibatasi atau layanan ditangguhkan. Jadi ini bukan jaminan gratis permanen; pantau kebijakan preview sebelum aplikasi produksi dipindahkan.
+
 ## 4. Menyiapkan koneksi TiDB ke Cloudflare Hyperdrive
 
 Setelah database TiDB PostgreSQL-compatible Starter tersedia, dari menu **Connect** salin host, port, database, user, dan password. Jangan masukkan connection string ke Git, chat, atau file Worker. Buat user/password terpisah untuk koneksi Worker bila console menyediakan pengaturan akun database.
 
-Di folder `worker` pada repository, buat konfigurasi Hyperdrive terpisah untuk staging:
+Di folder `worker` pada repository, buat konfigurasi Hyperdrive terpisah untuk staging. Hyperdrive mendukung PostgreSQL dan database yang kompatibel PostgreSQL; Worker ini memakai driver `pg` versi minimal 8.16.3 dan `nodejs_compat`:
 
 ```powershell
 npx wrangler hyperdrive create customerstudio-v95-tidb-staging --connection-string="postgres://USER:PASSWORD@HOST:PORT/DATABASE"
