@@ -1,0 +1,15 @@
+name = "customerstudio-v95-api-tidb-staging"
+main = "src/index.js"
+compatibility_date = "2026-12-15"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+CUSTOMERSTUDIO_DB_BACKEND = "postgres"
+SUPABASE_URL = "https://nhinbdpjcdbcpwxplskf.supabase.co"
+CORS_ORIGINS = "http://localhost:8788"
+
+# Create a Cloudflare Hyperdrive configuration connected to the TiDB
+# PostgreSQL-compatible Starter endpoint, then replace this ID.
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "REPLACE_WITH_STAGING_HYPERDRIVE_ID"

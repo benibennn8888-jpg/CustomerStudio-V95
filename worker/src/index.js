@@ -1,4 +1,4 @@
-import { createClient } from "@libsql/client/web";
+import { database } from "./database.js";
 
 const TABLES = {
   app_settings: ["setting_key", ["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan"]],
@@ -38,7 +38,6 @@ const TABLES = {
 const PRIVATE_TABLES = new Set(["v95_user_access","v95_change_log","v95_sync_changes"]);
 const VALID_MODULES = new Set(["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","masterAspPage","masterKecamatanPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan","about"]);
 const MAX_LIMIT = 1000, MAX_ROWS = 100, MAX_KEYS = 500;
-let dbClient, dbKey = "";
 
 const quote = s => '"' + String(s).replaceAll('"','""') + '"';
 const json = (value, status, headers) => new Response(JSON.stringify(value), {
@@ -57,17 +56,6 @@ function cors(request, env) {
   if (allowed.includes("*")) headers["access-control-allow-origin"] = "*";
   else if (allowed.includes(origin)) headers["access-control-allow-origin"] = origin;
   return headers;
-}
-function database(env) {
-  const url = env.TURSO_URL || env.TURSO_DATABASE_URL;
-  const token = env.TURSO_AUTH_TOKEN;
-  if (!url || !token) throw new Error("Secret Turso Worker belum lengkap.");
-  const key = url + "|" + token.slice(0,12);
-  if (!dbClient || key !== dbKey) {
-    dbClient = createClient({url:url, authToken:token});
-    dbKey = key;
-  }
-  return dbClient;
 }
 async function readBody(request, maxBytes) {
   const max = maxBytes || 1048576;
@@ -101,27 +89,40 @@ function parseModules(value) {
 async function getContext(request, env) {
   const verified = await verifyUser(request, env);
   if (verified.error) return verified;
-  const db = database(env);
-  const result = await db.execute({
-    sql:"SELECT user_id,owner_id,email,display_name,role,allowed_modules,is_active FROM v95_user_access WHERE user_id=? LIMIT 1",
-    args:[verified.user.id]
-  });
-  const row = result.rows[0];
-  if (!row || !(row.is_active === 1 || row.is_active === true)) return {error:"Akun belum terdaftar atau sudah dinonaktifkan.",status:403};
-  if (!row.owner_id) return {error:"Profil akun tidak memiliki owner_id.",status:403};
-  return {
-    db:db,
-    user:verified.user,
-    profile:{
-      user_id:String(row.user_id),
-      owner_id:String(row.owner_id),
-      email:row.email || verified.user.email || "",
-      display_name:row.display_name || "",
-      role:String(row.role || "USER").toUpperCase(),
-      allowed_modules:parseModules(row.allowed_modules),
-      is_active:true
+
+  const db = await database(env);
+  try {
+    const result = await db.execute({
+      sql:"SELECT user_id,owner_id,email,display_name,role,allowed_modules,is_active FROM v95_user_access WHERE user_id=? LIMIT 1",
+      args:[verified.user.id]
+    });
+    const row = result.rows[0];
+    // Keep the request-scoped adapter on authorization responses as well;
+    // the Worker runtime handles Hyperdrive client cleanup at invocation end.
+    if (!row || !(row.is_active === 1 || row.is_active === true)) {
+      return {db,error:"Akun belum terdaftar atau sudah dinonaktifkan.",status:403};
     }
-  };
+    if (!row.owner_id) {
+      return {db,error:"Profil akun tidak memiliki owner_id.",status:403};
+    }
+    return {
+      db:db,
+      user:verified.user,
+      profile:{
+        user_id:String(row.user_id),
+        owner_id:String(row.owner_id),
+        email:row.email || verified.user.email || "",
+        display_name:row.display_name || "",
+        role:String(row.role || "USER").toUpperCase(),
+        allowed_modules:parseModules(row.allowed_modules),
+        is_active:true
+      }
+    };
+  } catch (error) {
+    // Hyperdrive automatically cleans up this request-scoped client when the
+    // Worker invocation ends; do not call Client.end().
+    throw error;
+  }
 }
 function isManager(profile) { return profile.role === "OWNER" || profile.role === "ADMIN"; }
 function canAccess(profile, table) {
@@ -130,8 +131,7 @@ function canAccess(profile, table) {
   return !!item && item[1].some(module => profile.allowed_modules.includes(module));
 }
 async function getColumns(db, table) {
-  const result = await db.execute("PRAGMA table_info(" + quote(table) + ")");
-  return result.rows.map(row => String(row.name));
+  return db.getColumns(table);
 }
 let customerSortSchemaPromise = null;
 async function ensureCustomerSortSchema(db) {
@@ -159,7 +159,7 @@ async function ensureCustomerSortSchema(db) {
   }
   await customerSortSchemaPromise;
 }
-function whereClause(filters, columns, ownerId) {
+function whereClause(filters, columns, ownerId, db) {
   if (filters !== undefined && !Array.isArray(filters)) throw new Error("filters harus berupa array.");
   const clauses = ["owner_id = ?"];
   const args = [ownerId];
@@ -176,16 +176,20 @@ function whereClause(filters, columns, ownerId) {
     if (op === "in") {
       if (!Array.isArray(filter.value) || !filter.value.length || filter.value.length > MAX_KEYS) throw new Error("Filter IN harus berisi 1–500 nilai.");
       clauses.push(q + " IN (" + filter.value.map(() => "?").join(",") + ")");
-      args.push(...filter.value.map(v => typeof v === "boolean" ? (v ? 1 : 0) : v));
+      args.push(...filter.value.map(v => typeof v === "boolean" ? db.boolean(v) : v));
     } else if (op === "is" && filter.value === null) {
       clauses.push(q + " IS NULL");
     } else if (op === "is" && typeof filter.value === "boolean") {
-      clauses.push(q + " IS ?");
-      args.push(filter.value ? 1 : 0);
-    } else if (["eq","neq","gt","gte","lt","lte","like","ilike"].includes(op)) {
-      const sqlOp = {eq:"=",neq:"<>",gt:">",gte:">=",lt:"<",lte:"<=",like:"LIKE",ilike:"LIKE"}[op];
+      clauses.push(q + " = ?");
+      args.push(db.boolean(filter.value));
+    } else if (op === "ilike") {
+      // lower() is supported by both SQLite and PostgreSQL-compatible backends.
+      clauses.push("lower(" + q + ") LIKE lower(?)");
+      args.push(filter.value);
+    } else if (["eq","neq","gt","gte","lt","lte","like"].includes(op)) {
+      const sqlOp = {eq:"=",neq:"<>",gt:">",gte:">=",lt:"<",lte:"<=",like:"LIKE"}[op];
       clauses.push(q + " " + sqlOp + " ?");
-      args.push(typeof filter.value === "boolean" ? (filter.value ? 1 : 0) : filter.value);
+      args.push(typeof filter.value === "boolean" ? db.boolean(filter.value) : filter.value);
     } else {
       throw new Error("Operator filter tidak didukung: " + op);
     }
@@ -209,7 +213,7 @@ async function readRows(ctx, table, body) {
   if (!Array.isArray(selected) || !selected.length || selected.some(c => !columns.includes(c))) {
     throw new Error("Daftar kolom tidak valid.");
   }
-  const filter = whereClause(body.filters, columns, ctx.profile.owner_id);
+  const filter = whereClause(body.filters, columns, ctx.profile.owner_id, ctx.db);
   if (isSyncTable && ctx.profile.role !== "OWNER") {
     const visibleTables = Object.entries(TABLES)
       .filter(([, definition]) => definition[1].some(module => ctx.profile.allowed_modules.includes(module)))
@@ -257,20 +261,13 @@ async function recordChange(ctx, table, pkValue, operation) {
   const stamp = new Date().toISOString();
   const ownerId = ctx.profile.owner_id;
   const key = String(pkValue);
-  // New rows use SQLite's INTEGER PRIMARY KEY allocation. On a repeated change
-  // to the same row, move its cursor ID forward while retaining one row per key.
-  await ctx.db.execute({
-    sql: `INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at)
-          VALUES(?,?,?,?,?)
-          ON CONFLICT(owner_id,table_name,pk_value) DO UPDATE SET
-            id=(SELECT COALESCE(MAX(id),0)+1 FROM v95_sync_changes),
-            operation=excluded.operation, changed_at=excluded.changed_at`,
-    args: [ownerId,table,key,operation,stamp]
-  });
-  await ctx.db.execute({
-    sql: "INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
-    args: [ownerId,table,key,operation,stamp]
-  });
+  // Replace the sync cursor row in one write transaction. The generated primary
+  // key advances naturally, avoiding a race-prone manual MAX(id)+1 calculation.
+  await ctx.db.batch([
+    {sql:"DELETE FROM v95_sync_changes WHERE owner_id=? AND table_name=? AND pk_value=?",args:[ownerId,table,key]},
+    {sql:"INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",args:[ownerId,table,key,operation,stamp]},
+    {sql:"INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",args:[ownerId,table,key,operation,stamp]}
+  ], "write");
 }
 
 async function reorderCustomerAssignments(ctx) {
@@ -284,8 +281,9 @@ async function reorderCustomerAssignments(ctx) {
   const minggu = "lower(trim(COALESCE(a.minggu,'')))";
   const nukRaw = "replace(upper(trim(COALESCE(NULLIF(trim(a.nuk),''),NULLIF(trim(c.nuk),''),''))),' ','')";
   const nuk = "CASE " + nukRaw + " WHEN '1' THEN '1-1' WHEN '2' THEN '2-2' ELSE " + nukRaw + " END";
-  const hp = "CASE WHEN trim(COALESCE(a.hp,'')) GLOB '[0-9]*' THEN CAST(trim(a.hp) AS INTEGER) ELSE 999 END";
-  const weekRank = "CASE WHEN " + minggu + " GLOB 'p[0-9]*' THEN CAST(substr(" + minggu + ",2) AS INTEGER) WHEN " + minggu + " GLOB '[0-9]*' THEN CAST(" + minggu + " AS INTEGER) ELSE 999 END";
+  const hpValue = "trim(COALESCE(a.hp,''))";
+  const hp = "CASE " + hpValue + " WHEN '1' THEN 1 WHEN '2' THEN 2 WHEN '3' THEN 3 WHEN '4' THEN 4 WHEN '5' THEN 5 WHEN '6' THEN 6 ELSE 999 END";
+  const weekRank = "CASE " + minggu + " WHEN 'p1' THEN 1 WHEN '1' THEN 1 WHEN 'p2' THEN 2 WHEN '2' THEN 2 WHEN 'p3' THEN 3 WHEN '3' THEN 3 WHEN 'p4' THEN 4 WHEN '4' THEN 4 ELSE 999 END";
   const nukRank = "CASE " + nuk + " WHEN '1-1-1-1' THEN 1 WHEN '2-2-2-2' THEN 2 WHEN '1-1' THEN 3 WHEN '2-2' THEN 4 ELSE 9 END";
   const orderBy = [
     "CASE " + depo + " WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 WHEN '2751-PWK' THEN 4 ELSE 5 END",
@@ -319,7 +317,7 @@ async function reorderCustomerAssignments(ctx) {
       " SELECT a.assignment_id, ROW_NUMBER() OVER (ORDER BY " + orderBy + ") AS sort_rank" +
       " FROM assignments a" +
       " LEFT JOIN customers c ON c.owner_id=a.owner_id AND c.customer_code=a.customer_code" +
-      " LEFT JOIN sales s ON s.owner_id=a.owner_id AND s.da_code=a.da_code COLLATE NOCASE" +
+      " LEFT JOIN sales s ON s.owner_id=a.owner_id AND lower(trim(s.da_code))=lower(trim(a.da_code))" +
       " WHERE a.owner_id=?" +
       ") UPDATE assignments SET customer_sort_order=(" +
       " SELECT ranked.sort_rank FROM ranked WHERE ranked.assignment_id=assignments.assignment_id" +
@@ -336,6 +334,11 @@ async function reorderCustomerAssignments(ctx) {
   return {count:total,sync_id:Number(marker.rows?.[0]?.id || 0),column:"customer_sort_order"};
 }
 
+function encodeDatabaseValue(db, value) {
+  if (typeof value === "boolean") return db.boolean(value);
+  if (Array.isArray(value) || (value && typeof value === "object")) return JSON.stringify(value);
+  return value;
+}
 async function upsertRows(ctx, table, rows, options = {}) {
   if (!TABLES[table] || PRIVATE_TABLES.has(table)) throw new Error("Tabel tidak tersedia untuk penulisan umum.");
   if (!canAccess(ctx.profile, table)) throw Object.assign(new Error("Tidak memiliki hak tulis untuk tabel ini."), {status:403});
@@ -377,7 +380,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
       throw new Error("Nilai kunci konflik upsert wajib disertakan.");
     }
     if (mode === "insert" && keys.length === 1 && keys[0] === "owner_id") throw new Error("Data kosong tidak dapat disimpan.");
-    const values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
+    const values = keys.map(k => encodeDatabaseValue(ctx.db,row[k]));
     let sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")";
     if (mode === "upsert") {
       const mutable = keys.filter(k => !conflictCols.includes(k) && k !== "owner_id");
@@ -418,8 +421,8 @@ async function updateWhere(ctx, table, values, filters) {
   if (!keys.length || keys.some(k => !columns.includes(k) || k === "owner_id" || k === TABLES[table][0])) {
     throw new Error("Kolom perubahan tidak valid.");
   }
-  const filter = whereClause(filters, columns, ctx.profile.owner_id);
-  const valuesArgs = keys.map(k => typeof values[k] === "boolean" ? (values[k] ? 1 : 0) : (Array.isArray(values[k]) || (values[k] && typeof values[k] === "object") ? JSON.stringify(values[k]) : values[k]));
+  const filter = whereClause(filters, columns, ctx.profile.owner_id, ctx.db);
+  const valuesArgs = keys.map(k => encodeDatabaseValue(ctx.db,values[k]));
   const sql = "UPDATE " + quote(table) + " SET " + keys.map(k => quote(k) + "=?").join(",") +
     " WHERE " + filter.where + " RETURNING *";
   const result = await ctx.db.execute({sql:sql,args:[...valuesArgs,...filter.args]});
@@ -485,7 +488,7 @@ async function saveAdminUser(ctx, env, args) {
            role=excluded.role,allowed_modules=excluded.allowed_modules,is_active=excluded.is_active,updated_at=CURRENT_TIMESTAMP
          WHERE v95_user_access.owner_id=excluded.owner_id
          RETURNING user_id,owner_id,email,display_name,role,allowed_modules,is_active`,
-    args:[userId,ctx.profile.owner_id,actualEmail,displayName,role,JSON.stringify(modules),active?1:0]
+    args:[userId,ctx.profile.owner_id,actualEmail,displayName,role,JSON.stringify(modules),ctx.db.boolean(active)]
   });
   if (!result.rows[0]) throw new Error("Hak akses tidak tersimpan. Periksa kepemilikan tenant.");
   return {...result.rows[0],allowed_modules:parseModules(result.rows[0].allowed_modules),is_active:!!result.rows[0].is_active};
@@ -513,9 +516,11 @@ export default {
       return new Response(null,{status:204,headers:headers});
     }
     if (path === "/health" && request.method === "GET") {
+      let db = null;
       try {
-        await database(env).execute("SELECT 1");
-        return send({ok:true,service:"customerstudio-v95-api",database:"connected"});
+        db = await database(env);
+        await db.ping();
+        return send({ok:true,service:"customerstudio-v95-api",database:"connected",backend:db.kind});
       } catch (_) {
         return send({ok:false,error:"Database belum dapat dihubungi."},503);
       }
