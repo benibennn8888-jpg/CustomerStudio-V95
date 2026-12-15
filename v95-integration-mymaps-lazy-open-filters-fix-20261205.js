@@ -5718,7 +5718,7 @@ init();
     if(!banner){
       banner=document.createElement('div');banner.id='v95OfflineBanner';
       banner.style.cssText='position:sticky;top:0;z-index:9998;padding:7px 12px;text-align:center;background:#fff2cc;color:#744b00;border-bottom:1px solid #e5c56c;font:600 12px/1.4 system-ui,sans-serif';
-      const label=document.createElement('span');label.textContent='MODE OFFLINE · perubahan disimpan di komputer ini';
+      const label=document.createElement('span');label.textContent='MODE OFFLINE · database inti lokal · layanan yang masih bergantung pada cloud tidak tersedia';
       const back=document.createElement('button');back.type='button';back.textContent='Kembali ke Mode Online';back.style.cssText='margin-left:12px;padding:5px 10px;border:1px solid #9a7b35;border-radius:7px;background:#fff;color:#5b4510;font-weight:700;cursor:pointer';
       back.addEventListener('click',()=>{
         const ok=confirm('Kembali ke Mode Online? Perubahan lokal tetap disimpan di IndexedDB dan akan diproses melalui sinkronisasi setelah aplikasi berhasil terhubung kembali. Lanjutkan?');
@@ -5728,7 +5728,7 @@ init();
     }
     banner.hidden=false;
     const status=document.getElementById('dbStatus');if(status)status.textContent='MODE OFFLINE · SQLite lokal aktif · '+Number(pending||0).toLocaleString('id-ID')+' perubahan menunggu sinkronisasi';
-    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Semua proses database berjalan pada SQLite lokal dan tersimpan ke IndexedDB. Sinkronisasi cloud/realtime ditahan. Gunakan “Kembali ke Mode Online” saat siap menyambungkan kembali.';
+    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Database inti berjalan pada SQLite lokal dan tersimpan ke IndexedDB. Akses Worker/Turso dan Supabase REST ditahan; fitur tambahan yang belum memiliki tabel lokal (misalnya arsip survey/foto dan beberapa form cloud) belum dapat digunakan Offline. Gunakan “Kembali ke Mode Online” untuk menyambungkan kembali.';
     for(const id of ['v95SyncNow','v95RefreshData']){const button=document.getElementById(id);if(button)button.disabled=true;}
     const backup=document.getElementById('backupBtn');if(backup)backup.disabled=!db;
     const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=!db;
@@ -5743,6 +5743,29 @@ init();
   const originalStartRealtimeSync=v95StartRealtimeSync;
   const originalRefreshCloudDatabase=v95RefreshCloudDatabase;
   const originalRetryTursoBaseline=v95RetryTursoBaseline;
+  const originalWindowFetch=window.fetch.bind(window);
+  let offlineNetworkGuardInstalled=false;
+  function installOfflineNetworkGuard(){
+    if(offlineNetworkGuardInstalled)return;
+    offlineNetworkGuardInstalled=true;
+    window.fetch=function(input,init){
+      let url='';
+      try{url=new URL((typeof Request!=='undefined'&&input instanceof Request)?input.url:String(input),window.location.href).href;}catch(_){url=String(input||'');}
+      const lower=url.toLowerCase();
+      let workerBase=String(V95_CFG.TURSO_WORKER_URL||'').toLowerCase();
+      let supabaseBase=String(V95_CFG.SUPABASE_URL||'').toLowerCase();
+      if(workerBase.endsWith('/'))workerBase=workerBase.slice(0,-1);
+      if(supabaseBase.endsWith('/'))supabaseBase=supabaseBase.slice(0,-1);
+      const isWorker=!!workerBase&&lower.startsWith(workerBase);
+      const isSupabaseRest=!!supabaseBase&&lower.startsWith(supabaseBase+'/rest/v1/');
+      if(offlineModeActive&&(isWorker||isSupabaseRest)){
+        window.CDS_V95_OFFLINE_BLOCKED_REQUESTS=Number(window.CDS_V95_OFFLINE_BLOCKED_REQUESTS||0)+1;
+        const message='Permintaan database cloud ditahan karena Mode Offline aktif. Data operasional lokal tidak diubah.';
+        return Promise.resolve(new Response(JSON.stringify({error:message,message,code:'V95_OFFLINE_BLOCKED'}),{status:503,headers:{'Content-Type':'application/json'}}));
+      }
+      return originalWindowFetch(input,init);
+    };
+  }
   v95CanUseCloudActions=function(){return offlineModeActive?false:originalCanUseCloudActions.apply(this,arguments)};
   v95SyncChanges=async function(){if(offlineModeActive)return {offline:true,applied:0};return originalSyncChanges.apply(this,arguments)};
   v95SyncAllPendingChanges=async function(){if(offlineModeActive)throw new Error('Mode Offline aktif. Antrean tetap tersimpan di komputer ini; sinkronkan setelah akses cloud kembali.');return originalSyncAll.apply(this,arguments)};
@@ -5792,6 +5815,8 @@ init();
       if(previousDb&&previousDb!==candidate){try{previousDb.close()}catch(_){}}
       candidate=null;
       offlineModeActive=true;window.CDS_V95_OFFLINE_MODE=true;window.CDS_V95_OFFLINE_PROFILE=profile;
+      window.CDS_V95_OFFLINE_BLOCKED_REQUESTS=0;
+      installOfflineNetworkGuard();
       v95CloudReady=false;v95Hydrating=true;v95StandaloneRoutePlannerOnly=false;window.v95RoutePlannerStandaloneOnly=false;
       afterOpen();
       v95Hydrating=false;v95CloudReady=true;
