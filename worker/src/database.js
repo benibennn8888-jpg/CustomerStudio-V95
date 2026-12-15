@@ -40,7 +40,8 @@ export async function database(env) {
       await client.connect();
       return createPostgresAdapter(client);
     } catch (error) {
-      try { await client.end(); } catch (_) {}
+      // Request-scoped clients are garbage-collected with the failed invocation.
+      // Hyperdrive manages the underlying origin connection pool.
       throw error;
     }
   }
