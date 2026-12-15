@@ -50,9 +50,10 @@ Status: audit and preparation only. This document does not change production beh
 - RU/latency/load measurements using representative data and real workflows.
 
 ## Immediate next work
-- Complete SQL/API audit and inventory all direct Supabase database calls.
-- Add adapter contract and automated compatibility tests without changing production routing.
-- Only then implement PostgreSQL/TiDB adapter and staging migration.
+- Complete the Worker SQL/API audit and verify all bridge operations and endpoint authorization against a live staging database.
+- Obtain the authoritative Turso schema and a complete, integrity-checked export.
+- Generate and review TiDB DDL from that verified schema; do not infer the cloud schema from the local cache schema.
+- Run end-to-end CRUD, sync, role-scope, and module tests against the staging TiDB endpoint.
 
 ## Explicitly out of scope for this preparation branch
 - No production Worker deployment.
