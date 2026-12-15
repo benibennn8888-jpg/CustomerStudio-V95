@@ -510,7 +510,7 @@ body.dark #lpdPage .lpd-table thead th{
 #customerClearPanel .customer-clear-danger{background:#b42318!important;color:#fff!important;border:1px solid #b42318!important}
 #customerClearPanel .customer-clear-danger:disabled{opacity:.45;cursor:not-allowed}
 /* V95 online mode: the authoritative database is loaded from Supabase after login. */
-#openDbBtn,#restoreBtn{display:none!important}
+#openDbBtn{display:none!important}
 @media(max-width:760px){#salesAddDaPanel .sales-add-defaults{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #salesNamePreview table{min-width:1000px;width:100%;border-collapse:separate;border-spacing:0}
 #salesNamePreview th{position:sticky;top:0;background:#eef2f8!important;color:#25324a;z-index:2}
@@ -9993,7 +9993,7 @@ lpdBind();
 if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:',e)}}
 })();
 </script>
-<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261213-cross-device-sync-6"></script>
+<script src="v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261215-offline-mode-ready-1"></script>
 <script src="v95-integration-dwk-report-20261205.js?v=20261214-dwk-point2-auto-notes-1"></script>
 <script src="v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1"></script>
 <script src="v95-integration-multifilter-input-20261208.js?v=20261210-v20-11-rkp-depot-performance"></script>
@@ -10346,7 +10346,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 </script>
 
 <!-- Turso Worker bridge is integrated into the active V95 bundle; do not load the duplicate global integration script. -->
-<script src="v95-integration.js?v=20261215-offline-click-feedback-1"></script>
+<!-- Offline mode and SQLite backup are installed by the single active V95 integration bundle above. -->
 <script src="v95-integration-user-access-20261211.js?v=20261211-v95-dwk-access-module-2"></script>
 <script src="v95-integration-instant-ready-20261214.js?v=20261214-customer-filter-auto-warm-sort-persist-1"></script>
 <script src="v95-integration-android-performance-20261214.js?v=20261214-android-nav-survey-2"></script>
