@@ -107,21 +107,27 @@ Browser yang sudah memakai cache Turso sebelum penambahan tabel Master Kecamatan
 - Branch ini tidak mengubah `main` sampai PR digabungkan; baseline V95 dipertahankan sebagai basis perubahan.
 
 
-## Tahap migrasi TiDB Cloud melalui Cloudflare Hyperdrive
+## Migrasi TiDB Cloud melalui Cloudflare Hyperdrive
 
-> Status: tahap uji koneksi terisolasi. Endpoint CRUD utama masih memakai Turso dan belum dialihkan.
+Status: koneksi Hyperdrive sudah berhasil diuji melalui Version URL. Worker branch ini kini memakai driver `pg` untuk operasi data utama; jalur aplikasi V95 tidak memakai driver Turso pada branch ini.
 
-1. Buat konfigurasi Hyperdrive Cloudflare yang menunjuk ke database TiDB PostgreSQL-compatible yang sudah dibuat.
-2. Tambahkan binding bernama `HYPERDRIVE` pada Worker `customerstudio-v95-api`, Production, dengan konfigurasi Hyperdrive tersebut.
-3. Pastikan paket Worker menggunakan `pg` versi minimal 8.16.3 dan kompatibilitas Node.js aktif.
-4. Setelah kode uji ini di-deploy ke Worker staging terlebih dahulu, buka:
-   `https://<worker-staging>.workers.dev/health/tidb`
-   Hasil sukses harus memuat `ok: true`, `database: "tidb"`, serta nama database dan user. Jangan kirim password atau connection string ke chat.
-5. Baru setelah uji koneksi lolos, tahap berikutnya adalah membuat skema PostgreSQL/TiDB dan menguji CRUD per tabel. Endpoint aplikasi utama tidak dialihkan sebelum seluruh pengujian lulus.
+### Struktur database
+- Skrip bootstrap dibuat dari schema SQLite V95 yang lolos `PRAGMA integrity_check = ok`.
+- Skrip berisi 35 tabel dan 81 indeks.
+- Skrip menambahkan hanya dua record `v95_user_access` (Owner dan pengguna yang terdaftar) agar login tidak kehilangan pemetaan tenant/role.
+- Data pelanggan, assignment, transaksi, foto, dan antrean `v95_sync_changes` lama tidak disalin dalam bootstrap ini.
+- Jalankan file hasil bootstrap pada database `customerstudio` dari psql. Setelah itu, verifikasi lewat `GET /health/tidb/schema`; hasil sukses harus menunjukkan 35 tabel dan `missing_tables: []`.
 
-### Catatan keamanan dan kompatibilitas
+### Backend Worker
+- Autentikasi tetap diverifikasi melalui Supabase Auth.
+- Operasi SQL data aplikasi diteruskan melalui `HYPERDRIVE.connectionString` menggunakan driver `pg`.
+- Parameter `?` dari adapter lama diterjemahkan menjadi parameter PostgreSQL `$1, $2, ...`.
+- Pemeriksaan kolom `PRAGMA table_info` diganti dengan `information_schema.columns`.
+- Sintaks SQLite `GLOB` dan `COLLATE NOCASE` pada aturan urutan customer sudah diganti dengan ekspresi PostgreSQL.
+- Setiap request membuka dan menutup client; Hyperdrive mengelola pool koneksi di sisi Cloudflare.
 
-- Browser tidak pernah menerima kredensial database; koneksi hanya dari Worker melalui binding Hyperdrive.
-- Jangan memasukkan connection string atau password ke `wrangler.toml`, file frontend, atau Git.
-- Jangan hapus secret Turso atau mengganti endpoint frontend saat tahap uji koneksi.
-- TiDB PostgreSQL-compatible tetap perlu diuji untuk tipe data, indeks, constraint, dan sintaks yang dipakai aplikasi. Keberhasilan koneksi saja belum berarti seluruh API V95 sudah kompatibel.
+### Batasan dan pengamanan
+- Branch ini untuk staging dan belum boleh dipromosikan ke Production sebelum operasi baca/tulis, login, modul, serta sinkronisasi diuji.
+- TiDB Cloud Starter PostgreSQL compatibility masih public preview; validasi fitur SQL aplikasi tetap wajib dilakukan sebelum penggunaan produksi.
+- Jangan hapus secret Turso pada Worker produksi sampai cutover selesai dan tervalidasi.
+- `customer_photos` tetap hanya menyimpan metadata/Drive ID; file foto fisik tetap berada di Google Drive.
