@@ -8,7 +8,7 @@
 - Use a staging TiDB database with a separate test dataset first.
 
 ## Implemented preparation
-- Worker database operations use a common adapter contract: `execute`, `batch`, `getColumns`, `ping`, and `close`.
+- Worker database operations use a common adapter contract: `execute`, `batch`, `getColumns`, `ping`, and `boolean` value normalization. The PostgreSQL adapter's optional `close` is intentionally a no-op because Hyperdrive manages request cleanup.
 - Default/production adapter remains libSQL.
 - PostgreSQL adapter uses `pg` and a request-scoped client through the Hyperdrive binding.
 - SQL placeholder conversion supports the current Worker positional `?` bindings and changes them to PostgreSQL `$1..`.
