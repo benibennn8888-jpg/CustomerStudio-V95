@@ -21,7 +21,7 @@ from urllib.parse import quote
 def readonly_uri(path: Path) -> str:
     # SQLite URI paths use forward slashes; keep the Windows drive colon.
     normalized = path.resolve().as_posix()
-    return "file:" + quote(normalized, safe="/:") + "?mode=ro"
+    return path.resolve().as_uri() + "?mode=ro"
 
 
 def quote_ident(name: str) -> str:
@@ -159,6 +159,7 @@ def main() -> int:
 
         # The .db-wal sidecar, when present, stays next to the .db while SQLite
         # reads the source. VACUUM INTO folds the snapshot + WAL into one file.
+        output.parent.mkdir(parents=True, exist_ok=True)
         source_connection = open_readonly(source)
         try:
             escaped_output = str(output).replace("'", "''")
@@ -189,7 +190,8 @@ def main() -> int:
         print(f"File bersih: {output}")
         print(f"Manifest: {report_path}")
     except Exception as error:
-        report.setdefault("status", "failed")
+        if report.get("status") == "checking":
+            report["status"] = "failed"
         report["error"] = str(error)
         print("STATUS: FAILED")
         print(str(error), file=sys.stderr)
