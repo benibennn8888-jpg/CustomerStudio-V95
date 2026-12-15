@@ -1,5 +1,5 @@
 /* CustomerStudio V95 app-shell cache for browsers that have previously opened the app. */
-const V95_CACHE = 'customerstudio-v95-shell-v4';
+const V95_CACHE = 'customerstudio-v95-shell-v5';
 const V95_APP_FILES = [
   './','./index.html','./v95-config.js',
   './v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261213-cross-device-sync-6',
@@ -12,7 +12,7 @@ const V95_APP_FILES = [
   './v95-integration-route-planner-20261211.js?v=20261211-v20-12-20-dbll-traffic-tobe-post-switch',
   './v95-integration-v20-11-performance.js?v=20261212-v20-11-restore-survey-list-1',
   './v95-integration-master-kecamatan-20261210.js?v=20261211-v20-12-26-kecamatan-lookup-api',
-  './v95-integration.js?v=20261215-offline-session-fallback-1',
+  './v95-integration.js?v=20261215-offline-static-login-1',
   './v95-integration-user-access-20261211.js?v=20261211-v95-dwk-access-module-2',
   './v95-integration-instant-ready-20261214.js?v=20261214-customer-filter-auto-warm-sort-persist-1',
   './v95-integration-android-performance-20261214.js?v=20261214-android-nav-survey-2'
