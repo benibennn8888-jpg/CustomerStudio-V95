@@ -86,21 +86,15 @@ export function createPostgresAdapter(pool) {
 
     async batch(statements, mode = "write") {
       if (!Array.isArray(statements) || !statements.length) return [];
-      if (typeof pool.connect !== "function") {
-        throw new Error("Pool PostgreSQL tidak mendukung transaksi batch.");
-      }
-      const client = await pool.connect();
+      await pool.query(mode === "read" ? "BEGIN READ ONLY" : "BEGIN");
       try {
-        await client.query(mode === "read" ? "BEGIN READ ONLY" : "BEGIN");
         const results = [];
-        for (const statement of statements) results.push(await executeWith(client, statement));
-        await client.query("COMMIT");
+        for (const statement of statements) results.push(await executeWith(pool, statement));
+        await pool.query("COMMIT");
         return results;
       } catch (error) {
-        try { await client.query("ROLLBACK"); } catch (_) {}
+        try { await pool.query("ROLLBACK"); } catch (_) {}
         throw error;
-      } finally {
-        client.release();
       }
     },
 
