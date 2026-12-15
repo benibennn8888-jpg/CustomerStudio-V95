@@ -3200,38 +3200,64 @@ v95Init();
     const note=card.querySelector('p');if(note)note.textContent='Backup berisi database SQLite aktif. Foto yang tersimpan di Google Drive tidak termasuk file database.';
   }
 
+  async function getCurrentOfflineSession(){
+    // The password-login callback passes a fresh, verified Supabase session to
+    // v95BootSession before Supabase finishes exposing it through getSession().
+    // Keep that in-memory session as the first fallback for this same login.
+    try{return await getLocalSession()||v95Session||null}catch(_){return v95Session||null}
+  }
   const status=document.getElementById('v95AuthStatus');
   if(status&&!document.getElementById('v95OfflineOpenButton')){
-    const wrap=document.createElement('div');wrap.id='v95OfflineOpenWrap';wrap.style.cssText='display:none;margin-top:12px;padding-top:12px;border-top:1px solid #d8dee8';
+    const wrap=document.createElement('div');wrap.id='v95OfflineOpenWrap';wrap.style.cssText='display:block;margin-top:12px;padding-top:12px;border-top:1px solid #d8dee8';
     const button=document.createElement('button');button.type='button';button.id='v95OfflineOpenButton';
     button.textContent='Buka Mode Offline · Database terakhir di komputer ini';button.style.cssText='width:100%;background:#6b7280;border-color:#6b7280';
     const hint=document.createElement('div');hint.id='v95OfflineOpenHint';hint.className='small muted';hint.style.cssText='margin-top:7px;line-height:1.5';
-    hint.textContent='Memakai sesi Supabase dan cache lokal dari browser ini. Verifikasi akses offline berlaku maksimal 30 hari.';
+    hint.textContent='Periksa sesi akun dan database lokal dari komputer ini. Tidak mengubah atau menghapus cache.';
     wrap.append(button,hint);status.insertAdjacentElement('afterend',wrap);
     button.addEventListener('click',async()=>{
       button.disabled=true;button.textContent='Memeriksa database lokal…';
-      try{const session=await getLocalSession();if(!session)throw new Error('Sesi Supabase lokal tidak ditemukan. Login online terlebih dahulu.');await openOffline(session)}
-      catch(e){v95SetAuthStatus(e.message||String(e),true)}
-      finally{button.disabled=false;button.textContent='Buka Mode Offline · Database terakhir di komputer ini';refreshOfflineButton().catch(()=>{})}
+      try{
+        const session=await getCurrentOfflineSession();
+        if(!session)throw new Error('Sesi Supabase belum ditemukan. Login online terlebih dahulu; setelah login gagal karena BLOCKED, tekan tombol ini lagi.');
+        await openOffline(session);
+      }catch(e){
+        v95SetAuthStatus('Mode Offline belum dapat dibuka: '+(e.message||String(e)),true);
+        try{await refreshOfflineButton()}catch(_){}
+      }finally{
+        button.disabled=false;
+        button.textContent='Buka Mode Offline · Database terakhir di komputer ini';
+      }
     });
   }
   async function refreshOfflineButton(){
     const wrap=document.getElementById('v95OfflineOpenWrap');if(!wrap)return;
+    wrap.style.display='block';
+    const hint=document.getElementById('v95OfflineOpenHint');
     try{
-      const session=await getLocalSession(),id=String(session?.user?.id||'');
+      const session=await getCurrentOfflineSession(),id=String(session?.user?.id||'');
+      const owner=cacheOwner(),ownerMatches=!!id&&owner===id;
       const record=id?cachedAccess(id):null;
       const legacyAt=legacyVerifiedAt();
-      const hasVerifiedAccess=!!record||!!legacyAt;
-      const saved=id&&cacheOwner()===id&&hasVerifiedAccess&&typeof idbGet==='function'?await idbGet():null;
-      const present=!!(saved&&(saved.byteLength||saved.length));
-      wrap.style.display=present?'block':'none';
-      if(present){
-        const hint=document.getElementById('v95OfflineOpenHint');
-        const stamp=record?.verified_at||legacyAt;
-        if(hint)hint.textContent='Database lokal dan sesi akun yang sama ditemukan. Verifikasi terakhir '+new Date(stamp).toLocaleDateString('id-ID')+'. '+(record?'Hak modul tersimpan secara lokal.':'Cache berasal dari versi lama; mode offline akan mengunci Manajemen User dan memakai akses operasional lokal.')+' Database hanya tersedia pada browser dan alamat aplikasi yang sama.';
+      const stamp=record?.verified_at||legacyAt;
+      let saved=null,dbError='';
+      if(ownerMatches&&typeof idbGet==='function'){
+        try{saved=await idbGet()}catch(e){dbError=e.message||String(e)}
       }
-    }catch(_){wrap.style.display='none'}
+      const bytes=saved?(saved.byteLength||saved.length||saved.buffer?.byteLength||0):0;
+      const hasDb=bytes>0;
+      const verified=!!stamp;
+      if(hint){
+        if(!id)hint.textContent='Tombol tersedia. Login dahulu dengan akun Supabase pada browser ini, lalu tekan tombol ini untuk memeriksa cache lokal.';
+        else if(!ownerMatches)hint.textContent='Sesi akun ditemukan, tetapi penanda pemilik cache lokal tidak cocok. Cache tidak akan dibuka agar data akun lain tidak terbaca.';
+        else if(!hasDb)hint.textContent=dbError?'Cache IndexedDB tidak dapat dibaca: '+dbError:'Akun cocok, tetapi snapshot SQLite belum ditemukan di IndexedDB browser ini.';
+        else if(!verified)hint.textContent='Snapshot SQLite ditemukan ('+(bytes/1048576).toFixed(1)+' MB), tetapi penanda verifikasi akses terakhir tidak ditemukan atau sudah lebih dari 30 hari. Login online diperlukan untuk memperbarui verifikasi.';
+        else hint.textContent='Sesi dan snapshot SQLite cocok ('+(bytes/1048576).toFixed(1)+' MB). Verifikasi terakhir '+new Date(stamp).toLocaleString('id-ID')+'. Tekan tombol untuk membuka Mode Offline.';
+      }
+    }catch(error){
+      if(hint)hint.textContent='Pemeriksaan lokal gagal: '+(error.message||String(error))+'. Cache browser tidak dihapus.';
+    }
   }
+  window.v95RefreshOfflineEntry=refreshOfflineButton;
   refreshOfflineButton().catch(()=>{});
 
   // A cloud access RPC can fail before the normal UI is made ready.
