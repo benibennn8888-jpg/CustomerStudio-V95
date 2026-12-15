@@ -89,27 +89,41 @@ function parseModules(value) {
 async function getContext(request, env) {
   const verified = await verifyUser(request, env);
   if (verified.error) return verified;
+
   const db = await database(env);
-  const result = await db.execute({
-    sql:"SELECT user_id,owner_id,email,display_name,role,allowed_modules,is_active FROM v95_user_access WHERE user_id=? LIMIT 1",
-    args:[verified.user.id]
-  });
-  const row = result.rows[0];
-  if (!row || !(row.is_active === 1 || row.is_active === true)) return {error:"Akun belum terdaftar atau sudah dinonaktifkan.",status:403};
-  if (!row.owner_id) return {error:"Profil akun tidak memiliki owner_id.",status:403};
-  return {
-    db:db,
-    user:verified.user,
-    profile:{
-      user_id:String(row.user_id),
-      owner_id:String(row.owner_id),
-      email:row.email || verified.user.email || "",
-      display_name:row.display_name || "",
-      role:String(row.role || "USER").toUpperCase(),
-      allowed_modules:parseModules(row.allowed_modules),
-      is_active:true
+  try {
+    const result = await db.execute({
+      sql:"SELECT user_id,owner_id,email,display_name,role,allowed_modules,is_active FROM v95_user_access WHERE user_id=? LIMIT 1",
+      args:[verified.user.id]
+    });
+    const row = result.rows[0];
+    // Return db with authorization errors so the outer fetch finally block
+    // can close a request-scoped PostgreSQL client.
+    if (!row || !(row.is_active === 1 || row.is_active === true)) {
+      return {db,error:"Akun belum terdaftar atau sudah dinonaktifkan.",status:403};
     }
-  };
+    if (!row.owner_id) {
+      return {db,error:"Profil akun tidak memiliki owner_id.",status:403};
+    }
+    return {
+      db:db,
+      user:verified.user,
+      profile:{
+        user_id:String(row.user_id),
+        owner_id:String(row.owner_id),
+        email:row.email || verified.user.email || "",
+        display_name:row.display_name || "",
+        role:String(row.role || "USER").toUpperCase(),
+        allowed_modules:parseModules(row.allowed_modules),
+        is_active:true
+      }
+    };
+  } catch (error) {
+    if (db.kind === "postgres") {
+      try { await db.close(); } catch (_) {}
+    }
+    throw error;
+  }
 }
 function isManager(profile) { return profile.role === "OWNER" || profile.role === "ADMIN"; }
 function canAccess(profile, table) {
