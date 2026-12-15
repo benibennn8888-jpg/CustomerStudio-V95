@@ -1,4 +1,3 @@
-import { createClient } from "@libsql/client/web";
 
 const TABLES = {
   app_settings: ["setting_key", ["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan"]],
@@ -38,7 +37,6 @@ const TABLES = {
 const PRIVATE_TABLES = new Set(["v95_user_access","v95_change_log","v95_sync_changes"]);
 const VALID_MODULES = new Set(["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","masterAspPage","masterKecamatanPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan","about"]);
 const MAX_LIMIT = 1000, MAX_ROWS = 100, MAX_KEYS = 500;
-let dbClient, dbKey = "";
 
 const quote = s => '"' + String(s).replaceAll('"','""') + '"';
 const json = (value, status, headers) => new Response(JSON.stringify(value), {
@@ -58,16 +56,43 @@ function cors(request, env) {
   else if (allowed.includes(origin)) headers["access-control-allow-origin"] = origin;
   return headers;
 }
-function database(env) {
-  const url = env.TURSO_URL || env.TURSO_DATABASE_URL;
-  const token = env.TURSO_AUTH_TOKEN;
-  if (!url || !token) throw new Error("Secret Turso Worker belum lengkap.");
-  const key = url + "|" + token.slice(0,12);
-  if (!dbClient || key !== dbKey) {
-    dbClient = createClient({url:url, authToken:token});
-    dbKey = key;
+async function database(env) {
+  if (!env.HYPERDRIVE?.connectionString) {
+    throw new Error("Binding HYPERDRIVE belum tersedia pada Worker.");
   }
-  return dbClient;
+  const { Client } = await import("pg");
+  const client = new Client({ connectionString: env.HYPERDRIVE.connectionString });
+  try {
+    await client.connect();
+  } catch (error) {
+    try { await client.end(); } catch (_) {}
+    throw error;
+  }
+  let closed = false;
+  return {
+    async execute(input) {
+      const sql = typeof input === "string" ? input : String(input?.sql || "");
+      const args = typeof input === "string" ? [] : (Array.isArray(input?.args) ? input.args : []);
+      const trimmed = sql.trim();
+      if (trimmed.toUpperCase().startsWith("PRAGMA TABLE_INFO(")) {
+        const table = trimmed.slice("PRAGMA table_info(".length).replace(/[()'"]/g, "");
+        const result = await client.query(
+          "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position",
+          [table]
+        );
+        return { rows: result.rows, rowsAffected: result.rowCount || 0 };
+      }
+      let index = 0;
+      const pgSql = sql.replace(/\?/g, () => "$" + (++index));
+      const result = await client.query(pgSql, args);
+      return { rows: result.rows || [], rowsAffected: result.rowCount || 0 };
+    },
+    async close() {
+      if (closed) return;
+      closed = true;
+      await client.end();
+    }
+  };
 }
 async function readBody(request, maxBytes) {
   const max = maxBytes || 1048576;
@@ -101,14 +126,20 @@ function parseModules(value) {
 async function getContext(request, env) {
   const verified = await verifyUser(request, env);
   if (verified.error) return verified;
-  const db = database(env);
-  const result = await db.execute({
-    sql:"SELECT user_id,owner_id,email,display_name,role,allowed_modules,is_active FROM v95_user_access WHERE user_id=? LIMIT 1",
-    args:[verified.user.id]
-  });
+  const db = await database(env);
+  let result;
+  try {
+    result = await db.execute({
+      sql:"SELECT user_id,owner_id,email,display_name,role,allowed_modules,is_active FROM v95_user_access WHERE user_id=? LIMIT 1",
+      args:[verified.user.id]
+    });
+  } catch (error) {
+    await db.close();
+    throw error;
+  }
   const row = result.rows[0];
-  if (!row || !(row.is_active === 1 || row.is_active === true)) return {error:"Akun belum terdaftar atau sudah dinonaktifkan.",status:403};
-  if (!row.owner_id) return {error:"Profil akun tidak memiliki owner_id.",status:403};
+  if (!row || !(row.is_active === 1 || row.is_active === true)) { await db.close(); return {error:"Akun belum terdaftar atau sudah dinonaktifkan.",status:403}; }
+  if (!row.owner_id) { await db.close(); return {error:"Profil akun tidak memiliki owner_id.",status:403}; }
   return {
     db:db,
     user:verified.user,
@@ -180,10 +211,10 @@ function whereClause(filters, columns, ownerId) {
     } else if (op === "is" && filter.value === null) {
       clauses.push(q + " IS NULL");
     } else if (op === "is" && typeof filter.value === "boolean") {
-      clauses.push(q + " IS ?");
+      clauses.push(q + " = ?");
       args.push(filter.value ? 1 : 0);
     } else if (["eq","neq","gt","gte","lt","lte","like","ilike"].includes(op)) {
-      const sqlOp = {eq:"=",neq:"<>",gt:">",gte:">=",lt:"<",lte:"<=",like:"LIKE",ilike:"LIKE"}[op];
+      const sqlOp = {eq:"=",neq:"<>",gt:">",gte:">=",lt:"<",lte:"<=",like:"LIKE",ilike:"ILIKE"}[op];
       clauses.push(q + " " + sqlOp + " ?");
       args.push(typeof filter.value === "boolean" ? (filter.value ? 1 : 0) : filter.value);
     } else {
@@ -257,20 +288,29 @@ async function recordChange(ctx, table, pkValue, operation) {
   const stamp = new Date().toISOString();
   const ownerId = ctx.profile.owner_id;
   const key = String(pkValue);
-  // New rows use SQLite's INTEGER PRIMARY KEY allocation. On a repeated change
-  // to the same row, move its cursor ID forward while retaining one row per key.
-  await ctx.db.execute({
-    sql: `INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at)
-          VALUES(?,?,?,?,?)
-          ON CONFLICT(owner_id,table_name,pk_value) DO UPDATE SET
-            id=(SELECT COALESCE(MAX(id),0)+1 FROM v95_sync_changes),
-            operation=excluded.operation, changed_at=excluded.changed_at`,
-    args: [ownerId,table,key,operation,stamp]
-  });
-  await ctx.db.execute({
-    sql: "INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
-    args: [ownerId,table,key,operation,stamp]
-  });
+  // Keep cursor replacement and audit logging atomic. If any statement fails,
+  // restore the previous cursor row and do not leave a partial audit record.
+  await ctx.db.execute("BEGIN");
+  try {
+    // Reinsert the existing cursor row so PostgreSQL/TiDB identity allocation
+    // advances naturally and clients receive a new monotonically increasing ID.
+    await ctx.db.execute({
+      sql:"DELETE FROM v95_sync_changes WHERE owner_id=? AND table_name=? AND pk_value=?",
+      args:[ownerId,table,key]
+    });
+    await ctx.db.execute({
+      sql:"INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
+      args:[ownerId,table,key,operation,stamp]
+    });
+    await ctx.db.execute({
+      sql: "INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
+      args: [ownerId,table,key,operation,stamp]
+    });
+    await ctx.db.execute("COMMIT");
+  } catch (error) {
+    try { await ctx.db.execute("ROLLBACK"); } catch (_) {}
+    throw error;
+  }
 }
 
 async function reorderCustomerAssignments(ctx) {
@@ -284,8 +324,8 @@ async function reorderCustomerAssignments(ctx) {
   const minggu = "lower(trim(COALESCE(a.minggu,'')))";
   const nukRaw = "replace(upper(trim(COALESCE(NULLIF(trim(a.nuk),''),NULLIF(trim(c.nuk),''),''))),' ','')";
   const nuk = "CASE " + nukRaw + " WHEN '1' THEN '1-1' WHEN '2' THEN '2-2' ELSE " + nukRaw + " END";
-  const hp = "CASE WHEN trim(COALESCE(a.hp,'')) GLOB '[0-9]*' THEN CAST(trim(a.hp) AS INTEGER) ELSE 999 END";
-  const weekRank = "CASE WHEN " + minggu + " GLOB 'p[0-9]*' THEN CAST(substr(" + minggu + ",2) AS INTEGER) WHEN " + minggu + " GLOB '[0-9]*' THEN CAST(" + minggu + " AS INTEGER) ELSE 999 END";
+  const hp = "CASE WHEN trim(COALESCE(a.hp,'')) ~ '^[0-9]+$' THEN CAST(trim(a.hp) AS INTEGER) ELSE 999 END";
+  const weekRank = "CASE WHEN " + minggu + " ~ '^p[0-9]+' THEN CAST(substr(" + minggu + ",2) AS INTEGER) WHEN " + minggu + " ~ '^[0-9]+' THEN CAST(" + minggu + " AS INTEGER) ELSE 999 END";
   const nukRank = "CASE " + nuk + " WHEN '1-1-1-1' THEN 1 WHEN '2-2-2-2' THEN 2 WHEN '1-1' THEN 3 WHEN '2-2' THEN 4 ELSE 9 END";
   const orderBy = [
     "CASE " + depo + " WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 WHEN '2751-PWK' THEN 4 ELSE 5 END",
@@ -319,7 +359,7 @@ async function reorderCustomerAssignments(ctx) {
       " SELECT a.assignment_id, ROW_NUMBER() OVER (ORDER BY " + orderBy + ") AS sort_rank" +
       " FROM assignments a" +
       " LEFT JOIN customers c ON c.owner_id=a.owner_id AND c.customer_code=a.customer_code" +
-      " LEFT JOIN sales s ON s.owner_id=a.owner_id AND s.da_code=a.da_code COLLATE NOCASE" +
+      " LEFT JOIN sales s ON s.owner_id=a.owner_id AND LOWER(s.da_code)=LOWER(a.da_code)" +
       " WHERE a.owner_id=?" +
       ") UPDATE assignments SET customer_sort_order=(" +
       " SELECT ranked.sort_rank FROM ranked WHERE ranked.assignment_id=assignments.assignment_id" +
@@ -512,17 +552,101 @@ export default {
       if (!headers["access-control-allow-origin"]) return send({error:"Origin tidak diizinkan."},403);
       return new Response(null,{status:204,headers:headers});
     }
-    if (path === "/health" && request.method === "GET") {
+    // TiDB/Hyperdrive health probe; authenticated data requests also use TiDB.
+    if (path === "/health/tidb" && request.method === "GET") {
+      if (!env.HYPERDRIVE?.connectionString) {
+        return send({ok:false,database:"tidb",error:"Binding HYPERDRIVE belum tersedia pada Worker."},503);
+      }
+      let client;
       try {
-        await database(env).execute("SELECT 1");
-        return send({ok:true,service:"customerstudio-v95-api",database:"connected"});
-      } catch (_) {
-        return send({ok:false,error:"Database belum dapat dihubungi."},503);
+        const { Client } = await import("pg");
+        client = new Client({ connectionString: env.HYPERDRIVE.connectionString });
+        await client.connect();
+        const result = await client.query("SELECT current_database() AS database, current_user AS username, version() AS server_version");
+        await client.end();
+        return send({ok:true,service:"customerstudio-v95-api",database:"tidb",connection:"hyperdrive",details:result.rows[0]});
+      } catch (error) {
+        try { await client?.end(); } catch (_) {}
+        console.error("TiDB Hyperdrive probe:", error.message || error);
+        return send({ok:false,database:"tidb",error:"Koneksi TiDB melalui Hyperdrive gagal.",detail:String(error.message || error).slice(0,300)},503);
+      }
+    }
+    if (path === "/health/tidb/compat" && request.method === "GET") {
+      let client;
+      const checks = [];
+      try {
+        if (!env.HYPERDRIVE?.connectionString) throw new Error("Binding HYPERDRIVE belum tersedia.");
+        const { Client } = await import("pg");
+        client = new Client({ connectionString: env.HYPERDRIVE.connectionString });
+        await client.connect();
+        await client.query("BEGIN");
+        await client.query("CREATE TEMP TABLE v95_compat_probe (probe_key TEXT PRIMARY KEY, probe_value TEXT NOT NULL, enabled BOOLEAN NOT NULL DEFAULT FALSE, counter INTEGER NOT NULL DEFAULT 0) ON COMMIT DROP");
+        checks.push("temporary_table");
+        const inserted = await client.query(
+          "INSERT INTO v95_compat_probe(probe_key,probe_value,enabled,counter) VALUES($1,$2,$3,$4) RETURNING probe_key,enabled,counter",
+          ["probe","insert",true,1]
+        );
+        if (inserted.rowCount !== 1 || inserted.rows[0]?.enabled !== true) throw new Error("INSERT/RETURNING atau BOOLEAN tidak kompatibel.");
+        checks.push("insert_returning_boolean");
+        const upserted = await client.query(
+          "INSERT INTO v95_compat_probe(probe_key,probe_value,enabled,counter) VALUES($1,$2,$3,$4) ON CONFLICT(probe_key) DO UPDATE SET probe_value=EXCLUDED.probe_value,counter=EXCLUDED.counter RETURNING probe_value,counter",
+          ["probe","upsert",true,2]
+        );
+        if (upserted.rows[0]?.probe_value !== "upsert" || Number(upserted.rows[0]?.counter) !== 2) throw new Error("UPSERT/EXCLUDED tidak kompatibel.");
+        checks.push("upsert_excluded_returning");
+        const updated = await client.query("UPDATE v95_compat_probe SET counter=counter+1 WHERE probe_key=$1 RETURNING counter",["probe"]);
+        if (Number(updated.rows[0]?.counter) !== 3) throw new Error("UPDATE/RETURNING tidak kompatibel.");
+        checks.push("update_returning");
+        const deleted = await client.query("DELETE FROM v95_compat_probe WHERE probe_key=$1 RETURNING probe_key",["probe"]);
+        if (deleted.rowCount !== 1) throw new Error("DELETE/RETURNING tidak kompatibel.");
+        checks.push("delete_returning");
+        await client.query("ROLLBACK");
+        return send({ok:true,database:"tidb",connection:"hyperdrive",checks,rolled_back:true});
+      } catch (error) {
+        try { await client?.query("ROLLBACK"); } catch (_) {}
+        console.error("TiDB compatibility probe:", error.message || error);
+        return send({ok:false,database:"tidb",error:"Uji kompatibilitas SQL TiDB gagal.",detail:String(error.message || error).slice(0,240),checks},503);
+      } finally {
+        try { await client?.end(); } catch (_) {}
+      }
+    }
+    if (path === "/health" && request.method === "GET") {
+      let db;
+      try {
+        db = await database(env);
+        await db.execute("SELECT 1");
+        return send({ok:true,service:"customerstudio-v95-api",database:"tidb",connection:"hyperdrive"});
+      } catch (error) {
+        return send({ok:false,error:"Database TiDB belum dapat dihubungi.",detail:String(error.message || error).slice(0,240)},503);
+      } finally {
+        try { await db?.close(); } catch (_) {}
+      }
+    }
+    if (path === "/health/tidb/schema" && request.method === "GET") {
+      let client;
+      try {
+        if (!env.HYPERDRIVE?.connectionString) throw new Error("Binding HYPERDRIVE belum tersedia.");
+        const { Client } = await import("pg");
+        client = new Client({ connectionString: env.HYPERDRIVE.connectionString });
+        await client.connect();
+        const result = await client.query(
+          "SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE' ORDER BY table_name"
+        );
+        const expected = ["app_settings","area_cover","assignments","customer_lb_entries","customer_photos","customer_problem_proposals","customer_survey_entries","customer_survey_history","customers","lpd_records","master_kecamatan","move_route_history","pw_area_adjustment_approval","pw_area_history","pw_area_map","pw_exclusions","pw_pw_review","pw_range_settings","pw_records","pw_runs","pw_uploads","sales","sales_name_update_log","traffic_asp","traffic_asp_area","traffic_asp_area_tobe","traffic_asp_tobe","traffic_da_cover","traffic_dbll_sample","traffic_plan_dbll_source","traffic_plan_items","traffic_plans","v95_change_log","v95_sync_changes","v95_user_access"];
+        const found = result.rows.map(row => String(row.table_name));
+        const missing = expected.filter(name => !found.includes(name));
+        return send({ok:missing.length===0,database:"tidb",expected_tables:expected.length,found_tables:found.length,missing_tables:missing});
+      } catch (error) {
+        return send({ok:false,database:"tidb",error:"Pemeriksaan struktur TiDB gagal.",detail:String(error.message || error).slice(0,240)},503);
+      } finally {
+        try { await client?.end(); } catch (_) {}
       }
     }
     if (!path.startsWith("/v1/")) return send({error:"Endpoint tidak ditemukan."},404);
+    let requestDb = null;
     try {
       const ctx = await getContext(request,env);
+      requestDb = ctx.db || null;
       if (ctx.error) return send({error:ctx.error},ctx.status);
       if (path === "/v1/me" && request.method === "GET") return send({user:ctx.profile});
       if (path === "/v1/admin/users" && request.method === "GET") return send({data:await listUsers(ctx)});
@@ -597,6 +721,10 @@ export default {
     } catch (error) {
       console.error("CustomerStudio Worker:",error.message || error);
       return send({error:error.message || "Permintaan gagal."},Number(error.status) || 400);
+    } finally {
+      try { await requestDb?.close(); } catch (closeError) {
+        console.error("TiDB connection close:", closeError.message || closeError);
+      }
     }
   }
 };
