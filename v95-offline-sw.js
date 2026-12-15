@@ -1,0 +1,83 @@
+/* CustomerStudio V95 app-shell cache for browsers that have previously opened the app. */
+const V95_CACHE = 'customerstudio-v95-shell-v2';
+const V95_APP_FILES = [
+  './','./index.html','./v95-config.js',
+  './v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261213-cross-device-sync-6',
+  './v95-integration-dwk-report-20261205.js?v=20261214-dwk-point2-auto-notes-1',
+  './v95-integration-photo-editor-moveroute-20261207.js?v=20261208-photo-editor-aspect-android-1',
+  './v95-integration-multifilter-input-20261208.js?v=20261210-v20-11-rkp-depot-performance',
+  './v95-integration-open-performance-20261208.js?v=20261210-v20-11-rkp-depot-performance',
+  './v95-integration-traffic-kiriman-20261208.js?v=20261211-v20-12-32-route-planner-dbll-tobe-bridge',
+  './v95-integration-master-asp-20261211.js?v=20261212-v20-12-31-safe-cloud-sync',
+  './v95-integration-route-planner-20261211.js?v=20261211-v20-12-20-dbll-traffic-tobe-post-switch',
+  './v95-integration-v20-11-performance.js?v=20261212-v20-11-restore-survey-list-1',
+  './v95-integration-master-kecamatan-20261210.js?v=20261211-v20-12-26-kecamatan-lookup-api',
+  './v95-integration.js?v=20261215-customer-sort-cache-guard-1',
+  './v95-integration-user-access-20261211.js?v=20261211-v95-dwk-access-module-2',
+  './v95-integration-instant-ready-20261214.js?v=20261214-customer-filter-auto-warm-sort-persist-1',
+  './v95-integration-android-performance-20261214.js?v=20261214-android-nav-survey-2'
+];
+const V95_CDN_FILES = [
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',
+  'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
+  'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.16.0/sql-wasm.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.16.0/sql-wasm.wasm',
+  'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
+  'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
+  'https://accounts.google.com/gsi/client'
+];
+async function v95CacheUrl(cache, url, mode='same-origin') {
+  try {
+    const request = new Request(new URL(url, self.registration.scope), {mode,credentials:'omit',cache:'reload'});
+    const response = await fetch(request);
+    if (response && (response.ok || response.type === 'opaque')) await cache.put(request, response);
+  } catch (_) {}
+}
+self.addEventListener('install', event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(V95_CACHE);
+    await Promise.all(V95_APP_FILES.map(path => v95CacheUrl(cache,path,'same-origin')));
+    await Promise.all(V95_CDN_FILES.map(url => v95CacheUrl(cache,url,'no-cors')));
+    await self.skipWaiting();
+  })());
+});
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(key => key.startsWith('customerstudio-v95-shell-') && key !== V95_CACHE).map(key => caches.delete(key)));
+    await self.clients.claim();
+  })());
+});
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  const sameOrigin = url.origin === self.location.origin;
+  const cdnAsset = /(^|\.)(jsdelivr\.net|cdnjs\.cloudflare\.com|unpkg\.com|accounts\.google\.com)$/.test(url.hostname);
+  const localAsset = sameOrigin && /\.(js|css|json|wasm|woff2?|svg)$/i.test(url.pathname);
+  if (request.mode === 'navigate' && sameOrigin) {
+    event.respondWith((async () => {
+      const cache = await caches.open(V95_CACHE);
+      try {
+        const response = await fetch(request);
+        if (response && response.ok) await cache.put(request,response.clone());
+        return response;
+      } catch (_) {
+        return (await cache.match(request)) || (await cache.match(new URL('./',self.registration.scope))) || Response.error();
+      }
+    })());
+    return;
+  }
+  if (!localAsset && !cdnAsset) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(V95_CACHE);
+    const cached = await cache.match(request);
+    try {
+      const response = await fetch(request);
+      if (response && (response.ok || response.type === 'opaque')) await cache.put(request,response.clone());
+      return response;
+    } catch (_) { return cached || Response.error(); }
+  })());
+});
