@@ -48,7 +48,7 @@ Setelah manifest dan file lolos pemeriksaan, kita gunakan struktur database clou
 
 ## 4. Menyiapkan koneksi TiDB ke Cloudflare Hyperdrive
 
-Setelah database TiDB PostgreSQL-compatible Starter tersedia, dari menu **Connect** salin host, port, database, user, dan password. Jangan masukkan connection string ke Git, chat, atau file Worker.
+Setelah database TiDB PostgreSQL-compatible Starter tersedia, dari menu **Connect** salin host, port, database, user, dan password. Jangan masukkan connection string ke Git, chat, atau file Worker. Buat user/password terpisah untuk koneksi Worker bila console menyediakan pengaturan akun database.
 
 Di folder `worker` pada repository, buat konfigurasi Hyperdrive terpisah untuk staging:
 
@@ -56,7 +56,7 @@ Di folder `worker` pada repository, buat konfigurasi Hyperdrive terpisah untuk s
 npx wrangler hyperdrive create customerstudio-v95-tidb-staging --connection-string="postgres://USER:PASSWORD@HOST:PORT/DATABASE"
 ```
 
-Command akan mengembalikan ID Hyperdrive. Isi ID itu hanya pada file `worker/wrangler.tidb-staging.example.toml` di working copy lokal atau buat file konfigurasi staging privat. Jangan pernah mengganti binding di `worker/wrangler.toml` produksi.
+Command akan mengembalikan ID Hyperdrive. Isi ID itu hanya pada file `worker/wrangler.tidb-staging.example.toml` di working copy lokal atau buat file konfigurasi staging privat. Jangan pernah mengganti binding di `worker/wrangler.toml` produksi. Karena command berisi password, jalankan hanya di terminal pribadi dan jangan bagikan riwayat terminal atau tangkapan layar yang menampilkan connection string. Alternatifnya, buat konfigurasi lewat Cloudflare Dashboard Hyperdrive.
 
 Pastikan password di connection string di-URL-encode bila memiliki karakter khusus. Jangan menempelkan connection string asli ke issue, PR, chat, atau file yang di-commit.
 
