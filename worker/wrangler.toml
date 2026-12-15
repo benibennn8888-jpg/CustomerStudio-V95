@@ -7,3 +7,7 @@ compatibility_flags = ["nodejs_compat"]
 SUPABASE_URL = "https://nhinbdpjcdbcpwxplskf.supabase.co"
 # Production web origin only. The staging Worker keeps its separately deployed config.
 CORS_ORIGINS = "https://benibennn8888-jpg.github.io"
+
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "f23ed0a2245c4ca0bbd3b076b5c8d290"
