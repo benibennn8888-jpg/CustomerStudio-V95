@@ -22,6 +22,8 @@ export function createLibsqlAdapter(client) {
   return Object.freeze({
     kind: "libsql",
 
+    boolean(value) { return value ? 1 : 0; },
+
     execute(statement) {
       return client.execute(statement);
     },
