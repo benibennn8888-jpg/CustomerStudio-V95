@@ -80,6 +80,8 @@ export function createPostgresAdapter(pool) {
   return Object.freeze({
     kind: "postgres",
 
+    boolean(value) { return !!value; },
+
     execute(statement) {
       return executeWith(pool, statement);
     },
