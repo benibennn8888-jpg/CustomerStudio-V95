@@ -5888,9 +5888,16 @@ init();
         await v95OriginalPersist();afterOpen();
         if(previousDb&&previousDb!==candidate){try{previousDb.close()}catch(_){}}
         candidate=null;
-        if(offlineModeActive)paintOffline(Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue")[0]?.n||0));
-        else if(v95CloudReady){try{await v95SyncChanges()}catch(error){console.warn('Backup dipulihkan lokal; sinkronisasi menunggu:',error.message||error);}}
-        if(typeof toast==='function')toast('Backup berhasil dipulihkan ke IndexedDB browser ini.');
+        const pendingAfterRestore=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue")[0]?.n||0);
+        if(offlineModeActive){
+          paintOffline(pendingAfterRestore);
+        }else{
+          const status=document.getElementById('dbStatus');
+          if(status)status.textContent='Backup dipulihkan lokal · '+pendingAfterRestore.toLocaleString('id-ID')+' perubahan menunggu pemeriksaan sebelum sinkronisasi';
+        }
+        // Never push a restored backup automatically. It may be older than the
+        // cloud database; keep its queue intact until the user reviews and starts sync.
+        if(typeof toast==='function')toast('Backup berhasil dipulihkan ke IndexedDB. Sinkronisasi otomatis ditahan agar data cloud tidak tertimpa backup lama.');
       }catch(error){db=previousDb;throw error;}
     }catch(error){alert('Pemulihan gagal: '+(error.message||error)+'\nDatabase aktif tidak diganti bila validasi gagal.');}
     finally{try{candidate?.close()}catch(_){}event.target.value='';}
