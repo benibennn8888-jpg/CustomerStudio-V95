@@ -12,6 +12,7 @@ on:
       - "worker/package.json"
       - "worker/wrangler*.toml"
       - "worker/README*"
+      - "migration/**"
       - "docs/TIDB_MIGRATION_READINESS.md"
       - ".github/workflows/validate-v95-scripts.yml"
 
@@ -32,6 +33,9 @@ jobs:
           node --check worker/src/index.js
           node --check worker/src/database.js
           node --check worker/src/database-adapter-core.js
+
+      - name: Check migration script syntax
+        run: python -m py_compile migration/verify_turso_export.py
 
       - name: Install Worker dependencies
         run: npm install --prefix worker
