@@ -1,4 +1,4 @@
-import { createClient } from "@libsql/client/web";
+import { database } from "./database.js";
 
 const TABLES = {
   app_settings: ["setting_key", ["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan"]],
@@ -38,7 +38,6 @@ const TABLES = {
 const PRIVATE_TABLES = new Set(["v95_user_access","v95_change_log","v95_sync_changes"]);
 const VALID_MODULES = new Set(["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","masterAspPage","masterKecamatanPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan","about"]);
 const MAX_LIMIT = 1000, MAX_ROWS = 100, MAX_KEYS = 500;
-let dbClient, dbKey = "";
 
 const quote = s => '"' + String(s).replaceAll('"','""') + '"';
 const json = (value, status, headers) => new Response(JSON.stringify(value), {
@@ -57,17 +56,6 @@ function cors(request, env) {
   if (allowed.includes("*")) headers["access-control-allow-origin"] = "*";
   else if (allowed.includes(origin)) headers["access-control-allow-origin"] = origin;
   return headers;
-}
-function database(env) {
-  const url = env.TURSO_URL || env.TURSO_DATABASE_URL;
-  const token = env.TURSO_AUTH_TOKEN;
-  if (!url || !token) throw new Error("Secret Turso Worker belum lengkap.");
-  const key = url + "|" + token.slice(0,12);
-  if (!dbClient || key !== dbKey) {
-    dbClient = createClient({url:url, authToken:token});
-    dbKey = key;
-  }
-  return dbClient;
 }
 async function readBody(request, maxBytes) {
   const max = maxBytes || 1048576;
@@ -130,8 +118,7 @@ function canAccess(profile, table) {
   return !!item && item[1].some(module => profile.allowed_modules.includes(module));
 }
 async function getColumns(db, table) {
-  const result = await db.execute("PRAGMA table_info(" + quote(table) + ")");
-  return result.rows.map(row => String(row.name));
+  return db.getColumns(table);
 }
 let customerSortSchemaPromise = null;
 async function ensureCustomerSortSchema(db) {
