@@ -119,9 +119,8 @@ async function getContext(request, env) {
       }
     };
   } catch (error) {
-    if (db.kind === "postgres") {
-      try { await db.close(); } catch (_) {}
-    }
+    // Hyperdrive automatically cleans up this request-scoped client when the
+    // Worker invocation ends; do not call Client.end().
     throw error;
   }
 }
@@ -524,17 +523,11 @@ export default {
         return send({ok:true,service:"customerstudio-v95-api",database:"connected",backend:db.kind});
       } catch (_) {
         return send({ok:false,error:"Database belum dapat dihubungi."},503);
-      } finally {
-        if (db?.kind === "postgres") {
-          try { await db.close(); } catch (_) {}
-        }
       }
     }
     if (!path.startsWith("/v1/")) return send({error:"Endpoint tidak ditemukan."},404);
-    let requestDb = null;
     try {
       const ctx = await getContext(request,env);
-      requestDb = ctx.db || null;
       if (ctx.error) return send({error:ctx.error},ctx.status);
       if (path === "/v1/me" && request.method === "GET") return send({user:ctx.profile});
       if (path === "/v1/admin/users" && request.method === "GET") return send({data:await listUsers(ctx)});
@@ -609,15 +602,6 @@ export default {
     } catch (error) {
       console.error("CustomerStudio Worker:",error.message || error);
       return send({error:error.message || "Permintaan gagal."},Number(error.status) || 400);
-    } finally {
-      // PostgreSQL clients are request-scoped; end them so Hyperdrive can
-      // return the origin connection to its managed pool. Keep the cached
-      // libSQL client alive across requests.
-      if (requestDb?.kind === "postgres") {
-        try { await requestDb.close(); } catch (error) {
-          console.warn("PostgreSQL client cleanup:",error.message || error);
-        }
-      }
-    }
+
   }
 };
