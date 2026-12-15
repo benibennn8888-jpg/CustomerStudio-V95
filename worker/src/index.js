@@ -62,7 +62,12 @@ async function database(env) {
   }
   const { Client } = await import("pg");
   const client = new Client({ connectionString: env.HYPERDRIVE.connectionString });
-  await client.connect();
+  try {
+    await client.connect();
+  } catch (error) {
+    try { await client.end(); } catch (_) {}
+    throw error;
+  }
   let closed = false;
   return {
     async execute(input) {
@@ -122,10 +127,16 @@ async function getContext(request, env) {
   const verified = await verifyUser(request, env);
   if (verified.error) return verified;
   const db = await database(env);
-  const result = await db.execute({
-    sql:"SELECT user_id,owner_id,email,display_name,role,allowed_modules,is_active FROM v95_user_access WHERE user_id=? LIMIT 1",
-    args:[verified.user.id]
-  });
+  let result;
+  try {
+    result = await db.execute({
+      sql:"SELECT user_id,owner_id,email,display_name,role,allowed_modules,is_active FROM v95_user_access WHERE user_id=? LIMIT 1",
+      args:[verified.user.id]
+    });
+  } catch (error) {
+    await db.close();
+    throw error;
+  }
   const row = result.rows[0];
   if (!row || !(row.is_active === 1 || row.is_active === true)) { await db.close(); return {error:"Akun belum terdaftar atau sudah dinonaktifkan.",status:403}; }
   if (!row.owner_id) { await db.close(); return {error:"Profil akun tidak memiliki owner_id.",status:403}; }
@@ -277,15 +288,15 @@ async function recordChange(ctx, table, pkValue, operation) {
   const stamp = new Date().toISOString();
   const ownerId = ctx.profile.owner_id;
   const key = String(pkValue);
-  // New rows use SQLite's INTEGER PRIMARY KEY allocation. On a repeated change
-  // to the same row, move its cursor ID forward while retaining one row per key.
+  // Reinsert the existing cursor row so PostgreSQL/TiDB identity allocation
+  // advances naturally and clients receive a new monotonically increasing ID.
   await ctx.db.execute({
-    sql: `INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at)
-          VALUES(?,?,?,?,?)
-          ON CONFLICT(owner_id,table_name,pk_value) DO UPDATE SET
-            id=(SELECT COALESCE(MAX(id),0)+1 FROM v95_sync_changes),
-            operation=excluded.operation, changed_at=excluded.changed_at`,
-    args: [ownerId,table,key,operation,stamp]
+    sql:"DELETE FROM v95_sync_changes WHERE owner_id=? AND table_name=? AND pk_value=?",
+    args:[ownerId,table,key]
+  });
+  await ctx.db.execute({
+    sql:"INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
+    args:[ownerId,table,key,operation,stamp]
   });
   await ctx.db.execute({
     sql: "INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
@@ -532,8 +543,7 @@ export default {
       if (!headers["access-control-allow-origin"]) return send({error:"Origin tidak diizinkan."},403);
       return new Response(null,{status:204,headers:headers});
     }
-    // TiDB/Hyperdrive connectivity probe. This endpoint is intentionally
-    // separate from the active Turso data path until schema + CRUD parity pass.
+    // TiDB/Hyperdrive health probe; authenticated data requests also use TiDB.
     if (path === "/health/tidb" && request.method === "GET") {
       if (!env.HYPERDRIVE?.connectionString) {
         return send({ok:false,database:"tidb",error:"Binding HYPERDRIVE belum tersedia pada Worker."},503);
