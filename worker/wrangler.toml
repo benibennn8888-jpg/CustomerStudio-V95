@@ -2,6 +2,7 @@ name = "customerstudio-v95-api"
 main = "src/index.js"
 compatibility_date = "2026-12-12"
 compatibility_flags = ["nodejs_compat"]
+preview_urls = true
 
 [vars]
 SUPABASE_URL = "https://nhinbdpjcdbcpwxplskf.supabase.co"
@@ -12,5 +13,3 @@ CORS_ORIGINS = "https://benibennn8888-jpg.github.io"
 binding = "HYPERDRIVE"
 id = "f23ed0a2245c4ca0bbd3b076b5c8d290"
 
-# Allow testing uploaded versions without promoting them to staging traffic.
-preview_urls = true
