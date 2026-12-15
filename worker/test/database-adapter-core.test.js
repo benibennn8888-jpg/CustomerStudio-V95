@@ -48,3 +48,9 @@ test("batch forwards statements and mode", async () => {
   await db.batch(statements, "write");
   assert.deepEqual(args, [statements, "write"]);
 });
+
+test("libSQL adapter stores booleans as SQLite integer flags", () => {
+  const db = createLibsqlAdapter({ async execute() { return { rows: [] }; } });
+  assert.equal(db.boolean(true), 1);
+  assert.equal(db.boolean(false), 0);
+});
