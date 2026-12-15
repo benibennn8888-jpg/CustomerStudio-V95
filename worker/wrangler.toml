@@ -3,6 +3,7 @@ main = "src/index.js"
 compatibility_date = "2026-12-12"
 
 [vars]
+CUSTOMERSTUDIO_DB_BACKEND = "libsql"
 SUPABASE_URL = "https://nhinbdpjcdbcpwxplskf.supabase.co"
 # Production web origin only. The staging Worker keeps its separately deployed config.
 CORS_ORIGINS = "https://benibennn8888-jpg.github.io"
