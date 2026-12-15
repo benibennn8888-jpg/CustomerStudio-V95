@@ -17,3 +17,9 @@
 - The database and Supabase session are specific to the same browser profile and application origin. A different browser, Windows user, computer, or origin has a separate IndexedDB and local storage.
 - The app-shell service worker caches the V95 page, local integration scripts, and essential third-party libraries after the browser has opened the app online. First-time setup still requires an internet connection.
 - Browser storage can still be cleared by the user or the browser. Use periodic SQLite downloads and keep backup files outside the browser profile.
+
+## Compatibility with existing V95 browser caches
+- Before this feature existed, V95 stored `cdsV95CacheOwner` and `cdsV95CacheUpdatedAt` after a successful access check and database startup. The offline entry can use those markers for a 30-day legacy access window when the newer saved module profile is not present yet.
+- Legacy fallback is restricted to the same Supabase user ID, same browser origin/profile, and existing IndexedDB database snapshot. It uses operational modules available in the local app but keeps **Manajemen User** locked because the exact old module grant list was not persisted by those earlier builds.
+- An exact profile saved by the new build always takes precedence over this legacy fallback.
+- This is a continuity mechanism for a previously authorized device, not a live authorization check. Revocations and grant changes made while offline are only detected after a successful online Supabase verification.
