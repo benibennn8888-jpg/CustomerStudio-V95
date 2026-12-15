@@ -6,6 +6,7 @@ preview_urls = true
 
 [vars]
 SUPABASE_URL = "https://nhinbdpjcdbcpwxplskf.supabase.co"
+SUPABASE_PUBLISHABLE_KEY = "sb_publishable_fjahdW5F-5c0H013OkArPg_xWVnpn4K"
 # Production web origin only. The staging Worker keeps its separately deployed config.
 CORS_ORIGINS = "https://benibennn8888-jpg.github.io"
 
