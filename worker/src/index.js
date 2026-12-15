@@ -97,8 +97,8 @@ async function getContext(request, env) {
       args:[verified.user.id]
     });
     const row = result.rows[0];
-    // Return db with authorization errors so the outer fetch finally block
-    // can close a request-scoped PostgreSQL client.
+    // Keep the request-scoped adapter on authorization responses as well;
+    // the Worker runtime handles Hyperdrive client cleanup at invocation end.
     if (!row || !(row.is_active === 1 || row.is_active === true)) {
       return {db,error:"Akun belum terdaftar atau sudah dinonaktifkan.",status:403};
     }
