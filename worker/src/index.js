@@ -512,6 +512,26 @@ export default {
       if (!headers["access-control-allow-origin"]) return send({error:"Origin tidak diizinkan."},403);
       return new Response(null,{status:204,headers:headers});
     }
+    // TiDB/Hyperdrive connectivity probe. This endpoint is intentionally
+    // separate from the active Turso data path until schema + CRUD parity pass.
+    if (path === "/health/tidb" && request.method === "GET") {
+      if (!env.HYPERDRIVE?.connectionString) {
+        return send({ok:false,database:"tidb",error:"Binding HYPERDRIVE belum tersedia pada Worker."},503);
+      }
+      let client;
+      try {
+        const { Client } = await import("pg");
+        client = new Client({ connectionString: env.HYPERDRIVE.connectionString });
+        await client.connect();
+        const result = await client.query("SELECT current_database() AS database, current_user AS username, version() AS server_version");
+        await client.end();
+        return send({ok:true,service:"customerstudio-v95-api",database:"tidb",connection:"hyperdrive",details:result.rows[0]});
+      } catch (error) {
+        try { await client?.end(); } catch (_) {}
+        console.error("TiDB Hyperdrive probe:", error.message || error);
+        return send({ok:false,database:"tidb",error:"Koneksi TiDB melalui Hyperdrive gagal.",detail:String(error.message || error).slice(0,300)},503);
+      }
+    }
     if (path === "/health" && request.method === "GET") {
       try {
         await database(env).execute("SELECT 1");
