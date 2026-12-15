@@ -501,7 +501,7 @@ export default {
       try {
         const db = await database(env);
         await db.ping();
-        return send({ok:true,service:"customerstudio-v95-api",database:"connected"});
+        return send({ok:true,service:"customerstudio-v95-api",database:"connected",backend:db.kind});
       } catch (_) {
         return send({ok:false,error:"Database belum dapat dihubungi."},503);
       }
