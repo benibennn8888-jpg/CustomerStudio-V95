@@ -562,6 +562,45 @@ export default {
         return send({ok:false,database:"tidb",error:"Koneksi TiDB melalui Hyperdrive gagal.",detail:String(error.message || error).slice(0,300)},503);
       }
     }
+    if (path === "/health/tidb/compat" && request.method === "GET") {
+      let client;
+      const checks = [];
+      try {
+        if (!env.HYPERDRIVE?.connectionString) throw new Error("Binding HYPERDRIVE belum tersedia.");
+        const { Client } = await import("pg");
+        client = new Client({ connectionString: env.HYPERDRIVE.connectionString });
+        await client.connect();
+        await client.query("BEGIN");
+        await client.query("CREATE TEMP TABLE v95_compat_probe (probe_key TEXT PRIMARY KEY, probe_value TEXT NOT NULL, enabled BOOLEAN NOT NULL DEFAULT FALSE, counter INTEGER NOT NULL DEFAULT 0) ON COMMIT DROP");
+        checks.push("temporary_table");
+        const inserted = await client.query(
+          "INSERT INTO v95_compat_probe(probe_key,probe_value,enabled,counter) VALUES($1,$2,$3,$4) RETURNING probe_key,enabled,counter",
+          ["probe","insert",true,1]
+        );
+        if (inserted.rowCount !== 1 || inserted.rows[0]?.enabled !== true) throw new Error("INSERT/RETURNING atau BOOLEAN tidak kompatibel.");
+        checks.push("insert_returning_boolean");
+        const upserted = await client.query(
+          "INSERT INTO v95_compat_probe(probe_key,probe_value,enabled,counter) VALUES($1,$2,$3,$4) ON CONFLICT(probe_key) DO UPDATE SET probe_value=EXCLUDED.probe_value,counter=EXCLUDED.counter RETURNING probe_value,counter",
+          ["probe","upsert",true,2]
+        );
+        if (upserted.rows[0]?.probe_value !== "upsert" || Number(upserted.rows[0]?.counter) !== 2) throw new Error("UPSERT/EXCLUDED tidak kompatibel.");
+        checks.push("upsert_excluded_returning");
+        const updated = await client.query("UPDATE v95_compat_probe SET counter=counter+1 WHERE probe_key=$1 RETURNING counter",["probe"]);
+        if (Number(updated.rows[0]?.counter) !== 3) throw new Error("UPDATE/RETURNING tidak kompatibel.");
+        checks.push("update_returning");
+        const deleted = await client.query("DELETE FROM v95_compat_probe WHERE probe_key=$1 RETURNING probe_key",["probe"]);
+        if (deleted.rowCount !== 1) throw new Error("DELETE/RETURNING tidak kompatibel.");
+        checks.push("delete_returning");
+        await client.query("ROLLBACK");
+        return send({ok:true,database:"tidb",connection:"hyperdrive",checks,rolled_back:true});
+      } catch (error) {
+        try { await client?.query("ROLLBACK"); } catch (_) {}
+        console.error("TiDB compatibility probe:", error.message || error);
+        return send({ok:false,database:"tidb",error:"Uji kompatibilitas SQL TiDB gagal.",detail:String(error.message || error).slice(0,240),checks},503);
+      } finally {
+        try { await client?.end(); } catch (_) {}
+      }
+    }
     if (path === "/health" && request.method === "GET") {
       let db;
       try {
