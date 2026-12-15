@@ -253,24 +253,34 @@ async function readRows(ctx, table, body) {
   }
   return {data:rows, count};
 }
+async function recordChanges(ctx, table, changes) {
+  if (!Array.isArray(changes) || !changes.length) return;
+  // Keep sync markers and audit history atomic, while sending many events in a
+  // small number of database round-trips instead of two requests per row.
+  const eventBatchSize = 100;
+  for (let offset = 0; offset < changes.length; offset += eventBatchSize) {
+    const eventBatch = changes.slice(offset, offset + eventBatchSize);
+    const statements = [];
+    for (const change of eventBatch) {
+      const stamp = new Date().toISOString();
+      const key = String(change.pkValue);
+      statements.push({
+        sql: "INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?) " +
+          "ON CONFLICT(owner_id,table_name,pk_value) DO UPDATE SET " +
+          "id=(SELECT COALESCE(MAX(id),0)+1 FROM v95_sync_changes), " +
+          "operation=excluded.operation, changed_at=excluded.changed_at",
+        args: [ctx.profile.owner_id, table, key, change.operation, stamp]
+      });
+      statements.push({
+        sql: "INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
+        args: [ctx.profile.owner_id, table, key, change.operation, stamp]
+      });
+    }
+    await ctx.db.batch(statements, "write");
+  }
+}
 async function recordChange(ctx, table, pkValue, operation) {
-  const stamp = new Date().toISOString();
-  const ownerId = ctx.profile.owner_id;
-  const key = String(pkValue);
-  // New rows use SQLite's INTEGER PRIMARY KEY allocation. On a repeated change
-  // to the same row, move its cursor ID forward while retaining one row per key.
-  await ctx.db.execute({
-    sql: `INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at)
-          VALUES(?,?,?,?,?)
-          ON CONFLICT(owner_id,table_name,pk_value) DO UPDATE SET
-            id=(SELECT COALESCE(MAX(id),0)+1 FROM v95_sync_changes),
-            operation=excluded.operation, changed_at=excluded.changed_at`,
-    args: [ownerId,table,key,operation,stamp]
-  });
-  await ctx.db.execute({
-    sql: "INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
-    args: [ownerId,table,key,operation,stamp]
-  });
+  return recordChanges(ctx, table, [{pkValue, operation}]);
 }
 
 async function reorderCustomerAssignments(ctx) {
@@ -355,18 +365,45 @@ async function upsertRows(ctx, table, rows, options = {}) {
       }
     }
   }
-  const out = [];
-  for (const input of rows) {
-    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Setiap row harus berupa object.");
-    if (table === "assignments" && mode === "insert" && input.customer_code && input.da_code) {
+  // Check assignment duplicates in one indexed query, not one SELECT per input row.
+  // The payload is also checked so duplicate pairs inside the same batch are rejected
+  // before any row is written.
+  if (table === "assignments" && mode === "insert") {
+    const assignmentPairs = rows
+      .filter(input => input && typeof input === "object" && !Array.isArray(input) && input.customer_code && input.da_code)
+      .map(input => ({customer_code:String(input.customer_code),da_code:String(input.da_code)}));
+    const requestedPairs = new Set();
+    for (const pair of assignmentPairs) {
+      const pairKey = JSON.stringify([pair.customer_code,pair.da_code]);
+      if (requestedPairs.has(pairKey)) {
+        throw Object.assign(new Error("Assignment untuk customer dan DA tersebut sudah ada. Muat ulang Data Customer agar tidak terjadi duplikasi."), {status:409});
+      }
+      requestedPairs.add(pairKey);
+    }
+    if (assignmentPairs.length) {
+      const predicates = assignmentPairs.map(() => "(customer_code=? AND da_code=?)").join(" OR ");
       const existing = await ctx.db.execute({
-        sql:"SELECT assignment_id,hp,minggu FROM assignments WHERE owner_id=? AND customer_code=? AND da_code=? LIMIT 1",
-        args:[ctx.profile.owner_id,String(input.customer_code),String(input.da_code)]
+        sql:"SELECT customer_code,da_code FROM assignments WHERE owner_id=? AND (" + predicates + ")",
+        args:[ctx.profile.owner_id,...assignmentPairs.flatMap(pair => [pair.customer_code,pair.da_code])]
       });
-      if (existing.rows.length) {
+      const existingPairs = new Set(existing.rows.map(row => JSON.stringify([String(row.customer_code),String(row.da_code)])));
+      if (assignmentPairs.some(pair => existingPairs.has(JSON.stringify([pair.customer_code,pair.da_code])))) {
         throw Object.assign(new Error("Assignment untuk customer dan DA tersebut sudah ada. Muat ulang Data Customer agar tidak terjadi duplikasi."), {status:409});
       }
     }
+  }
+
+  const out = [];
+  const pendingChangeKeys = [];
+  const flushPendingChangeKeys = async () => {
+    if (!pendingChangeKeys.length) return;
+    const pending = pendingChangeKeys.slice();
+    await recordChanges(ctx, table, pending.map(pkValue => ({pkValue,operation:"U"})));
+    pendingChangeKeys.splice(0, pending.length);
+  };
+  try {
+    for (const input of rows) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Setiap row harus berupa object.");
     if (input.owner_id && String(input.owner_id) !== ctx.profile.owner_id) {
       throw Object.assign(new Error("owner_id tidak cocok dengan sesi login."), {status:403});
     }
@@ -391,7 +428,8 @@ async function upsertRows(ctx, table, rows, options = {}) {
     const result = await ctx.db.execute({sql:sql,args:values});
     if (result.rows[0]) {
       out.push(result.rows[0]);
-      await recordChange(ctx, table, result.rows[0][pk], "U");
+      pendingChangeKeys.push(result.rows[0][pk]);
+      if (pendingChangeKeys.length >= 25) await flushPendingChangeKeys();
     } else if (mode === "upsert" && conflictCols.length === 1) {
       // If a globally unique primary key belongs to another tenant, do not
       // silently acknowledge and discard the local queue record.
@@ -403,7 +441,16 @@ async function upsertRows(ctx, table, rows, options = {}) {
         throw Object.assign(new Error("Primary key sudah dipakai oleh tenant lain. Perubahan tidak diterapkan."), {status:409});
       }
     }
+    }
+  } catch (error) {
+    // Preserve change-feed records for rows already written if a later row fails.
+    try { await flushPendingChangeKeys(); }
+    catch (syncError) {
+      error.message = (error.message || String(error)) + " (Pencatatan sinkronisasi tertunda: " + (syncError.message || String(syncError)) + ")";
+    }
+    throw error;
   }
+  await flushPendingChangeKeys();
   return out;
 }
 async function updateWhere(ctx, table, values, filters) {
@@ -423,7 +470,8 @@ async function updateWhere(ctx, table, values, filters) {
   const sql = "UPDATE " + quote(table) + " SET " + keys.map(k => quote(k) + "=?").join(",") +
     " WHERE " + filter.where + " RETURNING *";
   const result = await ctx.db.execute({sql:sql,args:[...valuesArgs,...filter.args]});
-  for (const row of result.rows) await recordChange(ctx, table, row[TABLES[table][0]], "U");
+  const pk = TABLES[table][0];
+  await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[pk],operation:"U"})));
   return result.rows;
 }
 async function updateOne(ctx, table, key, values) {
@@ -443,7 +491,7 @@ async function deleteWhere(ctx, table, filters) {
     sql:"DELETE FROM " + quote(table) + " WHERE " + filter.where + " RETURNING " + quote(pk),
     args:filter.args
   });
-  for (const row of result.rows) await recordChange(ctx, table, row[pk], "D");
+  await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[pk],operation:"D"})));
   return Number(result.rows.length || 0);
 }
 async function deleteMany(ctx, table, keys) {
