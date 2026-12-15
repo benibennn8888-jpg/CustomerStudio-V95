@@ -105,3 +105,29 @@ Browser yang sudah memakai cache Turso sebelum penambahan tabel Master Kecamatan
 - Frontend publik diarahkan ke Worker produksi `customerstudio-v95-api`, bukan Worker staging.
 - Merge PR ke `main` setelah Worker produksi berhasil di-deploy dan `/health` mengembalikan `ok: true`.
 - Branch ini tidak mengubah `main` sampai PR digabungkan; baseline V95 dipertahankan sebagai basis perubahan.
+
+
+## Migrasi TiDB Cloud melalui Cloudflare Hyperdrive
+
+Status: koneksi Hyperdrive sudah berhasil diuji melalui Version URL. Worker branch ini kini memakai driver `pg` untuk operasi data utama; jalur aplikasi V95 tidak memakai driver Turso pada branch ini.
+
+### Struktur database
+- Skrip bootstrap dibuat dari schema SQLite V95 yang lolos `PRAGMA integrity_check = ok`.
+- Skrip berisi 35 tabel dan 81 indeks.
+- Skrip menambahkan hanya dua record `v95_user_access` (Owner dan pengguna yang terdaftar) agar login tidak kehilangan pemetaan tenant/role.
+- Data pelanggan, assignment, transaksi, foto, dan antrean `v95_sync_changes` lama tidak disalin dalam bootstrap ini.
+- Jalankan file hasil bootstrap pada database `customerstudio` dari psql. Setelah itu, verifikasi lewat `GET /health/tidb/schema`; hasil sukses harus menunjukkan 35 tabel dan `missing_tables: []`.
+
+### Backend Worker
+- Autentikasi tetap diverifikasi melalui Supabase Auth.
+- Operasi SQL data aplikasi diteruskan melalui `HYPERDRIVE.connectionString` menggunakan driver `pg`.
+- Parameter `?` dari adapter lama diterjemahkan menjadi parameter PostgreSQL `$1, $2, ...`.
+- Pemeriksaan kolom `PRAGMA table_info` diganti dengan `information_schema.columns`.
+- Sintaks SQLite `GLOB` dan `COLLATE NOCASE` pada aturan urutan customer sudah diganti dengan ekspresi PostgreSQL.
+- Setiap request membuka dan menutup client; Hyperdrive mengelola pool koneksi di sisi Cloudflare.
+
+### Batasan dan pengamanan
+- Branch ini untuk staging dan belum boleh dipromosikan ke Production sebelum operasi baca/tulis, login, modul, serta sinkronisasi diuji.
+- TiDB Cloud Starter PostgreSQL compatibility masih public preview; validasi fitur SQL aplikasi tetap wajib dilakukan sebelum penggunaan produksi.
+- Jangan hapus secret Turso pada Worker produksi sampai cutover selesai dan tervalidasi.
+- `customer_photos` tetap hanya menyimpan metadata/Drive ID; file foto fisik tetap berada di Google Drive.
