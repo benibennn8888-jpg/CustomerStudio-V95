@@ -19,7 +19,7 @@ Status: audit and preparation only. This document does not change production beh
 - `v95-integration.js` describes Turso as canonical cloud DB and SQLite WASM/IndexedDB as local cache/query engine. It embeds a SQLite schema for local cache initialization.
 - `v95-config.js` exposes the Worker URL and Supabase public Auth configuration. No database secret is in the browser config.
 - The Worker verifies Supabase access tokens through `/auth/v1/user`. This Auth verification should remain independent from the SQL database adapter.
-- The Input Survey code contains direct Supabase table operations for survey entries/history/photo metadata in addition to Auth calls. This must be traced and deliberately moved behind the Worker API if the final policy is Supabase Auth only. Google Drive binary files remain in Drive.
+- The frontend still contains many direct Supabase data-table operations, not only Input Survey: the sync/hydration path reads and writes app tables, sync cursor/change records, settings, customer photo metadata, survey entries/history, and photo metadata queries. Examples occur throughout `v95-integration.js` (including sync functions near lines 171–683, settings near 1452, and survey/photo flows near 1575–2851). These must be inventoried and moved behind Worker endpoints if the target policy is Supabase Auth only. Google Drive binary files remain in Drive.
 
 ## Migration blockers / compatibility work
 1. Separate the Worker HTTP/auth/authorization layer from the database driver behind a small repository adapter.
