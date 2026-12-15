@@ -8,6 +8,11 @@ on:
       - "v95-integration.js"
       - "worker/src/**"
       - "worker/sql/**"
+      - "worker/test/**"
+      - "worker/package.json"
+      - "worker/wrangler*.toml"
+      - "worker/README*"
+      - "docs/TIDB_MIGRATION_READINESS.md"
       - ".github/workflows/validate-v95-scripts.yml"
 
 jobs:
@@ -28,5 +33,11 @@ jobs:
           node --check worker/src/database.js
           node --check worker/src/database-adapter-core.js
 
+      - name: Install Worker dependencies
+        run: npm install --prefix worker
+
       - name: Run Worker database adapter tests
         run: npm test --prefix worker
+
+      - name: Bundle Worker without deployment
+        run: npm run check --prefix worker
