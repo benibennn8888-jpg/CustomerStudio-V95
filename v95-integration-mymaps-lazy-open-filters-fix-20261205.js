@@ -146,6 +146,11 @@ async function v95LoadCurrentUserAccess(session){
   }
   v95ActiveAccess={user_id:String(profile.user_id||session.user.id),owner_id:String(profile.owner_id),email:String(profile.email||session.user.email||''),display_name:String(profile.display_name||''),role:String(profile.role||'USER').toUpperCase(),allowed_modules:Array.isArray(profile.allowed_modules)?profile.allowed_modules.map(String):[],is_active:profile.is_active===true};
   v95ActiveOwnerId=v95ActiveAccess.owner_id;
+  try{
+    const safeProfile={user_id:v95ActiveAccess.user_id,owner_id:v95ActiveAccess.owner_id,email:v95ActiveAccess.email,display_name:v95ActiveAccess.display_name,role:v95ActiveAccess.role,allowed_modules:v95ActiveAccess.allowed_modules.slice(),is_active:v95ActiveAccess.is_active};
+    localStorage.setItem('cdsV95OfflineAccess:'+v95ActiveAccess.user_id,JSON.stringify({user_id:v95ActiveAccess.user_id,verified_at:Date.now(),profile:safeProfile}));
+    localStorage.setItem(v95AccessSignatureKey(v95ActiveAccess.user_id),v95AccessSignature());
+  }catch(cacheError){console.warn('Simpan profil akses lokal untuk Mode Offline:',cacheError.message||cacheError);}
   window.v95ApplyUserAccessUi?.(v95ActiveAccess);
   return v95ActiveAccess;
 }
@@ -489,8 +494,8 @@ async function v95TryRestoreLocalCache(session){
   if(owner&&owner!==currentUser){v95CacheRestoreReason='cache lokal terakhir dipakai akun Supabase yang berbeda';return null;}
   const savedAccessSignature=String(localStorage.getItem(v95AccessSignatureKey(currentUser))||'');
   const currentAccessSignature=v95AccessSignature();
-  if(savedAccessSignature&&savedAccessSignature!==currentAccessSignature){v95CacheRestoreReason='hak akses akun berubah; cache lokal perlu disegarkan';return null;}
-  if(!savedAccessSignature&&v95ActiveAccess?.role!=='OWNER'){
+  if(savedAccessSignature&&savedAccessSignature!==currentAccessSignature&&!v95ActiveAccess?.offline_legacy){v95CacheRestoreReason='hak akses akun berubah; cache lokal perlu disegarkan';return null;}
+  if(!savedAccessSignature&&v95ActiveAccess?.role!=='OWNER'&&!v95ActiveAccess?.offline_legacy){
     v95CacheRestoreReason='cache akun staf belum memiliki sidik hak akses; data perlu disegarkan';return null;
   }
   if(typeof idbGet!=='function'){v95CacheRestoreReason='fungsi IndexedDB tidak tersedia';return null;}
@@ -5662,3 +5667,267 @@ init();
   });
   prepareMyMapsFilters();
 })();
+
+/* ---------------- V95 OFFLINE ENTRY + SQLITE BACKUP / RESTORE ----------------
+   Installed in the single active V95 bundle. Do not load a second cloud bridge.
+*/
+(function v95InstallOfflineMode(){
+  'use strict';
+  const ACCESS_KEY_PREFIX='cdsV95OfflineAccess:';
+  const ACCESS_MAX_AGE=30*24*60*60*1000;
+  const LEGACY_MODULES=['dashboard','customers','importPage','sales','routeRecap','cover','mapPage','myMapsPage','moveRoutePage','pecahWilayah','trafficPage','masterAspPage','masterKecamatanPage','routePlannerPage','lpdPage','dwkPage','inputSurveyPage','surveyLangganan','about'];
+  let offlineModeActive=false;
+  const safeJson=raw=>{try{return raw?JSON.parse(raw):null}catch(_){return null}};
+  const accessKey=id=>ACCESS_KEY_PREFIX+String(id||'');
+  const cacheOwner=()=>{try{return String(localStorage.getItem('cdsV95CacheOwner')||'')}catch(_){return ''}};
+  function legacyVerifiedAt(){
+    try{const stamp=Date.parse(localStorage.getItem('cdsV95CacheUpdatedAt')||'');const age=Date.now()-stamp;return Number.isFinite(stamp)&&age>=0&&age<=ACCESS_MAX_AGE?stamp:0;}
+    catch(_){return 0;}
+  }
+  function storedSupabaseSession(){
+    try{
+      const ref=new URL(V95_CFG.SUPABASE_URL).hostname.split('.')[0];
+      const record=safeJson(localStorage.getItem('sb-'+ref+'-auth-token'));
+      const session=record?.currentSession||record?.session||record;
+      return session?.user?.id?session:null;
+    }catch(_){return null;}
+  }
+  async function getLocalSession(){
+    try{const result=await v95Client?.auth?.getSession?.();if(result?.data?.session?.user?.id)return result.data.session;}catch(_){}
+    return storedSupabaseSession();
+  }
+  function readCachedAccess(id){
+    const record=safeJson(localStorage.getItem(accessKey(id)));
+    if(!record)return {exists:false,profile:null,verifiedAt:0};
+    if(String(record.user_id||'')!==String(id||'')||String(record.profile?.user_id||'')!==String(id||''))return {exists:true,profile:null,verifiedAt:0,invalid:true};
+    const verifiedAt=Number(record.verified_at||0),age=Date.now()-verifiedAt;
+    if(!Number.isFinite(age)||age<0||age>ACCESS_MAX_AGE||record.profile?.is_active!==true)return {exists:true,profile:null,verifiedAt:0,expired:true};
+    return {exists:true,profile:record.profile,verifiedAt};
+  }
+  function buildLegacyProfile(session,id,verifiedAt){
+    const meta=session?.user?.app_metadata||{};
+    const claimed=Array.isArray(meta.allowed_modules)?meta.allowed_modules.map(String):[];
+    const modules=claimed.length?claimed.filter(name=>name!=='userAccessPage'&&LEGACY_MODULES.includes(name)):LEGACY_MODULES.slice();
+    if(!modules.length)return null;
+    return {user_id:id,owner_id:String(meta.owner_id||id),email:String(session?.user?.email||''),display_name:String(session?.user?.user_metadata?.full_name||session?.user?.email||'Pengguna'),role:'USER',allowed_modules:modules,is_active:true,offline_legacy:true,offline_verified_at:verifiedAt};
+  }
+  function setHint(message){const hint=document.getElementById('v95OfflineOpenHint');if(hint)hint.textContent=message;}
+  function paintOffline(pending){
+    document.documentElement.dataset.v95Mode='offline';
+    let banner=document.getElementById('v95OfflineBanner');
+    if(!banner){
+      banner=document.createElement('div');banner.id='v95OfflineBanner';
+      banner.style.cssText='position:sticky;top:0;z-index:9998;padding:7px 12px;text-align:center;background:#fff2cc;color:#744b00;border-bottom:1px solid #e5c56c;font:600 12px/1.4 system-ui,sans-serif';
+      const label=document.createElement('span');label.textContent='MODE OFFLINE · database inti lokal · layanan yang masih bergantung pada cloud tidak tersedia';
+      const back=document.createElement('button');back.type='button';back.textContent='Kembali ke Mode Online';back.style.cssText='margin-left:12px;padding:5px 10px;border:1px solid #9a7b35;border-radius:7px;background:#fff;color:#5b4510;font-weight:700;cursor:pointer';
+      back.addEventListener('click',()=>{
+        const ok=confirm('Kembali ke Mode Online? Perubahan lokal tetap disimpan di IndexedDB dan akan diproses melalui sinkronisasi setelah aplikasi berhasil terhubung kembali. Lanjutkan?');
+        if(ok){back.disabled=true;back.textContent='Membuka Mode Online…';location.reload();}
+      });
+      banner.append(label,back);document.body.prepend(banner);
+    }
+    banner.hidden=false;
+    const status=document.getElementById('dbStatus');if(status)status.textContent='MODE OFFLINE · SQLite lokal aktif · '+Number(pending||0).toLocaleString('id-ID')+' perubahan menunggu sinkronisasi';
+    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Database inti berjalan pada SQLite lokal dan tersimpan ke IndexedDB. Akses Worker/Turso dan Supabase REST ditahan; fitur tambahan yang belum memiliki tabel lokal (misalnya arsip survey/foto dan beberapa form cloud) belum dapat digunakan Offline. Gunakan “Kembali ke Mode Online” untuk menyambungkan kembali.';
+    for(const id of ['v95SyncNow','v95RefreshData']){const button=document.getElementById(id);if(button)button.disabled=true;}
+    const backup=document.getElementById('backupBtn');if(backup)backup.disabled=!db;
+    const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=!db;
+  }
+  const originalCanUseCloudActions=v95CanUseCloudActions;
+  const originalSyncChanges=v95SyncChanges;
+  const originalSyncAll=v95SyncAllPendingChanges;
+  const originalPullChanges=v95PullCloudChanges;
+  const originalRunBackgroundSync=v95RunBackgroundSync;
+  const originalIntegrityAudit=v95RunIntegrityAudit;
+  const originalScheduleBackgroundSync=v95ScheduleBackgroundSync;
+  const originalStartRealtimeSync=v95StartRealtimeSync;
+  const originalRefreshCloudDatabase=v95RefreshCloudDatabase;
+  const originalRetryTursoBaseline=v95RetryTursoBaseline;
+  const originalWindowFetch=window.fetch.bind(window);
+  let offlineNetworkGuardInstalled=false;
+  function installOfflineNetworkGuard(){
+    if(offlineNetworkGuardInstalled)return;
+    offlineNetworkGuardInstalled=true;
+    window.fetch=function(input,init){
+      let url='';
+      try{url=new URL((typeof Request!=='undefined'&&input instanceof Request)?input.url:String(input),window.location.href).href;}catch(_){url=String(input||'');}
+      const lower=url.toLowerCase();
+      let workerBase=String(V95_CFG.TURSO_WORKER_URL||'').toLowerCase();
+      let supabaseBase=String(V95_CFG.SUPABASE_URL||'').toLowerCase();
+      if(workerBase.endsWith('/'))workerBase=workerBase.slice(0,-1);
+      if(supabaseBase.endsWith('/'))supabaseBase=supabaseBase.slice(0,-1);
+      const isWorker=!!workerBase&&lower.startsWith(workerBase);
+      const isSupabaseRest=!!supabaseBase&&lower.startsWith(supabaseBase+'/rest/v1/');
+      if(offlineModeActive&&(isWorker||isSupabaseRest)){
+        window.CDS_V95_OFFLINE_BLOCKED_REQUESTS=Number(window.CDS_V95_OFFLINE_BLOCKED_REQUESTS||0)+1;
+        const message='Permintaan database cloud ditahan karena Mode Offline aktif. Data operasional lokal tidak diubah.';
+        return Promise.resolve(new Response(JSON.stringify({error:message,message,code:'V95_OFFLINE_BLOCKED'}),{status:503,headers:{'Content-Type':'application/json'}}));
+      }
+      return originalWindowFetch(input,init);
+    };
+  }
+  v95CanUseCloudActions=function(){return offlineModeActive?false:originalCanUseCloudActions.apply(this,arguments)};
+  v95SyncChanges=async function(){if(offlineModeActive)return {offline:true,applied:0};return originalSyncChanges.apply(this,arguments)};
+  v95SyncAllPendingChanges=async function(){if(offlineModeActive)throw new Error('Mode Offline aktif. Antrean tetap tersimpan di komputer ini; sinkronkan setelah akses cloud kembali.');return originalSyncAll.apply(this,arguments)};
+  v95PullCloudChanges=async function(afterId,options){if(offlineModeActive)return {available:false,applied:0,cursor:afterId||0,hasMore:false,offline:true};return originalPullChanges.apply(this,arguments)};
+  v95RunBackgroundSync=async function(){if(offlineModeActive)return {available:false,applied:0,offline:true};return originalRunBackgroundSync.apply(this,arguments)};
+  v95RunIntegrityAudit=async function(){if(offlineModeActive)return {skipped:true,offline:true};return originalIntegrityAudit.apply(this,arguments)};
+  v95ScheduleBackgroundSync=function(){if(offlineModeActive)return;return originalScheduleBackgroundSync.apply(this,arguments)};
+  v95StartRealtimeSync=function(){if(offlineModeActive)return;return originalStartRealtimeSync.apply(this,arguments)};
+  v95RefreshCloudDatabase=async function(){if(offlineModeActive)throw new Error('Mode Offline aktif. Periksa update setelah koneksi dan verifikasi akses cloud kembali.');return originalRefreshCloudDatabase.apply(this,arguments)};
+  v95RetryTursoBaseline=async function(){if(offlineModeActive)throw new Error('Mode Offline aktif. Baseline Turso tidak dijalankan agar database lokal tetap aman.');return originalRetryTursoBaseline.apply(this,arguments)};
+
+  async function openOfflineMode(button){
+    const control=button||document.getElementById('v95OfflineOpenButton');
+    const oldText=control?.textContent||'Buka Mode Offline · Database terakhir di komputer ini';
+    if(control){control.disabled=true;control.textContent='Memeriksa database lokal…';}
+    setHint('Memeriksa sesi akun, masa verifikasi, pemilik cache, dan snapshot IndexedDB…');
+    v95SetAuthStatus('Perintah Mode Offline diterima. Memeriksa database lokal…');
+    let candidate=null;
+    try{
+      if(typeof SQL==='undefined'||!SQL?.Database)throw new Error('Mesin SQLite belum siap. Muat ulang halaman dan coba kembali; database lokal tidak diubah.');
+      if(typeof idbGet!=='function')throw new Error('Fungsi IndexedDB belum siap. Database lokal tidak diubah.');
+      const session=await getLocalSession(),userId=String(session?.user?.id||'');
+      if(!userId)throw new Error('Sesi Supabase lokal tidak ditemukan. Perangkat ini harus pernah login online dengan akun yang sama.');
+      if(!cacheOwner()||cacheOwner()!==userId)throw new Error('Penanda pemilik database lokal tidak cocok dengan sesi akun ini. Cache tidak dibuka silang akun.');
+      const savedAccess=readCachedAccess(userId);
+      let profile=null,verifiedAt=0;
+      if(savedAccess.exists){
+        if(!savedAccess.profile)throw new Error(savedAccess.expired?'Verifikasi akses lokal sudah lebih dari 30 hari. Login online saat layanan pulih.':'Profil akses lokal tidak valid. Login online saat layanan pulih.');
+        profile=savedAccess.profile;verifiedAt=savedAccess.verifiedAt;
+      }else{
+        verifiedAt=legacyVerifiedAt();
+        if(!verifiedAt)throw new Error('Cache belum memiliki verifikasi akses dalam 30 hari terakhir. Login online diperlukan sebelum Mode Offline dapat digunakan.');
+        profile=buildLegacyProfile(session,userId,verifiedAt);
+        if(!profile)throw new Error('Tidak ada modul operasional yang dapat dipulihkan untuk akun ini.');
+      }
+      if(profile.is_active!==true||String(profile.user_id||'')!==userId)throw new Error('Profil akses lokal tidak aktif atau bukan milik akun ini.');
+      v95Session=session;v95ActiveAccess=profile;v95ActiveOwnerId=String(profile.owner_id||userId);
+      const restored=await v95TryRestoreLocalCache(session);
+      if(!restored)throw new Error('Database IndexedDB belum dapat dipulihkan: '+(v95CacheRestoreReason||'snapshot lokal tidak tersedia.'));
+      candidate=restored.database;
+      const queueUpgraded=v95InstallChangeQueue(candidate);
+      const previousDb=db;
+      db=candidate;
+      if(restored.schemaUpgraded||queueUpgraded){
+        try{await v95OriginalPersist();}catch(error){db=previousDb;throw error;}
+      }
+      if(previousDb&&previousDb!==candidate){try{previousDb.close()}catch(_){}}
+      candidate=null;
+      offlineModeActive=true;window.CDS_V95_OFFLINE_MODE=true;window.CDS_V95_OFFLINE_PROFILE=profile;
+      window.CDS_V95_OFFLINE_BLOCKED_REQUESTS=0;
+      installOfflineNetworkGuard();
+      v95CloudReady=false;v95Hydrating=true;v95StandaloneRoutePlannerOnly=false;window.v95RoutePlannerStandaloneOnly=false;
+      afterOpen();
+      v95Hydrating=false;v95CloudReady=true;
+      v95ShowAuthWall(false);
+      const form=document.getElementById('v95LoginForm');if(form)form.style.display='block';
+      const progress=document.getElementById('v95LoadProgress');if(progress)progress.style.display='none';
+      window.v95ApplyUserAccessUi?.(profile);
+      const pending=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue")[0]?.n||0);
+      paintOffline(pending);
+      const verifiedLabel=new Date(verifiedAt).toLocaleString('id-ID');
+      v95SetAuthStatus('Mode Offline aktif · akses terakhir diverifikasi '+verifiedLabel+'.');
+      setHint('Database lokal berhasil dibuka ('+(db.export().byteLength/1048576).toFixed(1)+' MB). Data baru disimpan di komputer ini; sinkronisasi cloud ditahan.');
+      try{if(navigator.storage?.persist)await navigator.storage.persist()}catch(_){}
+      if(typeof dashboard==='function'&&document.getElementById('dashboard')?.classList.contains('active')){
+        try{const result=dashboard();if(result&&typeof result.catch==='function')result.catch(e=>console.warn('Dashboard offline:',e.message||e));}catch(error){console.warn('Dashboard offline:',error.message||error);}
+      }
+      return {offline:true,profile,verifiedAt};
+    }catch(error){
+      try{candidate?.close()}catch(_){}
+      const message=error?.message||String(error);
+      setHint('Mode Offline gagal dibuka: '+message+'. Database lokal tidak dihapus atau dikosongkan.');
+      v95SetAuthStatus('Mode Offline belum dapat dibuka: '+message,true);
+      console.warn('V95 offline entry failed:',error);
+      return {offline:false,error:message};
+    }finally{if(control){control.disabled=false;control.textContent=oldText;}}
+  }
+  window.v95OpenOfflineMode=openOfflineMode;
+  async function refreshOfflineEntry(){
+    const hint=document.getElementById('v95OfflineOpenHint');if(!hint)return;
+    try{
+      const session=await getLocalSession(),userId=String(session?.user?.id||'');
+      if(!userId){hint.textContent='Mode Offline menunggu sesi akun yang pernah login di komputer dan browser ini.';return;}
+      if(cacheOwner()!==userId){hint.textContent='Sesi akun ditemukan, tetapi pemilik database lokal berbeda atau belum tercatat. Database tidak dibuka silang akun.';return;}
+      const savedAccess=readCachedAccess(userId),legacyTime=savedAccess.exists?0:legacyVerifiedAt();
+      if(savedAccess.exists&&!savedAccess.profile){hint.textContent='Profil akses lokal kedaluwarsa atau tidak valid. Hubungkan internet dan login kembali; database tidak diubah.';return;}
+      if(!savedAccess.profile&&!legacyTime){hint.textContent='Sesi akun ditemukan, tetapi verifikasi akses lokal lebih dari 30 hari atau belum pernah dicatat. Login online diperlukan.';return;}
+      const saved=await idbGet(),size=saved?(saved.byteLength||saved.length||saved.buffer?.byteLength||0):0;
+      if(!size){hint.textContent='Sesi akun cocok, tetapi snapshot SQLite belum ditemukan di IndexedDB komputer ini.';return;}
+      const stamp=savedAccess.verifiedAt||legacyTime;
+      hint.textContent='Database lokal ditemukan ('+(size/1048576).toFixed(1)+' MB) · verifikasi '+new Date(stamp).toLocaleString('id-ID')+'. Tekan tombol untuk membukanya tanpa koneksi cloud.';
+    }catch(error){hint.textContent='Pemeriksaan database lokal gagal: '+(error.message||String(error))+'. Database tidak diubah.';}
+  }
+  window.v95RefreshOfflineEntry=refreshOfflineEntry;
+  refreshOfflineEntry().catch(()=>{});
+
+  function downloadBytes(bytes,fileName){
+    const blob=new Blob([bytes],{type:'application/x-sqlite3'}),url=URL.createObjectURL(blob),anchor=document.createElement('a');
+    anchor.href=url;anchor.download=fileName;anchor.style.display='none';document.body.appendChild(anchor);anchor.click();anchor.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+  }
+  async function backupLocalDatabase(){
+    if(!db)throw new Error('Database SQLite belum terbuka.');
+    const button=document.getElementById('backupBtn'),oldText=button?.textContent||'Backup SQLite';
+    if(button){button.disabled=true;button.textContent='Menyiapkan backup…';}
+    try{
+      if(typeof SQL==='undefined'||!SQL?.Database)throw new Error('Mesin SQLite belum siap.');
+      await v95OriginalPersist();
+      const bytes=db.export(),checkDb=new SQL.Database(bytes);
+      try{
+        const integrity=rowsFromDb(checkDb,'PRAGMA integrity_check');
+        if(!integrity.length||integrity.some(row=>String(row.integrity_check||Object.values(row)[0]||'').toLowerCase()!=='ok'))throw new Error('Pemeriksaan integritas SQLite gagal. Backup tidak diunduh.');
+        const names=rowsFromDb(checkDb,"SELECT name FROM sqlite_master WHERE type='table'").map(row=>row.name);
+        const missing=['customers','assignments','sales','area_cover'].filter(name=>!names.includes(name));
+        if(missing.length)throw new Error('Tabel inti tidak ditemukan: '+missing.join(', '));
+        const counts={};for(const table of ['customers','assignments','sales','area_cover'])counts[table]=Number(rowsFromDb(checkDb,'SELECT COUNT(*) AS n FROM "'+table+'"')[0]?.n||0);
+        const p=n=>String(n).padStart(2,'0'),date=new Date(),stamp=date.getFullYear()+p(date.getMonth()+1)+p(date.getDate())+'_'+p(date.getHours())+p(date.getMinutes())+p(date.getSeconds());
+        downloadBytes(bytes,'CustomerStudio_V95_Backup_'+stamp+'.sqlite');
+        if(typeof toast==='function')toast('Backup SQLite berhasil · '+(bytes.byteLength/1048576).toFixed(2)+' MB');
+        const status=document.getElementById('dbStatus');if(status)status.textContent=(offlineModeActive?'MODE OFFLINE · ':'')+'Backup berhasil · Customer '+counts.customers.toLocaleString('id-ID')+' · Assignments '+counts.assignments.toLocaleString('id-ID')+' · Sales '+counts.sales.toLocaleString('id-ID');
+      }finally{checkDb.close();}
+    }finally{if(button){button.disabled=!db;button.textContent=oldText;}}
+  }
+  const backupButton=document.getElementById('backupBtn');
+  if(backupButton){backupButton.textContent='Backup SQLite (.sqlite)';backupButton.title='Unduh salinan database SQLite aktif setelah pemeriksaan integritas.';backupButton.onclick=()=>backupLocalDatabase().catch(error=>alert('Backup gagal: '+(error.message||error)));}
+  const restoreButton=document.getElementById('restoreBtn'),restoreInput=document.getElementById('restoreFile');
+  if(restoreButton){
+    restoreButton.style.display='inline-flex';restoreButton.removeAttribute('tabindex');restoreButton.removeAttribute('aria-hidden');restoreButton.textContent='Pulihkan Backup';
+    restoreButton.onclick=()=>restoreInput?.click();
+  }
+  if(restoreInput)restoreInput.onchange=async event=>{
+    const file=event.target.files?.[0];if(!file)return;let candidate=null;
+    try{
+      if(typeof SQL==='undefined'||!SQL?.Database)throw new Error('Mesin SQLite belum siap.');
+      candidate=new SQL.Database(new Uint8Array(await file.arrayBuffer()));
+      const integrity=rowsFromDb(candidate,'PRAGMA integrity_check');
+      if(!integrity.length||integrity.some(row=>String(row.integrity_check||Object.values(row)[0]||'').toLowerCase()!=='ok'))throw new Error('File tidak lolos pemeriksaan integritas SQLite.');
+      const names=rowsFromDb(candidate,"SELECT name FROM sqlite_master WHERE type='table'").map(row=>row.name),missing=['customers','assignments','sales','area_cover'].filter(name=>!names.includes(name));
+      if(missing.length)throw new Error('Tabel inti tidak ditemukan: '+missing.join(', '));
+      if(!confirm('Pulihkan '+file.name+' ke browser ini? Database lokal yang aktif akan diganti. Buat backup terkini terlebih dahulu.')){candidate.close();candidate=null;return;}
+      if(typeof v95EnsureLocalSchema==='function')v95EnsureLocalSchema(candidate);
+      if(typeof v95InstallChangeQueue==='function')v95InstallChangeQueue(candidate);
+      const previousDb=db;db=candidate;
+      try{
+        await v95OriginalPersist();afterOpen();
+        if(previousDb&&previousDb!==candidate){try{previousDb.close()}catch(_){}}
+        candidate=null;
+        const pendingAfterRestore=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue")[0]?.n||0);
+        if(offlineModeActive){
+          paintOffline(pendingAfterRestore);
+        }else{
+          const status=document.getElementById('dbStatus');
+          if(status)status.textContent='Backup dipulihkan lokal · '+pendingAfterRestore.toLocaleString('id-ID')+' perubahan menunggu pemeriksaan sebelum sinkronisasi';
+        }
+        // Never push a restored backup automatically. It may be older than the
+        // cloud database; keep its queue intact until the user reviews and starts sync.
+        if(typeof toast==='function')toast('Backup berhasil dipulihkan ke IndexedDB. Sinkronisasi otomatis ditahan agar data cloud tidak tertimpa backup lama.');
+      }catch(error){db=previousDb;throw error;}
+    }catch(error){alert('Pemulihan gagal: '+(error.message||error)+'\nDatabase aktif tidak diganti bila validasi gagal.');}
+    finally{try{candidate?.close()}catch(_){}event.target.value='';}
+  };
+  const card=backupButton?.closest('.card');
+  if(card){const note=card.querySelector('p');if(note)note.textContent='Backup berisi database SQLite aktif dan dapat dipulihkan ke browser ini. Foto yang tersimpan di Google Drive tidak termasuk file database.';}
+})();
+

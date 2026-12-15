@@ -38,7 +38,7 @@
   }
   function ctx(){return window.v95GetAccessContext?.()||{};}
   function roleOf(p){return String(p?.role||'USER').toUpperCase();}
-  function isManager(p){return ['OWNER','ADMIN'].includes(roleOf(p));}
+  function isManager(p){return !window.CDS_V95_OFFLINE_MODE&&['OWNER','ADMIN'].includes(roleOf(p));}
   function canOpen(p,page){
     if(page==='noAccessPage')return true;
     if(page==='userAccessPage')return isManager(p);
