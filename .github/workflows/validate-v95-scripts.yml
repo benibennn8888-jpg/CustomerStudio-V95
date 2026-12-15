@@ -25,3 +25,8 @@ jobs:
         run: |
           node --check v95-integration.js
           node --check worker/src/index.js
+          node --check worker/src/database.js
+          node --check worker/src/database-adapter-core.js
+
+      - name: Run Worker database adapter tests
+        run: npm test --prefix worker
