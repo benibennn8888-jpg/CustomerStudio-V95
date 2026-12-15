@@ -36,8 +36,8 @@ Status: audit and preparation only. This document does not change production beh
 7. Audit bridge method coverage and all Worker endpoint authorization; keep Supabase for Auth/session verification and user identity.
 8. Preserve local SQLite schema/cache behavior separately; do not mechanically convert local SQLite SQL to PostgreSQL.
 9. Create a repeatable Turso export/import pipeline and data reconciliation report. The downloaded file supplied on 2026-12-15 failed SQLite integrity checking and had a file length inconsistent with its page count, so it is not approved as a migration source yet. Obtain a verified full export before data movement.
-9. Test TiDB connectivity from Cloudflare Worker in an isolated staging environment. Hyperdrive + `pg` is a candidate, not yet proven for this exact TiDB endpoint/preview.
-10. Verify all app modules and role scopes before any production cutover.
+10. Test TiDB connectivity from Cloudflare Worker in an isolated staging environment. Hyperdrive + `pg` is prepared but not yet verified against this exact TiDB endpoint.
+11. Verify all app modules and role scopes before any production cutover.
 
 ## Required verification before cutover
 - Database integrity and per-table row counts before/after migration.
@@ -71,10 +71,12 @@ Status: audit and preparation only. This document does not change production beh
 - Made Worker SQL paths more portable by removing the remaining `GLOB`, `COLLATE NOCASE`, and SQLite `IS ?` usage; boolean parameters are encoded by the active adapter.
 - Changed sync cursor update to a batch transaction. Before production use, verify the actual `v95_sync_changes.id` identity/autoincrement definition and uniqueness constraints from a valid source schema.
 - Added an isolated staging Wrangler example. The Hyperdrive ID is deliberately a placeholder and must be configured in Cloudflare before deployment.
-- The uploaded `customerstudio-v95.db` has not passed SQLite integrity checking and is not an approved source for migration.
+- Added `migration/verify_turso_export.py`: it reads Turso `.db` + optional `.db-wal` in read-only mode, checks integrity and per-table counts, creates a consolidated `VACUUM INTO` copy, and verifies row-count equivalence.
+- Added a Windows 11 runbook for `turso db export` and Hyperdrive setup. CI tests the export verifier with both a plain SQLite file and a database whose rows remain in a WAL companion.
+- The previously uploaded `customerstudio-v95.db` failed SQLite integrity checking and is not an approved source for migration.
 
 ## Not yet completed
-- No live TiDB connection or end-to-end database CRUD test has been run.
+- No live TiDB connection or end-to-end database CRUD test has been run. TiDB PostgreSQL-compatible Starter is still public preview; its current free quota is subject to preview eligibility and may be restricted or suspended when exceeded.
 - No production Worker or frontend deployment has been made.
 - No TiDB DDL has been generated; the authoritative cloud schema is not yet verified. Do not infer it solely from the local SQLite cache schema.
 - No data import or table-count reconciliation has been run.
