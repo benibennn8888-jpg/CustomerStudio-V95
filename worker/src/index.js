@@ -602,6 +602,6 @@ export default {
     } catch (error) {
       console.error("CustomerStudio Worker:",error.message || error);
       return send({error:error.message || "Permintaan gagal."},Number(error.status) || 400);
-
+    }
   }
 };
