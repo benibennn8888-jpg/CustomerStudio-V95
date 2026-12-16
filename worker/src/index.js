@@ -36,7 +36,7 @@ const TABLES = {
 
 const PRIVATE_TABLES = new Set(["v95_user_access","v95_change_log","v95_sync_changes"]);
 const VALID_MODULES = new Set(["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","masterAspPage","masterKecamatanPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan","about"]);
-const MAX_LIMIT = 1000, MAX_ROWS = 100, MAX_KEYS = 500;
+const MAX_LIMIT = 5000, MAX_ROWS = 100, MAX_KEYS = 500;
 
 const quote = s => '"' + String(s).replaceAll('"','""') + '"';
 const json = (value, status, headers) => new Response(JSON.stringify(value), {
@@ -270,12 +270,10 @@ async function readRows(ctx, table, body) {
   }
   if (body.head === true) return {data:[], count};
   const pk = TABLES[table]?.[0] || (isAccessTable ? "created_at" : "id");
-  // Customer assignment ordering is temporarily disabled: TiDB's distributed
-  // sort can exceed the query memory quota on the full tenant dataset.
-  // For assignments, read the stored rows without ORDER BY; all other tables
-  // retain their requested order or primary-key fallback.
-  const effectiveOrder = table === "assignments" ? "" :
-    (order.length ? " ORDER BY " + order.join(",") : " ORDER BY " + quote(pk));
+  // Keyset pagination requires a deterministic order matching the primary-key
+  // cursor. The assignments read path orders by assignment_id (its primary key),
+  // not by the expensive multi-column customer presentation sort.
+  const effectiveOrder = order.length ? " ORDER BY " + order.join(",") : " ORDER BY " + quote(pk);
   const sql = "SELECT " + selected.map(quote).join(",") + " FROM " + quote(table) +
     " WHERE " + filter.where + effectiveOrder + " LIMIT ? OFFSET ?";
   const result = await ctx.db.execute({sql:sql,args:[...filter.args,limit,offset]});
