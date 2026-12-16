@@ -3096,14 +3096,17 @@ async function v95SurveyRefreshDates(manual=false){
   const offline=!!window.CDS_V95_OFFLINE_MODE;
   const trial=!!window.CDS_V95_TEST_MODE;
   const cached=v95SurveyReadCachedDates();
+  if(trial){
+    const localList=v95SurveyPaintDateOptions(cached?.data||[],previous);
+    if(exportButton)exportButton.disabled=true;
+    if(host)host.innerHTML='';
+    if(summary)summary.textContent='Mode Uji Lokal aktif. Pemeriksaan cloud dinonaktifkan; daftar tanggal hanya memakai cache yang sudah tersimpan.';
+    return localList;
+  }
   if(offline){
     const localList=v95SurveyPaintDateOptions(cached?.data||[],previous);
     if(exportButton)exportButton.disabled=true;
     if(host)host.innerHTML='';
-    if(trial){
-      if(summary)summary.textContent='Mode Uji Lokal aktif. Pemeriksaan cloud dinonaktifkan; daftar tanggal hanya memakai cache yang sudah tersimpan.';
-      return localList;
-    }
     if(!manual){
       if(summary)summary.textContent=localList.length
         ?'Mode Offline · '+localList.length+' tanggal survey dari cache lokal. Tekan Muat tanggal untuk memeriksa pembaruan cloud.'
@@ -6211,6 +6214,7 @@ init();
     return payload.data;
   };
   window.v95FetchSurveyHistoryDates=async function(){
+    if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Lokal tidak diizinkan membaca cloud.');
     if(!db||!v95Client||!v95Session)throw new Error('Sesi cloud atau database lokal belum siap.');
     if(offlineModeActive&&!offlinePullInProgress)throw new Error('Mode Offline: gunakan tombol Muat tanggal untuk memeriksa ringkasan tanggal survey.');
     const auth=await v95Client.auth.getSession();
