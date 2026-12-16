@@ -2464,21 +2464,28 @@ init=async function(){
       const test=!!document.getElementById('v95EnableTemporaryTest')?.checked;
       const button=document.getElementById('v95OpenOfflineManual');
       if(button){button.disabled=true;button.textContent='Membuka database lokal…';}
-      if(test){
-        try{await v95StartDeveloperMode();}
-        catch(e){if(status)status.textContent='Mode Uji gagal dibuka: '+(e.message||e);alert('Mode Uji gagal dibuka. Database lokal utama tidak diubah.\n'+(e.message||e));}
-      }else{
-        // Startup chooser intentionally skips the cloud bootstrap. Initialize
-        // only the local SQLite engine required by the offline cache path.
-        if(!SQL?.Database){
-          if(!window.initSqlJs)throw new Error('Library SQLite WASM belum termuat. Muat ulang halaman dan coba kembali.');
-          SQL=await initSqlJs({locateFile:f=>'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.16.0/'+f});
-          v95VerifySqliteTempExport(SQL);
+      try{
+        if(test){
+          await v95StartDeveloperMode();
+        }else{
+          // Startup chooser intentionally skips the cloud bootstrap. Initialize
+          // only the local SQLite engine required by the offline cache path.
+          if(!SQL?.Database){
+            if(!window.initSqlJs)throw new Error('Library SQLite WASM belum termuat. Muat ulang halaman dan coba kembali.');
+            SQL=await initSqlJs({locateFile:f=>'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.16.0/'+f});
+            v95VerifySqliteTempExport(SQL);
+          }
+          const result=await window.v95OpenOfflineMode?.(button);
+          if(!result?.offline)throw new Error(result?.error||'Periksa sesi dan database lokal.');
         }
-        const result=await window.v95OpenOfflineMode?.(button);
-        if(!result?.offline&&status)status.textContent='Mode Offline Normal belum dapat dibuka: '+(result?.error||'periksa sesi dan database lokal.');
+      }catch(e){
+        const message=e.message||String(e);
+        if(status)status.textContent=(test?'Mode Uji gagal dibuka: ':'Mode Offline Normal gagal dibuka: ')+message;
+        if(test)alert('Mode Uji gagal dibuka. Database lokal utama tidak diubah.\n'+message);
+        console.error('V95 startup offline mode:',e);
+      }finally{
+        if(button){button.disabled=false;button.textContent='Buka Mode Offline / Manual';}
       }
-      if(button){button.disabled=false;button.textContent='Buka Mode Offline / Manual';}
     };
   }catch(e){v95ShowAuthWall(true);v95SetAuthStatus('Gagal menyiapkan pilihan mode: '+(e.message||e),true);}
 };
