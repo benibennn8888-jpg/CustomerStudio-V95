@@ -64,6 +64,10 @@ test("Customer photo IDs are allocated above the current table maximum, includin
   assert.equal(nextCustomerPhotoId("1"), "2");
   assert.equal(nextCustomerPhotoId("2147483650"), "2147483651");
   assert.equal(nextCustomerPhotoId("9007199254740991"), "9007199254740992");
+  assert.equal(nextCustomerPhotoId("10","integer",1800000000000,123), "11");
+  assert.equal(nextCustomerPhotoId("10","bigint",1800000000000,123), "1800000000000000123");
+  assert.equal(nextCustomerPhotoId("1800000000000000123","bigint",1800000000000,456), "1800000000000000124");
+  assert.equal(nextCustomerPhotoId("1800000000000000200","bigint",1800000000000,456), "1800000000000000201");
   assert.throws(() => nextCustomerPhotoId("not-an-id"), /maksimum ID foto tidak valid/);
 });
 
