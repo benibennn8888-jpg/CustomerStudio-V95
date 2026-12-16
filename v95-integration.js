@@ -172,12 +172,11 @@ async function v95LoadRemoteTable(nextDb, table, index, total){
       // Use the primary key as a stable cursor. OFFSET pagination makes SQLite
       // revisit all preceding rows on every page and can multiply Rows Read.
       if(lastKey!==null)query=query.gt(meta.pk,lastKey);
-      // Assignments: do not send ORDER BY to the TiDB Worker. The assignment_id
-      // cursor predicate is a primary-key range scan; ordering the full tenant
-      // result caused TiDB distributed sort memory failures during first login.
-      // Other tables retain deterministic ordered pagination.
-      if(table!=='assignments')query=query.order(meta.pk,{ascending:true});
-      const {data,error}=await query.range(0,999);
+      // Keyset pagination must use the same stable primary-key order as its
+      // cursor. Without ORDER BY, the final row of a page is arbitrary and the
+      // next gt(pk,lastKey) request can skip records.
+      query=query.order(meta.pk,{ascending:true});
+      const {data,error}=await query.range(0,4999);
       if(error){
         // The Worker deliberately denies tables outside this user's module grants.
         // Keep the shared SQLite schema, but leave inaccessible module tables empty.
@@ -198,7 +197,7 @@ async function v95LoadRemoteTable(nextDb, table, index, total){
       if(lastKey===null||lastKey===undefined)throw new Error(`${table}: cursor primary key tidak tersedia.`);
       v95SetLoadProgress(Math.min(92,4+Math.round((index/total)*88)),`Mengambil ${table}: ${loaded.toLocaleString('id-ID')} baris…`);
       await new Promise(resolve=>setTimeout(resolve,0));
-      if(data.length<1000)break;
+      if(data.length<5000)break;
     }
   }finally{statement.free();}
   return loaded;
