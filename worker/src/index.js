@@ -594,6 +594,18 @@ export default {
         );
         if (upserted.rows[0]?.probe_value !== "upsert" || Number(upserted.rows[0]?.counter) !== 2) throw new Error("UPSERT/EXCLUDED tidak kompatibel.");
         checks.push("upsert_excluded_returning");
+        const multi = await client.query(
+          "INSERT INTO v95_compat_probe(probe_key,probe_value,enabled,counter) VALUES($1,$2,$3,$4),($5,$6,$7,$8) RETURNING probe_key",
+          ["multi-a","batch",false,10,"multi-b","batch",true,20]
+        );
+        if (multi.rowCount !== 2) throw new Error("Multi-row INSERT/RETURNING tidak kompatibel.");
+        checks.push("multi_row_insert_returning");
+        const noOp = await client.query(
+          "INSERT INTO v95_compat_probe(probe_key,probe_value,enabled,counter) VALUES($1,$2,$3,$4) ON CONFLICT(probe_key) DO UPDATE SET probe_value=EXCLUDED.probe_value,enabled=EXCLUDED.enabled,counter=EXCLUDED.counter WHERE v95_compat_probe.probe_value IS DISTINCT FROM EXCLUDED.probe_value OR v95_compat_probe.enabled IS DISTINCT FROM EXCLUDED.enabled OR v95_compat_probe.counter IS DISTINCT FROM EXCLUDED.counter RETURNING probe_key",
+          ["probe","upsert",true,2]
+        );
+        if (noOp.rowCount !== 0) throw new Error("Upsert identik seharusnya tidak mengubah baris.");
+        checks.push("skip_unchanged_upsert");
         const updated = await client.query("UPDATE v95_compat_probe SET counter=counter+1 WHERE probe_key=$1 RETURNING counter",["probe"]);
         if (Number(updated.rows[0]?.counter) !== 3) throw new Error("UPDATE/RETURNING tidak kompatibel.");
         checks.push("update_returning");
