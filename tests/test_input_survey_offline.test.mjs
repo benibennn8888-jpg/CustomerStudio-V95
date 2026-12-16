@@ -51,10 +51,10 @@ test('offline customer list, survey status, and selected-date loading use local 
   assert.match(source, /v95FieldChooseCustomer=async function\(code\)[\s\S]*?if\(!OFFLINE\(\)\)return originalChooseCustomer/);
 });
 
-test('Drive photo uploads remain explicitly unavailable offline and do not block survey entry saves', () => {
-  assert.match(source, /Upload foto KTP\/NPWP dan foto toko memerlukan Mode Online/);
-  assert.match(source, /Survey tersimpan di SQLite\/IndexedDB lokal/);
-  assert.match(source, /Google Drive/);
+test('Offline survey entry saves locally while Drive photo access remains available separately', () => {
+  assert.match(source, /Survey tersimpan di SQLite\\/IndexedDB lokal/);
+  assert.match(source, /Mode Offline: internet tetap digunakan untuk Google Drive/);
+  assert.match(source, /v95OfflineDrivePhotosEnabled=true/);
 });
 
 test('Offline Mode keeps external Google Drive and map services reachable while database writes remain guarded', () => {
