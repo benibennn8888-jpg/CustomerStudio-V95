@@ -100,3 +100,15 @@ test('offline manual sync allows only explicit outbound Worker write routes', ()
   assert.ok(source.includes("if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan mengirim sinkronisasi.')"));
   assert.ok(source.includes("v95PullCloudChanges=async function(afterId,options){if(offlineModeActive)return"));
 });
+
+
+test('offline normal keeps manual sync control enabled when local DB and account session exist', () => {
+  assert.ok(source.includes("syncButton.disabled=!(db&&v95Session&&!window.CDS_V95_TEST_MODE)"));
+  assert.ok(source.includes("Kirim antrean perubahan lokal ke database pusat tanpa menarik data cloud."));
+  assert.ok(source.includes("if(!db||!v95Client||!v95Session)throw new Error('Database lokal atau sesi akun belum siap untuk sinkronisasi.')"));
+});
+
+test('offline Survey Langganan explains that survey history is not in local SQLite cache', () => {
+  assert.ok(source.includes("offlineSurveyNotice.hidden=!offlineModeActive"));
+  assert.ok(source.includes("Data Survey Langganan belum disimpan dalam cache SQLite perangkat ini."));
+});

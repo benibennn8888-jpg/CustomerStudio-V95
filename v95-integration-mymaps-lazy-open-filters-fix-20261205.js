@@ -4400,6 +4400,8 @@ setPage=function(p){
  v95SetPageBeforeRelease(p);
  if(p==='surveyLangganan'){
   document.getElementById('pageTitle').textContent='Survey Langganan';
+  const offlineSurveyNotice=document.getElementById('v95OfflineSurveyNotice');
+  if(offlineSurveyNotice){offlineSurveyNotice.hidden=!offlineModeActive;offlineSurveyNotice.textContent=offlineModeActive?'Data Survey Langganan belum disimpan dalam cache SQLite perangkat ini. Hasil survey dan tanggal tidak dapat ditampilkan saat Mode Offline.':'';}
   document.getElementById('pageTitle').nextElementSibling.textContent='Import tanggal survey dari web pusat dan export foto toko berdasarkan tanggal.';
   if(v95CloudReady)v95SurveyRefreshDates().catch(e=>console.warn(e));
  }
@@ -5910,7 +5912,7 @@ init();
     banner.hidden=false;
     const status=document.getElementById('dbStatus');if(status)status.textContent='MODE OFFLINE · SQLite lokal aktif · '+Number(pending||0).toLocaleString('id-ID')+' perubahan menunggu sinkronisasi';
     const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Database inti berjalan pada SQLite lokal dan tersimpan ke IndexedDB. Akses Worker/Turso dan Supabase REST ditahan; fitur tambahan yang belum memiliki tabel lokal (misalnya arsip survey/foto dan beberapa form cloud) belum dapat digunakan Offline. Gunakan “Kembali ke Mode Online” untuk menyambungkan kembali.';
-    const syncButton=document.getElementById('v95SyncNow');if(syncButton)syncButton.disabled=!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
+    const syncButton=document.getElementById('v95SyncNow');if(syncButton){syncButton.disabled=!(db&&v95Session&&!window.CDS_V95_TEST_MODE);syncButton.title='Kirim antrean perubahan lokal ke database pusat tanpa menarik data cloud.';}
     const refreshButton=document.getElementById('v95RefreshData');if(refreshButton)refreshButton.disabled=true;
     const deviceButton=document.getElementById('v95DeviceOfflineButton');if(deviceButton){deviceButton.disabled=true;deviceButton.textContent='Mode Offline Aktif';deviceButton.title='Mode Offline hanya berlaku di browser/perangkat ini';}
     const backup=document.getElementById('backupBtn');if(backup)backup.disabled=!db;
@@ -5963,7 +5965,7 @@ init();
     originalSetCloudStatus.apply(this,arguments);
     if(offlineModeActive){
       const syncButton=document.getElementById('v95SyncNow');
-      if(syncButton)syncButton.disabled=!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
+      if(syncButton){syncButton.disabled=!(db&&v95Session&&!window.CDS_V95_TEST_MODE);syncButton.title='Kirim antrean perubahan lokal ke database pusat tanpa menarik data cloud.';}
       const refreshButton=document.getElementById('v95RefreshData');
       if(refreshButton)refreshButton.disabled=true;
     }
@@ -5983,7 +5985,7 @@ init();
     }finally{
       offlinePushInProgress=false;
       const syncButton=document.getElementById('v95SyncNow');
-      if(syncButton)syncButton.disabled=!(db&&v95Client&&v95Session);
+      if(syncButton){syncButton.disabled=!(db&&v95Session&&!window.CDS_V95_TEST_MODE);syncButton.title='Kirim antrean perubahan lokal ke database pusat tanpa menarik data cloud.';}
       const refreshButton=document.getElementById('v95RefreshData');
       if(refreshButton)refreshButton.disabled=true;
     }
