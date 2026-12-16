@@ -2128,7 +2128,7 @@ function v95FileStamp(date=new Date()){
   const p=n=>String(n).padStart(2,'0');
   return `${date.getFullYear()}${p(date.getMonth()+1)}${p(date.getDate())}_${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}`;
 }
-function v95SafeName(s){return String(s||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[\\/:*?"<>|]/g,' ').replace(/\s+/g,' ').trim().slice(0,90)||'customer';}
+function v95SafeName(s){return String(s||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[\/:*?"<>|]/g,' ').replace(/\s+/g,' ').trim().slice(0,90)||'customer';}
 async function v95CompressImage(file){
   if(!file.type.startsWith('image/'))throw new Error('Pilih file gambar.');
   let bitmap;
@@ -2839,7 +2839,7 @@ async function v95DriveListFolderFiles(token,folderId,onProgress){
     seenFolders.add(parentId);
     let pageToken='';
     do{
-      const safeParent=parentId.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+      const safeParent=parentId.replace(/\/g,'\\\\').replace(/'/g,"\\'");
       const q=`'${safeParent}' in parents and trashed=false`;
       const params=new URLSearchParams({q,pageSize:'1000',orderBy:'name',fields:'nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,parents,shortcutDetails)',supportsAllDrives:'true',includeItemsFromAllDrives:'true',corpora:'allDrives'});
       if(pageToken)params.set('pageToken',pageToken);
@@ -5945,7 +5945,7 @@ init();
       const workerPath=isWorker?lower.slice(workerBase.length).split('?')[0]:'';
       const workerMethod=String(init?.method||(typeof Request!=='undefined'&&input instanceof Request?input.method:'GET')).toUpperCase();
       const allowedOfflinePush=offlineModeActive&&offlinePushInProgress&&workerMethod==='POST'
-        &&/^\\/v1\\/data\\/[a-z0-9_-]+\\/(bulk-upsert|bulk-delete-filter)$/.test(workerPath);
+        &&/^\/v1\/data\/[a-z0-9_-]+\/(bulk-upsert|bulk-delete-filter)$/.test(workerPath);
       if(offlineModeActive&&((isWorker&&!allowedOfflinePush)||isSupabaseRest)){
         window.CDS_V95_OFFLINE_BLOCKED_REQUESTS=Number(window.CDS_V95_OFFLINE_BLOCKED_REQUESTS||0)+1;
         const message='Permintaan database cloud ditahan karena Mode Offline aktif. Data operasional lokal tidak diubah.';
