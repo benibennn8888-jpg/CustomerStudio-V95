@@ -930,21 +930,24 @@
   let mvRealtimeApplyQueue = Promise.resolve();
   const mvHistoryColumns = ['id','process_date','created_at','customer_code','target_da','target_route','target_week','result_json'];
 
+  const MV_HISTORY_DB_INT_MAX = 2147483647;
   function mvGenerateSharedHistoryId() {
-    const maxLocal = Number(rows('SELECT COALESCE(MAX(id),0) AS n FROM move_route_history')[0]?.n || 0);
+    // TiDB's existing move_route_history.id is INTEGER (signed 32-bit).
+    // Generate a globally-checkable value inside that range; IDs are checked
+    // against the cloud across ALL dates before a local row is published.
     let candidate = 0;
     try {
-      const bytes = new Uint32Array(2);
+      const bytes = new Uint32Array(1);
       crypto.getRandomValues(bytes);
-      const raw = (BigInt(bytes[0]) << 21n) | BigInt(bytes[1] & 0x1fffff);
-      candidate = Number(raw % 8000000000000000n) + 1000000000000000;
+      candidate = (Number(bytes[0]) % MV_HISTORY_DB_INT_MAX) + 1;
     } catch (_) {
-      candidate = Math.floor(Math.random() * 8000000000000000) + 1000000000000000;
+      candidate = Math.floor(Math.random() * MV_HISTORY_DB_INT_MAX) + 1;
     }
-    candidate = Math.max(candidate, maxLocal + 1);
-    // Keep the integer in JavaScript's exact-integer range and avoid a local collision.
-    candidate = Math.min(candidate, 9007199254740000);
-    while (rows('SELECT 1 AS yes FROM move_route_history WHERE id=? LIMIT 1',[candidate]).length) candidate++;
+    let attempts = 0;
+    while (rows('SELECT 1 AS yes FROM move_route_history WHERE id=? LIMIT 1',[candidate]).length) {
+      candidate = candidate >= MV_HISTORY_DB_INT_MAX ? 1 : candidate + 1;
+      if (++attempts > 10000) throw new Error('Tidak berhasil mendapatkan ID riwayat lokal yang unik dalam batas INTEGER TiDB.');
+    }
     return candidate;
   }
 
@@ -992,6 +995,26 @@
       if (offset >= 5000) throw new Error('Riwayat tanggal ini melebihi 5.000 baris. Sinkronisasi dihentikan agar perangkat tidak freeze.');
     }
     return all;
+  }
+
+  async function mvFetchCloudHistoryIdentities(ids) {
+    const ownerId = String(mvGetAccessOwnerId()||'');
+    if (!v95Client || !ownerId) throw new Error('Sesi Turso belum tersedia untuk memeriksa ID riwayat.');
+    const safeIds = [...new Set((ids||[]).map(Number).filter(id =>
+      Number.isSafeInteger(id) && id > 0 && id <= MV_HISTORY_DB_INT_MAX
+    ))];
+    const found = [];
+    for (let i=0;i<safeIds.length;i+=100) {
+      const batch=safeIds.slice(i,i+100);
+      if(!batch.length)continue;
+      const {data,error}=await v95Client.from('move_route_history')
+        .select('id,process_date,customer_code')
+        .eq('owner_id',ownerId)
+        .in('id',batch);
+      if(error)throw new Error('Memeriksa benturan ID riwayat cloud: '+error.message);
+      found.push(...(data||[]));
+    }
+    return found;
   }
 
   async function mvFetchLatestCloudHistoryDate() {
@@ -1328,16 +1351,33 @@
       let localRows = rows('SELECT id,process_date,created_at,customer_code,target_da,target_route,target_week,result_json FROM move_route_history WHERE process_date=? ORDER BY id',[targetDate]);
       const tombstones = await mvResolveCloudTombstones(targetDate,cloudRows,localRows);
       localRows = rows('SELECT id,process_date,created_at,customer_code,target_da,target_route,target_week,result_json FROM move_route_history WHERE process_date=? ORDER BY id',[targetDate]);
+      const safeLocalIds = localRows.map(row=>Number(row.id)).filter(id =>
+        Number.isSafeInteger(id) && id > 0 && id <= MV_HISTORY_DB_INT_MAX
+      );
+      const cloudIdentityRows = await mvFetchCloudHistoryIdentities(safeLocalIds);
+      const cloudIdentityById = new Map(cloudIdentityRows.map(row=>[String(row.id),row]));
       const cloudById = new Map(cloudRows.map(x => [String(x.id),x]));
       const queueById = new Map(mvHistoryQueueSnapshot().map(q => [mvHistoryQueueKey(q.pk_json),q]));
       const push = [];
       for (const local of localRows) {
-        const id = String(local.id), remote = cloudById.get(id), queued = queueById.get(id);
-        if (remote && String(remote.customer_code) !== String(local.customer_code)) {
-          // Legacy ID collision: assign a fresh local ID rather than overwrite
-          // another customer's shared history row.
-          const newId = mvGenerateSharedHistoryId();
-          db.run('UPDATE move_route_history SET id=? WHERE id=?',[newId,Number(local.id)]);
+        const id = String(local.id), idNumber=Number(local.id);
+        const remote = cloudById.get(id), remoteIdentity=cloudIdentityById.get(id), queued = queueById.get(id);
+        const invalidDbId=!Number.isSafeInteger(idNumber)||idNumber<1||idNumber>MV_HISTORY_DB_INT_MAX;
+        const reusedForAnotherRow=!!remoteIdentity&&(
+          String(remoteIdentity.process_date)!==String(local.process_date)
+          ||String(remoteIdentity.customer_code)!==String(local.customer_code)
+        );
+        if (invalidDbId || reusedForAnotherRow) {
+          // Re-key legacy 16-digit local IDs and any cross-date/customer collision
+          // before INSERT. The current TiDB INTEGER PK cannot store the old IDs.
+          let newId=mvGenerateSharedHistoryId(),free=false;
+          for(let attempt=0;attempt<8;attempt++){
+            const occupied=await mvFetchCloudHistoryIdentities([newId]);
+            if(!occupied.length){free=true;break;}
+            newId=mvGenerateSharedHistoryId();
+          }
+          if(!free)throw new Error('Tidak menemukan ID riwayat cloud yang belum dipakai. Baris lokal tetap aman dan belum dikirim.');
+          db.run('UPDATE move_route_history SET id=? WHERE id=?',[newId,idNumber]);
           mvClearHistoryQueueForId(local.id);
           const moved = rows('SELECT id,process_date,created_at,customer_code,target_da,target_route,target_week,result_json FROM move_route_history WHERE id=?',[newId])[0];
           if (moved) push.push(moved);

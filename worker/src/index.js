@@ -46,9 +46,13 @@ export function buildUpsertConflictClause(table, mutable) {
   const changed = mutable
     .map(column => quote(table) + "." + quote(column) + " IS DISTINCT FROM excluded." + quote(column))
     .join(" OR ");
+  const identityGuard = table === "move_route_history"
+    ? quote(table) + "." + quote("process_date") + "=excluded." + quote("process_date") +
+      " AND " + quote(table) + "." + quote("customer_code") + "=excluded." + quote("customer_code") + " AND "
+    : "";
   return " DO UPDATE SET " + updates +
     " WHERE " + quote(table) + "." + quote("owner_id") +
-    "=excluded." + quote("owner_id") + " AND (" + changed + ")";
+    "=excluded." + quote("owner_id") + " AND " + identityGuard + "(" + changed + ")";
 };
 
 export function buildMoveRouteHistoryDatesQuery(ownerId) {
@@ -64,8 +68,10 @@ export function buildSurveyHistoryDatesQuery(ownerId) {
   const tenantId = String(ownerId || "");
   if (!tenantId) throw new Error("owner_id diperlukan untuk membaca tanggal survey.");
   return {
-    sql: "SELECT survey_date, COUNT(*) AS total FROM customer_survey_history WHERE owner_id=? AND survey_date IS NOT NULL AND survey_date<>'' GROUP BY survey_date ORDER BY survey_date DESC LIMIT 1000",
-    args: [tenantId]
+    // The selector covers both imported Survey Langganan dates and dates
+    // present only in Input Survey. UNION counts a customer once per date.
+    sql: "SELECT survey_date, COUNT(*) AS total FROM (SELECT customer_code,survey_date FROM customer_survey_history WHERE owner_id=? AND survey_date IS NOT NULL AND survey_date<>'' UNION SELECT customer_code,survey_date FROM customer_survey_entries WHERE owner_id=? AND survey_date IS NOT NULL AND survey_date<>'') AS survey_dates GROUP BY survey_date ORDER BY survey_date DESC LIMIT 1000",
+    args: [tenantId,tenantId]
   };
 }
 const json = (value, status, headers) => new Response(JSON.stringify(value), {
@@ -433,6 +439,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
   // per request. This preserves cross-tenant PK protection without issuing one
   // SELECT for every unchanged row after the no-op upsert guard below.
   const existingOwners = new Map();
+  const existingMoveRouteIdentity = new Map();
   if (mode === "upsert" && conflictCols.length === 1 && rows.length > 1) {
     const conflictColumn = conflictCols[0];
     const candidates = [];
@@ -450,12 +457,22 @@ async function upsertRows(ctx, table, rows, options = {}) {
       const batch = candidates.slice(offset, offset + 100);
       if (!batch.length) continue;
       const owners = await ctx.db.execute({
-        sql:"SELECT " + quote(conflictColumn) + " AS conflict_key, owner_id FROM " + quote(table) +
-          " WHERE " + quote(conflictColumn) + " IN (" + batch.map(() => "?").join(",") + ")",
+        sql:"SELECT " + quote(conflictColumn) + " AS conflict_key, owner_id" +
+          (table === "move_route_history" ? ",process_date,customer_code" : "") +
+          " FROM " + quote(table) + " WHERE " + quote(conflictColumn) +
+          " IN (" + batch.map(() => "?").join(",") + ")",
         args:batch
       });
       for (const existing of owners.rows || []) {
-        existingOwners.set(String(existing.conflict_key), String(existing.owner_id));
+        const key=String(existing.conflict_key);
+        existingOwners.set(key, String(existing.owner_id));
+        if(table === "move_route_history") {
+          existingMoveRouteIdentity.set(key,{
+            owner_id:String(existing.owner_id),
+            process_date:String(existing.process_date||""),
+            customer_code:String(existing.customer_code||"")
+          });
+        }
       }
     }
   }
@@ -480,6 +497,28 @@ async function upsertRows(ctx, table, rows, options = {}) {
       throw new Error("Nilai kunci konflik upsert wajib disertakan.");
     }
     if (mode === "insert" && keys.length === 1 && keys[0] === "owner_id") throw new Error("Data kosong tidak dapat disimpan.");
+    if (table === "move_route_history" && mode === "upsert" && conflictCols.length === 1 && conflictCols[0] === "id") {
+      const key=String(row.id);
+      let identity=existingMoveRouteIdentity.get(key);
+      if(!identity){
+        const existing=await ctx.db.execute({
+          sql:"SELECT owner_id,process_date,customer_code FROM move_route_history WHERE id=? LIMIT 1",
+          args:[row.id]
+        });
+        if(existing.rows[0]){
+          identity={
+            owner_id:String(existing.rows[0].owner_id),
+            process_date:String(existing.rows[0].process_date||""),
+            customer_code:String(existing.rows[0].customer_code||"")
+          };
+        }
+      }
+      if(identity && identity.owner_id===ctx.profile.owner_id &&
+          (identity.process_date!==String(row.process_date||"") ||
+           identity.customer_code!==String(row.customer_code||""))){
+        throw Object.assign(new Error("ID riwayat Pindah Rute sudah dipakai untuk tanggal/customer lain. ID lokal tidak akan menimpa riwayat tersebut; buat ID baru lalu sinkronkan ulang."),{status:409});
+      }
+    }
     const values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
     let sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")";
     if (mode === "upsert") {
@@ -501,10 +540,16 @@ async function upsertRows(ctx, table, rows, options = {}) {
         // Single-row calls and concurrent insert races retain the original
         // ownership check. Multi-row unchanged rows are covered by prefetch.
         const collision = await ctx.db.execute({
-          sql:"SELECT owner_id FROM " + quote(table) + " WHERE " + quote(conflictCols[0]) + "=? LIMIT 1",
+          sql:"SELECT owner_id" + (table === "move_route_history" ? ",process_date,customer_code" : "") +
+            " FROM " + quote(table) + " WHERE " + quote(conflictCols[0]) + "=? LIMIT 1",
           args:[row[conflictCols[0]]]
         });
         existingOwner = collision.rows[0] ? String(collision.rows[0].owner_id) : undefined;
+        if(table === "move_route_history" && collision.rows[0] && existingOwner===ctx.profile.owner_id &&
+            (String(collision.rows[0].process_date||"")!==String(row.process_date||"") ||
+             String(collision.rows[0].customer_code||"")!==String(row.customer_code||""))){
+          throw Object.assign(new Error("ID riwayat Pindah Rute sudah dipakai untuk tanggal/customer lain. Baris cloud tidak ditimpa."),{status:409});
+        }
       }
       if (existingOwner && existingOwner !== ctx.profile.owner_id) {
         throw Object.assign(new Error("Primary key sudah dipakai oleh tenant lain. Perubahan tidak diterapkan."), {status:409});
