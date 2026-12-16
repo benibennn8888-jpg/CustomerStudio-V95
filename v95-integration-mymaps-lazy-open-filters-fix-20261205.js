@@ -1700,6 +1700,36 @@ function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
   };
 }
 
+async function v95StartDeveloperMode(){
+  window.CDS_V95_DEVELOPER_MODE=true;
+  v95CloudReady=false;v95Hydrating=false;v95Session=null;v95ActiveAccess=null;v95ActiveOwnerId='';v95Client=null;
+  try{
+    if(!window.initSqlJs)throw new Error('SQLite WASM belum termuat.');
+    SQL=await initSqlJs({locateFile:f=>'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.16.0/'+f});
+    v95VerifySqliteTempExport(SQL);
+    const saved=await idbGet();
+    if(saved){const bytes=saved instanceof Uint8Array?saved:(saved instanceof ArrayBuffer?new Uint8Array(saved):new Uint8Array(saved.buffer||saved));db=new SQL.Database(bytes);v95EnsureLocalSchema(db);}
+    else{db=new SQL.Database();db.exec(V95_SQLITE_SCHEMA);v95EnsureLocalSchema(db);await persist();}
+    v95ValidateCachedDatabase(db);
+    const wall=document.getElementById('v95AuthWall');if(wall)wall.classList.remove('show');
+    const form=document.getElementById('v95LoginForm');if(form)form.style.display='none';
+    const progress=document.getElementById('v95LoadProgress');if(progress)progress.style.display='none';
+    const open=document.getElementById('openDbBtn');if(open){open.style.display='inline-flex';open.removeAttribute('aria-hidden');open.removeAttribute('tabindex');open.disabled=false;open.textContent='Buka Backup SQLite untuk Uji';}
+    const restore=document.getElementById('restoreBtn');if(restore){restore.style.display='none';restore.disabled=true;}
+    const status=document.getElementById('dbStatus');if(status)status.textContent='MODE UJI LOKAL · IndexedDB terpisah · Cloud nonaktif';
+    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Developer Mode aktif. Database uji terpisah; tidak ada login, sinkronisasi, pull, audit, atau request ke Turso.';
+    const button=document.getElementById('v95DeveloperModeButton');if(button)button.textContent='Keluar Mode Uji';
+    if(typeof afterOpen==='function')afterOpen();
+    try{if(navigator.storage?.persist)await navigator.storage.persist()}catch(_){}
+    return {developer:true,localOnly:true};
+  }catch(error){
+    const status=document.getElementById('dbStatus');if(status)status.textContent='MODE UJI LOKAL · gagal membuka database';
+    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Mode uji gagal: '+(error.message||error);
+    console.error('V95 Developer Mode:',error);throw error;
+  }
+}
+window.v95StartDeveloperMode=v95StartDeveloperMode;
+
 async function v95Init(){
   try{
     if(!window.initSqlJs)throw new Error('SQLite WASM belum termuat.');
@@ -2355,6 +2385,7 @@ function v95BindCustomerPhotos(code){
 // IndexedDB is only a local cache to preserve V94's fast, synchronous SQL query interface.
 init=async function(){
   try{
+    if(window.CDS_V95_DEVELOPER_MODE){await v95StartDeveloperMode();return;}
     const missing=v95ConfigCheck();
     if(missing.length){v95ShowAuthWall(true);v95SetAuthStatus('Konfigurasi belum lengkap: '+missing.join(', ')+'. Lengkapi v95-config.js sebelum aplikasi dipublikasikan.',true);return;}
     await v95Init();
