@@ -6267,8 +6267,13 @@ init();
     offlinePushInProgress=true;
     try{
       const result=await originalSyncAll.apply(this,arguments);
+      // Keep the offline push gate open while posting only the two survey
+      // tables through their tenant-scoped bulk-upsert endpoints.
+      const surveySync=typeof window.v95FieldSyncOfflineSurveyQueue==='function'
+        ?await window.v95FieldSyncOfflineSurveyQueue():{synced:0,pending:0};
       const pending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
-      v95SetCloudStatus('Mode Offline · sinkronisasi lokal selesai · '+pending.toLocaleString('id-ID')+' perubahan masih menunggu.',pending===0);
+      const surveyPending=Number(surveySync.pending||0);
+      v95SetCloudStatus('Mode Offline · sinkronisasi selesai · '+pending.toLocaleString('id-ID')+' perubahan database dan '+surveyPending.toLocaleString('id-ID')+' survey masih menunggu.',pending===0&&surveyPending===0);
       return result;
     }catch(error){
       v95SetCloudStatus('Mode Offline · sinkronisasi tertunda · '+(error.message||String(error)),false);
