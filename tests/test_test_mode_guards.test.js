@@ -97,6 +97,6 @@ test('offline manual sync allows only explicit outbound Worker write routes', ()
   assert.equal(workerWriteRoute.test('/v1/admin/users'), false);
   assert.equal(workerWriteRoute.test('/v1/data/customers/insert'), false);
   assert.match(source, /offlineModeActive&&offlinePushInProgress&&workerMethod==='POST'/);
-  assert.match(source, /if\\(window\\.CDS_V95_TEST_MODE\\)throw new Error\\('Mode Uji Coba tidak diizinkan mengirim sinkronisasi\\.'/);
-  assert.match(source, /v95PullCloudChanges=async function\\(afterId,options\\)\\{if\\(offlineModeActive\\)return/);
+  assert.ok(source.includes("if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan mengirim sinkronisasi.')"));
+  assert.ok(source.includes("v95PullCloudChanges=async function(afterId,options){if(offlineModeActive)return"));
 });
