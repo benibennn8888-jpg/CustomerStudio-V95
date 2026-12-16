@@ -139,5 +139,5 @@ test("Customer photo transaction takes the Drive-file idempotency check under th
   const block=worker.slice(start,end);
   assert.ok(block.indexOf('pg_advisory_xact_lock') < block.indexOf('SELECT * FROM customer_photos WHERE drive_file_id=?'));
   assert.ok(block.indexOf('SELECT * FROM customer_photos WHERE drive_file_id=?') < block.indexOf('reserveNextCustomerPhotoId(ctx)'));
-  assert.ok(block.indexOf('SAVEPOINT customer_photo_insert_attempt') < block.indexOf('INSERT'));
+  assert.ok(block.indexOf('SAVEPOINT customer_photo_insert_attempt') < block.indexOf('ctx.db.execute({sql:sql,args:values})'));
 });
