@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildMoveRouteHistoryDatesQuery, buildUpsertConflictClause } from "../worker/src/index.js";
+import { buildMoveRouteHistoryDatesQuery, buildSurveyHistoryDatesQuery, buildUpsertConflictClause } from "../worker/src/index.js";
 
 test("upsert with no mutable fields remains DO NOTHING", () => {
   assert.equal(buildUpsertConflictClause("assignments", []), " DO NOTHING");
@@ -33,4 +33,18 @@ test("Move Route date summary is tenant-scoped and returns only grouped date met
 
 test("Move Route date summary rejects an empty tenant id", () => {
   assert.throws(() => buildMoveRouteHistoryDatesQuery(""), /owner_id diperlukan/);
+});
+
+test("Survey Langganan date summary is tenant-scoped and returns only date counts", () => {
+  const query = buildSurveyHistoryDatesQuery("owner-survey-1");
+  assert.deepEqual(query.args, ["owner-survey-1"]);
+  assert.match(query.sql, /SELECT survey_date, COUNT\(\*\) AS total/);
+  assert.match(query.sql, /FROM customer_survey_history WHERE owner_id=\?/);
+  assert.match(query.sql, /survey_date IS NOT NULL AND survey_date<>''/);
+  assert.match(query.sql, /GROUP BY survey_date ORDER BY survey_date DESC LIMIT 1000/);
+  assert.equal(/customer_code|file_name|drive_file_id|notes/.test(query.sql), false);
+});
+
+test("Survey Langganan date summary rejects an empty tenant id", () => {
+  assert.throws(() => buildSurveyHistoryDatesQuery(""), /owner_id diperlukan/);
 });
