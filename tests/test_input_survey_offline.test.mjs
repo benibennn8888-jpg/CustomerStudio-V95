@@ -56,3 +56,30 @@ test('Drive photo uploads remain explicitly unavailable offline and do not block
   assert.match(source, /Survey tersimpan di SQLite\/IndexedDB lokal/);
   assert.match(source, /Google Drive/);
 });
+
+test('Offline Mode keeps external Google Drive and map services reachable while database writes remain guarded', () => {
+  const guardStart = source.indexOf('function installOfflineNetworkGuard()');
+  const guardEnd = source.indexOf('// One explicit, read-only history operation', guardStart);
+  const guard = source.slice(guardStart, guardEnd);
+  assert.ok(guardStart >= 0 && guardEnd > guardStart);
+  assert.match(guard, /const isWorker=!!workerBase/);
+  assert.match(guard, /const isSupabaseRest=!!supabaseBase/);
+  assert.match(guard, /if\(offlineModeActive&&\(\(isWorker&&!/);
+  assert.doesNotMatch(guard, /if\(offlineModeActive\)\s*return Promise\.resolve/);
+  assert.match(guard, /allowedOfflinePhotoMetadataPush/);
+  assert.match(source, /fetch\('https:\/\/www\.googleapis\.com\/drive\/v3\/files\?/);
+  assert.match(source, /fetch\('https:\/\/www\.googleapis\.com\/upload\/drive\/v3\/files/);
+  assert.match(source, /Mode Offline: internet tetap digunakan untuk Google Drive/);
+});
+
+test('Offline Input Survey photo files are uploaded to Drive while metadata stays in local SQLite until manual sync', () => {
+  assert.match(source, /CREATE TABLE IF NOT EXISTS '\+PHOTO_TABLE\+/);
+  assert.match(source, /window\.v95FieldSyncOfflinePhotoQueue=async function\(\)/);
+  assert.match(source, /v95Client\.from\('customer_photos'\)\.insert\(meta\)/);
+  assert.match(source, /sync_status=0/);
+  assert.match(source, /if\(OFFLINE\(\)\)return uploadOfflineStorePhoto/);
+  assert.match(source, /if\(OFFLINE\(\)\)return uploadOfflineIdentityPhoto/);
+  assert.match(source, /v95DriveDownload\(item\.drive_file_id\)/);
+  assert.match(source, /localStorage\.setItem\(driveFoldersCacheKey\(\)/);
+  assert.match(source, /await v95DriveFindOrCreateFolder\(token,root,'Foto Toko'\)/);
+});
