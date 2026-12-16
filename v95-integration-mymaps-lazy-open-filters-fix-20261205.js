@@ -1702,6 +1702,7 @@ function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
 
 async function v95StartDeveloperMode(){
   window.CDS_V95_DEVELOPER_MODE=true;
+  document.body.classList.add('v95-developer-mode');
   v95CloudReady=false;v95Hydrating=false;v95Session=null;v95ActiveAccess=null;v95ActiveOwnerId='';v95Client=null;
   try{
     if(!window.initSqlJs)throw new Error('SQLite WASM belum termuat.');
@@ -1718,6 +1719,7 @@ async function v95StartDeveloperMode(){
     const restore=document.getElementById('restoreBtn');if(restore){restore.style.display='none';restore.disabled=true;}
     const status=document.getElementById('dbStatus');if(status)status.textContent='MODE UJI LOKAL · IndexedDB terpisah · Cloud nonaktif';
     const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Developer Mode aktif. Database uji terpisah; tidak ada login, sinkronisasi, pull, audit, atau request ke Turso.';
+    const backupInfo=document.querySelector('#openDbBtn')?.closest('.card')?.querySelector('p');if(backupInfo)backupInfo.textContent='Mode Uji: buka salinan backup SQLite ke database uji terpisah. Database produksi tidak akan disentuh dan hasil uji hanya disimpan di IndexedDB Developer.';
     const button=document.getElementById('v95DeveloperModeButton');if(button)button.textContent='Keluar Mode Uji';
     if(typeof afterOpen==='function')afterOpen();
     try{if(navigator.storage?.persist)await navigator.storage.persist()}catch(_){}
