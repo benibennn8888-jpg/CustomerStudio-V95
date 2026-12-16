@@ -123,10 +123,10 @@ class TemporaryTestModeSafetyTests(unittest.TestCase):
         cls.integration = (root / "v95-integration-mymaps-lazy-open-filters-fix-20261205.js").read_text(encoding="utf-8")
         cls.html = (root / "index.html").read_text(encoding="utf-8")
         start = cls.integration.index("async function v95StartDeveloperMode()")
-        end = cls.integration.index("\\n}\\n", start) + 3
+        end = cls.integration.index("\n}\n", start) + 3
         cls.test_mode = cls.integration[start:end]
         startup = cls.integration.index("window.v95OpenSelectedOfflineMode=async function(){")
-        startup_end = cls.integration.index("\\n    };", startup) + 7
+        startup_end = cls.integration.index("\n    };", startup) + 7
         cls.startup_mode = cls.integration[startup:startup_end]
 
     def test_test_mode_uses_existing_snapshot_as_memory_copy(self):
