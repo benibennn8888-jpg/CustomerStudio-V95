@@ -51,7 +51,24 @@ export function isCustomerPhotoPrimaryKeyCollision(error) {
   return constraint === "customer_photos_pkey" || message.includes("customer_photos_pkey");
 }
 
-const CUSTOMER_PHOTO_ID_LOCK_KEY = 2026121601;
+// A stable tenant row is used as the compatibility lock for the photo ID allocator.
+// It works through Hyperdrive pooling and TiDB PostgreSQL compatibility without
+// relying on session-level locks or extension-specific advisory-lock behavior.
+export async function beginCustomerPhotoIdTransaction(ctx) {
+  await ctx.db.execute({sql:"BEGIN ISOLATION LEVEL READ COMMITTED",args:[]});
+  try {
+    const locked = await ctx.db.execute({
+      sql:"SELECT customer_code FROM customers WHERE owner_id=? ORDER BY customer_code LIMIT 1 FOR UPDATE",
+      args:[String(ctx.profile.owner_id)]
+    });
+    if (!locked.rows?.length) {
+      throw new Error("Tidak ada data customer untuk mengunci alokasi ID foto. Pastikan snapshot customer sudah tersedia.");
+    }
+  } catch (error) {
+    try { await ctx.db.execute({sql:"ROLLBACK",args:[]}); } catch (_) {}
+    throw error;
+  }
+}
 
 export async function reserveNextCustomerPhotoId(ctx) {
   const maxResult = await ctx.db.execute({
@@ -65,34 +82,46 @@ export async function reserveNextCustomerPhotoId(ctx) {
   // Tables imported from the previous database may have a sequence counter
   // below MAX(id). Align the attached PostgreSQL serial/identity sequence
   // before reserving a value. If there is no sequence, use MAX(id)+1.
-  const sequenceResult = await ctx.db.execute({
-    sql:"SELECT pg_get_serial_sequence('customer_photos','id') AS sequence_name",
-    args:[]
-  });
-  const sequenceName = String(sequenceResult.rows?.[0]?.sequence_name || "").trim();
+  let sequenceName = "";
+  try {
+    const sequenceResult = await ctx.db.execute({
+      sql:"SELECT pg_get_serial_sequence('customer_photos','id') AS sequence_name",
+      args:[]
+    });
+    sequenceName = String(sequenceResult.rows?.[0]?.sequence_name || "").trim();
+  } catch (error) {
+    // Some compatible PostgreSQL endpoints expose explicit IDs but not the
+    // serial-sequence introspection helper. The locked MAX(id)+1 path is safe.
+    if (!/pg_get_serial_sequence|does not exist|not supported|unsupported/i.test(String(error?.message||error))) throw error;
+  }
   if (!sequenceName) return nextCustomerPhotoId(maxId);
 
-  const maxValue = BigInt(maxId);
-  if (maxValue > 0n) {
-    await ctx.db.execute({
-      sql:"SELECT setval(?::regclass, ?::bigint, true) AS aligned",
-      args:[sequenceName,maxValue.toString()]
-    });
-  } else {
-    await ctx.db.execute({
-      sql:"SELECT setval(?::regclass, 1, false) AS aligned",
+  try {
+    const maxValue = BigInt(maxId);
+    if (maxValue > 0n) {
+      await ctx.db.execute({
+        sql:"SELECT setval(?::regclass, ?::bigint, true) AS aligned",
+        args:[sequenceName,maxValue.toString()]
+      });
+    } else {
+      await ctx.db.execute({
+        sql:"SELECT setval(?::regclass, 1, false) AS aligned",
+        args:[sequenceName]
+      });
+    }
+    const nextResult = await ctx.db.execute({
+      sql:"SELECT nextval(?::regclass) AS next_id",
       args:[sequenceName]
     });
+    const nextId = nextResult.rows?.[0]?.next_id;
+    if (nextId === undefined || nextId === null) return nextCustomerPhotoId(maxId);
+    return String(nextId);
+  } catch (error) {
+    if (/setval|nextval|sequence|does not exist|not supported|unsupported/i.test(String(error?.message||error))) {
+      return nextCustomerPhotoId(maxId);
+    }
+    throw error;
   }
-  const nextResult = await ctx.db.execute({
-    sql:"SELECT nextval(?::regclass) AS next_id",
-    args:[sequenceName]
-  });
-  const nextId = nextResult.rows?.[0]?.next_id;
-  if (nextId === undefined || nextId === null) {
-    throw new Error("Sequence ID customer_photos tidak menghasilkan ID baru.");
-  }
-  return String(nextId);
 }
 
 
@@ -548,112 +577,101 @@ async function upsertRows(ctx, table, rows, options = {}) {
     }
     const row = Object.assign({},input,{owner_id:ctx.profile.owner_id});
     const allocateCustomerPhotoId = table === "customer_photos" && mode === "insert" && (row.id === undefined || row.id === null);
-    let customerPhotoIdLockHeld = false;
+    let result;
+
     if (allocateCustomerPhotoId) {
       const driveFileId = String(row.drive_file_id || "").trim();
       if (!driveFileId) throw new Error("drive_file_id wajib disertakan untuk metadata foto.");
-      // Retries of the same Drive upload are idempotent: never create a second
-      // metadata row when the first request reached the database but its response was lost.
-      const existingPhoto = await ctx.db.execute({
-        sql:"SELECT * FROM customer_photos WHERE drive_file_id=? LIMIT 1",
-        args:[driveFileId]
-      });
-      if (existingPhoto.rows?.[0]) {
-        if (String(existingPhoto.rows[0].owner_id || "") !== ctx.profile.owner_id) {
-          throw Object.assign(new Error("File foto tersebut sudah terdaftar pada akun lain."), {status:409});
-        }
-        out.push(existingPhoto.rows[0]);
-        continue;
-      }
       if (!columns.includes("id")) throw new Error("Kolom primary key customer_photos.id tidak ditemukan.");
-      // Serialize Worker photo inserts while repairing/reserving the sequence.
-      // The lock is connection-scoped and released after the INSERT attempt.
-      await ctx.db.execute({
-        sql:"SELECT pg_advisory_lock(?::bigint) AS locked",
-        args:[CUSTOMER_PHOTO_ID_LOCK_KEY]
-      });
-      customerPhotoIdLockHeld = true;
-      try {
-        row.id = await reserveNextCustomerPhotoId(ctx);
-      } catch (error) {
-        try {
-          await ctx.db.execute({
-            sql:"SELECT pg_advisory_unlock(?::bigint) AS unlocked",
-            args:[CUSTOMER_PHOTO_ID_LOCK_KEY]
-          });
-        } catch (_) {}
-        customerPhotoIdLockHeld = false;
-        throw error;
-      }
-    }
-    const keys = Object.keys(row);
-    if (keys.some(k => !columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
-    if (mode === "upsert" && conflictCols.some(k => row[k] === undefined || row[k] === null)) {
-      throw new Error("Nilai kunci konflik upsert wajib disertakan.");
-    }
-    if (mode === "insert" && keys.length === 1 && keys[0] === "owner_id") throw new Error("Data kosong tidak dapat disimpan.");
-    if (table === "move_route_history" && mode === "upsert" && conflictCols.length === 1 && conflictCols[0] === "id") {
-      const key=String(row.id);
-      let identity=existingMoveRouteIdentity.get(key);
-      if(!identity){
-        const existing=await ctx.db.execute({
-          sql:"SELECT owner_id,process_date,customer_code FROM move_route_history WHERE id=? LIMIT 1",
-          args:[row.id]
-        });
-        if(existing.rows[0]){
-          identity={
-            owner_id:String(existing.rows[0].owner_id),
-            process_date:String(existing.rows[0].process_date||""),
-            customer_code:String(existing.rows[0].customer_code||"")
-          };
-        }
-      }
-      if(identity && identity.owner_id===ctx.profile.owner_id &&
-          (identity.process_date!==String(row.process_date||"") ||
-           identity.customer_code!==String(row.customer_code||""))){
-        throw Object.assign(new Error("ID riwayat Pindah Rute sudah dipakai untuk tanggal/customer lain. ID lokal tidak akan menimpa riwayat tersebut; buat ID baru lalu sinkronkan ulang."),{status:409});
-      }
-    }
-    let values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
-    let sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")";
-    if (mode === "upsert") {
-      const mutable = keys.filter(k => !conflictCols.includes(k) && k !== "owner_id");
-      sql += " ON CONFLICT(" + conflictCols.map(quote).join(",") + ")" +
-        buildUpsertConflictClause(table,mutable);
-    }
-    sql += " RETURNING *";
-    let result;
-    if (allocateCustomerPhotoId) {
+
       let attempt = 0;
-      try {
-        for (;;) {
-          try {
-            result = await ctx.db.execute({sql:sql,args:values});
+      for (;;) {
+        let photoTransactionOpen = false;
+        try {
+          // BEGIN pins one database connection through Hyperdrive. The stable
+          // tenant customer row serializes all photo ID allocation requests,
+          // including the first upload and simultaneous uploads.
+          await beginCustomerPhotoIdTransaction(ctx);
+          photoTransactionOpen = true;
+
+          // Recheck inside the lock: a retried Drive request may already have
+          // committed its metadata while the first browser response was lost.
+          const existingPhoto = await ctx.db.execute({
+            sql:"SELECT * FROM customer_photos WHERE drive_file_id=? LIMIT 1",
+            args:[driveFileId]
+          });
+          if (existingPhoto.rows?.[0]) {
+            if (String(existingPhoto.rows[0].owner_id || "") !== ctx.profile.owner_id) {
+              throw Object.assign(new Error("File foto tersebut sudah terdaftar pada akun lain."), {status:409});
+            }
+            await ctx.db.execute({sql:"COMMIT",args:[]});
+            photoTransactionOpen = false;
+            out.push(existingPhoto.rows[0]);
+            result = null;
             break;
-          } catch (error) {
-            if (!isCustomerPhotoPrimaryKeyCollision(error) || attempt >= 4) throw error;
-            // Repair/reserve again while holding the advisory lock. This also
-            // handles a manual insert that bypassed the Worker allocator.
-            attempt++;
-            row.id = await reserveNextCustomerPhotoId(ctx);
-            values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
-            await new Promise(resolve => setTimeout(resolve, attempt * 10));
           }
-        }
-      } finally {
-        if (customerPhotoIdLockHeld) {
-          try {
-            await ctx.db.execute({
-              sql:"SELECT pg_advisory_unlock(?::bigint) AS unlocked",
-              args:[CUSTOMER_PHOTO_ID_LOCK_KEY]
-            });
-          } catch (unlockError) {
-            console.error("Gagal melepas lock ID customer_photos:",unlockError.message||unlockError);
+
+          row.id = await reserveNextCustomerPhotoId(ctx);
+          const keys = Object.keys(row);
+          if (keys.some(k => !columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
+          const values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
+          const sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ") RETURNING *";
+
+          result = await ctx.db.execute({sql,args:values});
+          await ctx.db.execute({sql:"COMMIT",args:[]});
+          photoTransactionOpen = false;
+          break;
+        } catch (error) {
+          if (photoTransactionOpen) {
+            try { await ctx.db.execute({sql:"ROLLBACK",args:[]}); } catch (_) {}
+            photoTransactionOpen = false;
           }
-          customerPhotoIdLockHeld = false;
+          if (!isCustomerPhotoPrimaryKeyCollision(error) || attempt >= 4) throw error;
+          // Retry with a fresh READ COMMITTED snapshot and a newly locked
+          // allocator row. The new transaction sees the most recent MAX(id).
+          attempt++;
+          await new Promise(resolve => setTimeout(resolve, attempt * 20));
         }
       }
+      // The same Drive file was already recorded. Do not emit a second change event.
+      if (result === null) continue;
     } else {
+      const keys = Object.keys(row);
+      if (keys.some(k => !columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
+      if (mode === "upsert" && conflictCols.some(k => row[k] === undefined || row[k] === null)) {
+        throw new Error("Nilai kunci konflik upsert wajib disertakan.");
+      }
+      if (mode === "insert" && keys.length === 1 && keys[0] === "owner_id") throw new Error("Data kosong tidak dapat disimpan.");
+      if (table === "move_route_history" && mode === "upsert" && conflictCols.length === 1 && conflictCols[0] === "id") {
+        const key=String(row.id);
+        let identity=existingMoveRouteIdentity.get(key);
+        if(!identity){
+          const existing=await ctx.db.execute({
+            sql:"SELECT owner_id,process_date,customer_code FROM move_route_history WHERE id=? LIMIT 1",
+            args:[row.id]
+          });
+          if(existing.rows[0]){
+            identity={
+              owner_id:String(existing.rows[0].owner_id),
+              process_date:String(existing.rows[0].process_date||""),
+              customer_code:String(existing.rows[0].customer_code||"")
+            };
+          }
+        }
+        if(identity && identity.owner_id===ctx.profile.owner_id &&
+            (identity.process_date!==String(row.process_date||"") ||
+             identity.customer_code!==String(row.customer_code||""))){
+          throw Object.assign(new Error("ID riwayat Pindah Rute sudah dipakai untuk tanggal/customer lain. ID lokal tidak akan menimpa riwayat tersebut; buat ID baru lalu sinkronkan ulang."),{status:409});
+        }
+      }
+      const values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
+      let sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")";
+      if (mode === "upsert") {
+        const mutable = keys.filter(k => !conflictCols.includes(k) && k !== "owner_id");
+        sql += " ON CONFLICT(" + conflictCols.map(quote).join(",") + ")" +
+          buildUpsertConflictClause(table,mutable);
+      }
+      sql += " RETURNING *";
       result = await ctx.db.execute({sql:sql,args:values});
     }
     if (result.rows[0]) {
