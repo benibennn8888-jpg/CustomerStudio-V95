@@ -510,7 +510,7 @@ body.dark #lpdPage .lpd-table thead th{
 #customerClearPanel .customer-clear-danger{background:#b42318!important;color:#fff!important;border:1px solid #b42318!important}
 #customerClearPanel .customer-clear-danger:disabled{opacity:.45;cursor:not-allowed}
 /* V95 online mode: the authoritative database is loaded from Supabase after login. */
-#openDbBtn{display:none!important}
+#openDbBtn{display:none!important}body.v95-developer-mode #openDbBtn{display:inline-flex!important}
 @media(max-width:760px){#salesAddDaPanel .sales-add-defaults{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #salesNamePreview table{min-width:1000px;width:100%;border-collapse:separate;border-spacing:0}
 #salesNamePreview th{position:sticky;top:0;background:#eef2f8!important;color:#25324a;z-index:2}
