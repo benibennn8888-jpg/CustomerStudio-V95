@@ -5910,8 +5910,9 @@ init();
     banner.hidden=false;
     const status=document.getElementById('dbStatus');if(status)status.textContent='MODE OFFLINE · SQLite lokal aktif · '+Number(pending||0).toLocaleString('id-ID')+' perubahan menunggu sinkronisasi';
     const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Database inti berjalan pada SQLite lokal dan tersimpan ke IndexedDB. Akses Worker/Turso dan Supabase REST ditahan; fitur tambahan yang belum memiliki tabel lokal (misalnya arsip survey/foto dan beberapa form cloud) belum dapat digunakan Offline. Gunakan “Kembali ke Mode Online” untuk menyambungkan kembali.';
-    const syncButton=document.getElementById('v95SyncNow');if(syncButton)syncButton.disabled=!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
-    const refreshButton=document.getElementById('v95RefreshData');if(refreshButton)refreshButton.disabled=true;
+    const canUseManualCloud=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
+    const syncButton=document.getElementById('v95SyncNow');if(syncButton)syncButton.disabled=!canUseManualCloud;
+    const refreshButton=document.getElementById('v95RefreshData');if(refreshButton)refreshButton.disabled=!canUseManualCloud;
     const deviceButton=document.getElementById('v95DeviceOfflineButton');if(deviceButton){deviceButton.disabled=true;deviceButton.textContent='Mode Offline Aktif';deviceButton.title='Mode Offline hanya berlaku di browser/perangkat ini';}
     const backup=document.getElementById('backupBtn');if(backup)backup.disabled=!db;
     const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=!db;
@@ -5929,6 +5930,8 @@ init();
   const originalWindowFetch=window.fetch.bind(window);
   let offlineNetworkGuardInstalled=false;
   let offlinePushInProgress=false;
+  let offlinePullInProgress=false;
+  let offlinePullUiRefreshPending=false;
   function installOfflineNetworkGuard(){
     if(offlineNetworkGuardInstalled)return;
     offlineNetworkGuardInstalled=true;
@@ -5946,7 +5949,11 @@ init();
       const workerMethod=String(init?.method||(typeof Request!=='undefined'&&input instanceof Request?input.method:'GET')).toUpperCase();
       const allowedOfflinePush=offlineModeActive&&offlinePushInProgress&&workerMethod==='POST'
         &&/^\/v1\/data\/[a-z0-9_-]+\/(bulk-upsert|bulk-delete-filter)$/.test(workerPath);
-      if(offlineModeActive&&((isWorker&&!allowedOfflinePush)||isSupabaseRest)){
+      // Manual update checks may read only bounded V95 data-search routes.
+      // All other Worker calls and every direct Supabase REST call stay blocked.
+      const allowedOfflinePull=offlineModeActive&&offlinePullInProgress&&workerMethod==='POST'
+        &&/^\/v1\/data\/[a-z0-9_-]+\/search$/.test(workerPath);
+      if(offlineModeActive&&((isWorker&&!(allowedOfflinePush||allowedOfflinePull))||isSupabaseRest)){
         window.CDS_V95_OFFLINE_BLOCKED_REQUESTS=Number(window.CDS_V95_OFFLINE_BLOCKED_REQUESTS||0)+1;
         const message='Permintaan database cloud ditahan karena Mode Offline aktif. Data operasional lokal tidak diubah.';
         return Promise.resolve(new Response(JSON.stringify({error:message,message,code:'V95_OFFLINE_BLOCKED'}),{status:503,headers:{'Content-Type':'application/json'}}));
@@ -5962,10 +5969,11 @@ init();
   v95SetCloudStatus=function(message,good){
     originalSetCloudStatus.apply(this,arguments);
     if(offlineModeActive){
+      const canUseManualCloud=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
       const syncButton=document.getElementById('v95SyncNow');
-      if(syncButton)syncButton.disabled=!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
+      if(syncButton)syncButton.disabled=!canUseManualCloud||offlinePushInProgress||offlinePullInProgress;
       const refreshButton=document.getElementById('v95RefreshData');
-      if(refreshButton)refreshButton.disabled=true;
+      if(refreshButton)refreshButton.disabled=!canUseManualCloud||offlinePushInProgress||offlinePullInProgress;
     }
   };
   v95SyncChanges=async function(){
@@ -5979,21 +5987,82 @@ init();
     if(offlinePushInProgress)throw new Error('Sinkronisasi sedang berjalan.');
     offlinePushInProgress=true;
     try{
-      return await originalSyncAll.apply(this,arguments);
+      const result=await originalSyncAll.apply(this,arguments);
+      const pending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+      v95SetCloudStatus('Mode Offline · sinkronisasi lokal selesai · '+pending.toLocaleString('id-ID')+' perubahan masih menunggu.',pending===0);
+      return result;
+    }catch(error){
+      v95SetCloudStatus('Mode Offline · sinkronisasi tertunda · '+(error.message||String(error)),false);
+      throw error;
     }finally{
       offlinePushInProgress=false;
+      const canUseManualCloud=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
       const syncButton=document.getElementById('v95SyncNow');
-      if(syncButton)syncButton.disabled=!(db&&v95Client&&v95Session);
+      if(syncButton)syncButton.disabled=!canUseManualCloud;
       const refreshButton=document.getElementById('v95RefreshData');
-      if(refreshButton)refreshButton.disabled=true;
+      if(refreshButton)refreshButton.disabled=!canUseManualCloud;
     }
   };
+  // Background pulls remain blocked in Offline Mode. Only the explicit
+  // Periksa update button below may invoke the bounded cloud change feed.
   v95PullCloudChanges=async function(afterId,options){if(offlineModeActive)return {available:false,applied:0,cursor:afterId||0,hasMore:false,offline:true};return originalPullChanges.apply(this,arguments)};
   v95RunBackgroundSync=async function(){if(offlineModeActive)return {available:false,applied:0,offline:true};return originalRunBackgroundSync.apply(this,arguments)};
   v95RunIntegrityAudit=async function(){if(offlineModeActive)return {skipped:true,offline:true};return originalIntegrityAudit.apply(this,arguments)};
   v95ScheduleBackgroundSync=function(){if(offlineModeActive)return;return originalScheduleBackgroundSync.apply(this,arguments)};
   v95StartRealtimeSync=function(){if(offlineModeActive)return;return originalStartRealtimeSync.apply(this,arguments)};
-  v95RefreshCloudDatabase=async function(){if(offlineModeActive)throw new Error('Mode Offline aktif. Periksa update setelah koneksi dan verifikasi akses cloud kembali.');return originalRefreshCloudDatabase.apply(this,arguments)};
+  v95RefreshCloudDatabase=async function(){
+    if(!offlineModeActive)return originalRefreshCloudDatabase.apply(this,arguments);
+    if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan memeriksa atau mengambil update cloud.');
+    if(!db||!v95Client||!v95Session)throw new Error('Database lokal atau sesi akun belum siap untuk memeriksa update.');
+    if(offlinePushInProgress||offlinePullInProgress)throw new Error('Proses sinkronisasi lain masih berjalan. Tunggu sampai selesai.');
+    if(!v95TursoCacheVerified(v95Session))throw new Error('Baseline cache Turso belum diverifikasi. Untuk menjaga RU dan mencegah unduhan ulang seluruh database, buka Mode Online saat koneksi tersedia lalu jalankan Periksa update.');
+    const button=document.getElementById('v95RefreshData');
+    const canUseManualCloud=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
+    offlinePullInProgress=true;
+    if(button){button.disabled=true;button.textContent='↻ Memeriksa update…';}
+    const syncButton=document.getElementById('v95SyncNow');if(syncButton)syncButton.disabled=true;
+    try{
+      if(navigator.onLine===false)throw new Error('Browser belum terhubung ke internet. Data tetap lokal; coba lagi setelah koneksi tersedia.');
+      v95SetCloudStatus('Mode Offline · memeriksa perubahan cloud secara bertahap…',false);
+      const cursor=typeof v95GetWorkingCloudCursor==='function'?v95GetWorkingCloudCursor():0;
+      // One click reads at most 100 change-feed events. It does not push the
+      // local queue, run a full baseline download, or start background sync.
+      const result=await originalPullChanges(cursor,{batchSize:100});
+      if(!result.available)throw new Error('Log perubahan Turso belum tersedia atau belum dapat dibaca melalui Worker.');
+      if(Number(result.applied||0)>0)offlinePullUiRefreshPending=true;
+      if(!result.hasMore&&offlinePullUiRefreshPending){
+        const active=document.querySelector('.page.active')?.id;
+        if(document.getElementById('dashboard')?.classList.contains('active')){
+          try{dashboard();}catch(e){console.warn('Refresh dashboard setelah update offline:',e.message||e);}
+        }else if(active==='moveRoutePage'&&typeof window.mvLoadHistory==='function'){
+          try{window.mvLoadHistory();}catch(e){console.warn('Refresh riwayat pindah rute:',e.message||e);}
+        }else if(['customers','sales','cover','routeRecap'].includes(active)){
+          try{setPage(active);}catch(e){console.warn('Refresh modul setelah update offline:',e.message||e);}
+        }else if(active==='inputSurveyPage'&&typeof v95FieldOpenPage==='function'){
+          try{v95FieldOpenPage();}catch(e){console.warn('Refresh Input Survey setelah update offline:',e.message||e);}
+        }
+        offlinePullUiRefreshPending=false;
+      }
+      const applied=Number(result.applied||0),fetched=Number(result.fetched||0);
+      const status=result.hasMore
+        ?'Mode Offline · '+fetched.toLocaleString('id-ID')+' perubahan diperiksa · masih ada perubahan lain; tekan Periksa update lagi.'
+        :applied
+          ?'Mode Offline · '+applied.toLocaleString('id-ID')+' perubahan cloud diterapkan · data lokal sudah diperbarui.'
+          :'Mode Offline · data lokal sudah terbaru; tidak ada perubahan cloud baru.';
+      v95SetCloudStatus(status,true);
+      if(typeof toast==='function')toast(result.hasMore
+        ?fetched.toLocaleString('id-ID')+' perubahan diperiksa. Masih ada data lain; tekan Periksa update lagi.'
+        :applied?applied.toLocaleString('id-ID')+' perubahan cloud diterapkan.':'Data lokal sudah terbaru.');
+      return result;
+    }catch(error){
+      v95SetCloudStatus('Mode Offline · Periksa update gagal · '+(error.message||String(error)),false);
+      throw error;
+    }finally{
+      offlinePullInProgress=false;
+      if(button){button.disabled=!canUseManualCloud;button.textContent='↻ Periksa update';}
+      if(syncButton)syncButton.disabled=!canUseManualCloud;
+    }
+  };
   v95RetryTursoBaseline=async function(){if(offlineModeActive)throw new Error('Mode Offline aktif. Baseline Turso tidak dijalankan agar database lokal tetap aman.');return originalRetryTursoBaseline.apply(this,arguments)};
 
   async function openOfflineMode(button){
