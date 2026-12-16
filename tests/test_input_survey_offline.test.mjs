@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
 
 const source = fs.readFileSync('v95-integration-mymaps-lazy-open-filters-fix-20261205.js', 'utf8');
 
@@ -82,4 +83,25 @@ test('Offline Input Survey photo files are uploaded to Drive while metadata stay
   assert.match(source, /v95DriveDownload\(item\.drive_file_id\)/);
   assert.match(source, /localStorage\.setItem\(driveFoldersCacheKey\(\)/);
   assert.match(source, /v95DriveFindOrCreateFolder\(token,root,'Foto Toko'\)/);
+});
+
+test('Store-photo mirroring is one-way: LRR may create DLM, DLM never creates LRR', () => {
+  const start=source.indexOf('function v95StorePhotoUploadTargets');
+  assert.notEqual(start,-1,'shared one-way category helper exists');
+  const end=source.indexOf('\n}',start)+2;
+  assert.ok(end>start);
+  const helper=vm.runInNewContext(source.slice(start,end)+';v95StorePhotoUploadTargets');
+  assert.deepEqual(Array.from(helper('LRR',[])),['LRR','DLM']);
+  assert.deepEqual(Array.from(helper('LRR',['DLM'])),['LRR']);
+  assert.deepEqual(Array.from(helper('DLM',[])),['DLM']);
+  assert.deepEqual(Array.from(helper('DLM',['LRR'])),['DLM']);
+  assert.deepEqual(Array.from(helper('CHL',[])),['CHL']);
+  assert.deepEqual(Array.from(helper('PJG',['LRR','DLM'])),['PJG']);
+});
+
+test('Online and Offline photo uploads both use the shared one-way LRR-to-DLM rule', () => {
+  assert.match(source,/categories=v95StorePhotoUploadTargets\(cat,existingCategories\)/);
+  assert.match(source,/const categories=v95StorePhotoUploadTargets\(cat,existingCategories\)/);
+  assert.match(source,/const existingCategories=existing\.map\(x=>driveFileCategory\(x\.name\)\)\.filter\(Boolean\)/);
+  assert.match(source,/cat==='LRR'&&!existing\.has\('DLM'\)/);
 });
