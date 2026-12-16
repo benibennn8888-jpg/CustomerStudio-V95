@@ -6158,8 +6158,11 @@ init();
       const isSupabaseRest=!!supabaseBase&&lower.startsWith(supabaseBase+'/rest/v1/');
       const workerPath=isWorker?lower.slice(workerBase.length).split('?')[0]:'';
       const workerMethod=String(init?.method||(typeof Request!=='undefined'&&input instanceof Request?input.method:'GET')).toUpperCase();
-      const allowedOfflinePush=offlineModeActive&&offlinePushInProgress&&workerMethod==='POST'
+      const allowedOfflineSurveyPush=offlineModeActive&&offlinePushInProgress&&workerMethod==='POST'
         &&/^\/v1\/data\/[a-z0-9_-]+\/(bulk-upsert|bulk-delete-filter)$/.test(workerPath);
+      const allowedOfflinePhotoMetadataPush=offlineModeActive&&offlinePushInProgress&&workerMethod==='POST'
+        &&/^\/v1\/data\/customer_photos\/(insert|bulk-update)$/.test(workerPath);
+      const allowedOfflinePush=allowedOfflineSurveyPush||allowedOfflinePhotoMetadataPush;
       // Manual update checks may read only bounded V95 data-search routes.
       // All other Worker calls and every direct Supabase REST call stay blocked.
       const searchRouteMatch=workerPath.match(/^\/v1\/data\/([a-z0-9_-]+)\/search$/);
@@ -6869,5 +6872,329 @@ init();
   window.v95FieldOfflineSurveyPendingCount=pendingCount;
   const footer=document.querySelector('#inputSurveyPage .v95-field-survey-footer span');
   if(footer)footer.textContent='Hasil Input Survey disimpan di SQLite lokal saat Offline dan masuk antrean Sinkronkan. Foto KTP/NPWP dan foto toko disimpan ke Google Drive saat Online.';
+})();
+
+
+
+/* V95 Offline Drive bridge: the Internet remains available for Google Drive,
+   maps, GPS and CDN resources. Only database traffic is held locally until
+   the user explicitly synchronizes metadata through the Worker. */
+(function v95InstallOfflineDriveForSurvey(){
+  'use strict';
+  const PHOTO_TABLE='v95_offline_survey_photos';
+  const TEST=()=>!!window.CDS_V95_TEST_MODE;
+  const OFFLINE=()=>!!window.CDS_V95_OFFLINE_MODE||TEST();
+  const previousRender=typeof v95FieldRenderPhotos==='function'?v95FieldRenderPhotos:null;
+  const previousUpload=typeof v95UploadPhoto==='function'?v95UploadPhoto:null;
+  const previousIdentityUpload=typeof v95UploadIdentityPhoto==='function'?v95UploadIdentityPhoto:null;
+  const previousChoose=typeof v95FieldChooseCustomer==='function'?v95FieldChooseCustomer:null;
+
+  function owner(){
+    const value=String((typeof v95DataOwnerId==='function'?v95DataOwnerId():'')||
+      window.CDS_V95_OFFLINE_PROFILE?.owner_id||v95Session?.user?.id||'').trim();
+    if(!value)throw new Error('Pemilik metadata foto tidak ditemukan.');
+    return value;
+  }
+  function ensurePhotoStore(){
+    if(!db)throw new Error('Database SQLite lokal belum siap.');
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS '+PHOTO_TABLE+' ('+
+      'id INTEGER PRIMARY KEY AUTOINCREMENT,'+
+      'owner_id TEXT NOT NULL,customer_code TEXT NOT NULL,photo_type TEXT NOT NULL,'+
+      'category TEXT,drive_file_id TEXT NOT NULL UNIQUE,file_name TEXT NOT NULL,'+
+      'mime_type TEXT,file_size_bytes INTEGER,captured_at TEXT NOT NULL,notes TEXT,'+
+      'is_latest INTEGER NOT NULL DEFAULT 1,sync_status INTEGER NOT NULL DEFAULT 1)'
+    );
+    db.exec('CREATE INDEX IF NOT EXISTS idx_v95_offline_photo_customer ON '+PHOTO_TABLE+'(owner_id,customer_code,captured_at)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_v95_offline_photo_queue ON '+PHOTO_TABLE+'(owner_id,sync_status,captured_at)');
+  }
+  function photoRows(code){
+    ensurePhotoStore();
+    return rows('SELECT * FROM '+PHOTO_TABLE+' WHERE owner_id=? AND customer_code=? ORDER BY captured_at DESC,id DESC',[owner(),String(code)]);
+  }
+  function driveFoldersCacheKey(){
+    return 'CustomerStudioV95:offlineDriveFolders:'+owner();
+  }
+  async function offlineDriveFolders(token){
+    let cached=null;
+    try{cached=JSON.parse(localStorage.getItem(driveFoldersCacheKey())||'null');}catch(_){}
+    if(cached?.store&&cached?.visit)return cached;
+    const root=String(V95_CFG.DRIVE_ROOT_FOLDER_ID||'').trim();
+    if(!root)throw new Error('Folder utama Google Drive belum diatur pada konfigurasi aplikasi.');
+    const [store,visit]=await Promise.all([
+      v95DriveFindOrCreateFolder(token,root,'Foto Toko'),
+      v95DriveFindOrCreateFolder(token,root,'Foto Kunjungan')
+    ]);
+    const result={store,visit};
+    try{localStorage.setItem(driveFoldersCacheKey(),JSON.stringify(result));}catch(_){}
+    return result;
+  }
+  function savePhotoMetadata(meta,syncStatus){
+    ensurePhotoStore();
+    const uid=owner();
+    if(meta.is_latest){
+      db.run("UPDATE "+PHOTO_TABLE+" SET is_latest=0 WHERE owner_id=? AND customer_code=? AND photo_type=? AND IFNULL(category,'')=IFNULL(?,'')",
+        [uid,meta.customer_code,meta.photo_type,meta.category||null]);
+    }
+    const stmt=db.prepare(
+      'INSERT INTO '+PHOTO_TABLE+'(owner_id,customer_code,photo_type,category,drive_file_id,file_name,mime_type,file_size_bytes,captured_at,notes,is_latest,sync_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) '+
+      'ON CONFLICT(drive_file_id) DO UPDATE SET owner_id=excluded.owner_id,customer_code=excluded.customer_code,photo_type=excluded.photo_type,category=excluded.category,file_name=excluded.file_name,mime_type=excluded.mime_type,file_size_bytes=excluded.file_size_bytes,captured_at=excluded.captured_at,notes=excluded.notes,is_latest=excluded.is_latest,sync_status=MIN('+PHOTO_TABLE+'.sync_status,excluded.sync_status)'
+    );
+    try{
+      stmt.run([uid,meta.customer_code,meta.photo_type,meta.category||null,meta.drive_file_id,meta.file_name,
+        meta.mime_type||'image/jpeg',Number(meta.file_size_bytes||0),meta.captured_at,meta.notes||null,
+        meta.is_latest?1:0,Number(syncStatus)]);
+    }finally{stmt.free();}
+  }
+  function driveFileCategory(name){
+    const value=String(name||'').toUpperCase();
+    for(const cat of ['LRR','DLM','CHL','PJG','KTP','NPWP']){
+      if(value.endsWith('#'+cat+'.JPG')||value.endsWith('#'+cat))return cat;
+    }
+    return null;
+  }
+  async function listDriveCustomerFiles(token,folderId,code){
+    const slash=String.fromCharCode(92);
+    const safeCode=String(code).split("'").join(slash+"'"),
+      q="'"+folderId+"' in parents and name contains '"+safeCode+"' and trashed=false";
+    const params=new URLSearchParams({
+      q,pageSize:'1000',orderBy:'createdTime desc',
+      fields:'nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,parents)',
+      supportsAllDrives:'true',includeItemsFromAllDrives:'true'
+    });
+    const response=await fetch('https://www.googleapis.com/drive/v3/files?'+params.toString(),{
+      headers:{Authorization:'Bearer '+token}
+    });
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error?.message||'Gagal membaca daftar foto Google Drive.');
+    return result.files||[];
+  }
+  function cacheDriveFiles(code,files){
+    const grouped=new Map();
+    for(const file of (files||[])){
+      const cat=driveFileCategory(file.name);
+      if(!cat||!file.id)continue;
+      const type=(cat==='KTP'||cat==='NPWP')?'IDENTITY':'STORE';
+      const key=type+'|'+cat;
+      if(!grouped.has(key))grouped.set(key,[]);
+      grouped.get(key).push(file);
+    }
+    for(const [key,list] of grouped){
+      list.sort((a,b)=>String(b.createdTime||b.modifiedTime||'').localeCompare(String(a.createdTime||a.modifiedTime||'')));
+      list.forEach((file,index)=>{
+        const parts=key.split('|'),type=parts[0],cat=parts[1];
+        const old=photoRows(code).find(x=>String(x.drive_file_id)===String(file.id));
+        savePhotoMetadata({
+          customer_code:String(code),photo_type:type,category:cat,drive_file_id:String(file.id),
+          file_name:String(file.name||''),mime_type:String(file.mimeType||'image/jpeg'),
+          file_size_bytes:Number(file.size||0),
+          captured_at:String(file.createdTime||file.modifiedTime||new Date().toISOString()),
+          notes:old?.notes||null,is_latest:index===0
+        },old?Number(old.sync_status):1);
+      });
+    }
+  }
+  function paintCards(records,token,message){
+    v95FieldClearPhotoUrls();
+    const categories=[['LRR','STORE'],['DLM','STORE'],['CHL','STORE'],['PJG','STORE'],['KTP','IDENTITY'],['NPWP','IDENTITY']];
+    for(const [cat,type] of categories){
+      const matches=(records||[]).filter(x=>String(x.photo_type)===type&&String(x.category||'')===cat);
+      const item=matches.find(x=>Number(x.is_latest)===1)||matches[0]||null;
+      const img=document.getElementById('v95FieldThumb_'+cat),
+        name=document.getElementById('v95FieldPhotoName_'+cat),
+        label=document.getElementById('v95FieldThumbText_'+cat);
+      if(!img||!name||!label)continue;
+      if(!item){
+        img.style.display='none';label.style.display='flex';label.textContent='Belum ada foto';name.textContent='Belum diunggah';continue;
+      }
+      name.textContent=item.file_name||'Foto tersimpan di Google Drive';
+      if(!token){
+        img.style.display='none';label.style.display='flex';label.textContent='Izin Google Drive diperlukan';continue;
+      }
+      const cached=v95DriveBlobCache.get(item.drive_file_id);
+      const load=cached?Promise.resolve(cached):v95DriveDownload(item.drive_file_id);
+      load.then(blob=>{
+        v95DriveBlobCache.set(item.drive_file_id,blob);
+        const url=URL.createObjectURL(blob);v95FieldPhotoObjectUrls.push(url);
+        img.onload=()=>{img.style.display='block';label.style.display='none';};
+        img.onerror=()=>{img.style.display='none';label.style.display='flex';label.textContent='Preview gagal ditampilkan';};
+        img.src=url;
+      }).catch(error=>{
+        img.style.display='none';label.style.display='flex';label.textContent='Gagal membuka foto: '+(error.message||error);
+      });
+    }
+    const note=document.getElementById('v95FieldSurveyPhotoStatus');
+    if(note)note.textContent=message||'File foto diakses langsung dari Google Drive. Metadata berada di database lokal.';
+  }
+  async function renderOfflinePhotos(){
+    if(!v95FieldSelectedCustomer)return;
+    ensurePhotoStore();
+    const code=String(v95FieldSelectedCustomer.customer_code);
+    let token='';
+    try{
+      if(v95GoogleTokenIsValid()&&v95GoogleDriveReadScopeInSession())token=v95GoogleAccessToken;
+      else if(v95GoogleDriveReadScopeInSession())token=await v95RequestGoogleDriveReadTokenFromGesture();
+      else token=v95GoogleTokenIsValid()?v95GoogleAccessToken:await v95RequestGoogleTokenFromGesture();
+    }catch(error){
+      paintCards(photoRows(code),null,'Izin Google Drive belum diberikan. Data survey tetap tersedia lokal.');
+      return;
+    }
+    try{
+      const folders=await offlineDriveFolders(token);
+      const files=await listDriveCustomerFiles(token,folders.store,code);
+      cacheDriveFiles(code,files);
+      const records=photoRows(code);
+      await persist();
+      paintCards(records,token,files.length
+        ?'Mode Offline: file dibaca langsung dari Google Drive melalui internet; metadata disimpan di SQLite lokal.'
+        :'Belum ada foto untuk customer ini di Google Drive.');
+    }catch(error){
+      paintCards(photoRows(code),token,'Google Drive belum dapat diperbarui: '+(error.message||error)+' · memakai cache foto lokal bila tersedia.');
+    }
+  }
+  async function uploadOfflineStorePhoto(code,category,file){
+    if(TEST())throw new Error('Mode Uji Sementara tidak diizinkan mengunggah foto permanen.');
+    if(navigator.onLine===false)throw new Error('Internet belum tersedia. Data survey tetap tersimpan lokal; upload foto dapat dicoba lagi setelah internet pulih.');
+    const cat=String(category||'').toUpperCase();
+    if(!['LRR','DLM','CHL','PJG'].includes(cat))throw new Error('Kategori foto toko tidak valid.');
+    const token=await v95GetGoogleToken(),folders=await offlineDriveFolders(token),folderId=folders.store;
+    const customer=v95FieldSelectedCustomer||v95FieldActiveCustomers.find(x=>x.customer_code===String(code))||{};
+    const label=v95SafeName(String(customer.customer_label||code));
+    const blob=await v95CompressImage(file),date=new Date();
+    const existing=await listDriveCustomerFiles(token,folderId,code);
+    const categories=[cat];
+    if(cat==='LRR'&&!existing.some(x=>driveFileCategory(x.name)==='DLM'))categories.push('DLM');
+    const saved=[];
+    for(const targetCat of categories){
+      const name=String(code)+'-'+label+'#'+targetCat+'.jpg';
+      let uploaded=null;
+      try{
+        uploaded=await v95DriveUpload(token,folderId,name,blob);
+        savePhotoMetadata({
+          customer_code:String(code),photo_type:'STORE',category:targetCat,drive_file_id:String(uploaded.id),
+          file_name:name,mime_type:uploaded.mimeType||'image/jpeg',file_size_bytes:Number(uploaded.size||blob.size),
+          captured_at:uploaded.createdTime||date.toISOString(),notes:null,is_latest:true
+        },0);
+        saved.push(name);
+      }catch(error){
+        if(uploaded?.id){try{await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(uploaded.id),{method:'DELETE',headers:{Authorization:'Bearer '+token}})}catch(_){}}
+        throw error;
+      }
+    }
+    await persist();
+    await renderOfflinePhotos();
+    if(typeof toast==='function')toast('Foto '+saved.join(' + ')+' tersimpan di Google Drive; metadata mengantre secara lokal.');
+    return saved.join(' + ');
+  }
+  async function uploadOfflineIdentityPhoto(code,category,file){
+    if(TEST())throw new Error('Mode Uji Sementara tidak diizinkan mengunggah foto permanen.');
+    if(navigator.onLine===false)throw new Error('Internet belum tersedia. Upload foto memerlukan koneksi internet.');
+    if(!['KTP','NPWP'].includes(category))throw new Error('Kategori identitas tidak valid.');
+    const token=await v95GetGoogleToken(),folders=await offlineDriveFolders(token);
+    const customer=v95FieldSelectedCustomer||v95FieldActiveCustomers.find(x=>x.customer_code===String(code))||{};
+    const label=v95SafeName(String(customer.customer_label||code));
+    const blob=await v95CompressImage(file),name=String(code)+'-'+label+'#'+category+'.jpg';
+    let uploaded=null;
+    try{
+      uploaded=await v95DriveUpload(token,folders.store,name,blob);
+      savePhotoMetadata({
+        customer_code:String(code),photo_type:'IDENTITY',category,drive_file_id:String(uploaded.id),
+        file_name:name,mime_type:uploaded.mimeType||'image/jpeg',file_size_bytes:Number(uploaded.size||blob.size),
+        captured_at:uploaded.createdTime||new Date().toISOString(),notes:null,is_latest:true
+      },0);
+      await persist();
+    }catch(error){
+      if(uploaded?.id){try{await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(uploaded.id),{method:'DELETE',headers:{Authorization:'Bearer '+token}})}catch(_){}}
+      throw error;
+    }
+    await renderOfflinePhotos();
+    if(typeof toast==='function')toast('Foto '+category+' tersimpan di Google Drive; metadata mengantre secara lokal.');
+    return name;
+  }
+
+  window.v95FieldSyncOfflinePhotoQueue=async function(){
+    if(TEST())throw new Error('Mode Uji Sementara tidak diizinkan menyinkronkan metadata foto.');
+    if(navigator.onLine===false)throw new Error('Internet belum tersedia. Metadata foto tetap mengantre di database lokal.');
+    ensurePhotoStore();
+    const uid=owner(),queue=rows('SELECT * FROM '+PHOTO_TABLE+' WHERE owner_id=? AND sync_status=0 ORDER BY captured_at,id',[uid]);
+    let synced=0;
+    for(const item of queue){
+      if(item.is_latest){
+        const update=await v95Client.from('customer_photos').update({is_latest:false})
+          .eq('owner_id',uid).eq('customer_code',item.customer_code)
+          .eq('photo_type',item.photo_type).eq('category',item.category).eq('is_latest',true);
+        if(update.error)throw new Error('Gagal memperbarui metadata foto lama '+item.file_name+': '+update.error.message);
+      }
+      const meta={
+        owner_id:uid,customer_code:item.customer_code,photo_type:item.photo_type,category:item.category||null,
+        drive_file_id:item.drive_file_id,file_name:item.file_name,mime_type:item.mime_type||'image/jpeg',
+        file_size_bytes:Number(item.file_size_bytes||0),captured_at:item.captured_at,
+        notes:item.notes||null,is_latest:Number(item.is_latest)===1
+      };
+      const insert=await v95Client.from('customer_photos').insert(meta);
+      if(insert.error)throw new Error('Gagal menyinkronkan metadata foto '+item.file_name+': '+insert.error.message);
+      db.run('UPDATE '+PHOTO_TABLE+' SET sync_status=1 WHERE owner_id=? AND drive_file_id=?',[uid,item.drive_file_id]);
+      synced++;
+      await persist();
+    }
+    return {synced,pending:Number(rows('SELECT COUNT(*) AS n FROM '+PHOTO_TABLE+' WHERE owner_id=? AND sync_status=0',[uid])[0]?.n||0)};
+  };
+
+  const previousSurveyQueue=window.v95FieldSyncOfflineSurveyQueue;
+  if(typeof previousSurveyQueue==='function'){
+    window.v95FieldSyncOfflineSurveyQueue=async function(){
+      const survey=await previousSurveyQueue();
+      const photos=await window.v95FieldSyncOfflinePhotoQueue();
+      return {...(survey||{}),photosSynced:photos.synced,photosPending:photos.pending};
+    };
+  }
+  if(typeof previousRender==='function'){
+    v95FieldRenderPhotos=async function(){
+      if(OFFLINE())return renderOfflinePhotos();
+      const result=await previousRender.apply(this,arguments);
+      try{
+        ensurePhotoStore();
+        for(const item of (v95FieldPhotoMetadata||[])){
+          savePhotoMetadata({
+            customer_code:String(item.customer_code),photo_type:String(item.photo_type),
+            category:item.category||null,drive_file_id:String(item.drive_file_id),file_name:String(item.file_name||''),
+            mime_type:String(item.mime_type||'image/jpeg'),file_size_bytes:Number(item.file_size_bytes||0),
+            captured_at:String(item.captured_at||new Date().toISOString()),notes:item.notes||null,is_latest:!!item.is_latest
+          },1);
+        }
+        await persist();
+      }catch(error){console.warn('Cache metadata foto lokal:',error.message||error);}
+      return result;
+    };
+  }
+  if(typeof previousUpload==='function'){
+    v95UploadPhoto=async function(code,type,categoryOverride=null,fileOverride=null){
+      if(OFFLINE())return uploadOfflineStorePhoto(code,categoryOverride,fileOverride);
+      return previousUpload.apply(this,arguments);
+    };
+  }
+  if(typeof previousIdentityUpload==='function'){
+    v95UploadIdentityPhoto=async function(code,category,fileOverride=null){
+      if(OFFLINE())return uploadOfflineIdentityPhoto(code,category,fileOverride);
+      return previousIdentityUpload.apply(this,arguments);
+    };
+  }
+  if(typeof previousChoose==='function'){
+    v95FieldChooseCustomer=async function(code){
+      if(!OFFLINE()||TEST())return previousChoose.apply(this,arguments);
+      // Ask Google OAuth during the customer-selection gesture. This opens no database connection.
+      let uploadToken=null;
+      if(!v95GoogleTokenIsValid()){
+        try{uploadToken=v95RequestGoogleTokenFromGesture();}catch(error){console.warn('Izin upload Google Drive:',error.message||error);}
+      }
+      const result=await previousChoose.apply(this,arguments);
+      if(uploadToken){try{await uploadToken;}catch(error){console.warn('Izin upload Drive:',error.message||error);}}
+      await renderOfflinePhotos();
+      const note=document.getElementById('v95FieldSurveyPhotoStatus');
+      if(note)note.textContent='Mode Offline: internet tetap digunakan untuk Google Drive. File foto disimpan di Drive; metadata tetap di SQLite lokal sampai Sinkronkan.';
+      return result;
+    };
+  }
+  window.v95OfflineDrivePhotosEnabled=true;
 })();
 
