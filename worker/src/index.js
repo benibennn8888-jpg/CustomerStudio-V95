@@ -50,6 +50,15 @@ export function buildUpsertConflictClause(table, mutable) {
     " WHERE " + quote(table) + "." + quote("owner_id") +
     "=excluded." + quote("owner_id") + " AND (" + changed + ")";
 };
+
+export function buildMoveRouteHistoryDatesQuery(ownerId) {
+  const tenantId = String(ownerId || "");
+  if (!tenantId) throw new Error("owner_id diperlukan untuk membaca daftar tanggal riwayat.");
+  return {
+    sql: "SELECT process_date, COUNT(*) AS total, MAX(created_at) AS last_run FROM move_route_history WHERE owner_id=? GROUP BY process_date ORDER BY process_date DESC LIMIT 1000",
+    args: [tenantId]
+  };
+}
 const json = (value, status, headers) => new Response(JSON.stringify(value), {
   status: status || 200,
   headers: Object.assign({"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}, headers || {})
@@ -712,6 +721,13 @@ export default {
       }
       const isReadOnlySystem = table === "v95_user_access" || table === "v95_sync_changes";
       if ((!TABLES[table] && !isReadOnlySystem) || table === "v95_change_log") return send({error:"Tabel tidak tersedia melalui API umum."},404);
+      // A narrow tenant-scoped aggregate avoids downloading every history row
+      // just to populate the Move Route date selector.
+      if (table === "move_route_history" && parts.length === 4 && parts[3] === "dates" && request.method === "POST") {
+        if (!canAccess(ctx.profile,table)) return send({error:"Tidak memiliki hak akses modul untuk tabel ini."},403);
+        const result = await ctx.db.execute(buildMoveRouteHistoryDatesQuery(ctx.profile.owner_id));
+        return send({data:result.rows || []});
+      }
       const isPrivateRead = request.method === "GET" || (request.method === "POST" && parts.length === 4 && parts[3] === "search");
       if (PRIVATE_TABLES.has(table) && !isPrivateRead) return send({error:"Tabel sistem hanya dapat dibaca melalui endpoint yang diizinkan."},403);
       if (parts.length === 3 && request.method === "GET") {
