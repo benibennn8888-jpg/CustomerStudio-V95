@@ -2557,7 +2557,19 @@ async function init(){$('runtimeStatus').textContent='Menyiapkan autentikasi Cus
 function normHead(v){return String(v??'').trim().toLowerCase().replace(/\s+/g,' ')}
 function cell(row,idx){return idx>=0&&idx<row.length?String(row[idx]??'').trim():''}
 function splitPipeLine(line){let out=[],cur='',quoted=false;for(let i=0;i<line.length;i++){let ch=line[i];if(ch==='"'){if(quoted&&line[i+1]==='"'){cur+='"';i++}else quoted=!quoted}else if(ch==='|'&&!quoted){out.push(cur);cur=''}else cur+=ch}out.push(cur);return out}
-function gpsParts(gps){let m=String(gps??'').match(/[+-]?\d+(?:\.\d+)?/g);if(!m||m.length<2)return [null,null];let lat=Number(m[0]),lon=Number(m[1]);return Number.isFinite(lat)&&Number.isFinite(lon)?[lat,lon]:[null,null]}
+function gpsParts(gps){
+ let m=String(gps??'').match(/[+-]?\d+(?:\.\d+)?/g);
+ if(!m||m.length<2)return [null,null];
+ let lat=Number(m[0]),lon=Number(m[1]);
+ if(!Number.isFinite(lat)||!Number.isFinite(lon))return [null,null];
+ // 0,0 is a source placeholder, not a usable customer location.
+ if(lat===0&&lon===0)return [null,null];
+ // Some source rows are exported as longitude,latitude. Swap only when the
+ // first value cannot be latitude but the second can be.
+ if(Math.abs(lat)>90&&Math.abs(lon)<=90){const swap=lat;lat=lon;lon=swap;}
+ if(Math.abs(lat)>90||Math.abs(lon)>180)return [null,null];
+ return [lat,lon];
+}
 function excelRows(file){return file.arrayBuffer().then(buf=>{let wb=XLSX.read(buf,{type:'array',cellDates:false});let ws=wb.Sheets[wb.SheetNames[0]];return XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false})})}
 function progressImport(pct,msg){$('importProgressBox').style.display='block';$('importProgressBar').style.width=Math.max(0,Math.min(100,pct))+'%';$('importProgressText').textContent=msg;$('importStatus').textContent=msg}
 
