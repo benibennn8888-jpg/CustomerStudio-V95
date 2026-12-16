@@ -1701,33 +1701,67 @@ function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
 }
 
 async function v95StartDeveloperMode(){
+  // Temporary test mode: one in-memory SQL.js database, based on the existing
+  // permanent CustomerStudioSQLite snapshot. Never create a second permanent DB.
   window.CDS_V95_DEVELOPER_MODE=true;
+  window.CDS_V95_TEST_MODE=true;
   document.body.classList.add('v95-developer-mode');
   v95CloudReady=false;v95Hydrating=false;v95Session=null;v95ActiveAccess=null;v95ActiveOwnerId='';v95Client=null;
   try{
     if(!window.initSqlJs)throw new Error('SQLite WASM belum termuat.');
     SQL=await initSqlJs({locateFile:f=>'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.16.0/'+f});
     v95VerifySqliteTempExport(SQL);
-    const saved=await idbGet();
-    if(saved){const bytes=saved instanceof Uint8Array?saved:(saved instanceof ArrayBuffer?new Uint8Array(saved):new Uint8Array(saved.buffer||saved));db=new SQL.Database(bytes);v95EnsureLocalSchema(db);}
-    else{db=new SQL.Database();db.exec(V95_SQLITE_SCHEMA);v95EnsureLocalSchema(db);await persist();}
+    if(db){try{db.close()}catch(_){}db=null;}
+    let saved=await idbGet();
+    if(!saved)throw new Error('Database lokal utama belum ditemukan. Buka Mode Offline Normal atau login normal terlebih dahulu agar database tersimpan di komputer ini.');
+    const bytes=saved instanceof Uint8Array?saved:(saved instanceof ArrayBuffer?new Uint8Array(saved):new Uint8Array(saved.buffer||saved));
+    db=new SQL.Database(bytes);
+    saved=null;
+    v95EnsureLocalSchema(db);
     v95ValidateCachedDatabase(db);
+    // Prevent any module from reaching Worker/TiDB, Supabase, Google Drive,
+    // or other remote services while the temporary test database is active.
+    if(!window.__v95TestNetworkGuard){
+      window.__v95TestNetworkGuard=true;
+      const nativeFetch=window.fetch.bind(window);
+      window.fetch=function(input,init){
+        let url='';try{url=new URL((typeof Request!=='undefined'&&input instanceof Request)?input.url:String(input),location.href).href;}catch(_){}
+        if(window.CDS_V95_TEST_MODE&&url&&new URL(url).origin!==location.origin)return Promise.reject(new Error('Akses jaringan dinonaktifkan selama Mode Uji Coba.'));
+        return nativeFetch(input,init);
+      };
+      if(window.XMLHttpRequest){
+        const nativeOpen=XMLHttpRequest.prototype.open,nativeSend=XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.open=function(method,url,...args){
+          let remote=false;try{remote=new URL(String(url),location.href).origin!==location.origin;}catch(_){}
+          this.__v95TestBlocked=remote&&window.CDS_V95_TEST_MODE;
+          return nativeOpen.call(this,method,url,...args);
+        };
+        XMLHttpRequest.prototype.send=function(...args){
+          if(this.__v95TestBlocked&&window.CDS_V95_TEST_MODE)throw new Error('Akses jaringan dinonaktifkan selama Mode Uji Coba.');
+          return nativeSend.apply(this,args);
+        };
+      }
+    }
     const wall=document.getElementById('v95AuthWall');if(wall)wall.classList.remove('show');
     const form=document.getElementById('v95LoginForm');if(form)form.style.display='none';
     const progress=document.getElementById('v95LoadProgress');if(progress)progress.style.display='none';
     const open=document.getElementById('openDbBtn');if(open){open.style.display='inline-flex';open.removeAttribute('aria-hidden');open.removeAttribute('tabindex');open.disabled=false;open.textContent='Buka Backup SQLite untuk Uji';}
     const restore=document.getElementById('restoreBtn');if(restore){restore.style.display='none';restore.disabled=true;}
-    const status=document.getElementById('dbStatus');if(status)status.textContent='MODE UJI LOKAL · IndexedDB terpisah · Cloud nonaktif';
-    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Developer Mode aktif. Database uji terpisah; tidak ada login, sinkronisasi, pull, audit, atau request ke Turso.';
-    const backupInfo=document.querySelector('#openDbBtn')?.closest('.card')?.querySelector('p');if(backupInfo)backupInfo.textContent='Mode Uji: buka salinan backup SQLite ke database uji terpisah. Database produksi tidak akan disentuh dan hasil uji hanya disimpan di IndexedDB Developer.';
+    const status=document.getElementById('dbStatus');if(status)status.textContent='MODE UJI SEMENTARA · salinan memori · cloud nonaktif';
+    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Mode Uji Coba aktif. Database lokal utama tidak diubah; seluruh perubahan uji hanya berada di memori dan akan dibuang saat aplikasi ditutup atau dimuat ulang.';
+    const backupInfo=document.querySelector('#openDbBtn')?.closest('.card')?.querySelector('p');if(backupInfo)backupInfo.textContent='Mode Uji Coba menggunakan salinan sementara. Backup dan pemulihan dinonaktifkan agar database lokal utama tetap aman.';
+    if(open)open.disabled=true;
     const button=document.getElementById('v95DeveloperModeButton');if(button)button.textContent='Keluar Mode Uji';
+    const backup=document.getElementById('backupBtn');if(backup)backup.disabled=true;
+    const restoreMain=document.getElementById('restoreBtn');if(restoreMain)restoreMain.disabled=true;
     if(typeof afterOpen==='function')afterOpen();
-    try{if(navigator.storage?.persist)await navigator.storage.persist()}catch(_){}
-    return {developer:true,localOnly:true};
+    return {developer:true,test:true,temporary:true,localOnly:true};
   }catch(error){
-    const status=document.getElementById('dbStatus');if(status)status.textContent='MODE UJI LOKAL · gagal membuka database';
-    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Mode uji gagal: '+(error.message||error);
-    console.error('V95 Developer Mode:',error);throw error;
+    try{db?.close()}catch(_){}db=null;
+    window.CDS_V95_TEST_MODE=false;
+    const status=document.getElementById('dbStatus');if(status)status.textContent='MODE UJI SEMENTARA · gagal dibuka';
+    const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Mode Uji gagal: '+(error.message||error);
+    console.error('V95 Temporary Test Mode:',error);throw error;
   }
 }
 window.v95StartDeveloperMode=v95StartDeveloperMode;
@@ -2388,19 +2422,28 @@ function v95BindCustomerPhotos(code){
 init=async function(){
   try{
     if(window.CDS_V95_DEVELOPER_MODE){await v95StartDeveloperMode();return;}
-    // Stop before Supabase/TiDB initialization. The user must explicitly choose
-    // Normal mode or Local Developer mode on the login wall first.
-    const wall=document.getElementById('v95AuthWall');
-    if(wall)wall.classList.add('show');
-    const form=document.getElementById('v95LoginForm');
-    if(form)form.style.display='none';
-    const chooser=document.getElementById('v95StartupModeChooser');
-    if(chooser)chooser.style.display='block';
+    const wall=document.getElementById('v95AuthWall');if(wall)wall.classList.add('show');
+    const form=document.getElementById('v95LoginForm');if(form)form.style.display='none';
+    const chooser=document.getElementById('v95StartupModeChooser');if(chooser)chooser.style.display='block';
+    const manual=document.getElementById('v95OfflineManualOptions');if(manual)manual.style.display='none';
+    const offlineWrap=document.getElementById('v95OfflineOpenWrap');if(offlineWrap)offlineWrap.style.display='none';
     const status=document.getElementById('v95AuthStatus');
-    if(status)status.textContent='Pilih mode sebelum aplikasi menghubungi layanan cloud. Mode Uji tidak menggunakan login atau data cloud.';
+    if(status)status.textContent='Pilih Login Normal atau Mode Offline / Manual.';
     window.v95ChooseStartupMode=async function(mode){
-      if(mode==='developer'){location.search='?developer=1';return;}
+      if(mode==='back'){
+        if(manual)manual.style.display='none';
+        if(chooser)chooser.style.display='block';
+        if(status)status.textContent='Pilih mode penggunaan.';
+        return;
+      }
+      if(mode==='offline'){
+        if(chooser)chooser.style.display='none';
+        if(manual)manual.style.display='block';
+        if(status)status.textContent='Pilih Offline Normal atau aktifkan Mode Uji Coba sementara.';
+        return;
+      }
       if(mode!=='normal')return;
+      if(manual)manual.style.display='none';
       if(chooser)chooser.style.display='none';
       if(form)form.style.display='';
       if(status)status.textContent='Mode Normal dipilih. Menyiapkan autentikasi…';
@@ -2408,6 +2451,19 @@ init=async function(){
       if(missing.length){v95SetAuthStatus('Konfigurasi belum lengkap: '+missing.join(', ')+'. Lengkapi v95-config.js terlebih dahulu.',true);return;}
       try{await v95Init();}
       catch(e){v95ShowAuthWall(true);v95SetAuthStatus('Gagal memulai V95: '+(e.message||e),true);}
+    };
+    window.v95OpenSelectedOfflineMode=async function(){
+      const test=!!document.getElementById('v95EnableTemporaryTest')?.checked;
+      const button=document.getElementById('v95OpenOfflineManual');
+      if(button){button.disabled=true;button.textContent='Membuka database lokal…';}
+      if(test){
+        try{await v95StartDeveloperMode();}
+        catch(e){if(status)status.textContent='Mode Uji gagal dibuka: '+(e.message||e);alert('Mode Uji gagal dibuka. Database lokal utama tidak diubah.\n'+(e.message||e));}
+      }else{
+        const result=await window.v95OpenOfflineMode?.(button);
+        if(!result?.offline&&status)status.textContent='Mode Offline Normal belum dapat dibuka: '+(result?.error||'periksa sesi dan database lokal.');
+      }
+      if(button){button.disabled=false;button.textContent='Buka Mode Offline / Manual';}
     };
   }catch(e){v95ShowAuthWall(true);v95SetAuthStatus('Gagal menyiapkan pilihan mode: '+(e.message||e),true);}
 };
