@@ -34,7 +34,7 @@
   const oldRefresh=window.v95FieldRefreshCustomers;
   window.v95FieldRefreshCustomers=async function(...args){
    const result=await oldRefresh.apply(this,args);
-   if(result!==false&&Array.isArray(window.v95FieldActiveCustomers)){
+   if(result!==false&&typeof v95FieldActiveCustomers!=='undefined'&&Array.isArray(v95FieldActiveCustomers)){
     surveyWarmDb=window.db||null;surveyWarmRevision=revision;surveyWarmPromise=null;
    }
    return result;
@@ -43,11 +43,11 @@
  if(typeof window.v95FieldOpenPage==='function'){
   const oldOpen=window.v95FieldOpenPage;
   window.v95FieldOpenPage=function(...args){
-   const dbNow=window.db||null;
+   const dbNow=typeof db!=='undefined'?db:null;
    if(dbNow&&dbNow===surveyWarmDb&&surveyWarmRevision===revision&&Array.isArray(window.v95FieldActiveCustomers)){
     const count=document.getElementById('v95FieldSurveyActiveCount');
     const info=document.getElementById('v95FieldSurveySearchInfo');
-    if(count)count.textContent=Number(window.v95FieldActiveCustomers.length).toLocaleString('id-ID');
+    if(count)count.textContent=Number(v95FieldActiveCustomers.length).toLocaleString('id-ID');
     if(info)info.textContent='Daftar customer dari cache perangkat · siap digunakan.';
     if(typeof window.v95FieldRenderCustomerResults==='function'){
      window.v95FieldRenderCustomerResults(document.getElementById('v95FieldSurveySearch')?.value||'');
@@ -83,7 +83,7 @@
    const result=setPage.apply(this,[page,...args]);
    if(page==='customers'&&dbNow){
     customerWarmDb=null;customerWarmRevision=-1;
-    const mark=()=>{if((window.db||null)===dbNow&&document.getElementById('customers')?.classList.contains('active')){
+    const mark=()=>{if((typeof db!=='undefined'?db:null)===dbNow&&document.getElementById('customers')?.classList.contains('active')){
       const rows=document.getElementById('customerRows');
       if(rows&&rows.children.length){customerWarmDb=dbNow;customerWarmRevision=revision;}
     }};
@@ -106,17 +106,17 @@
     const loading=document.getElementById('v95ThumbLoading_'+item.category);
     if(!image)return;
     try{
-     let blob=window.v95DriveBlobCache?.get(item.drive_file_id)||null;
+     let blob=v95DriveBlobCache.get(item.drive_file_id)||null;
      if(!blob){
       if(!window.v95GoogleTokenIsValid?.()||!window.v95GoogleDriveReadScopeInSession?.()){
        if(loading){loading.style.display='flex';loading.textContent='Foto tersimpan. Aktifkan izin baca Google Drive untuk memuat ulang pratinjau.';}
        return;
       }
       blob=await window.v95DriveDownload(item.drive_file_id);
-      window.v95DriveBlobCache?.set(item.drive_file_id,blob);
+      v95DriveBlobCache.set(item.drive_file_id,blob);
      }
      const url=URL.createObjectURL(blob);
-     (window.v95CardThumbUrls||(window.v95CardThumbUrls=[])).push(url);
+     (v95CardThumbUrls).push(url);
      image.onload=()=>{if(loading)loading.style.display='none';};
      image.onerror=()=>{if(loading){loading.style.display='flex';loading.textContent='Pratinjau gambar tidak dapat ditampilkan.';}};
      image.src=url;image.style.display='block';
