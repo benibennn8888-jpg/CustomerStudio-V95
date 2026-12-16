@@ -2530,8 +2530,13 @@ body.v95-tools-modal-open{overflow:hidden}
  <div class="v95-auth-card">
   <div class="eyebrow">Customer data management</div>
   <h2>CustomerStudio V95</h2>
-  <p>Masuk menggunakan akun CustomerStudio yang telah diaktifkan oleh Owner/Admin. Akses menu mengikuti hak modul akun.</p>
-  <form id="v95LoginForm">
+  <p>Silakan pilih mode penggunaan sebelum aplikasi memuat data.</p>
+  <div id="v95StartupModeChooser" style="display:block;margin:16px 0;padding:14px;border:1px solid #cbd5e1;border-radius:12px;background:rgba(148,163,184,.08)">
+   <button type="button" class="primary" style="width:100%;margin-bottom:9px" onclick="window.v95ChooseStartupMode?.('normal')">Mode Normal · Login & Data Cloud</button>
+   <button type="button" class="secondary" style="width:100%;background:#334155;border-color:#334155;color:#fff" onclick="window.v95ChooseStartupMode?.('developer')">Mode Uji Lokal · Tanpa Cloud</button>
+   <div class="small muted" style="margin-top:9px;line-height:1.5">Mode Uji memakai IndexedDB terpisah. Tidak login, tidak memuat data TiDB, dan tidak mengirim perubahan ke cloud. Pilihan ini tidak mengubah database produksi.</div>
+  </div>
+  <form id="v95LoginForm" style="display:none">
    <label>Email pengguna<input id="v95LoginEmail" type="email" autocomplete="username" required placeholder="Email akun Supabase"></label>
    <label>Password aplikasi<input id="v95LoginPassword" type="password" autocomplete="current-password" required placeholder="Password Supabase Auth"></label>
    <button type="submit" class="primary" id="v95LoginButton">Masuk ke CustomerStudio V95</button>
