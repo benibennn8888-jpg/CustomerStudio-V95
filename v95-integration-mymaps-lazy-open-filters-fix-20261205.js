@@ -2388,10 +2388,28 @@ function v95BindCustomerPhotos(code){
 init=async function(){
   try{
     if(window.CDS_V95_DEVELOPER_MODE){await v95StartDeveloperMode();return;}
-    const missing=v95ConfigCheck();
-    if(missing.length){v95ShowAuthWall(true);v95SetAuthStatus('Konfigurasi belum lengkap: '+missing.join(', ')+'. Lengkapi v95-config.js sebelum aplikasi dipublikasikan.',true);return;}
-    await v95Init();
-  }catch(e){v95ShowAuthWall(true);v95SetAuthStatus('Gagal memulai V95: '+(e.message||e),true);}
+    // Stop before Supabase/TiDB initialization. The user must explicitly choose
+    // Normal mode or Local Developer mode on the login wall first.
+    const wall=document.getElementById('v95AuthWall');
+    if(wall)wall.classList.add('show');
+    const form=document.getElementById('v95LoginForm');
+    if(form)form.style.display='none';
+    const chooser=document.getElementById('v95StartupModeChooser');
+    if(chooser)chooser.style.display='block';
+    const status=document.getElementById('v95AuthStatus');
+    if(status)status.textContent='Pilih mode sebelum aplikasi menghubungi layanan cloud. Mode Uji tidak menggunakan login atau data cloud.';
+    window.v95ChooseStartupMode=async function(mode){
+      if(mode==='developer'){location.search='?developer=1';return;}
+      if(mode!=='normal')return;
+      if(chooser)chooser.style.display='none';
+      if(form)form.style.display='';
+      if(status)status.textContent='Mode Normal dipilih. Menyiapkan autentikasi…';
+      const missing=v95ConfigCheck();
+      if(missing.length){v95SetAuthStatus('Konfigurasi belum lengkap: '+missing.join(', ')+'. Lengkapi v95-config.js terlebih dahulu.',true);return;}
+      try{await v95Init();}
+      catch(e){v95ShowAuthWall(true);v95SetAuthStatus('Gagal memulai V95: '+(e.message||e),true);}
+    };
+  }catch(e){v95ShowAuthWall(true);v95SetAuthStatus('Gagal menyiapkan pilihan mode: '+(e.message||e),true);}
 };
 // Move the original V94 open/restore buttons out of the normal online workflow.
 const v95OpenDbButton=document.getElementById('openDbBtn');if(v95OpenDbButton){v95OpenDbButton.disabled=true;v95OpenDbButton.title='Database V95 dimuat dari Supabase';}
