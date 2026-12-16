@@ -2631,7 +2631,7 @@ async function importSourceFiles(){
  if(!db)throw Error('Database utama Supabase belum siap. Login dan tunggu sampai pemuatan database selesai sebelum import. Import dibatalkan agar Master Sales lama tidak tertimpa database kosong.');
  if(typeof v95CloudReady!=='undefined'&&!v95CloudReady)throw Error('Sinkronisasi database utama belum siap. Tunggu sampai status Turso Online sebelum import.');
  if(!SQL||!window.XLSX)throw Error('Library SQLite atau Excel belum siap. Periksa koneksi internet.');
- if(db&&!confirm(`Import sumber terpilih: ${selected.join(', ')}.\n\n${sf?'Master DA Excel hanya menambahkan kode DA yang belum ada. Data DA lama tidak ditimpa atau dihapus.\n\n':''}${hasTxt?`Semua ${txtFiles.length} file TXT akan diproses bersama dalam satu transaksi database. Data Customer akan diganti sesuai file yang dipilih. Keputusan ACC per-penugasan Pecah Wilayah akan dipertahankan dan dipasangkan ulang bila ditemukan penugasan yang cocok; keputusan tanpa pasangan tetap disimpan sebagai riwayat.\n\n`:''}Sumber lain dan modul LPD/Pecah Wilayah tetap dipertahankan. Lanjutkan?`))return;
+ if(db&&!confirm(`Import sumber terpilih: ${selected.join(', ')}.\n\n${sf?'Master DA Excel hanya menambahkan kode DA yang belum ada. Data DA lama tidak ditimpa atau dihapus.\n\n':''}${hasTxt?`Semua ${txtFiles.length} file TXT akan diproses bersama dalam satu transaksi database. TXT dianggap snapshot lengkap: customer/assignment yang tidak ada pada seluruh file terpilih akan dihapus dari data aktif. Baris tidak valid atau duplikat akan membatalkan import tanpa mengganti snapshot lama. Keputusan ACC per-penugasan Pecah Wilayah akan dipertahankan dan dipasangkan ulang bila ditemukan penugasan yang cocok; keputusan tanpa pasangan tetap disimpan sebagai riwayat.\n\n`:''}Sumber lain dan modul LPD/Pecah Wilayah tetap dipertahankan. Lanjutkan?`))return;
  const btn=$('startImportBtn');btn.disabled=true;
  let next=null,previous=db;
  try{
@@ -2684,7 +2684,7 @@ async function importSourceFiles(){
   const salesMap=mainSalesMapFromDb(next);
   if(hasTxt&&!salesMap.size)throw Error('Master Sales belum tersedia. Import Master DA terlebih dahulu atau pilih Master DA bersamaan dengan Data Customer.');
 
-  let customerImported=0,customerSkipped=0,coverCount=0,approvalRemapped=0,approvalUnmatched=0;const unmatchedDA=new Set(),txtImportDetails=[];
+  let customerImported=0,customerSkipped=0,coverCount=0,approvalRemapped=0,approvalUnmatched=0,snapshotStats=null;const unmatchedDA=new Set(),txtImportDetails=[];
   if(hasTxt){
    // The TXT files are authoritative full snapshots. Build the new snapshot in TEMP
    // staging tables first; live tables and sync triggers are untouched until validation passes.
@@ -2811,7 +2811,7 @@ async function importSourceFiles(){
    }catch(e){try{next.run('ROLLBACK')}catch(_){}throw e}
    next.exec('DROP TABLE _v95_import_assignments; DROP TABLE _v95_import_customers;');
    next.exec('CREATE INDEX IF NOT EXISTS idx_assign_customer ON assignments(customer_code); CREATE INDEX IF NOT EXISTS idx_assign_da ON assignments(da_code); CREATE INDEX IF NOT EXISTS idx_assign_depo_div ON assignments(depo,divisi); CREATE INDEX IF NOT EXISTS idx_customer_kec ON customers(kecamatan);');
-  }lse if(sf){
+  }else if(sf){
    next.run(`UPDATE assignments SET
     depo=COALESCE((SELECT s.depo FROM sales s WHERE s.da_code=assignments.da_code COLLATE NOCASE),depo),
     area=COALESCE((SELECT s.area FROM sales s WHERE s.da_code=assignments.da_code COLLATE NOCASE),area),
@@ -2840,10 +2840,11 @@ async function importSourceFiles(){
   if(oldDb&&oldDb!==db)oldDb.close();
   afterOpen();
   const summary=[];
-  if(hasTxt)summary.push(`${customerImported.toLocaleString('id-ID')} penugasan dari ${txtFiles.length} TXT Data Customer`);
+  if(hasTxt)summary.push(`${customerImported.toLocaleString('id-ID')} assignment dalam snapshot TXT`);
+  if(hasTxt&&snapshotStats){const q=snapshotStats.assignments;summary.push(`Assignment: ${q.unchanged.toLocaleString('id-ID')} tetap · ${q.updated.toLocaleString('id-ID')} berubah · ${q.added.toLocaleString('id-ID')} baru · ${q.removed.toLocaleString('id-ID')} dihapus`);const c=snapshotStats.customers;summary.push(`Customer: ${c.updated.toLocaleString('id-ID')} berubah · ${c.added.toLocaleString('id-ID')} baru · ${c.removed.toLocaleString('id-ID')} dihapus`);}
   if(sf)summary.push(`${salesAdded.toLocaleString('id-ID')} DA baru ditambahkan · ${salesAlreadyPresent.toLocaleString('id-ID')} kode DA sudah ada dilewati · total ${salesCount.toLocaleString('id-ID')} Master DA`);
   if(cf)summary.push(`${coverCount.toLocaleString('id-ID')} Area Cover`);
-  if(hasTxt)summary.push(`${customerSkipped.toLocaleString('id-ID')} baris dilewati`);
+  if(hasTxt&&customerSkipped)summary.push(`${customerSkipped.toLocaleString('id-ID')} baris dilewati`);
   if(hasTxt&&unmatchedDA.size)summary.push(`${unmatchedDA.size.toLocaleString('id-ID')} kode DA tidak ditemukan di Master Sales`);
   if(hasTxt&&approvalRemapped)summary.push(`${approvalRemapped.toLocaleString('id-ID')} keputusan ACC dipertahankan dan dipasangkan ulang ke penugasan baru`);
   if(hasTxt&&approvalUnmatched)summary.push(`${approvalUnmatched.toLocaleString('id-ID')} keputusan ACC tetap disimpan sebagai riwayat; tidak ada penugasan baru yang cocok secara unik`);
