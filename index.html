@@ -2721,7 +2721,9 @@ async function importSourceFiles(){
       const minggu=cell(r,ix('Minggu')),gps=cell(r,ix('Titik GPS')),[lat,lon]=gpsParts(gps);
       const sale=salesMap.get(da.toUpperCase())||{};
       if(!sale.divisi)unmatchedDA.add(da);
-      const customerValues=[code,label,status,ident,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon];
+      // LK, Tipe Rute, and NUK are assignment-level fields in this source. Keep them on assignments only;
+      // customer-wide rows must not conflict when one customer has multiple DA/route assignments.
+      const customerValues=[code,label,status,ident,alamat,kec,kel,'','','',gps,lat,lon];
       const customerKey=code.trim().toUpperCase();
       const fingerprint=JSON.stringify(customerValues.slice(1));
       if(customerFingerprints.has(customerKey)&&customerFingerprints.get(customerKey)!==fingerprint)throw Error(`Data customer ${code} berbeda antarbaris/file TXT. Snapshot tidak diterapkan.`);
