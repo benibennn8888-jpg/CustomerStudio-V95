@@ -146,7 +146,7 @@ test('offline manual sync and update permit only bounded explicit Worker routes'
   assert.ok(photoSource.includes("async function mvFetchCloudHistoryIdentities(ids)"));
   assert.ok(photoSource.includes("const invalidDbId=!Number.isSafeInteger(idNumber)||idNumber<1||idNumber>MV_HISTORY_DB_INT_MAX"));
   assert.ok(photoSource.includes("String(remoteIdentity.process_date)!==String(local.process_date)"));
-  assert.ok(photoSource.includes("ID lokal tidak akan menimpa riwayat tersebut"));
+  assert.ok(photoSource.includes("The current TiDB INTEGER PK cannot store the old IDs."));
   assert.equal(photoSource.includes("8000000000000000n"), false);
   assert.ok(source.includes("const [surveys,inputEntries]=await Promise.all(["));
   assert.ok(source.includes("v95FetchAllSupabaseRows('customer_survey_entries','customer_code,survey_date,store_category,road_type,location_type,number_code,store_problem_reason'"));
