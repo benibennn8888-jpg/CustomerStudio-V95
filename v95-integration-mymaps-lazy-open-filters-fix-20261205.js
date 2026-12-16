@@ -326,6 +326,8 @@ async function v95RunLimited(items,limit,worker){
 }
 async function v95SyncChanges(){
   if(!db||!v95Client||!v95Session||!v95CanUseCloudActions())return;
+  const importHold=rows("SELECT value FROM _v95_local_meta WHERE key='sync_hold_after_snapshot_import'")[0]?.value==='1';
+  if(importHold)return {paused:true,pending:Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0)};
   if(v95SyncPromise)return v95SyncPromise;
   let pushCompleted=false;
   v95SyncPromise=(async()=>{
@@ -409,11 +411,14 @@ async function v95SyncChanges(){
 }
 async function v95SyncAllPendingChanges(){
   if(!v95CanUseCloudActions())throw new Error('Login dan database lokal belum siap.');
+  // Explicit user action releases the post-import RU safety hold.
+  db.run("DELETE FROM _v95_local_meta WHERE key='sync_hold_after_snapshot_import'");
   const button=document.getElementById('v95SyncNow');
   if(button){button.disabled=true;button.textContent='↥ Menyinkronkan…';}
   try{
     let passes=0,pending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
-    while(pending>0&&passes<100){
+    // One manual action is capped to 10 bounded batches; the user can continue later.
+    while(pending>0&&passes<10){
       await v95SyncChanges();
       passes++;
       pending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
@@ -868,6 +873,12 @@ async function v95RunIntegrityAudit(reason='periodic'){
 }
 async function v95RunBackgroundSync(reason='startup'){
   if(!v95CloudReady||!v95Session||!v95Client||!db)return {available:false,applied:0};
+  const importHold=rows("SELECT value FROM _v95_local_meta WHERE key='sync_hold_after_snapshot_import'")[0]?.value==='1';
+  if(importHold){
+    const pending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+    v95SetCloudStatus(`Snapshot tersimpan lokal · ${pending.toLocaleString('id-ID')} perubahan menunggu · sinkronisasi cloud ditahan untuk menjaga RU. Tekan Sinkronkan bila siap.`,true);
+    return {available:true,applied:0,deferred:true,reason:'snapshot-import-ru-hold',pending};
+  }
   // Avoid racing background delta pulls with startup-only cache/schema warmup.
   // The warmup schedules a normal sync pass when it has finished.
   if(v95CachedBootWarmupPromise)return Promise.resolve({available:true,applied:0,deferred:true});
