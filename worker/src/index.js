@@ -398,21 +398,13 @@ async function upsertRows(ctx, table, rows, options = {}) {
   const mode = options.mode === "insert" ? "insert" : "upsert";
   const conflictCols = String(options.onConflict || pk).split(",").map(x => x.trim()).filter(Boolean);
   if (mode === "upsert") {
-    const allowedComposite = (
-      (table === "customer_survey_history" || table === "customer_survey_entries") &&
-      conflictCols.join(",") === "owner_id,customer_code,survey_date"
-    );
+    const allowedComposite = ((table === "customer_survey_history" || table === "customer_survey_entries") && conflictCols.join(",") === "owner_id,customer_code,survey_date");
     if (conflictCols.length !== 1 || conflictCols[0] !== pk) {
-      if (!allowedComposite || conflictCols.some(c => !columns.includes(c))) {
-        throw new Error("Kunci konflik upsert tidak diizinkan untuk tabel " + table + ".");
-      }
+      if (!allowedComposite || conflictCols.some(c => !columns.includes(c))) throw new Error("Kunci konflik upsert tidak diizinkan untuk tabel " + table + ".");
     }
   }
-
-  // Duplicate assignment validation is grouped into small indexed reads.
   if (table === "assignments" && mode === "insert") {
-    const pairs = rows
-      .filter(input => input && typeof input === "object" && !Array.isArray(input) && input.customer_code && input.da_code)
+    const pairs = rows.filter(input => input && typeof input === "object" && !Array.isArray(input) && input.customer_code && input.da_code)
       .map(input => ({customer_code:String(input.customer_code),da_code:String(input.da_code)}));
     const seen = new Set();
     for (const pair of pairs) {
@@ -420,74 +412,68 @@ async function upsertRows(ctx, table, rows, options = {}) {
       if (seen.has(key)) throw Object.assign(new Error("Assignment customer dan DA duplikat dalam satu batch."), {status:409});
       seen.add(key);
     }
-    for (let offset = 0; offset < pairs.length; offset += 40) {
-      const group = pairs.slice(offset, offset + 40);
+    for (let offset=0; offset<pairs.length; offset+=40) {
+      const group=pairs.slice(offset,offset+40);
       if (!group.length) continue;
-      const predicates = group.map(() => "(customer_code=? AND da_code=?)").join(" OR ");
-      const existing = await ctx.db.execute({
-        sql:"SELECT customer_code,da_code FROM assignments WHERE owner_id=? AND (" + predicates + ")",
-        args:[ctx.profile.owner_id,...group.flatMap(pair => [pair.customer_code,pair.da_code])]
-      });
-      const found = new Set(existing.rows.map(row => JSON.stringify([String(row.customer_code),String(row.da_code)])));
-      if (group.some(pair => found.has(JSON.stringify([pair.customer_code,pair.da_code])))) {
-        throw Object.assign(new Error("Assignment untuk customer dan DA tersebut sudah ada. Muat ulang Data Customer agar tidak terjadi duplikasi."), {status:409});
-      }
+      const predicates=group.map(() => "(customer_code=? AND da_code=?)").join(" OR ");
+      const existing=await ctx.db.execute({sql:"SELECT customer_code,da_code FROM assignments WHERE owner_id=? AND ("+predicates+")",args:[ctx.profile.owner_id,...group.flatMap(pair=>[pair.customer_code,pair.da_code])]});
+      const found=new Set(existing.rows.map(row=>JSON.stringify([String(row.customer_code),String(row.da_code)])));
+      if (group.some(pair=>found.has(JSON.stringify([pair.customer_code,pair.da_code])))) throw Object.assign(new Error("Assignment untuk customer dan DA tersebut sudah ada. Muat ulang Data Customer agar tidak terjadi duplikasi."), {status:409});
     }
   }
-
-  const out = [];
-  const pendingChanges = [];
-  const flushChanges = async () => {
-    if (!pendingChanges.length) return;
-    const batch = pendingChanges.splice(0, pendingChanges.length);
-    await recordChanges(ctx, table, batch.map(pkValue => ({pkValue,operation:"U"})));
-  };
-  try {
-    for (const input of rows) {
-      if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Setiap row harus berupa object.");
-      if (input.owner_id && String(input.owner_id) !== ctx.profile.owner_id) {
-        throw Object.assign(new Error("owner_id tidak cocok dengan sesi login."), {status:403});
+  const prepared=[];
+  const groups=new Map();
+  for (const input of rows) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Setiap row harus berupa object.");
+    if (input.owner_id && String(input.owner_id)!==ctx.profile.owner_id) throw Object.assign(new Error("owner_id tidak cocok dengan sesi login."), {status:403});
+    const row=Object.assign({},input,{owner_id:ctx.profile.owner_id});
+    const keys=Object.keys(row).sort();
+    if (keys.some(k=>!columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
+    if (mode==="upsert" && conflictCols.some(k=>row[k]===undefined||row[k]===null)) throw new Error("Nilai kunci konflik upsert wajib disertakan.");
+    if (mode==="insert" && keys.length===1 && keys[0]==="owner_id") throw new Error("Data kosong tidak dapat disimpan.");
+    const item={row,keys,values:keys.map(k=>typeof row[k]==="boolean"?(row[k]?1:0):(Array.isArray(row[k])||(row[k]&&typeof row[k]==="object")?JSON.stringify(row[k]):row[k]))};
+    const signature=keys.join("\u001f");
+    if(!groups.has(signature))groups.set(signature,[]);
+    groups.get(signature).push(item);
+    prepared.push(item);
+  }
+  const out=[];
+  const changedKeys=[];
+  // Use multi-row INSERT/UPSERT in modest groups to reduce round trips without
+  // creating oversized statements or rewriting rows whose values are unchanged.
+  for (const group of groups.values()) {
+    const keys=group[0].keys;
+    const marks="("+keys.map(() => "?").join(",")+")";
+    for(let offset=0;offset<group.length;offset+=40){
+      const batch=group.slice(offset,offset+40);
+      const sqlMarks=batch.map(() => marks).join(",");
+      const values=batch.flatMap(item=>item.values);
+      let sql="INSERT INTO "+quote(table)+" ("+keys.map(quote).join(",")+") VALUES "+sqlMarks;
+      if(mode==="upsert"){
+        const mutable=keys.filter(k=>!conflictCols.includes(k)&&k!=="owner_id");
+        if(mutable.length){
+          const set=mutable.map(k=>quote(k)+"=EXCLUDED."+quote(k)).join(",");
+          const changed=mutable.map(k=>quote(table)+"."+quote(k)+" IS DISTINCT FROM EXCLUDED."+quote(k)).join(" OR ");
+          sql+=" ON CONFLICT("+conflictCols.map(quote).join(",")+") DO UPDATE SET "+set+" WHERE "+quote(table)+".owner_id=EXCLUDED.owner_id AND ("+changed+")";
+        }else{
+          sql+=" ON CONFLICT("+conflictCols.map(quote).join(",")+") DO NOTHING";
+        }
       }
-      const row = Object.assign({},input,{owner_id:ctx.profile.owner_id});
-      const keys = Object.keys(row);
-      if (keys.some(k => !columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
-      if (mode === "upsert" && conflictCols.some(k => row[k] === undefined || row[k] === null)) {
-        throw new Error("Nilai kunci konflik upsert wajib disertakan.");
-      }
-      if (mode === "insert" && keys.length === 1 && keys[0] === "owner_id") throw new Error("Data kosong tidak dapat disimpan.");
-      const values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
-      let sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")";
-      if (mode === "upsert") {
-        const mutable = keys.filter(k => !conflictCols.includes(k) && k !== "owner_id");
-        const conflict = mutable.length
-          ? " DO UPDATE SET " + mutable.map(k => quote(k) + "=excluded." + quote(k)).join(",") +
-            " WHERE " + quote(table) + ".owner_id=excluded.owner_id"
-          : " DO NOTHING";
-        sql += " ON CONFLICT(" + conflictCols.map(quote).join(",") + ")" + conflict;
-      }
-      sql += " RETURNING *";
-      const result = await ctx.db.execute({sql:sql,args:values});
-      if (result.rows[0]) {
-        out.push(result.rows[0]);
-        pendingChanges.push(result.rows[0][pk]);
-        if (pendingChanges.length >= 100) await flushChanges();
-      } else if (mode === "upsert" && conflictCols.length === 1) {
-        // Reject cross-tenant primary-key collisions; ordinary no-op upserts are not logged.
-        const collision = await ctx.db.execute({
-          sql:"SELECT owner_id FROM " + quote(table) + " WHERE " + quote(conflictCols[0]) + "=? LIMIT 1",
-          args:[row[conflictCols[0]]]
-        });
-        if (collision.rows[0] && String(collision.rows[0].owner_id) !== ctx.profile.owner_id) {
-          throw Object.assign(new Error("Primary key sudah dipakai oleh tenant lain. Perubahan tidak diterapkan."), {status:409});
+      sql+=" RETURNING *";
+      const result=await ctx.db.execute({sql,args:values});
+      for(const row of result.rows){out.push(row);changedKeys.push(row[pk]);}
+      if(mode==="upsert"&&conflictCols.length===1&&result.rows.length<batch.length){
+        const returned=new Set(result.rows.map(row=>String(row[pk])));
+        const omitted=batch.map(item=>String(item.row[conflictCols[0]])).filter(key=>!returned.has(key));
+        if(omitted.length){
+          const keyMarks=omitted.map(() => "?").join(",");
+          const collision=await ctx.db.execute({sql:"SELECT "+quote(conflictCols[0])+",owner_id FROM "+quote(table)+" WHERE "+quote(conflictCols[0])+" IN ("+keyMarks+")",args:omitted});
+          if(collision.rows.some(row=>String(row.owner_id)!==ctx.profile.owner_id)) throw Object.assign(new Error("Primary key sudah dipakai oleh tenant lain. Perubahan tidak diterapkan."), {status:409});
         }
       }
     }
-  } catch (error) {
-    try { await flushChanges(); }
-    catch (syncError) { error.message = (error.message || String(error)) + " (Pencatatan sinkronisasi tertunda: " + (syncError.message || String(syncError)) + ")"; }
-    throw error;
   }
-  await flushChanges();
+  if(changedKeys.length)await recordChanges(ctx,table,changedKeys.map(pkValue=>({pkValue,operation:"U"})));
   return out;
 }
 async function updateWhere(ctx, table, values, filters) {
