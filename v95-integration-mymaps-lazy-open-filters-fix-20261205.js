@@ -2151,6 +2151,14 @@ async function v95DriveUpload(token,folderId,fileName,blob){
   const response=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,createdTime',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'multipart/related; boundary='+boundary},body});
   const result=await response.json();if(!response.ok)throw new Error(result.error?.message||`Drive upload HTTP ${response.status}`);return result;
 }
+function v95StorePhotoUploadTargets(category,existingCategories=[]){
+  const cat=String(category||'').trim().toUpperCase();
+  if(!['LRR','DLM','CHL','PJG'].includes(cat))throw new Error('Kategori foto toko tidak valid.');
+  const existing=new Set((Array.isArray(existingCategories)?existingCategories:[]).map(x=>String(x||'').trim().toUpperCase()));
+  // Mirroring is intentionally one-way: LRR may seed a missing DLM, but
+  // uploading DLM (or any other category) never creates an LRR copy.
+  return cat==='LRR'&&!existing.has('DLM')?['LRR','DLM']:[cat];
+}
 async function v95UploadPhoto(code,type,categoryOverride=null,fileOverride=null){
   const isStore=type==='STORE';
   const fileInput=isStore?null:document.getElementById('v95VisitPhotoFile');
@@ -2165,12 +2173,15 @@ async function v95UploadPhoto(code,type,categoryOverride=null,fileOverride=null)
   const label=v95SafeName(String(customer.customer_label||'').replace(code+'-',''));
   const cat=isStore?String(categoryOverride||'').toUpperCase():null;
   if(isStore&&!['LRR','DLM','CHL','PJG'].includes(cat))throw new Error('Kategori foto toko tidak valid.');
-  const categories=[cat];
-  // If DLM is missing entirely, mirror a new LRR photo once into DLM.
-  if(isStore&&cat==='LRR'){
-    const {data:dlmRows,error:dlmError}=await v95Client.from('customer_photos').select('id').eq('customer_code',code).eq('photo_type','STORE').eq('category','DLM').limit(1);
-    if(dlmError)throw new Error('Gagal memeriksa foto DLM: '+dlmError.message);
-    if(!dlmRows||!dlmRows.length)categories.push('DLM');
+  let categories=[cat];
+  if(isStore){
+    let existingCategories=[];
+    if(cat==='LRR'){
+      const {data:dlmRows,error:dlmError}=await v95Client.from('customer_photos').select('id').eq('customer_code',code).eq('photo_type','STORE').eq('category','DLM').limit(1);
+      if(dlmError)throw new Error('Gagal memeriksa foto DLM: '+dlmError.message);
+      if(dlmRows&&dlmRows.length)existingCategories.push('DLM');
+    }
+    categories=v95StorePhotoUploadTargets(cat,existingCategories);
   }
   const savedNames=[];let mirrorWarning='';
   for(let i=0;i<categories.length;i++){
@@ -7062,8 +7073,8 @@ init();
     const label=v95SafeName(String(customer.customer_label||code));
     const blob=await v95CompressImage(file),date=new Date();
     const existing=await listDriveCustomerFiles(token,folderId,code);
-    const categories=[cat];
-    if(cat==='LRR'&&!existing.some(x=>driveFileCategory(x.name)==='DLM'))categories.push('DLM');
+    const existingCategories=existing.map(x=>driveFileCategory(x.name)).filter(Boolean);
+    const categories=v95StorePhotoUploadTargets(cat,existingCategories);
     const saved=[];
     for(const targetCat of categories){
       const name=String(code)+'-'+label+'#'+targetCat+'.jpg';
