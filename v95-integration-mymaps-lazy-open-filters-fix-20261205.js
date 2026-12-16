@@ -3043,10 +3043,127 @@ async function v95SurveyImport(){
   document.getElementById('v95SurveyImportResult').textContent=`Selesai: ${saved.toLocaleString('id-ID')} tanggal survey. Kosong: ${empty}; tanggal invalid: ${invalid}; kode tidak ditemukan: ${notFound}.`;
   toast(`Import tanggal survey selesai: ${saved.toLocaleString('id-ID')} record.`);await v95FieldLoadSurveyStatusMap(true);await v95SurveyRefreshDates();v95DashboardCache.at=0;dashboard();
 }
-async function v95SurveyRefreshDates(){
-  const select=document.getElementById('v95SurveyExportDate');if(!select)return;
-  const rowsSurvey=await v95FetchAllSupabaseRows('customer_survey_history','survey_date');const counts=new Map();rowsSurvey.forEach(r=>{if(r.survey_date)counts.set(r.survey_date,(counts.get(r.survey_date)||0)+1)});
-  const prev=select.value;const list=[...counts.entries()].sort((a,b)=>b[0].localeCompare(a[0]));select.innerHTML='<option value="">Pilih tanggal survey</option>'+list.map(([d,n])=>`<option value="${v95Esc(d)}">${v95Esc(v95DateDisplay(d))} · ${v95FormatNumber(n)} record survey</option>`).join('');if(list.some(x=>x[0]===prev))select.value=prev;else select.value=list[0]?.[0]||'';await v95SurveyPreviewExport();
+function v95SurveyDateCacheOwner(){
+  try{
+    const context=window.v95GetAccessContext?.()||{};
+    return String(context.owner_id||window.CDS_V95_OFFLINE_PROFILE?.owner_id||v95ActiveOwnerId||v95Session?.user?.id||'');
+  }catch(_){return String(window.CDS_V95_OFFLINE_PROFILE?.owner_id||v95Session?.user?.id||'');}
+}
+function v95SurveyDateCacheKey(){
+  const owner=v95SurveyDateCacheOwner();
+  return owner?'cdsV95SurveyDateSummary:'+owner:'';
+}
+function v95SurveyReadCachedDates(){
+  const key=v95SurveyDateCacheKey();
+  if(!key)return null;
+  try{
+    const record=JSON.parse(localStorage.getItem(key)||'null');
+    if(!record||!Array.isArray(record.data))return null;
+    return {saved_at:Number(record.saved_at||0),data:record.data};
+  }catch(_){return null;}
+}
+function v95SurveyWriteCachedDates(data){
+  const key=v95SurveyDateCacheKey();
+  if(!key)return;
+  const clean=(Array.isArray(data)?data:[]).slice(0,1000).map(row=>({
+    survey_date:String(row?.survey_date||'').trim(),
+    total:Math.max(0,Number(row?.total||0))
+  })).filter(row=>/^\d{4}-\d{2}-\d{2}$/.test(row.survey_date));
+  try{localStorage.setItem(key,JSON.stringify({saved_at:Date.now(),data:clean}));}
+  catch(error){console.warn('Cache tanggal survey tidak tersimpan:',error.message||error);}
+}
+function v95SurveyPaintDateOptions(data,previousValue){
+  const select=document.getElementById('v95SurveyExportDate');
+  if(!select)return [];
+  const current=String(previousValue??select.value??'');
+  const list=(Array.isArray(data)?data:[])
+    .map(row=>({date:String(row?.survey_date||'').trim(),total:Math.max(0,Number(row?.total||0))}))
+    .filter(row=>/^\d{4}-\d{2}-\d{2}$/.test(row.date))
+    .sort((a,b)=>b.date.localeCompare(a.date));
+  select.innerHTML=list.length
+    ?'<option value="">Pilih tanggal survey</option>'+list.map(row=>`<option value="${v95Esc(row.date)}">${v95Esc(v95DateDisplay(row.date))} · ${v95FormatNumber(row.total)} record survey</option>`).join('')
+    :'<option value="">Belum ada tanggal survey tersimpan</option>';
+  select.value=list.some(row=>row.date===current)?current:(list[0]?.date||'');
+  return list;
+}
+async function v95SurveyRefreshDates(manual=false){
+  const select=document.getElementById('v95SurveyExportDate');
+  if(!select)return [];
+  const summary=document.getElementById('v95SurveyExportSummary');
+  const host=document.getElementById('v95SurveyExportPreview');
+  const exportButton=document.getElementById('v95SurveyExportZip');
+  const previous=select.value;
+  const offline=!!window.CDS_V95_OFFLINE_MODE;
+  const trial=!!window.CDS_V95_TEST_MODE;
+  const cached=v95SurveyReadCachedDates();
+  if(trial){
+    const localList=v95SurveyPaintDateOptions(cached?.data||[],previous);
+    if(exportButton)exportButton.disabled=true;
+    if(host)host.innerHTML='';
+    if(summary)summary.textContent='Mode Uji Lokal aktif. Pemeriksaan cloud dinonaktifkan; daftar tanggal hanya memakai cache yang sudah tersimpan.';
+    return localList;
+  }
+  if(offline){
+    const localList=v95SurveyPaintDateOptions(cached?.data||[],previous);
+    if(exportButton)exportButton.disabled=true;
+    if(host)host.innerHTML='';
+    if(!manual){
+      if(summary)summary.textContent=localList.length
+        ?'Mode Offline · '+localList.length+' tanggal survey dari cache lokal. Tekan Muat tanggal untuk memeriksa pembaruan cloud.'
+        :'Mode Offline · belum ada cache tanggal survey. Tekan Muat tanggal untuk mengambil ringkasan tanggal dari cloud.';
+      return localList;
+    }
+    const button=document.getElementById('v95SurveyRefreshDates');
+    const oldText=button?.textContent||'Muat tanggal';
+    if(button){button.disabled=true;button.textContent='Memuat tanggal…';}
+    if(summary)summary.textContent='Mode Offline · mengambil ringkasan tanggal survey dari cloud…';
+    try{
+      if(typeof window.v95WithManualOfflineRead!=='function'||typeof window.v95FetchSurveyHistoryDates!=='function'){
+        throw new Error('Fungsi pemeriksaan tanggal survey belum siap. Muat ulang aplikasi.');
+      }
+      const data=await window.v95WithManualOfflineRead(()=>window.v95FetchSurveyHistoryDates());
+      v95SurveyWriteCachedDates(data);
+      const list=v95SurveyPaintDateOptions(data,previous);
+      if(summary)summary.textContent=list.length
+        ?'Mode Offline · '+list.length+' tanggal survey berhasil diperbarui dan disimpan sebagai cache lokal. Preview foto/ZIP memerlukan Mode Online.'
+        :'Mode Offline · cloud tidak memiliki tanggal survey untuk akun ini.';
+      return list;
+    }catch(error){
+      const stillCached=v95SurveyPaintDateOptions(cached?.data||[],previous);
+      if(summary)summary.textContent='Pemeriksaan tanggal survey gagal: '+(error.message||error)
+        +(stillCached.length?' · daftar cache lokal tetap tersedia.':'');
+      throw error;
+    }finally{
+      if(button){button.disabled=false;button.textContent=oldText||'Muat tanggal';}
+    }
+  }
+  if(summary)summary.textContent='Memuat ringkasan tanggal survey dari Turso…';
+  const button=document.getElementById('v95SurveyRefreshDates');
+  const oldText=button?.textContent||'Muat tanggal';
+  if(manual&&button){button.disabled=true;button.textContent='Memuat tanggal…';}
+  try{
+    const data=await window.v95FetchSurveyHistoryDates();
+    v95SurveyWriteCachedDates(data);
+    const list=v95SurveyPaintDateOptions(data,previous);
+    if(summary)summary.textContent=list.length
+      ?list.length+' tanggal survey tersedia. Pilih tanggal untuk melihat rekap foto dan hasil survey.'
+      :'Belum ada tanggal survey pada cloud.';
+    if(!list.length){
+      v95SurveyPreviewRows=[];
+      if(host)host.innerHTML='';
+      if(exportButton)exportButton.disabled=true;
+      return list;
+    }
+    await v95SurveyPreviewExport();
+    return list;
+  }catch(error){
+    const stillCached=v95SurveyPaintDateOptions(cached?.data||[],previous);
+    if(summary)summary.textContent='Gagal memuat tanggal survey: '+(error.message||error)
+      +(stillCached.length?' · memakai cache tanggal terakhir.':'');
+    throw error;
+  }finally{
+    if(manual&&button){button.disabled=false;button.textContent=oldText||'Muat tanggal';}
+  }
 }
 async function v95SurveyGetInputEntries(date,codes){
   const out=new Map();
@@ -3096,7 +3213,15 @@ function v95SurveyRowsToSheet(rowsPreview){
   return wb;
 }
 async function v95SurveyPreviewExport(){
-  const date=document.getElementById('v95SurveyExportDate')?.value||'',summary=document.getElementById('v95SurveyExportSummary'),host=document.getElementById('v95SurveyExportPreview'),button=document.getElementById('v95SurveyExportZip');if(!date){v95SurveyPreviewRows=[];if(summary)summary.textContent='Belum ada tanggal survey yang dipilih.';if(host)host.innerHTML='';if(button)button.disabled=true;return;}
+  const date=document.getElementById('v95SurveyExportDate')?.value||'',summary=document.getElementById('v95SurveyExportSummary'),host=document.getElementById('v95SurveyExportPreview'),button=document.getElementById('v95SurveyExportZip');
+  if(window.CDS_V95_OFFLINE_MODE){
+    v95SurveyPreviewRows=[];
+    if(summary)summary.textContent='Mode Offline · daftar tanggal survey dapat dilihat dari cache. Preview dan Export ZIP foto membutuhkan Mode Online karena foto berada di Google Drive.';
+    if(host)host.innerHTML='';
+    if(button)button.disabled=true;
+    return;
+  }
+  if(!date){v95SurveyPreviewRows=[];if(summary)summary.textContent='Belum ada tanggal survey yang dipilih.';if(host)host.innerHTML='';if(button)button.disabled=true;return;}
   const surveys=await v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date',q=>q.eq('survey_date',date));const codes=[...new Set(surveys.map(x=>String(x.customer_code)))];
   const [photos,surveyEntryMap]=await Promise.all([
     (async()=>{const all=[];for(let i=0;i<codes.length;i+=300){const batch=codes.slice(i,i+300);if(!batch.length)continue;const {data,error}=await v95Client.from('customer_photos').select('customer_code,category,file_name,drive_file_id').eq('photo_type','STORE').eq('is_latest',true).in('customer_code',batch);if(error)throw new Error(error.message);all.push(...(data||[]));}return all;})(),
@@ -3442,6 +3567,7 @@ async function v95SurveyDeleteRow(index){
   }catch(e){alert('Hapus data gagal: '+(e.message||e));}
 }
 async function v95SurveyExportZip(){
+  if(window.CDS_V95_OFFLINE_MODE)return alert('Export ZIP foto memerlukan Mode Online karena file foto disimpan di Google Drive.');
   const date=document.getElementById('v95SurveyExportDate').value;if(!date)return alert('Pilih tanggal survey.');if(!window.JSZip)return alert('Library ZIP belum termuat. Muat ulang halaman dan periksa koneksi internet.');
   // Acquire/renew the Drive token immediately from the Export button gesture.
   const exportDriveToken=v95GoogleTokenIsValid()?v95GoogleAccessToken:await v95RequestGoogleTokenFromGesture();
@@ -4195,7 +4321,7 @@ function v95BindSurveyModule(){
   el('v95SurveyImportBtn').addEventListener('click',()=>v95SurveyImport().catch(e=>alert('Import gagal: '+e.message)));
   el('v95SurveyTemplateBtn').addEventListener('click',v95SurveyDownloadTemplate);
   el('v95SurveyClearBtn').addEventListener('click',()=>{el('v95SurveyImportFile').value='';el('v95SurveyImportPreview').textContent='Belum ada file dipilih.';el('v95SurveyImportResult').textContent='';el('v95SurveyImportBtn').disabled=true;v95SurveyMatrix=[];v95SurveyWorkbook=null;});
-  el('v95SurveyRefreshDates').addEventListener('click',()=>v95SurveyRefreshDates().catch(e=>alert(e.message)));
+  el('v95SurveyRefreshDates').addEventListener('click',()=>v95SurveyRefreshDates(true).catch(e=>alert('Gagal memuat tanggal survey: '+(e.message||e))));
   el('v95SurveyIndexLegacyDriveBtn')?.addEventListener('click',()=>v95SurveyIndexLegacyDrivePhotos().catch(e=>console.error('Indeks foto lama:',e)));
   el('v95SurveyChooseLegacyDriveFolder')?.addEventListener('click',async()=>{
     try{await v95RequestGoogleTokenFromGesture();await v95ChooseDriveFolder('STORE');}
@@ -5877,6 +6003,46 @@ init();
     try{const result=await v95Client?.auth?.getSession?.();if(result?.data?.session?.user?.id)return result.data.session;}catch(_){}
     return storedSupabaseSession();
   }
+  async function ensureManualCloudBridge(session,userId){
+    if(window.CDS_V95_TEST_MODE)return false;
+    const expectedUser=String(userId||session?.user?.id||'');
+    if(!expectedUser||!V95_CFG.SUPABASE_URL||!V95_CFG.SUPABASE_PUBLISHABLE_KEY||!V95_CFG.TURSO_WORKER_URL)return false;
+    try{
+      if(!v95Client?.auth?.getSession){
+        if(!window.supabase?.createClient)throw new Error('Library autentikasi belum termuat.');
+        // Re-create only the lightweight auth + Worker bridge. No database
+        // baseline, realtime subscription, or background sync is started here.
+        const authClient=window.supabase.createClient(
+          V95_CFG.SUPABASE_URL,V95_CFG.SUPABASE_PUBLISHABLE_KEY,
+          {auth:{persistSession:true,autoRefreshToken:false,detectSessionInUrl:false},global:{fetch:v95AuthAwareFetch}}
+        );
+        v95Client=v95CreateTursoSupabaseBridge(authClient,V95_CFG.TURSO_WORKER_URL);
+      }
+      let current=null;
+      const currentResult=await v95Client.auth.getSession();
+      if(!currentResult?.error)current=currentResult?.data?.session||null;
+      if(String(current?.user?.id||'')!==expectedUser){
+        const supplied=session||storedSupabaseSession();
+        if(String(supplied?.user?.id||'')!==expectedUser||!supplied?.access_token||!supplied?.refresh_token){
+          throw new Error('Sesi cloud akun ini tidak tersedia pada browser.');
+        }
+        const restored=await v95Client.auth.setSession({
+          access_token:supplied.access_token,refresh_token:supplied.refresh_token
+        });
+        if(restored?.error)throw restored.error;
+        current=restored?.data?.session||null;
+      }
+      if(String(current?.user?.id||'')!==expectedUser||!current?.access_token){
+        throw new Error('Sesi autentikasi cloud belum dapat dipulihkan.');
+      }
+      v95Session=current;
+      try{v95BindSupabaseAuthLifecycle()}catch(_){}
+      return true;
+    }catch(error){
+      console.warn('V95 offline manual cloud session:',error?.message||error);
+      return false;
+    }
+  }
   function readCachedAccess(id){
     const record=safeJson(localStorage.getItem(accessKey(id)));
     if(!record)return {exists:false,profile:null,verifiedAt:0};
@@ -5893,6 +6059,40 @@ init();
     return {user_id:id,owner_id:String(meta.owner_id||id),email:String(session?.user?.email||''),display_name:String(session?.user?.user_metadata?.full_name||session?.user?.email||'Pengguna'),role:'USER',allowed_modules:modules,is_active:true,offline_legacy:true,offline_verified_at:verifiedAt};
   }
   function setHint(message){const hint=document.getElementById('v95OfflineOpenHint');if(hint)hint.textContent=message;}
+  function v95OfflineManualCloudReady(){
+    const expectedUser=String(window.CDS_V95_OFFLINE_PROFILE?.user_id||v95ActiveAccess?.user_id||'');
+    return !!(db&&v95Client?.auth?.getSession&&v95Session?.user?.id
+      &&(!expectedUser||String(v95Session.user.id)===expectedUser)
+      &&!window.CDS_V95_TEST_MODE);
+  }
+  function v95RefreshOfflineManualControls(){
+    // Keep both controls clickable whenever a real offline account session and
+    // local DB exist. The click handler can recreate the lightweight bridge;
+    // a missing bridge must not silently grey out the manual retry controls.
+    const canStart=!!(db&&v95Session?.user?.id&&!window.CDS_V95_TEST_MODE);
+    const bridgeReady=v95OfflineManualCloudReady();
+    const busy=offlinePushInProgress||offlinePullInProgress;
+    const syncButton=document.getElementById('v95SyncNow');
+    const refreshButton=document.getElementById('v95RefreshData');
+    const unavailable=window.CDS_V95_TEST_MODE
+      ?'Mode Uji Lokal aktif: akses cloud memang dinonaktifkan.'
+      :'Sesi lokal belum siap. Login dengan akun ini terlebih dahulu.';
+    if(syncButton){
+      syncButton.disabled=!canStart||busy;
+      syncButton.title=busy?'Proses cloud sedang berjalan.'
+        :bridgeReady?'Kirim antrean perubahan lokal ke Turso secara manual.'
+        :canStart?'Klik untuk memulihkan sesi cloud lalu menyinkronkan antrean lokal.':unavailable;
+    }
+    if(refreshButton){
+      refreshButton.disabled=!canStart||busy;
+      refreshButton.title=busy?'Proses cloud sedang berjalan.'
+        :bridgeReady?'Periksa perubahan cloud secara manual dan bertahap.'
+        :canStart?'Klik untuk memulihkan sesi cloud lalu memeriksa update.':unavailable;
+    }
+    return bridgeReady;
+  }
+  window.v95RefreshOfflineManualControls=v95RefreshOfflineManualControls;
+
   function paintOffline(pending){
     document.documentElement.dataset.v95Mode='offline';
     let banner=document.getElementById('v95OfflineBanner');
@@ -5910,11 +6110,8 @@ init();
     banner.hidden=false;
     const status=document.getElementById('dbStatus');if(status)status.textContent='MODE OFFLINE · SQLite lokal aktif · '+Number(pending||0).toLocaleString('id-ID')+' perubahan menunggu sinkronisasi';
     const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Database inti berjalan pada SQLite lokal dan tersimpan ke IndexedDB. Akses Worker/Turso dan Supabase REST ditahan; fitur tambahan yang belum memiliki tabel lokal (misalnya arsip survey/foto dan beberapa form cloud) belum dapat digunakan Offline. Gunakan “Kembali ke Mode Online” untuk menyambungkan kembali.';
-    const canUseManualCloud=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
     const syncButton=document.getElementById('v95SyncNow');
     if(syncButton){
-      syncButton.disabled=!canUseManualCloud;
-      syncButton.title=canUseManualCloud?'Kirim antrean perubahan lokal ke Turso secara manual.':'Sinkronisasi membutuhkan sesi akun dan database lokal.';
       syncButton.onclick=async()=>{
         try{await v95SyncAllPendingChanges();}
         catch(error){v95SetCloudStatus('Mode Offline · sinkronisasi tertunda · '+(error.message||String(error)),false);alert('Sinkronisasi belum tuntas: '+(error.message||error));}
@@ -5922,10 +6119,9 @@ init();
     }
     const refreshButton=document.getElementById('v95RefreshData');
     if(refreshButton){
-      refreshButton.disabled=!canUseManualCloud;
-      refreshButton.title=canUseManualCloud?'Periksa perubahan cloud secara manual dan bertahap.':'Pemeriksaan update membutuhkan sesi akun dan database lokal.';
       refreshButton.onclick=()=>v95RefreshCloudDatabase().catch(error=>alert('Pembaruan database gagal: '+(error.message||error)));
     }
+    v95RefreshOfflineManualControls();
     const deviceButton=document.getElementById('v95DeviceOfflineButton');if(deviceButton){deviceButton.disabled=true;deviceButton.textContent='Mode Offline Aktif';deviceButton.title='Mode Offline hanya berlaku di browser/perangkat ini';}
     const backup=document.getElementById('backupBtn');if(backup)backup.disabled=!db;
     const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=!db;
@@ -5969,7 +6165,10 @@ init();
         ||Object.prototype.hasOwnProperty.call(V95_TABLES,searchRouteMatch[1]));
       const allowedOfflineDateSummary=offlineModeActive&&offlinePullInProgress&&workerMethod==='POST'
         &&workerPath==='/v1/data/move_route_history/dates';
-      const allowedOfflinePull=offlineModeActive&&offlinePullInProgress&&workerMethod==='POST'&&(allowedPullTable||allowedOfflineDateSummary);
+      const allowedOfflineSurveyDateSummary=offlineModeActive&&offlinePullInProgress&&workerMethod==='POST'
+        &&workerPath==='/v1/data/customer_survey_history/dates';
+      const allowedOfflinePull=offlineModeActive&&offlinePullInProgress&&workerMethod==='POST'
+        &&(allowedPullTable||allowedOfflineDateSummary||allowedOfflineSurveyDateSummary);
       if(offlineModeActive&&((isWorker&&!(allowedOfflinePush||allowedOfflinePull))||isSupabaseRest)){
         window.CDS_V95_OFFLINE_BLOCKED_REQUESTS=Number(window.CDS_V95_OFFLINE_BLOCKED_REQUESTS||0)+1;
         const message='Permintaan database cloud ditahan karena Mode Offline aktif. Data operasional lokal tidak diubah.';
@@ -5984,7 +6183,10 @@ init();
     if(typeof readTask!=='function')throw new Error('Aksi baca offline tidak valid.');
     if(!offlineModeActive)return readTask();
     if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan membaca database cloud.');
-    if(!db||!v95Client||!v95Session)throw new Error('Database lokal atau sesi akun belum siap.');
+    if(!db)throw new Error('Database lokal belum siap.');
+    if(!await ensureManualCloudBridge(v95Session,window.CDS_V95_OFFLINE_PROFILE?.user_id||v95Session?.user?.id)){
+      throw new Error('Sesi cloud belum siap. Keluar dari Mode Offline, login online dengan akun yang sama, lalu buka Mode Offline kembali.');
+    }
     if(offlinePushInProgress)throw new Error('Sinkronisasi lokal sedang berjalan. Coba lagi setelah selesai.');
     if(offlinePullInProgress)return readTask();
     offlinePullInProgress=true;
@@ -5995,9 +6197,7 @@ init();
     try{return await readTask();}
     finally{
       offlinePullInProgress=false;
-      const ready=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
-      if(syncButton)syncButton.disabled=!ready;
-      if(refreshButton)refreshButton.disabled=!ready;
+      v95RefreshOfflineManualControls();
     }
   };
   window.v95FetchMoveRouteHistoryDates=async function(){
@@ -6019,19 +6219,35 @@ init();
     if(!Array.isArray(payload.data))throw new Error('Worker mengembalikan daftar tanggal yang tidak valid.');
     return payload.data;
   };
+  window.v95FetchSurveyHistoryDates=async function(){
+    if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Lokal tidak diizinkan membaca cloud.');
+    if(!db||!v95Client||!v95Session)throw new Error('Sesi cloud atau database lokal belum siap.');
+    if(offlineModeActive&&!offlinePullInProgress)throw new Error('Mode Offline: gunakan tombol Muat tanggal untuk memeriksa ringkasan tanggal survey.');
+    const auth=await v95Client.auth.getSession();
+    if(auth.error)throw new Error('Memeriksa sesi untuk tanggal survey: '+auth.error.message);
+    const token=auth.data?.session?.access_token||v95Session?.access_token||'';
+    if(!token)throw new Error('Token login tidak tersedia untuk membaca tanggal survey.');
+    const base=String(V95_CFG.TURSO_WORKER_URL||'').replace(/\/+$/,'');
+    if(!base)throw new Error('Alamat Worker Turso belum dikonfigurasi.');
+    const response=await window.fetch(base+'/v1/data/customer_survey_history/dates',{
+      method:'POST',
+      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      body:'{}'
+    });
+    let payload={};try{payload=await response.json()}catch(_){}
+    if(!response.ok)throw new Error(payload.error||('Worker HTTP '+response.status));
+    if(!Array.isArray(payload.data))throw new Error('Worker mengembalikan ringkasan tanggal survey yang tidak valid.');
+    return payload.data;
+  };
   v95CanUseCloudActions=function(){
-    if(offlineModeActive)return !!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
+    if(offlineModeActive)return v95OfflineManualCloudReady();
     return originalCanUseCloudActions.apply(this,arguments);
   };
   const originalSetCloudStatus=v95SetCloudStatus;
   v95SetCloudStatus=function(message,good){
     originalSetCloudStatus.apply(this,arguments);
     if(offlineModeActive){
-      const canUseManualCloud=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
-      const syncButton=document.getElementById('v95SyncNow');
-      if(syncButton)syncButton.disabled=!canUseManualCloud||offlinePushInProgress||offlinePullInProgress;
-      const refreshButton=document.getElementById('v95RefreshData');
-      if(refreshButton)refreshButton.disabled=!canUseManualCloud||offlinePushInProgress||offlinePullInProgress;
+      v95RefreshOfflineManualControls();
     }
   };
   v95SyncChanges=async function(){
@@ -6041,7 +6257,10 @@ init();
   v95SyncAllPendingChanges=async function(){
     if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan mengirim sinkronisasi.');
     if(!offlineModeActive)return originalSyncAll.apply(this,arguments);
-    if(!db||!v95Client||!v95Session)throw new Error('Database lokal atau sesi akun belum siap untuk sinkronisasi.');
+    if(!db)throw new Error('Database lokal belum siap untuk sinkronisasi.');
+    if(!await ensureManualCloudBridge(v95Session,window.CDS_V95_OFFLINE_PROFILE?.user_id||v95Session?.user?.id)){
+      throw new Error('Sesi cloud belum siap. Keluar dari Mode Offline, login online dengan akun yang sama, lalu buka Mode Offline kembali.');
+    }
     if(offlinePushInProgress)throw new Error('Sinkronisasi sedang berjalan.');
     offlinePushInProgress=true;
     try{
@@ -6054,11 +6273,7 @@ init();
       throw error;
     }finally{
       offlinePushInProgress=false;
-      const canUseManualCloud=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
-      const syncButton=document.getElementById('v95SyncNow');
-      if(syncButton)syncButton.disabled=!canUseManualCloud;
-      const refreshButton=document.getElementById('v95RefreshData');
-      if(refreshButton)refreshButton.disabled=!canUseManualCloud;
+      v95RefreshOfflineManualControls();
     }
   };
   // Background pulls remain blocked in Offline Mode. Only the explicit
@@ -6071,11 +6286,14 @@ init();
   v95RefreshCloudDatabase=async function(){
     if(!offlineModeActive)return originalRefreshCloudDatabase.apply(this,arguments);
     if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan memeriksa atau mengambil update cloud.');
-    if(!db||!v95Client||!v95Session)throw new Error('Database lokal atau sesi akun belum siap untuk memeriksa update.');
+    if(!db)throw new Error('Database lokal belum siap untuk memeriksa update.');
+    if(!await ensureManualCloudBridge(v95Session,window.CDS_V95_OFFLINE_PROFILE?.user_id||v95Session?.user?.id)){
+      throw new Error('Sesi cloud belum siap. Keluar dari Mode Offline, login online dengan akun yang sama, lalu buka Mode Offline kembali.');
+    }
     if(offlinePushInProgress||offlinePullInProgress)throw new Error('Proses sinkronisasi lain masih berjalan. Tunggu sampai selesai.');
     if(!v95TursoCacheVerified(v95Session))throw new Error('Baseline cache Turso belum diverifikasi. Untuk menjaga RU dan mencegah unduhan ulang seluruh database, buka Mode Online saat koneksi tersedia lalu jalankan Periksa update.');
     const button=document.getElementById('v95RefreshData');
-    const canUseManualCloud=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
+    const canUseManualCloud=v95OfflineManualCloudReady();
     offlinePullInProgress=true;
     if(button){button.disabled=true;button.textContent='↻ Memeriksa update…';}
     const syncButton=document.getElementById('v95SyncNow');if(syncButton)syncButton.disabled=true;
@@ -6125,8 +6343,8 @@ init();
       throw error;
     }finally{
       offlinePullInProgress=false;
-      if(button){button.disabled=!canUseManualCloud;button.textContent='↻ Periksa update';}
-      if(syncButton)syncButton.disabled=!canUseManualCloud;
+      if(button)button.textContent='↻ Periksa update';
+      v95RefreshOfflineManualControls();
     }
   };
   v95RetryTursoBaseline=async function(){if(offlineModeActive)throw new Error('Mode Offline aktif. Baseline Turso tidak dijalankan agar database lokal tetap aman.');return originalRetryTursoBaseline.apply(this,arguments)};
@@ -6157,6 +6375,9 @@ init();
       }
       if(profile.is_active!==true||String(profile.user_id||'')!==userId)throw new Error('Profil akses lokal tidak aktif atau bukan milik akun ini.');
       v95Session=session;v95ActiveAccess=profile;v95ActiveOwnerId=String(profile.owner_id||userId);
+      // Normal Offline Mode keeps a lightweight, manually used auth bridge.
+      // Temporary Trial Mode deliberately remains isolated from all cloud access.
+      if(!window.CDS_V95_TEST_MODE)await ensureManualCloudBridge(session,userId);
       // Persist the current in-memory database before restoring it as this device's offline snapshot.
       if(db&&!offlineModeActive)await v95OriginalPersist();
       const restored=await v95TryRestoreLocalCache(session);

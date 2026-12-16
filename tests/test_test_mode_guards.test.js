@@ -129,4 +129,17 @@ test('offline manual sync and update permit only bounded explicit Worker routes'
   assert.ok(photoSource.includes("mvRefreshHistoryDateOptions"));
   assert.ok(photoSource.includes("mvDateSelect.addEventListener('change'"));
   assert.ok(photoSource.includes("published:0,assignments:0,offline:true"));
+  assert.ok(source.includes("async function ensureManualCloudBridge(session,userId)"));
+  assert.ok(source.includes("auth:{persistSession:true,autoRefreshToken:false,detectSessionInUrl:false}"));
+  assert.ok(source.includes("if(window.CDS_V95_TEST_MODE)return false"));
+  assert.ok(source.includes("function v95OfflineManualCloudReady()"));
+  assert.ok(source.includes("await ensureManualCloudBridge(session,userId)"));
+  assert.ok(source.includes("window.v95FetchSurveyHistoryDates=async function()"));
+  assert.ok(source.includes("workerPath==='/v1/data/customer_survey_history/dates'"));
+  assert.ok(source.includes("function v95SurveyReadCachedDates()"));
+  assert.ok(source.includes("cdsV95SurveyDateSummary:"));
+  assert.ok(source.includes("v95SurveyRefreshDates(true)"));
+  assert.ok(source.includes("Preview dan Export ZIP foto membutuhkan Mode Online"));
+  const surveyDateRefresh = source.slice(source.indexOf("async function v95SurveyRefreshDates"), source.indexOf("async function v95SurveyGetInputEntries"));
+  assert.equal(surveyDateRefresh.includes("v95FetchAllSupabaseRows"), false);
 });
