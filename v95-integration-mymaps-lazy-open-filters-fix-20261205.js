@@ -2839,7 +2839,7 @@ async function v95DriveListFolderFiles(token,folderId,onProgress){
     seenFolders.add(parentId);
     let pageToken='';
     do{
-      const safeParent=parentId.replace(/\/g,'\\\\').replace(/'/g,"\\'");
+      const safeParent=parentId.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
       const q=`'${safeParent}' in parents and trashed=false`;
       const params=new URLSearchParams({q,pageSize:'1000',orderBy:'name',fields:'nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,parents,shortcutDetails)',supportsAllDrives:'true',includeItemsFromAllDrives:'true',corpora:'allDrives'});
       if(pageToken)params.set('pageToken',pageToken);
