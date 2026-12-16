@@ -1,5 +1,5 @@
 /* CustomerStudio V95 app-shell cache for browsers that have previously opened the app. */
-const V95_CACHE = 'customerstudio-v95-shell-v9';
+const V95_CACHE = 'customerstudio-v95-shell-v10';
 const V95_APP_FILES = [
   './','./index.html','./v95-config.js',
   './v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261216-history-recap-union-int32-1',
@@ -15,7 +15,8 @@ const V95_APP_FILES = [
   
   './v95-integration-user-access-20261211.js?v=20261211-v95-dwk-access-module-2',
   './v95-integration-instant-ready-20261214.js?v=20261214-customer-filter-auto-warm-sort-persist-1',
-  './v95-integration-android-performance-20261214.js?v=20261214-android-nav-survey-2'
+  './v95-integration-android-performance-20261214.js?v=20261214-android-nav-survey-2',
+  './v95-integration-history-recovery-20261216.js?v=20261216-safe-history-recovery-1'
 ];
 const V95_CDN_FILES = [
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',
