@@ -2740,8 +2740,8 @@ async function importSourceFiles(){
       const fingerprint=JSON.stringify(customerValues.slice(1));
       if(customerFingerprints.has(customerKey)&&customerFingerprints.get(customerKey)!==fingerprint)throw Error(`Data customer ${code} berbeda antarbaris/file TXT. Snapshot tidak diterapkan.`);
       if(!customerFingerprints.has(customerKey)){customerFingerprints.set(customerKey,fingerprint);insC.run(customerValues);}
-      const snapshotKey=[code,da,hp,minggu].map(v=>String(v??'').trim().toUpperCase()).join('\u001f');
-      if(assignmentKeys.has(snapshotKey))throw Error(`Assignment duplikat ditemukan: ${code} / ${da} / HP ${hp} / Minggu ${minggu}. Snapshot tidak diterapkan.`);
+      const snapshotKey=[code,sale.depo||'',da,hp,minggu].map(v=>String(v??'').trim().toUpperCase()).join('\u001f');
+      if(assignmentKeys.has(snapshotKey))throw Error(`Assignment duplikat ditemukan: ${code} / Depo ${sale.depo||'(belum terpetakan)'} / ${da} / HP ${hp} / Minggu ${minggu}. Snapshot tidak diterapkan.`);
       assignmentKeys.add(snapshotKey);
       insA.run([snapshotKey,code,label,da,hp,hb,minggu,sale.depo||'',sale.area||'',sale.team||'',sale.divisi||'',sale.nama_da||'',sale.urut||'',status,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon]);
       customerImported++;fileImported++;
@@ -2756,10 +2756,10 @@ async function importSourceFiles(){
    }finally{insC.free();insA.free()}
    if(!customerImported)throw Error('Tidak ada assignment valid di seluruh file TXT. Snapshot lama tetap dipertahankan.');
    const duplicateOld=Number(rowsFromDb(next,`SELECT COUNT(*) AS n FROM (
-    SELECT 1 FROM assignments GROUP BY upper(trim(COALESCE(customer_code,''))),upper(trim(COALESCE(da_code,''))),upper(trim(COALESCE(hp,''))),upper(trim(COALESCE(minggu,''))) HAVING COUNT(*)>1
+    SELECT 1 FROM assignments GROUP BY upper(trim(COALESCE(customer_code,''))),upper(trim(COALESCE(depo,''))),upper(trim(COALESCE(da_code,''))),upper(trim(COALESCE(hp,''))),upper(trim(COALESCE(minggu,''))) HAVING COUNT(*)>1
    )`)[0]?.n||0);
    if(duplicateOld)throw Error(`Data lama memiliki ${duplicateOld.toLocaleString('id-ID')} kelompok assignment dengan identitas ganda. Import dibatalkan agar tidak salah memasangkan ID/riwayat.`);
-   const oldKey="upper(trim(COALESCE(assignments.customer_code,''))) || char(31) || upper(trim(COALESCE(assignments.da_code,''))) || char(31) || upper(trim(COALESCE(assignments.hp,''))) || char(31) || upper(trim(COALESCE(assignments.minggu,'')))";
+   const oldKey="upper(trim(COALESCE(assignments.customer_code,''))) || char(31) || upper(trim(COALESCE(assignments.depo,''))) || char(31) || upper(trim(COALESCE(assignments.da_code,''))) || char(31) || upper(trim(COALESCE(assignments.hp,''))) || char(31) || upper(trim(COALESCE(assignments.minggu,'')))";
    const fields=['customer_code','customer_label','da_code','hp','hb','minggu','depo','area','team','divisi','nama_da','urut','status_customer','alamat','kecamatan','kelurahan','lk','tipe_rute','nuk','gps','gps_lat','gps_lon'];
    const customerFields=['customer_label','status_customer','no_identitas','alamat','kecamatan','kelurahan','gps','gps_lat','gps_lon'];
    const assignmentChanged="("+fields.map(k=>'assignments."'+k+'" IS NOT s."'+k+'"').join(' OR ')+")";
