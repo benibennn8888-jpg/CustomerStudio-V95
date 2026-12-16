@@ -2686,93 +2686,132 @@ async function importSourceFiles(){
 
   let customerImported=0,customerSkipped=0,coverCount=0,approvalRemapped=0,approvalUnmatched=0;const unmatchedDA=new Set(),txtImportDetails=[];
   if(hasTxt){
-   // Preserve per-assignment ACC decisions before replacing source assignments.
-   // Assignment IDs are regenerated on import, so they are rebound to the new row
-   // using the previous assignment identity; approvals without a unique match stay stored.
+   // The TXT files are authoritative full snapshots. Build the new snapshot in TEMP
+   // staging tables first; live tables and sync triggers are untouched until validation passes.
    const hasApproval=rowsFromDb(next,"SELECT name FROM sqlite_master WHERE type='table' AND name='pw_area_adjustment_approval'").length>0;
    const approvalSnapshots=hasApproval?rowsFromDb(next,`SELECT ap.id,ap.assignment_id,ap.map_id,ap.customer_code,ap.divisi,ap.depo,ap.team,ap.kecamatan,ap.da_asis,ap.da_tobe,ap.approval_status,ap.approval_ref,ap.updated_at,
     a.da_code old_da_code,a.hp old_hp,a.minggu old_minggu
     FROM pw_area_adjustment_approval ap LEFT JOIN assignments a ON a.assignment_id=ap.assignment_id ORDER BY ap.id`):[];
+   next.exec(`CREATE TEMP TABLE _v95_import_customers(
+    customer_code TEXT PRIMARY KEY,customer_label TEXT NOT NULL,status_customer TEXT,no_identitas TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL
+   );
+   CREATE TEMP TABLE _v95_import_assignments(
+    snapshot_key TEXT PRIMARY KEY,customer_code TEXT NOT NULL,customer_label TEXT NOT NULL,da_code TEXT NOT NULL,hp TEXT,hb TEXT,minggu TEXT,depo TEXT,area TEXT,team TEXT,divisi TEXT,nama_da TEXT,urut TEXT,status_customer TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL
+   );`);
+   const insC=next.prepare('INSERT INTO _v95_import_customers VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
+   const insA=next.prepare('INSERT INTO _v95_import_assignments VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+   const assignmentKeys=new Set(),customerFingerprints=new Map();
+   try{
+    for(let fi=0;fi<txtFilesChecked.length;fi++){
+     const entry=txtFilesChecked[fi],file=entry.file;
+     const raw=await file.text(),lines=raw.replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());
+     if(lines.length<2)throw Error(`File TXT ${file.name} tidak memiliki baris data.`);
+     const header=splitPipeLine(lines[0]).map(normHead);
+     const indexes=entry.indexes;
+     if(indexes['customer']!==header.indexOf(normHead('Customer'))||indexes['kd da']!==header.indexOf(normHead('Kd DA')))throw Error(`Header file ${file.name} berubah saat dibaca. Pilih ulang file dan coba lagi.`);
+     const ix=name=>indexes[normHead(name)]??header.indexOf(normHead(name));
+     let fileImported=0;
+     for(let i=1;i<lines.length;i++){
+      const r=splitPipeLine(lines[i]),label=cell(r,ix('Customer'));
+      const code=label.includes('-')?label.slice(0,label.indexOf('-')).trim():label,da=cell(r,ix('Kd DA'));
+      if(!code||!da)throw Error(`File ${file.name}, baris ${i+1}: kode customer atau Kd DA kosong. Snapshot tidak diterapkan.`);
+      const status=cell(r,ix('Status Customer')),ident=cell(r,ix('No. Identitas')),alamat=cell(r,ix('Alamat'));
+      const kec=cell(r,ix('Kecamatan')),kel=cell(r,ix('Kelurahan')),lk=cell(r,ix('LK'));
+      const tipe=cell(r,ix('Tipe Rute')),nuk=cell(r,ix('NUK')),hp=cell(r,ix('HP')),hb=cell(r,ix('HB'));
+      const minggu=cell(r,ix('Minggu')),gps=cell(r,ix('Titik GPS')),[lat,lon]=gpsParts(gps);
+      const sale=salesMap.get(da.toUpperCase())||{};
+      if(!sale.divisi)unmatchedDA.add(da);
+      const customerValues=[code,label,status,ident,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon];
+      const customerKey=code.trim().toUpperCase();
+      const fingerprint=JSON.stringify(customerValues.slice(1));
+      if(customerFingerprints.has(customerKey)&&customerFingerprints.get(customerKey)!==fingerprint)throw Error(`Data customer ${code} berbeda antarbaris/file TXT. Snapshot tidak diterapkan.`);
+      if(!customerFingerprints.has(customerKey)){customerFingerprints.set(customerKey,fingerprint);insC.run(customerValues);}
+      const snapshotKey=[code,da,hp,minggu].map(v=>String(v??'').trim().toUpperCase()).join('\u001f');
+      if(assignmentKeys.has(snapshotKey))throw Error(`Assignment duplikat ditemukan: ${code} / ${da} / HP ${hp} / Minggu ${minggu}. Snapshot tidak diterapkan.`);
+      assignmentKeys.add(snapshotKey);
+      insA.run([snapshotKey,code,label,da,hp,hb,minggu,sale.depo||'',sale.area||'',sale.team||'',sale.divisi||'',sale.nama_da||'',sale.urut||'',status,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon]);
+      customerImported++;fileImported++;
+      if(i%3000===0){
+       const fraction=(fi+(i/Math.max(1,lines.length-1)))/txtFilesChecked.length;
+       progressImport(8+Math.round(fraction*70),`Membaca snapshot TXT ${fi+1}/${txtFilesChecked.length} · ${file.name} · ${i.toLocaleString('id-ID')} / ${(lines.length-1).toLocaleString('id-ID')} baris…`);
+       await new Promise(resolve=>setTimeout(resolve,0));
+      }
+     }
+     txtImportDetails.push(`${file.name}: ${fileImported.toLocaleString('id-ID')} assignment tervalidasi`);
+    }
+   }finally{insC.free();insA.free()}
+   if(!customerImported)throw Error('Tidak ada assignment valid di seluruh file TXT. Snapshot lama tetap dipertahankan.');
+   const duplicateOld=Number(rowsFromDb(next,`SELECT COUNT(*) AS n FROM (
+    SELECT 1 FROM assignments GROUP BY upper(trim(COALESCE(customer_code,''))),upper(trim(COALESCE(da_code,''))),upper(trim(COALESCE(hp,''))),upper(trim(COALESCE(minggu,''))) HAVING COUNT(*)>1
+   )`)[0]?.n||0);
+   if(duplicateOld)throw Error(`Data lama memiliki ${duplicateOld.toLocaleString('id-ID')} kelompok assignment dengan identitas ganda. Import dibatalkan agar tidak salah memasangkan ID/riwayat.`);
+   const oldKey="upper(trim(COALESCE(assignments.customer_code,''))) || char(31) || upper(trim(COALESCE(assignments.da_code,''))) || char(31) || upper(trim(COALESCE(assignments.hp,''))) || char(31) || upper(trim(COALESCE(assignments.minggu,'')))";
+   const fields=['customer_code','customer_label','da_code','hp','hb','minggu','depo','area','team','divisi','nama_da','urut','status_customer','alamat','kecamatan','kelurahan','lk','tipe_rute','nuk','gps','gps_lat','gps_lon'];
+   const customerFields=['customer_label','status_customer','no_identitas','alamat','kecamatan','kelurahan','lk','tipe_rute','nuk','gps','gps_lat','gps_lon'];
+   const assignmentChanged="("+fields.map(k=>'assignments."'+k+'" IS NOT s."'+k+'"').join(' OR ')+")";
+   const customerChanged="("+customerFields.map(k=>'customers."'+k+'" IS NOT s."'+k+'"').join(' OR ')+")";
+   const assignmentNew=Number(rowsFromDb(next,'SELECT COUNT(*) AS n FROM _v95_import_assignments s WHERE NOT EXISTS(SELECT 1 FROM assignments WHERE '+oldKey+'=s.snapshot_key)')[0]?.n||0);
+   const assignmentRemoved=Number(rowsFromDb(next,'SELECT COUNT(*) AS n FROM assignments WHERE NOT EXISTS(SELECT 1 FROM _v95_import_assignments s WHERE s.snapshot_key='+oldKey+')')[0]?.n||0);
+   const assignmentUpdated=Number(rowsFromDb(next,'SELECT COUNT(*) AS n FROM assignments JOIN _v95_import_assignments s ON s.snapshot_key='+oldKey+' WHERE '+assignmentChanged)[0]?.n||0);
+   const customerNew=Number(rowsFromDb(next,'SELECT COUNT(*) AS n FROM _v95_import_customers s WHERE NOT EXISTS(SELECT 1 FROM customers c WHERE c.customer_code=s.customer_code)')[0]?.n||0);
+   const customerRemoved=Number(rowsFromDb(next,'SELECT COUNT(*) AS n FROM customers c WHERE NOT EXISTS(SELECT 1 FROM _v95_import_customers s WHERE s.customer_code=c.customer_code)')[0]?.n||0);
+   const customerUpdated=Number(rowsFromDb(next,'SELECT COUNT(*) AS n FROM customers JOIN _v95_import_customers s ON s.customer_code=customers.customer_code WHERE '+customerChanged)[0]?.n||0);
+   const assignmentUnchanged=customerImported-assignmentNew-assignmentUpdated;
+   snapshotStats={assignments:{unchanged:assignmentUnchanged,updated:assignmentUpdated,added:assignmentNew,removed:assignmentRemoved},customers:{updated:customerUpdated,added:customerNew,removed:customerRemoved}};
+   progressImport(80,'Menerapkan hanya perubahan snapshot ke database lokal…');
    next.run('BEGIN');
    try{
-    next.run('DELETE FROM assignments');next.run('DELETE FROM customers');
-    const insC=next.prepare('INSERT OR REPLACE INTO customers VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
-    const insA=next.prepare(`INSERT INTO assignments(customer_code,customer_label,da_code,hp,hb,minggu,depo,area,team,divisi,nama_da,urut,status_customer,alamat,kecamatan,kelurahan,lk,tipe_rute,nuk,gps,gps_lat,gps_lon) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-    try{
-     for(let fi=0;fi<txtFilesChecked.length;fi++){
-      const entry=txtFilesChecked[fi],file=entry.file;
-      const raw=await file.text(),lines=raw.replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());
-      if(lines.length<2)throw Error(`File TXT ${file.name} tidak memiliki baris data.`);
-      const header=splitPipeLine(lines[0]).map(normHead);
-      const indexes=entry.indexes;
-      if(indexes['customer']!==header.indexOf(normHead('Customer'))||indexes['kd da']!==header.indexOf(normHead('Kd DA')))
-       throw Error(`Header file ${file.name} berubah saat dibaca. Pilih ulang file dan coba lagi.`);
-      const ix=name=>indexes[normHead(name)]??header.indexOf(normHead(name));
-      let fileImported=0,fileSkipped=0;
-      for(let i=1;i<lines.length;i++){
-       const r=splitPipeLine(lines[i]),label=cell(r,ix('Customer'));
-       const code=label.includes('-')?label.slice(0,label.indexOf('-')).trim():label,da=cell(r,ix('Kd DA'));
-       if(!code||!da){customerSkipped++;fileSkipped++;continue}
-       const status=cell(r,ix('Status Customer')),ident=cell(r,ix('No. Identitas')),alamat=cell(r,ix('Alamat'));
-       const kec=cell(r,ix('Kecamatan')),kel=cell(r,ix('Kelurahan')),lk=cell(r,ix('LK'));
-       const tipe=cell(r,ix('Tipe Rute')),nuk=cell(r,ix('NUK')),hp=cell(r,ix('HP')),hb=cell(r,ix('HB'));
-       const minggu=cell(r,ix('Minggu')),gps=cell(r,ix('Titik GPS')),[lat,lon]=gpsParts(gps);
-       const sale=salesMap.get(da.toUpperCase())||{};
-       if(!sale.divisi)unmatchedDA.add(da);
-       insC.run([code,label,status,ident,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon]);
-       insA.run([code,label,da,hp,hb,minggu,sale.depo||'',sale.area||'',sale.team||'',sale.divisi||'',sale.nama_da||'',sale.urut||'',status,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon]);
-       customerImported++;fileImported++;
-       if(i%3000===0){
-        const fraction=(fi+(i/Math.max(1,lines.length-1)))/txtFilesChecked.length;
-        progressImport(8+Math.round(fraction*70),`Memproses TXT ${fi+1}/${txtFilesChecked.length} · ${file.name} · ${i.toLocaleString('id-ID')} / ${(lines.length-1).toLocaleString('id-ID')} baris…`);
-        await new Promise(resolve=>setTimeout(resolve,0));
-       }
-      }
-      txtImportDetails.push(`${file.name}: ${fileImported.toLocaleString('id-ID')} masuk, ${fileSkipped.toLocaleString('id-ID')} dilewati`);
-     }
-    }finally{insC.free();insA.free()}
-    if(approvalSnapshots.length){
-     const exact=next.prepare(`SELECT assignment_id FROM assignments
-      WHERE upper(trim(customer_code))=upper(trim(?))
-       AND upper(trim(COALESCE(divisi,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(depo,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(team,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(kecamatan,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(da_code,'')))=upper(trim(COALESCE(?,'')))
-       AND trim(COALESCE(hp,''))=trim(COALESCE(?,''))
-       AND trim(COALESCE(minggu,''))=trim(COALESCE(?,''))
-      ORDER BY assignment_id LIMIT 2`);
-     const uniqueFallback=next.prepare(`SELECT assignment_id FROM assignments
-      WHERE upper(trim(customer_code))=upper(trim(?))
-       AND upper(trim(COALESCE(divisi,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(depo,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(team,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(kecamatan,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(da_code,'')))=upper(trim(COALESCE(?,'')))
-      ORDER BY assignment_id LIMIT 2`);
-     const collision=next.prepare('SELECT 1 FROM pw_area_adjustment_approval WHERE assignment_id=? AND map_id=? AND id<>? LIMIT 1');
-     const updateApproval=next.prepare('UPDATE pw_area_adjustment_approval SET assignment_id=? WHERE id=?');
-     try{
-      for(const ap of approvalSnapshots){
-       const da=ap.old_da_code||ap.da_asis||'';
-       const hasOldRoute=ap.old_hp!==null&&ap.old_hp!==undefined||ap.old_minggu!==null&&ap.old_minggu!==undefined;
-       const stmt=hasOldRoute?exact:uniqueFallback;
-       const params=hasOldRoute
-        ?[ap.customer_code,ap.divisi,ap.depo,ap.team,ap.kecamatan,da,ap.old_hp,ap.old_minggu]
-        :[ap.customer_code,ap.divisi,ap.depo,ap.team,ap.kecamatan,da];
-       stmt.bind(params);const matches=[];while(stmt.step())matches.push(stmt.getAsObject());stmt.reset();
-       if(matches.length!==1){approvalUnmatched++;continue;}
-       const newAssignmentId=Number(matches[0].assignment_id);
-       collision.bind([newAssignmentId,ap.map_id,ap.id]);const hasCollision=collision.step();collision.reset();
-       if(hasCollision){approvalUnmatched++;continue;}
-       updateApproval.run([newAssignmentId,ap.id]);updateApproval.reset();approvalRemapped++;
-      }
-     }finally{exact.free();uniqueFallback.free();collision.free();updateApproval.free()}
-    }
+    // Update matched customer rows only when at least one business field changed.
+    next.run('UPDATE customers SET '+customerFields.map(k=>'"'+k+'"=(SELECT s."'+k+'" FROM _v95_import_customers s WHERE s.customer_code=customers.customer_code)').join(',')+' WHERE EXISTS(SELECT 1 FROM _v95_import_customers s WHERE s.customer_code=customers.customer_code AND '+customerChanged+')');
+    next.run('INSERT INTO customers(customer_code,'+customerFields.map(k=>'"'+k+'"').join(',')+') SELECT s.customer_code,'+customerFields.map(k=>'s."'+k+'"').join(',')+' FROM _v95_import_customers s WHERE NOT EXISTS(SELECT 1 FROM customers c WHERE c.customer_code=s.customer_code)');
+    next.run('DELETE FROM customers WHERE NOT EXISTS(SELECT 1 FROM _v95_import_customers s WHERE s.customer_code=customers.customer_code)');
+    // Preserve assignment_id for rows with the same natural identity; write only deltas.
+    next.run('UPDATE assignments SET '+fields.map(k=>'"'+k+'"=(SELECT s."'+k+'" FROM _v95_import_assignments s WHERE s.snapshot_key='+oldKey+')').join(',')+' WHERE EXISTS(SELECT 1 FROM _v95_import_assignments s WHERE s.snapshot_key='+oldKey+' AND '+assignmentChanged+')');
+    next.run('INSERT INTO assignments('+fields.map(k=>'"'+k+'"').join(',')+') SELECT '+fields.map(k=>'s."'+k+'"').join(',')+' FROM _v95_import_assignments s WHERE NOT EXISTS(SELECT 1 FROM assignments WHERE '+oldKey+'=s.snapshot_key)');
+    next.run('DELETE FROM assignments WHERE NOT EXISTS(SELECT 1 FROM _v95_import_assignments s WHERE s.snapshot_key='+oldKey+')');
+        if(approvalSnapshots.length){
+         const exact=next.prepare(`SELECT assignment_id FROM assignments
+          WHERE upper(trim(customer_code))=upper(trim(?))
+           AND upper(trim(COALESCE(divisi,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(depo,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(team,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(kecamatan,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(da_code,'')))=upper(trim(COALESCE(?,'')))
+           AND trim(COALESCE(hp,''))=trim(COALESCE(?,''))
+           AND trim(COALESCE(minggu,''))=trim(COALESCE(?,''))
+          ORDER BY assignment_id LIMIT 2`);
+         const uniqueFallback=next.prepare(`SELECT assignment_id FROM assignments
+          WHERE upper(trim(customer_code))=upper(trim(?))
+           AND upper(trim(COALESCE(divisi,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(depo,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(team,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(kecamatan,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(da_code,'')))=upper(trim(COALESCE(?,'')))
+          ORDER BY assignment_id LIMIT 2`);
+         const collision=next.prepare('SELECT 1 FROM pw_area_adjustment_approval WHERE assignment_id=? AND map_id=? AND id<>? LIMIT 1');
+         const updateApproval=next.prepare('UPDATE pw_area_adjustment_approval SET assignment_id=? WHERE id=?');
+         try{
+          for(const ap of approvalSnapshots){
+           const da=ap.old_da_code||ap.da_asis||'';
+           const hasOldRoute=ap.old_hp!==null&&ap.old_hp!==undefined||ap.old_minggu!==null&&ap.old_minggu!==undefined;
+           const stmt=hasOldRoute?exact:uniqueFallback;
+           const params=hasOldRoute
+            ?[ap.customer_code,ap.divisi,ap.depo,ap.team,ap.kecamatan,da,ap.old_hp,ap.old_minggu]
+            :[ap.customer_code,ap.divisi,ap.depo,ap.team,ap.kecamatan,da];
+           stmt.bind(params);const matches=[];while(stmt.step())matches.push(stmt.getAsObject());stmt.reset();
+           if(matches.length!==1){approvalUnmatched++;continue;}
+           const newAssignmentId=Number(matches[0].assignment_id);
+           collision.bind([newAssignmentId,ap.map_id,ap.id]);const hasCollision=collision.step();collision.reset();
+           if(hasCollision){approvalUnmatched++;continue;}
+           updateApproval.run([newAssignmentId,ap.id]);updateApproval.reset();approvalRemapped++;
+          }
+         }finally{exact.free();uniqueFallback.free();collision.free();updateApproval.free()}
+        }
     next.run('COMMIT');
    }catch(e){try{next.run('ROLLBACK')}catch(_){}throw e}
+   next.exec('DROP TABLE _v95_import_assignments; DROP TABLE _v95_import_customers;');
    next.exec('CREATE INDEX IF NOT EXISTS idx_assign_customer ON assignments(customer_code); CREATE INDEX IF NOT EXISTS idx_assign_da ON assignments(da_code); CREATE INDEX IF NOT EXISTS idx_assign_depo_div ON assignments(depo,divisi); CREATE INDEX IF NOT EXISTS idx_customer_kec ON customers(kecamatan);');
-  }else if(sf){
+  }lse if(sf){
    next.run(`UPDATE assignments SET
     depo=COALESCE((SELECT s.depo FROM sales s WHERE s.da_code=assignments.da_code COLLATE NOCASE),depo),
     area=COALESCE((SELECT s.area FROM sales s WHERE s.da_code=assignments.da_code COLLATE NOCASE),area),
