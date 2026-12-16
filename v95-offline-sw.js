@@ -1,8 +1,8 @@
 /* CustomerStudio V95 app-shell cache for browsers that have previously opened the app. */
-const V95_CACHE = 'customerstudio-v95-shell-v12';
+const V95_CACHE = 'customerstudio-v95-shell-v13';
 const V95_APP_FILES = [
   './','./index.html','./v95-config.js',
-  './v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261216-input-survey-offline-drive-1',
+  './v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261216-photo-id-allocator-2',
   './v95-integration-dwk-report-20261205.js?v=20261214-dwk-point2-auto-notes-1',
   './v95-integration-photo-editor-moveroute-20261207.js?v=20261216-history-id-int32-collision-safe-1',
   './v95-integration-multifilter-input-20261208.js?v=20261210-v20-11-rkp-depot-performance',
