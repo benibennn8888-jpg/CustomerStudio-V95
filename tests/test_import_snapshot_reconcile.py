@@ -139,9 +139,9 @@ class TemporaryTestModeSafetyTests(unittest.TestCase):
         self.assertNotIn("sessionStorage.setItem", self.test_mode)
 
     def test_permanent_indexeddb_write_is_blocked_during_test_mode(self):
-        self.assertRegex(
-            self.html,
-            r"async function idbSet\(bytes,name\)\{if\(window\.CDS_V95_TEST_MODE\)throw new Error"
+        self.assertIn(
+            "async function idbSet(bytes,name){if(window.CDS_V95_TEST_MODE)throw new Error",
+            self.html
         )
 
     def test_test_mode_blocks_browser_network_entry_points(self):
