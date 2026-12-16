@@ -39,6 +39,18 @@ const VALID_MODULES = new Set(["dashboard","customers","importPage","sales","rou
 const MAX_LIMIT = 5000, MAX_ROWS = 100, MAX_KEYS = 500;
 
 const quote = s => '"' + String(s).replaceAll('"','""') + '"';
+export function nextCustomerPhotoId(maxId) {
+  const value = String(maxId ?? "0");
+  if (!/^\d+$/.test(value)) throw new Error("Nilai maksimum ID foto tidak valid.");
+  return (BigInt(value) + 1n).toString();
+}
+
+export function isCustomerPhotoPrimaryKeyCollision(error) {
+  const constraint = String(error?.constraint || "").toLowerCase();
+  const message = String(error?.message || error || "").toLowerCase();
+  return constraint === "customer_photos_pkey" || message.includes("customer_photos_pkey");
+}
+
 
 export function buildUpsertConflictClause(table, mutable) {
   if (!mutable.length) return " DO NOTHING";
@@ -491,6 +503,30 @@ async function upsertRows(ctx, table, rows, options = {}) {
       throw Object.assign(new Error("owner_id tidak cocok dengan sesi login."), {status:403});
     }
     const row = Object.assign({},input,{owner_id:ctx.profile.owner_id});
+    const allocateCustomerPhotoId = table === "customer_photos" && mode === "insert" && (row.id === undefined || row.id === null);
+    if (allocateCustomerPhotoId) {
+      const driveFileId = String(row.drive_file_id || "").trim();
+      if (!driveFileId) throw new Error("drive_file_id wajib disertakan untuk metadata foto.");
+      // Retries of the same Drive upload are idempotent: never create a second
+      // metadata row when the first request reached TiDB but its response was lost.
+      const existingPhoto = await ctx.db.execute({
+        sql:"SELECT * FROM customer_photos WHERE drive_file_id=? LIMIT 1",
+        args:[driveFileId]
+      });
+      if (existingPhoto.rows?.[0]) {
+        if (String(existingPhoto.rows[0].owner_id || "") !== ctx.profile.owner_id) {
+          throw Object.assign(new Error("File foto tersebut sudah terdaftar pada akun lain."), {status:409});
+        }
+        out.push(existingPhoto.rows[0]);
+        continue;
+      }
+      if (!columns.includes("id")) throw new Error("Kolom primary key customer_photos.id tidak ditemukan.");
+      const maxPhotoId = await ctx.db.execute({
+        sql:"SELECT COALESCE(MAX(id),0) AS max_id FROM customer_photos",
+        args:[]
+      });
+      row.id = nextCustomerPhotoId(maxPhotoId.rows?.[0]?.max_id);
+    }
     const keys = Object.keys(row);
     if (keys.some(k => !columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
     if (mode === "upsert" && conflictCols.some(k => row[k] === undefined || row[k] === null)) {
@@ -519,7 +555,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
         throw Object.assign(new Error("ID riwayat Pindah Rute sudah dipakai untuk tanggal/customer lain. ID lokal tidak akan menimpa riwayat tersebut; buat ID baru lalu sinkronkan ulang."),{status:409});
       }
     }
-    const values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
+    let values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
     let sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")";
     if (mode === "upsert") {
       const mutable = keys.filter(k => !conflictCols.includes(k) && k !== "owner_id");
@@ -527,7 +563,30 @@ async function upsertRows(ctx, table, rows, options = {}) {
         buildUpsertConflictClause(table,mutable);
     }
     sql += " RETURNING *";
-    const result = await ctx.db.execute({sql:sql,args:values});
+    let result;
+    if (allocateCustomerPhotoId) {
+      let attempt = 0;
+      for (;;) {
+        try {
+          result = await ctx.db.execute({sql:sql,args:values});
+          break;
+        } catch (error) {
+          if (!isCustomerPhotoPrimaryKeyCollision(error) || attempt >= 4) throw error;
+          // Concurrent photo uploads can calculate the same MAX(id)+1. Re-read
+          // the committed maximum and retry with a fresh globally unique key.
+          attempt++;
+          const latestMax = await ctx.db.execute({
+            sql:"SELECT COALESCE(MAX(id),0) AS max_id FROM customer_photos",
+            args:[]
+          });
+          row.id = nextCustomerPhotoId(latestMax.rows?.[0]?.max_id);
+          values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
+          await new Promise(resolve => setTimeout(resolve, attempt * 10));
+        }
+      }
+    } else {
+      result = await ctx.db.execute({sql:sql,args:values});
+    }
     if (result.rows[0]) {
       out.push(result.rows[0]);
       await recordChange(ctx, table, result.rows[0][pk], "U");

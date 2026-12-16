@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildMoveRouteHistoryDatesQuery, buildSurveyHistoryDatesQuery, buildUpsertConflictClause } from "../worker/src/index.js";
+import { buildMoveRouteHistoryDatesQuery, buildSurveyHistoryDatesQuery, buildUpsertConflictClause, nextCustomerPhotoId, isCustomerPhotoPrimaryKeyCollision } from "../worker/src/index.js";
+import fs from "node:fs";
 
 test("upsert with no mutable fields remains DO NOTHING", () => {
   assert.equal(buildUpsertConflictClause("assignments", []), " DO NOTHING");
@@ -55,4 +56,30 @@ test("Survey Langganan date summary unions imported history and Input Survey dat
 
 test("Survey Langganan date summary rejects an empty tenant id", () => {
   assert.throws(() => buildSurveyHistoryDatesQuery(""), /owner_id diperlukan/);
+});
+
+
+test("Customer photo IDs are allocated above the current table maximum, including large numeric IDs", () => {
+  assert.equal(nextCustomerPhotoId(0), "1");
+  assert.equal(nextCustomerPhotoId("1"), "2");
+  assert.equal(nextCustomerPhotoId("2147483650"), "2147483651");
+  assert.equal(nextCustomerPhotoId("9007199254740991"), "9007199254740992");
+  assert.throws(() => nextCustomerPhotoId("not-an-id"), /maksimum ID foto tidak valid/);
+});
+
+test("Only the customer_photos primary-key collision is treated as an ID allocation retry", () => {
+  assert.equal(isCustomerPhotoPrimaryKeyCollision({constraint:"customer_photos_pkey"}), true);
+  assert.equal(isCustomerPhotoPrimaryKeyCollision({message:'duplicate key value violates unique constraint "customer_photos_pkey"'}), true);
+  assert.equal(isCustomerPhotoPrimaryKeyCollision({constraint:"customer_photos_drive_file_id_key",message:"duplicate"}), false);
+  assert.equal(isCustomerPhotoPrimaryKeyCollision(new Error("permission denied")), false);
+});
+
+test("Customer photo inserts are idempotent by Drive file ID and retry a concurrent primary-key collision", () => {
+  const worker = fs.readFileSync("worker/src/index.js", "utf8");
+  assert.match(worker, /SELECT \* FROM customer_photos WHERE drive_file_id=\? LIMIT 1/);
+  assert.match(worker, /SELECT COALESCE\(MAX\(id\),0\) AS max_id FROM customer_photos/);
+  assert.match(worker, /const allocateCustomerPhotoId = table === "customer_photos" && mode === "insert"/);
+  assert.match(worker, /if \(!isCustomerPhotoPrimaryKeyCollision\(error\) \|\| attempt >= 4\) throw error/);
+  assert.match(worker, /row\.id = nextCustomerPhotoId\(latestMax\.rows\?\.\[0\]\?\.max_id\)/);
+  assert.match(worker, /File foto tersebut sudah terdaftar pada akun lain/);
 });
