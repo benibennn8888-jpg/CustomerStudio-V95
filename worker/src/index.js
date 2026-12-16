@@ -59,6 +59,15 @@ export function buildMoveRouteHistoryDatesQuery(ownerId) {
     args: [tenantId]
   };
 }
+
+export function buildSurveyHistoryDatesQuery(ownerId) {
+  const tenantId = String(ownerId || "");
+  if (!tenantId) throw new Error("owner_id diperlukan untuk membaca tanggal survey.");
+  return {
+    sql: "SELECT survey_date, COUNT(*) AS total FROM customer_survey_history WHERE owner_id=? AND survey_date IS NOT NULL AND survey_date<>'' GROUP BY survey_date ORDER BY survey_date DESC LIMIT 1000",
+    args: [tenantId]
+  };
+}
 const json = (value, status, headers) => new Response(JSON.stringify(value), {
   status: status || 200,
   headers: Object.assign({"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}, headers || {})
@@ -720,7 +729,16 @@ export default {
         return send({error:"Pengurutan Data Customer sementara dinonaktifkan untuk menjaga performa TiDB."},410);
       }
       const isReadOnlySystem = table === "v95_user_access" || table === "v95_sync_changes";
-      if ((!TABLES[table] && !isReadOnlySystem) || table === "v95_change_log") return send({error:"Tabel tidak tersedia melalui API umum."},404);
+      const isMoveRouteDateSummary = table === "move_route_history" && parts.length === 4 && parts[3] === "dates" && request.method === "POST";
+      const isSurveyDateSummary = table === "customer_survey_history" && parts.length === 4 && parts[3] === "dates" && request.method === "POST";
+      if ((!TABLES[table] && !isReadOnlySystem && !isSurveyDateSummary) || table === "v95_change_log") return send({error:"Tabel tidak tersedia melalui API umum."},404);
+      if (isSurveyDateSummary) {
+        const modules = Array.isArray(ctx.profile.allowed_modules) ? ctx.profile.allowed_modules : [];
+        const allowed = ctx.profile.role === "OWNER" || modules.includes("surveyLangganan") || modules.includes("inputSurveyPage");
+        if (!allowed) return send({error:"Tidak memiliki hak akses modul Survey Langganan."},403);
+        const result = await ctx.db.execute(buildSurveyHistoryDatesQuery(ctx.profile.owner_id));
+        return send({data:result.rows || []});
+      }
       // A narrow tenant-scoped aggregate avoids downloading every history row
       // just to populate the Move Route date selector.
       if (table === "move_route_history" && parts.length === 4 && parts[3] === "dates" && request.method === "POST") {
