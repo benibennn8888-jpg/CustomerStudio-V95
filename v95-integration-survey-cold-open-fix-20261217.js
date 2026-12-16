@@ -61,7 +61,7 @@
     return Promise.resolve(true);
    }
    if(loadPromise&&currentDb&&warmDb===currentDb&&warmRevision===revision)return loadPromise;
-   if(!currentDb||!window.v95CloudReady){
+   if(!currentDb||!(typeof v95CloudReady!=='undefined'&&v95CloudReady)){
     const info=$('v95FieldSurveySearchInfo');if(info)info.textContent='Menunggu database lokal selesai dibuka.';
     return Promise.resolve(false);
    }
