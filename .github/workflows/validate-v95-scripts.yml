@@ -10,6 +10,7 @@ on:
       - "index.html"
       - "worker/src/**"
       - "worker/sql/**"
+      - "tests/**"
       - ".github/workflows/validate-v95-scripts.yml"
 
 jobs:
