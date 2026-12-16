@@ -89,7 +89,63 @@ test('sendBeacon is rejected in temporary mode and delegates normally otherwise'
 
 
 test('offline manual sync and update permit only bounded explicit Worker routes', () => {
-  const workerWriteRoute = new RegExp('^/v1/data/[a-z0-9_-]+/(bulk-upsert|bulk-delete-filter)
+  const workerWriteRoute = new RegExp('^' + '/v1/data/' + '[a-z0-9_-]+' + '/(bulk-upsert|bulk-delete-filter)
+  const workerReadRoute = new RegExp('^' + '/v1/data/' + '[a-z0-9_-]+' + '/search
+  assert.equal(workerWriteRoute.test('/v1/data/customers/bulk-upsert'), true);
+  assert.equal(workerWriteRoute.test('/v1/data/assignments/bulk-delete-filter'), true);
+  assert.equal(workerWriteRoute.test('/v1/data/customers/search'), false);
+  assert.equal(workerWriteRoute.test('/v1/me'), false);
+  assert.equal(workerWriteRoute.test('/v1/admin/users'), false);
+  assert.equal(workerWriteRoute.test('/v1/data/customers/insert'), false);
+  assert.equal(workerReadRoute.test('/v1/data/v95_sync_changes/search'), true);
+  assert.equal(workerReadRoute.test('/v1/data/customers/search'), true);
+  assert.equal(workerReadRoute.test('/v1/admin/users'), false);
+  assert.match(source, /offlineModeActive&&offlinePushInProgress&&workerMethod==='POST'/);
+  assert.match(source, /offlineModeActive&&offlinePullInProgress&&workerMethod==='POST'/);
+  assert.ok(source.includes("if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan mengirim sinkronisasi.')"));
+  assert.ok(source.includes("v95RefreshCloudDatabase=async function(){"));
+  assert.ok(source.includes("originalPullChanges(cursor,{batchSize:100})"));
+  assert.ok(source.includes("if(!v95TursoCacheVerified(v95Session))throw new Error"));
+  assert.ok(source.includes("v95RunBackgroundSync=async function(){if(offlineModeActive)return"));
+});
+);
+  const workerReadRoute = new RegExp('^/v1/data/[a-z0-9_-]+/search
+);
+  assert.equal(workerWriteRoute.test('/v1/data/customers/bulk-upsert'), true);
+  assert.equal(workerWriteRoute.test('/v1/data/assignments/bulk-delete-filter'), true);
+  assert.equal(workerWriteRoute.test('/v1/data/customers/search'), false);
+  assert.equal(workerWriteRoute.test('/v1/me'), false);
+  assert.equal(workerWriteRoute.test('/v1/admin/users'), false);
+  assert.equal(workerWriteRoute.test('/v1/data/customers/insert'), false);
+  assert.equal(workerReadRoute.test('/v1/data/v95_sync_changes/search'), true);
+  assert.equal(workerReadRoute.test('/v1/data/customers/search'), true);
+  assert.equal(workerReadRoute.test('/v1/admin/users'), false);
+  assert.match(source, /offlineModeActive&&offlinePushInProgress&&workerMethod==='POST'/);
+  assert.match(source, /offlineModeActive&&offlinePullInProgress&&workerMethod==='POST'/);
+  assert.ok(source.includes("if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan mengirim sinkronisasi.')"));
+  assert.ok(source.includes("v95RefreshCloudDatabase=async function(){"));
+  assert.ok(source.includes("originalPullChanges(cursor,{batchSize:100})"));
+  assert.ok(source.includes("if(!v95TursoCacheVerified(v95Session))throw new Error"));
+  assert.ok(source.includes("v95RunBackgroundSync=async function(){if(offlineModeActive)return"));
+});
+);
+  assert.equal(workerWriteRoute.test('/v1/data/customers/bulk-upsert'), true);
+  assert.equal(workerWriteRoute.test('/v1/data/assignments/bulk-delete-filter'), true);
+  assert.equal(workerWriteRoute.test('/v1/data/customers/search'), false);
+  assert.equal(workerWriteRoute.test('/v1/me'), false);
+  assert.equal(workerWriteRoute.test('/v1/admin/users'), false);
+  assert.equal(workerWriteRoute.test('/v1/data/customers/insert'), false);
+  assert.equal(workerReadRoute.test('/v1/data/v95_sync_changes/search'), true);
+  assert.equal(workerReadRoute.test('/v1/data/customers/search'), true);
+  assert.equal(workerReadRoute.test('/v1/admin/users'), false);
+  assert.match(source, /offlineModeActive&&offlinePushInProgress&&workerMethod==='POST'/);
+  assert.match(source, /offlineModeActive&&offlinePullInProgress&&workerMethod==='POST'/);
+  assert.ok(source.includes("if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan mengirim sinkronisasi.')"));
+  assert.ok(source.includes("v95RefreshCloudDatabase=async function(){"));
+  assert.ok(source.includes("originalPullChanges(cursor,{batchSize:100})"));
+  assert.ok(source.includes("if(!v95TursoCacheVerified(v95Session))throw new Error"));
+  assert.ok(source.includes("v95RunBackgroundSync=async function(){if(offlineModeActive)return"));
+});
 );
   const workerReadRoute = new RegExp('^/v1/data/[a-z0-9_-]+/search
 );
