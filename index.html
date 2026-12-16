@@ -9127,7 +9127,7 @@ function lpdParseRawText(rawText,fileName,salesMap){
 async function lpdParseSelectedFiles(){
  try{
   lpdEnsureStore();
-  if(!db)throw new Error('Database lokal belum siap. Tunggu sampai proses login dan pembukaan database selesai.');
+  if(!db)throw new Error('Database utama belum siap. Pastikan sudah login dan pemuatan data Supabase selesai. Tidak perlu membuka file SQLite.');
   const files=[...($('lpdRawFileInput')?.files||[])];
   if(!files.length)throw new Error('Pilih minimal satu file TXT AR025.');
   const salesMap=lpdReadSalesMap();
@@ -9267,7 +9267,7 @@ function salesNameParseDT037(text,fileName){
 }
 async function salesNameCheckFiles(){
  try{
-  if(!db)throw new Error('Database lokal belum siap. Tunggu sampai proses login dan pembukaan database selesai.');
+  if(!db)throw new Error('Database utama belum siap. Pastikan sudah login dan pemuatan data Supabase selesai. Tidak perlu membuka file SQLite.');
   const files=[...($('salesNameRawFile')?.files||[])];
   if(!files.length)throw new Error('Pilih minimal satu file TXT DT037.');
   const parsed=[];
@@ -9525,7 +9525,7 @@ function salesAddDaRenderPreview(){
 }
 async function salesAddDaCheckFiles(){
  try{
-  if(!db)throw new Error('Database lokal belum siap. Tunggu sampai proses login dan pembukaan database selesai.');
+  if(!db)throw new Error('Database utama belum siap. Pastikan sudah login dan pemuatan data Supabase selesai. Tidak perlu membuka file SQLite.');
   const files=[...($('salesAddDaRawFile')?.files||[])];
   if(!files.length)throw new Error('Pilih minimal satu TXT DT037.');
   $('salesAddDaStatus').textContent='Memeriksa file DT037…';
