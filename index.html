@@ -2653,7 +2653,7 @@ async function importSourceFiles(){
  const selected=mainImportSelection();
  if(!selected.length){alert('Pilih minimal satu sumber: Data Customer, Master DA, atau Area Cover.');return}
  if(!db)throw Error('Database utama Supabase belum siap. Login dan tunggu sampai pemuatan database selesai sebelum import. Import dibatalkan agar Master Sales lama tidak tertimpa database kosong.');
- if(typeof v95CloudReady!=='undefined'&&!v95CloudReady)throw Error('Sinkronisasi database utama belum siap. Tunggu sampai status Turso Online sebelum import.');
+ if(typeof v95CloudReady!=='undefined'&&!v95CloudReady&&!window.CDS_V95_TEST_MODE)throw Error('Sinkronisasi database utama belum siap. Tunggu sampai status cloud Online sebelum import. Mode Uji Coba menggunakan database sementara lokal.');
  if(!SQL||!window.XLSX)throw Error('Library SQLite atau Excel belum siap. Periksa koneksi internet.');
  if(db&&!confirm(`Import sumber terpilih: ${selected.join(', ')}.\n\n${sf?'Master DA Excel hanya menambahkan kode DA yang belum ada. Data DA lama tidak ditimpa atau dihapus.\n\n':''}${hasTxt?`Semua ${txtFiles.length} file TXT akan diproses bersama dalam satu transaksi database. TXT dianggap snapshot lengkap: customer/assignment yang tidak ada pada seluruh file terpilih akan dihapus dari data aktif. Baris tidak valid atau duplikat akan membatalkan import tanpa mengganti snapshot lama. Keputusan ACC per-penugasan Pecah Wilayah akan dipertahankan dan dipasangkan ulang bila ditemukan penugasan yang cocok; keputusan tanpa pasangan tetap disimpan sebagai riwayat.\n\n`:''}Sumber lain dan modul LPD/Pecah Wilayah tetap dipertahankan. Lanjutkan?`))return;
  const btn=$('startImportBtn');btn.disabled=true;
