@@ -2850,7 +2850,16 @@ async function importSourceFiles(){
   // Re-install the local queue hooks on the cloned SQLite instance. Triggers are
   // carried by export(), while JavaScript hooks are instance-bound and must be rebound.
   if(typeof v95InstallChangeQueue==='function')v95InstallChangeQueue(db);
+  // Keep a large snapshot import local until the operator explicitly starts cloud sync.
+  // This prevents an automatic burst of RU-consuming writes immediately after import.
+  const queuedImportChanges=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue")[0]?.n||0);
+  if(hasTxt&&queuedImportChanges>0){
+   db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('sync_hold_after_snapshot_import','1')");
+  }
   try{await persist()}catch(e){db=oldDb;importedDb.close();throw e}
+  if(hasTxt&&queuedImportChanges>0&&typeof v95SetCloudStatus==='function'){
+   v95SetCloudStatus(`Snapshot tersimpan lokal · ${queuedImportChanges.toLocaleString('id-ID')} perubahan menunggu. Tekan Sinkronkan saat siap agar pengiriman cloud berjalan bertahap.`,true);
+  }
   if(oldDb&&oldDb!==db)oldDb.close();
   afterOpen();
   const summary=[];
