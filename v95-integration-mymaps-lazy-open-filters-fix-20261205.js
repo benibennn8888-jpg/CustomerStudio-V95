@@ -5973,8 +5973,8 @@ init();
     return originalSyncChanges.apply(this,arguments);
   };
   v95SyncAllPendingChanges=async function(){
-    if(!offlineModeActive)return originalSyncAll.apply(this,arguments);
     if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan mengirim sinkronisasi.');
+    if(!offlineModeActive)return originalSyncAll.apply(this,arguments);
     if(!db||!v95Client||!v95Session)throw new Error('Database lokal atau sesi akun belum siap untuk sinkronisasi.');
     if(offlinePushInProgress)throw new Error('Sinkronisasi sedang berjalan.');
     offlinePushInProgress=true;
