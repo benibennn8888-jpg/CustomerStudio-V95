@@ -32,6 +32,9 @@ jobs:
       - name: Test snapshot reconciliation and depot identity
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
+      - name: Execute temporary mode storage and network guard tests
+        run: node --test tests/test_test_mode_guards.test.js
+
       - name: Check active integration script syntax
         run: node --check v95-integration-mymaps-lazy-open-filters-fix-20261205.js
 
