@@ -5951,8 +5951,10 @@ init();
         &&/^\/v1\/data\/[a-z0-9_-]+\/(bulk-upsert|bulk-delete-filter)$/.test(workerPath);
       // Manual update checks may read only bounded V95 data-search routes.
       // All other Worker calls and every direct Supabase REST call stay blocked.
-      const allowedOfflinePull=offlineModeActive&&offlinePullInProgress&&workerMethod==='POST'
-        &&/^\/v1\/data\/[a-z0-9_-]+\/search$/.test(workerPath);
+      const searchRouteMatch=workerPath.match(/^\/v1\/data\/([a-z0-9_-]+)\/search$/);
+      const allowedPullTable=!!searchRouteMatch&&(searchRouteMatch[1]==='v95_sync_changes'
+        ||Object.prototype.hasOwnProperty.call(V95_TABLES,searchRouteMatch[1]));
+      const allowedOfflinePull=offlineModeActive&&offlinePullInProgress&&workerMethod==='POST'&&allowedPullTable;
       if(offlineModeActive&&((isWorker&&!(allowedOfflinePush||allowedOfflinePull))||isSupabaseRest)){
         window.CDS_V95_OFFLINE_BLOCKED_REQUESTS=Number(window.CDS_V95_OFFLINE_BLOCKED_REQUESTS||0)+1;
         const message='Permintaan database cloud ditahan karena Mode Offline aktif. Data operasional lokal tidak diubah.';
