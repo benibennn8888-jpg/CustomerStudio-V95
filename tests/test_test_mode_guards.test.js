@@ -142,4 +142,13 @@ test('offline manual sync and update permit only bounded explicit Worker routes'
   assert.ok(source.includes("Preview dan Export ZIP foto membutuhkan Mode Online"));
   const surveyDateRefresh = source.slice(source.indexOf("async function v95SurveyRefreshDates"), source.indexOf("async function v95SurveyGetInputEntries"));
   assert.equal(surveyDateRefresh.includes("v95FetchAllSupabaseRows"), false);
+  assert.ok(photoSource.includes("const MV_HISTORY_DB_INT_MAX = 2147483647"));
+  assert.ok(photoSource.includes("async function mvFetchCloudHistoryIdentities(ids)"));
+  assert.ok(photoSource.includes("const invalidDbId=!Number.isSafeInteger(idNumber)||idNumber<1||idNumber>MV_HISTORY_DB_INT_MAX"));
+  assert.ok(photoSource.includes("String(remoteIdentity.process_date)!==String(local.process_date)"));
+  assert.ok(photoSource.includes("ID lokal tidak akan menimpa riwayat tersebut"));
+  assert.equal(photoSource.includes("8000000000000000n"), false);
+  assert.ok(source.includes("const [surveys,inputEntries]=await Promise.all(["));
+  assert.ok(source.includes("v95FetchAllSupabaseRows('customer_survey_entries','customer_code,survey_date,store_category,road_type,location_type,number_code,store_problem_reason'"));
+  assert.ok(source.includes("const codes=[...new Set([...surveys,...inputEntries]"));
 });
