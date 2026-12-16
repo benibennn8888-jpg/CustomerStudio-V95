@@ -115,10 +115,29 @@ test("Customer photo ID reservation falls back to MAX plus one when no serial se
   assert.equal(call,2);
 });
 
-test("Customer photo inserts serialize allocator and release lock after success or retry exhaustion", () => {
+test("Customer photo inserts use a transaction-scoped advisory lock and savepoint retries", () => {
   const worker=fs.readFileSync("worker/src/index.js","utf8");
-  assert.match(worker,/pg_advisory_lock\(\?::bigint\)/);
-  assert.match(worker,/pg_advisory_unlock\(\?::bigint\)/);
-  assert.match(worker,/await reserveNextCustomerPhotoId\(ctx\)/);
-  assert.match(worker,/finally \{[\s\S]*?if \(customerPhotoIdLockHeld\)/);
+  const start=worker.indexOf('if (allocateCustomerPhotoId) {',worker.indexOf('let result;'));
+  const end=worker.indexOf('} else {\n      result = await ctx.db.execute({sql:sql,args:values});',start);
+  const block=worker.slice(start,end);
+  assert.ok(start>=0&&end>start);
+  assert.match(block,/await ctx\.db\.execute\("BEGIN"\)/);
+  assert.match(block,/pg_advisory_xact_lock\(\?::bigint\)/);
+  assert.match(block,/await reserveNextCustomerPhotoId\(ctx\)/);
+  assert.match(block,/SAVEPOINT customer_photo_insert_attempt/);
+  assert.match(block,/ROLLBACK TO SAVEPOINT customer_photo_insert_attempt/);
+  assert.match(block,/await ctx\.db\.execute\("COMMIT"\)/);
+  assert.match(block,/await ctx\.db\.execute\("ROLLBACK"\)/);
+  assert.doesNotMatch(block,/pg_advisory_lock\(/);
+  assert.doesNotMatch(block,/pg_advisory_unlock\(/);
+});
+
+test("Customer photo transaction takes the Drive-file idempotency check under the same lock", () => {
+  const worker=fs.readFileSync("worker/src/index.js","utf8");
+  const start=worker.indexOf('if (allocateCustomerPhotoId) {',worker.indexOf('let result;'));
+  const end=worker.indexOf('} else {\n      result = await ctx.db.execute({sql:sql,args:values});',start);
+  const block=worker.slice(start,end);
+  assert.ok(block.indexOf('pg_advisory_xact_lock') < block.indexOf('SELECT * FROM customer_photos WHERE drive_file_id=?'));
+  assert.ok(block.indexOf('SELECT * FROM customer_photos WHERE drive_file_id=?') < block.indexOf('reserveNextCustomerPhotoId(ctx)'));
+  assert.ok(block.indexOf('SAVEPOINT customer_photo_insert_attempt') < block.indexOf('INSERT'));
 });
