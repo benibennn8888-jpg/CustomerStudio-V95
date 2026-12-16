@@ -1743,6 +1743,24 @@ async function v95StartDeveloperMode(){
           return nativeSend.apply(this,args);
         };
       }
+      // Block additional browser networking APIs that bypass fetch/XHR.
+      if(window.WebSocket&&!window.__v95TestWebSocketGuard){
+        window.__v95TestWebSocketGuard=true;
+        const NativeWebSocket=window.WebSocket;
+        window.WebSocket=function(){if(window.CDS_V95_TEST_MODE)throw new Error('WebSocket dinonaktifkan selama Mode Uji Coba.');return Reflect.construct(NativeWebSocket,arguments);};
+        window.WebSocket.prototype=NativeWebSocket.prototype;
+      }
+      if(window.EventSource&&!window.__v95TestEventSourceGuard){
+        window.__v95TestEventSourceGuard=true;
+        const NativeEventSource=window.EventSource;
+        window.EventSource=function(){if(window.CDS_V95_TEST_MODE)throw new Error('EventSource dinonaktifkan selama Mode Uji Coba.');return Reflect.construct(NativeEventSource,arguments);};
+        window.EventSource.prototype=NativeEventSource.prototype;
+      }
+      if(navigator.sendBeacon&&!window.__v95TestBeaconGuard){
+        window.__v95TestBeaconGuard=true;
+        const nativeSendBeacon=navigator.sendBeacon.bind(navigator);
+        navigator.sendBeacon=function(url,data){if(window.CDS_V95_TEST_MODE)return false;return nativeSendBeacon(url,data);};
+      }
     }
     const wall=document.getElementById('v95AuthWall');if(wall)wall.classList.remove('show');
     const form=document.getElementById('v95LoginForm');if(form)form.style.display='none';
