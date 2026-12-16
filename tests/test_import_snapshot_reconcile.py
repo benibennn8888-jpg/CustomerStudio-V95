@@ -155,6 +155,17 @@ class TemporaryTestModeSafetyTests(unittest.TestCase):
             with self.subTest(guard=guard):
                 self.assertIn(guard, self.test_mode)
 
+    def test_test_mode_blocks_all_browser_storage_write_apis(self):
+        for guard in (
+            "Storage.prototype[method]=function",
+            "Penyimpanan browser dinonaktifkan selama Mode Uji Coba.",
+            "IDBDatabase.prototype.transaction=function",
+            "Penulisan IndexedDB dinonaktifkan selama Mode Uji Coba.",
+            "mode==='readwrite'||mode==='versionchange'",
+        ):
+            with self.subTest(guard=guard):
+                self.assertIn(guard, self.test_mode)
+
     def test_startup_button_is_reenabled_after_success_or_failure(self):
         self.assertIn("finally{", self.startup_mode)
         self.assertIn("button.disabled=false", self.startup_mode)
