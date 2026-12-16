@@ -2461,6 +2461,13 @@ init=async function(){
         try{await v95StartDeveloperMode();}
         catch(e){if(status)status.textContent='Mode Uji gagal dibuka: '+(e.message||e);alert('Mode Uji gagal dibuka. Database lokal utama tidak diubah.\n'+(e.message||e));}
       }else{
+        // Startup chooser intentionally skips the cloud bootstrap. Initialize
+        // only the local SQLite engine required by the offline cache path.
+        if(!SQL?.Database){
+          if(!window.initSqlJs)throw new Error('Library SQLite WASM belum termuat. Muat ulang halaman dan coba kembali.');
+          SQL=await initSqlJs({locateFile:f=>'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.16.0/'+f});
+          v95VerifySqliteTempExport(SQL);
+        }
         const result=await window.v95OpenOfflineMode?.(button);
         if(!result?.offline&&status)status.textContent='Mode Offline Normal belum dapat dibuka: '+(result?.error||'periksa sesi dan database lokal.');
       }
