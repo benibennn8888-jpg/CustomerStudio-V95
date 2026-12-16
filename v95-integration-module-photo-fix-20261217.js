@@ -57,7 +57,7 @@
    surveyWarmDb=null;surveyWarmRevision=-1;
    const result=oldOpen.apply(this,args);
    surveyWarmPromise=Promise.resolve(result).then(value=>{
-    if(dbNow&&dbNow===(typeof db!=='undefined'?db:null)&&Array.isArray(window.v95FieldActiveCustomers)){
+    if(dbNow&&dbNow===(typeof db!=='undefined'?db:null)&&typeof v95FieldActiveCustomers!=='undefined'&&Array.isArray(v95FieldActiveCustomers)){
      surveyWarmDb=dbNow;surveyWarmRevision=revision;
     }
     return value;
