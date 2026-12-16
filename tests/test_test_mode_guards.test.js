@@ -86,3 +86,17 @@ test('sendBeacon is rejected in temporary mode and delegates normally otherwise'
   assert.equal(c.navigator.sendBeacon('/beacon', 'x'), true);
   assert.equal(c.beaconCalls(), 1);
 });
+
+
+test('offline manual sync allows only explicit outbound Worker write routes', () => {
+  const workerWriteRoute = /^\\/v1\\/data\\/[a-z0-9_-]+\\/(bulk-upsert|bulk-delete-filter)$/;
+  assert.equal(workerWriteRoute.test('/v1/data/customers/bulk-upsert'), true);
+  assert.equal(workerWriteRoute.test('/v1/data/assignments/bulk-delete-filter'), true);
+  assert.equal(workerWriteRoute.test('/v1/data/customers/search'), false);
+  assert.equal(workerWriteRoute.test('/v1/me'), false);
+  assert.equal(workerWriteRoute.test('/v1/admin/users'), false);
+  assert.equal(workerWriteRoute.test('/v1/data/customers/insert'), false);
+  assert.match(source, /offlineModeActive&&offlinePushInProgress&&workerMethod==='POST'/);
+  assert.match(source, /if\\(window\\.CDS_V95_TEST_MODE\\)throw new Error\\('Mode Uji Coba tidak diizinkan mengirim sinkronisasi\\.'/);
+  assert.match(source, /v95PullCloudChanges=async function\\(afterId,options\\)\\{if\\(offlineModeActive\\)return/);
+});
