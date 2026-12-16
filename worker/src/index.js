@@ -548,43 +548,12 @@ async function upsertRows(ctx, table, rows, options = {}) {
     }
     const row = Object.assign({},input,{owner_id:ctx.profile.owner_id});
     const allocateCustomerPhotoId = table === "customer_photos" && mode === "insert" && (row.id === undefined || row.id === null);
-    let customerPhotoIdLockHeld = false;
     if (allocateCustomerPhotoId) {
-      const driveFileId = String(row.drive_file_id || "").trim();
-      if (!driveFileId) throw new Error("drive_file_id wajib disertakan untuk metadata foto.");
-      // Retries of the same Drive upload are idempotent: never create a second
-      // metadata row when the first request reached the database but its response was lost.
-      const existingPhoto = await ctx.db.execute({
-        sql:"SELECT * FROM customer_photos WHERE drive_file_id=? LIMIT 1",
-        args:[driveFileId]
-      });
-      if (existingPhoto.rows?.[0]) {
-        if (String(existingPhoto.rows[0].owner_id || "") !== ctx.profile.owner_id) {
-          throw Object.assign(new Error("File foto tersebut sudah terdaftar pada akun lain."), {status:409});
-        }
-        out.push(existingPhoto.rows[0]);
-        continue;
-      }
       if (!columns.includes("id")) throw new Error("Kolom primary key customer_photos.id tidak ditemukan.");
-      // Serialize Worker photo inserts while repairing/reserving the sequence.
-      // The lock is connection-scoped and released after the INSERT attempt.
-      await ctx.db.execute({
-        sql:"SELECT pg_advisory_lock(?::bigint) AS locked",
-        args:[CUSTOMER_PHOTO_ID_LOCK_KEY]
-      });
-      customerPhotoIdLockHeld = true;
-      try {
-        row.id = await reserveNextCustomerPhotoId(ctx);
-      } catch (error) {
-        try {
-          await ctx.db.execute({
-            sql:"SELECT pg_advisory_unlock(?::bigint) AS unlocked",
-            args:[CUSTOMER_PHOTO_ID_LOCK_KEY]
-          });
-        } catch (_) {}
-        customerPhotoIdLockHeld = false;
-        throw error;
-      }
+      if (!String(row.drive_file_id || "").trim()) throw new Error("drive_file_id wajib disertakan untuk metadata foto.");
+      // The ID is reserved inside a transaction immediately before INSERT.
+      // Hyperdrive keeps the transaction pinned to one backend connection.
+      row.id = null;
     }
     const keys = Object.keys(row);
     if (keys.some(k => !columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
@@ -625,33 +594,62 @@ async function upsertRows(ctx, table, rows, options = {}) {
     let result;
     if (allocateCustomerPhotoId) {
       let attempt = 0;
+      let photoTransactionOpen = false;
       try {
+        await ctx.db.execute("BEGIN");
+        photoTransactionOpen = true;
+        // Transaction-scoped locking is safe with Hyperdrive transaction
+        // pooling: lock, MAX/sequence repair, and INSERT stay on one backend.
+        await ctx.db.execute({
+          sql:"SELECT pg_advisory_xact_lock(?::bigint) AS locked",
+          args:[CUSTOMER_PHOTO_ID_LOCK_KEY]
+        });
+
+        const driveFileId = String(row.drive_file_id || "").trim();
+        const existingPhoto = await ctx.db.execute({
+          sql:"SELECT * FROM customer_photos WHERE drive_file_id=? LIMIT 1",
+          args:[driveFileId]
+        });
+        if (existingPhoto.rows?.[0]) {
+          if (String(existingPhoto.rows[0].owner_id || "") !== ctx.profile.owner_id) {
+            throw Object.assign(new Error("File foto tersebut sudah terdaftar pada akun lain."), {status:409});
+          }
+          await ctx.db.execute("COMMIT");
+          photoTransactionOpen = false;
+          out.push(existingPhoto.rows[0]);
+          continue;
+        }
+
+        row.id = await reserveNextCustomerPhotoId(ctx);
+        values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
+
         for (;;) {
+          await ctx.db.execute("SAVEPOINT customer_photo_insert_attempt");
           try {
             result = await ctx.db.execute({sql:sql,args:values});
+            await ctx.db.execute("RELEASE SAVEPOINT customer_photo_insert_attempt");
             break;
           } catch (error) {
+            // A PostgreSQL uniqueness error aborts the current savepoint, not
+            // the outer transaction. Roll back to it before reserving again.
+            await ctx.db.execute("ROLLBACK TO SAVEPOINT customer_photo_insert_attempt");
+            await ctx.db.execute("RELEASE SAVEPOINT customer_photo_insert_attempt");
             if (!isCustomerPhotoPrimaryKeyCollision(error) || attempt >= 4) throw error;
-            // Repair/reserve again while holding the advisory lock. This also
-            // handles a manual insert that bypassed the Worker allocator.
             attempt++;
             row.id = await reserveNextCustomerPhotoId(ctx);
             values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
-            await new Promise(resolve => setTimeout(resolve, attempt * 10));
           }
         }
-      } finally {
-        if (customerPhotoIdLockHeld) {
-          try {
-            await ctx.db.execute({
-              sql:"SELECT pg_advisory_unlock(?::bigint) AS unlocked",
-              args:[CUSTOMER_PHOTO_ID_LOCK_KEY]
-            });
-          } catch (unlockError) {
-            console.error("Gagal melepas lock ID customer_photos:",unlockError.message||unlockError);
+        await ctx.db.execute("COMMIT");
+        photoTransactionOpen = false;
+      } catch (error) {
+        if (photoTransactionOpen) {
+          try { await ctx.db.execute("ROLLBACK"); } catch (rollbackError) {
+            console.error("Gagal rollback transaksi foto:",rollbackError.message||rollbackError);
           }
-          customerPhotoIdLockHeld = false;
+          photoTransactionOpen = false;
         }
+        throw error;
       }
     } else {
       result = await ctx.db.execute({sql:sql,args:values});
