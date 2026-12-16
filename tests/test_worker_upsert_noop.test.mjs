@@ -21,6 +21,14 @@ test("upsert change predicate keeps tenant guard and compares every mutable colu
   assert.match(sql, /"updated_at" IS DISTINCT FROM excluded\."updated_at"/);
 });
 
+test("Move Route upsert cannot overwrite a different date or customer on an ID collision", () => {
+  const sql = buildUpsertConflictClause("move_route_history", ["result_json", "created_at"]);
+  assert.match(sql, /"move_route_history"\."owner_id"=excluded\."owner_id"/);
+  assert.match(sql, /"move_route_history"\."process_date"=excluded\."process_date"/);
+  assert.match(sql, /"move_route_history"\."customer_code"=excluded\."customer_code"/);
+  assert.match(sql, /"result_json" IS DISTINCT FROM excluded\."result_json"/);
+});
+
 test("Move Route date summary is tenant-scoped and returns only grouped date metadata", async () => {
   const query = buildMoveRouteHistoryDatesQuery("owner-123");
   assert.equal(query.args.length, 1);
@@ -35,14 +43,14 @@ test("Move Route date summary rejects an empty tenant id", () => {
   assert.throws(() => buildMoveRouteHistoryDatesQuery(""), /owner_id diperlukan/);
 });
 
-test("Survey Langganan date summary is tenant-scoped and returns only date counts", () => {
+test("Survey Langganan date summary unions imported history and Input Survey dates once per customer", () => {
   const query = buildSurveyHistoryDatesQuery("owner-survey-1");
-  assert.deepEqual(query.args, ["owner-survey-1"]);
-  assert.match(query.sql, /SELECT survey_date, COUNT\(\*\) AS total/);
+  assert.deepEqual(query.args, ["owner-survey-1","owner-survey-1"]);
+  assert.match(query.sql, /SELECT survey_date, COUNT\(\*\) AS total FROM \(/);
   assert.match(query.sql, /FROM customer_survey_history WHERE owner_id=\?/);
-  assert.match(query.sql, /survey_date IS NOT NULL AND survey_date<>''/);
+  assert.match(query.sql, /UNION SELECT customer_code,survey_date FROM customer_survey_entries WHERE owner_id=\?/);
   assert.match(query.sql, /GROUP BY survey_date ORDER BY survey_date DESC LIMIT 1000/);
-  assert.equal(/customer_code|file_name|drive_file_id|notes/.test(query.sql), false);
+  assert.equal(/file_name|drive_file_id|notes/.test(query.sql), false);
 });
 
 test("Survey Langganan date summary rejects an empty tenant id", () => {
