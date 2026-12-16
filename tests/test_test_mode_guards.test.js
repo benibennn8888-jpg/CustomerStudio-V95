@@ -112,6 +112,7 @@ test('offline manual sync and update permit only bounded explicit Worker routes'
   assert.ok(source.includes("if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan mengirim sinkronisasi.')"));
   assert.ok(source.includes("v95RefreshCloudDatabase=async function(){"));
   assert.ok(source.includes("originalPullChanges(cursor,{batchSize:100})"));
+  assert.ok(source.includes("Object.prototype.hasOwnProperty.call(V95_TABLES,searchRouteMatch[1])"));
   assert.ok(source.includes("if(!v95TursoCacheVerified(v95Session))throw new Error"));
   assert.ok(source.includes("v95RunBackgroundSync=async function(){if(offlineModeActive)return"));
 });
