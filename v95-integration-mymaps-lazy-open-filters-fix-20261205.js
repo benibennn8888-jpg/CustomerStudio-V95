@@ -6001,7 +6001,7 @@ init();
       offlineModeActive=true;window.CDS_V95_OFFLINE_MODE=true;window.CDS_V95_OFFLINE_PROFILE=profile;
       window.CDS_V95_OFFLINE_BLOCKED_REQUESTS=0;
       installOfflineNetworkGuard();
-      v95CloudReady=false;v95Hydrating=true;v95StandaloneRoutePlannerOnly=false;window.v95RoutePlannerStandaloneOnly=false;
+      v95CloudReady=false;v95Hydrating=true;window.v95RoutePlannerStandaloneOnly=false;
       afterOpen();
       v95Hydrating=false;v95CloudReady=true;
       v95ShowAuthWall(false);
