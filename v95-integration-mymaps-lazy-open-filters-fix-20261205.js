@@ -1747,14 +1747,12 @@ async function v95StartDeveloperMode(){
       if(window.WebSocket&&!window.__v95TestWebSocketGuard){
         window.__v95TestWebSocketGuard=true;
         const NativeWebSocket=window.WebSocket;
-        window.WebSocket=function(){if(window.CDS_V95_TEST_MODE)throw new Error('WebSocket dinonaktifkan selama Mode Uji Coba.');return Reflect.construct(NativeWebSocket,arguments);};
-        window.WebSocket.prototype=NativeWebSocket.prototype;
+        window.WebSocket=new Proxy(NativeWebSocket,{construct(target,args,newTarget){if(window.CDS_V95_TEST_MODE)throw new Error('WebSocket dinonaktifkan selama Mode Uji Coba.');return Reflect.construct(target,args,newTarget);}});
       }
       if(window.EventSource&&!window.__v95TestEventSourceGuard){
         window.__v95TestEventSourceGuard=true;
         const NativeEventSource=window.EventSource;
-        window.EventSource=function(){if(window.CDS_V95_TEST_MODE)throw new Error('EventSource dinonaktifkan selama Mode Uji Coba.');return Reflect.construct(NativeEventSource,arguments);};
-        window.EventSource.prototype=NativeEventSource.prototype;
+        window.EventSource=new Proxy(NativeEventSource,{construct(target,args,newTarget){if(window.CDS_V95_TEST_MODE)throw new Error('EventSource dinonaktifkan selama Mode Uji Coba.');return Reflect.construct(target,args,newTarget);}});
       }
       if(navigator.sendBeacon&&!window.__v95TestBeaconGuard){
         window.__v95TestBeaconGuard=true;
