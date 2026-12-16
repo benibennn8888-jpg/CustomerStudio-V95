@@ -1759,6 +1759,7 @@ async function v95StartDeveloperMode(){
   }catch(error){
     try{db?.close()}catch(_){}db=null;
     window.CDS_V95_TEST_MODE=false;
+    window.CDS_V95_DEVELOPER_MODE=false;
     const status=document.getElementById('dbStatus');if(status)status.textContent='MODE UJI SEMENTARA · gagal dibuka';
     const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Mode Uji gagal: '+(error.message||error);
     console.error('V95 Temporary Test Mode:',error);throw error;
