@@ -39,6 +39,17 @@ const VALID_MODULES = new Set(["dashboard","customers","importPage","sales","rou
 const MAX_LIMIT = 5000, MAX_ROWS = 100, MAX_KEYS = 500;
 
 const quote = s => '"' + String(s).replaceAll('"','""') + '"';
+
+export function buildUpsertConflictClause(table, mutable) {
+  if (!mutable.length) return " DO NOTHING";
+  const updates = mutable.map(column => quote(column) + "=excluded." + quote(column)).join(",");
+  const changed = mutable
+    .map(column => quote(table) + "." + quote(column) + " IS DISTINCT FROM excluded." + quote(column))
+    .join(" OR ");
+  return " DO UPDATE SET " + updates +
+    " WHERE " + quote(table) + "." + quote("owner_id") +
+    "=excluded." + quote("owner_id") + " AND (" + changed + ")";
+};
 const json = (value, status, headers) => new Response(JSON.stringify(value), {
   status: status || 200,
   headers: Object.assign({"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}, headers || {})
@@ -400,6 +411,36 @@ async function upsertRows(ctx, table, rows, options = {}) {
     }
   }
   const out = [];
+  // For multi-row upserts, prefetch existing tenant owners in one bounded query
+  // per request. This preserves cross-tenant PK protection without issuing one
+  // SELECT for every unchanged row after the no-op upsert guard below.
+  const existingOwners = new Map();
+  if (mode === "upsert" && conflictCols.length === 1 && rows.length > 1) {
+    const conflictColumn = conflictCols[0];
+    const candidates = [];
+    const seenCandidates = new Set();
+    for (const candidate of rows) {
+      if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
+      const value = candidate[conflictColumn];
+      if (value === undefined || value === null) continue;
+      const key = String(value);
+      if (seenCandidates.has(key)) continue;
+      seenCandidates.add(key);
+      candidates.push(value);
+    }
+    for (let offset = 0; offset < candidates.length; offset += 100) {
+      const batch = candidates.slice(offset, offset + 100);
+      if (!batch.length) continue;
+      const owners = await ctx.db.execute({
+        sql:"SELECT " + quote(conflictColumn) + " AS conflict_key, owner_id FROM " + quote(table) +
+          " WHERE " + quote(conflictColumn) + " IN (" + batch.map(() => "?").join(",") + ")",
+        args:batch
+      });
+      for (const existing of owners.rows || []) {
+        existingOwners.set(String(existing.conflict_key), String(existing.owner_id));
+      }
+    }
+  }
   for (const input of rows) {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Setiap row harus berupa object.");
     if (table === "assignments" && mode === "insert" && input.customer_code && input.da_code) {
@@ -425,11 +466,8 @@ async function upsertRows(ctx, table, rows, options = {}) {
     let sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")";
     if (mode === "upsert") {
       const mutable = keys.filter(k => !conflictCols.includes(k) && k !== "owner_id");
-      const conflict = mutable.length
-        ? " DO UPDATE SET " + mutable.map(k => quote(k) + "=excluded." + quote(k)).join(",") +
-          " WHERE " + quote(table) + ".owner_id=excluded.owner_id"
-        : " DO NOTHING";
-      sql += " ON CONFLICT(" + conflictCols.map(quote).join(",") + ")" + conflict;
+      sql += " ON CONFLICT(" + conflictCols.map(quote).join(",") + ")" +
+        buildUpsertConflictClause(table,mutable);
     }
     sql += " RETURNING *";
     const result = await ctx.db.execute({sql:sql,args:values});
@@ -439,11 +477,18 @@ async function upsertRows(ctx, table, rows, options = {}) {
     } else if (mode === "upsert" && conflictCols.length === 1) {
       // If a globally unique primary key belongs to another tenant, do not
       // silently acknowledge and discard the local queue record.
-      const collision = await ctx.db.execute({
-        sql:"SELECT owner_id FROM " + quote(table) + " WHERE " + quote(conflictCols[0]) + "=? LIMIT 1",
-        args:[row[conflictCols[0]]]
-      });
-      if (collision.rows[0] && String(collision.rows[0].owner_id) !== ctx.profile.owner_id) {
+      const conflictValue = String(row[conflictCols[0]]);
+      let existingOwner = existingOwners.get(conflictValue);
+      if (existingOwner === undefined) {
+        // Single-row calls and concurrent insert races retain the original
+        // ownership check. Multi-row unchanged rows are covered by prefetch.
+        const collision = await ctx.db.execute({
+          sql:"SELECT owner_id FROM " + quote(table) + " WHERE " + quote(conflictCols[0]) + "=? LIMIT 1",
+          args:[row[conflictCols[0]]]
+        });
+        existingOwner = collision.rows[0] ? String(collision.rows[0].owner_id) : undefined;
+      }
+      if (existingOwner && existingOwner !== ctx.profile.owner_id) {
         throw Object.assign(new Error("Primary key sudah dipakai oleh tenant lain. Perubahan tidak diterapkan."), {status:409});
       }
     }
