@@ -2566,7 +2566,7 @@ function v95SurveyGuessCodeHeader(value){const x=v95SurveyNormalizeHeader(value)
 function v95SurveyGuessDateHeader(value){const x=v95SurveyNormalizeHeader(value);return ['tanggal survey','tgl survey','tanggal survei','tgl survei','tanggal kunjungan','tgl kunjungan','survey date','visit date'].includes(x)||/(survey|survei|kunjung|visit).*(tanggal|tgl|date)|(tanggal|tgl|date).*(survey|survei|kunjung|visit)/.test(x);}
 async function v95FetchAllSupabaseRows(table,columns,configure){
   const all=[];let from=0;
-  for(;;){let q=v95Client.from(table).select(columns);if(configure)q=configure(q);q=q.eq('owner_id',v95DataOwnerId());if(table==='customer_photos'||table==='customer_survey_history')q=q.order('id',{ascending:true});q=q.range(from,from+999);const {data,error}=await q;if(error)throw new Error(`${table}: ${error.message}`);if(!data?.length)break;all.push(...data);from+=data.length;if(data.length<1000)break;}
+  for(;;){let q=v95Client.from(table).select(columns);if(configure)q=configure(q);q=q.eq('owner_id',v95DataOwnerId());if(table==='customer_photos'||table==='customer_survey_history'||table==='customer_survey_entries')q=q.order('id',{ascending:true});q=q.range(from,from+999);const {data,error}=await q;if(error)throw new Error(`${table}: ${error.message}`);if(!data?.length)break;all.push(...data);from+=data.length;if(data.length<1000)break;}
   return all;
 }
 
