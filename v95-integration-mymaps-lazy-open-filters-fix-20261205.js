@@ -120,6 +120,8 @@ function v95SetCloudStatus(message, good=true){
   if(out)out.disabled=!v95Session;
   const refresh=document.getElementById('v95RefreshData');
   if(refresh)refresh.disabled=!v95CanUseCloudActions();
+  const deviceOffline=document.getElementById('v95DeviceOfflineButton');
+  if(deviceOffline)deviceOffline.disabled=!(db&&v95Session);
 }
 function v95SetLoadProgress(percent, text){
   const box=document.getElementById('v95LoadProgress');
@@ -5730,6 +5732,7 @@ init();
     const status=document.getElementById('dbStatus');if(status)status.textContent='MODE OFFLINE · SQLite lokal aktif · '+Number(pending||0).toLocaleString('id-ID')+' perubahan menunggu sinkronisasi';
     const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Database inti berjalan pada SQLite lokal dan tersimpan ke IndexedDB. Akses Worker/Turso dan Supabase REST ditahan; fitur tambahan yang belum memiliki tabel lokal (misalnya arsip survey/foto dan beberapa form cloud) belum dapat digunakan Offline. Gunakan “Kembali ke Mode Online” untuk menyambungkan kembali.';
     for(const id of ['v95SyncNow','v95RefreshData']){const button=document.getElementById(id);if(button)button.disabled=true;}
+    const deviceButton=document.getElementById('v95DeviceOfflineButton');if(deviceButton){deviceButton.disabled=true;deviceButton.textContent='Mode Offline Aktif';deviceButton.title='Mode Offline hanya berlaku di browser/perangkat ini';}
     const backup=document.getElementById('backupBtn');if(backup)backup.disabled=!db;
     const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=!db;
   }
@@ -5803,6 +5806,8 @@ init();
       }
       if(profile.is_active!==true||String(profile.user_id||'')!==userId)throw new Error('Profil akses lokal tidak aktif atau bukan milik akun ini.');
       v95Session=session;v95ActiveAccess=profile;v95ActiveOwnerId=String(profile.owner_id||userId);
+      // Persist the current in-memory database before restoring it as this device's offline snapshot.
+      if(db&&!offlineModeActive)await v95OriginalPersist();
       const restored=await v95TryRestoreLocalCache(session);
       if(!restored)throw new Error('Database IndexedDB belum dapat dipulihkan: '+(v95CacheRestoreReason||'snapshot lokal tidak tersedia.'));
       candidate=restored.database;
