@@ -80,7 +80,7 @@ test("Customer photo inserts are idempotent by Drive file ID and retry a concurr
   assert.match(worker, /SELECT COALESCE\(MAX\(id\),0\) AS max_id FROM customer_photos/);
   assert.match(worker, /const allocateCustomerPhotoId = table === "customer_photos" && mode === "insert"/);
   assert.match(worker, /if \(!isCustomerPhotoPrimaryKeyCollision\(error\) \|\| attempt >= 4\) throw error/);
-  assert.match(worker, /row\.id = nextCustomerPhotoId\(latestMax\.rows\?\.\[0\]\?\.max_id\)/);
+  assert.match(worker, /row\.id = await reserveNextCustomerPhotoId\(ctx\)/);
   assert.match(worker, /File foto tersebut sudah terdaftar pada akun lain/);
 });
 
