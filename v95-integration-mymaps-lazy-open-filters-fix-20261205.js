@@ -1714,9 +1714,11 @@ async function v95StartDeveloperMode(){
     if(db){try{db.close()}catch(_){}db=null;}
     let saved=await idbGet();
     if(!saved)throw new Error('Database lokal utama belum ditemukan. Buka Mode Offline Normal atau login normal terlebih dahulu agar database tersimpan di komputer ini.');
-    const bytes=saved instanceof Uint8Array?saved:(saved instanceof ArrayBuffer?new Uint8Array(saved):new Uint8Array(saved.buffer||saved));
+    let bytes=saved instanceof Uint8Array?saved:(saved instanceof ArrayBuffer?new Uint8Array(saved):new Uint8Array(saved.buffer||saved));
     db=new SQL.Database(bytes);
-    saved=null;
+    // SQL.js has copied the snapshot into WASM memory; release the JS-side
+    // snapshot references immediately to avoid retaining a second full DB in RAM.
+    bytes=null;saved=null;
     v95EnsureLocalSchema(db);
     v95ValidateCachedDatabase(db);
     // Prevent any module from reaching Worker/TiDB, Supabase, Google Drive,
