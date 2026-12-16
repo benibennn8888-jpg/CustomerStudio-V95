@@ -6561,7 +6561,7 @@ init();
     const value=String(
       (typeof v95DataOwnerId==='function'?v95DataOwnerId():'')||
       window.CDS_V95_OFFLINE_PROFILE?.owner_id||
-      v95Session?.user?.id||''
+      v95Session?.user?.id||(TEST()?'__V95_TEMPORARY_TEST__':'')
     ).trim();
     if(!value)throw new Error('Pemilik data survey tidak ditemukan. Masuk kembali dengan akun yang benar.');
     return value;
@@ -6726,7 +6726,8 @@ init();
   if(typeof originalLoadStatus==='function'){
     v95FieldLoadSurveyStatusMap=async function(force=false){
       if(OFFLINE()){
-        try{v95FieldRestoreSurveyStatusCache();}catch(_){}
+        if(TEST())v95FieldSurveyStatusByCustomer=new Map();
+        else{try{v95FieldRestoreSurveyStatusCache();}catch(_){}}
         const ok=mergeLocalSurveyStatus();
         return ok||!!v95FieldSurveyStatusLoaded;
       }
@@ -6806,6 +6807,8 @@ init();
           v95FieldRememberLastUsedValues();
           v95FieldSavedSignature=v95FieldSurveySignature();
           v95FieldSetPhotoCardsEnabled(false);
+          const photoNote=document.getElementById('v95FieldSurveyPhotoStatus');
+          if(photoNote)photoNote.textContent='Upload foto KTP/NPWP dan foto toko memerlukan Mode Online karena file disimpan ke Google Drive.';
           const pending=TEST()?0:pendingCount();
           v95FieldSetStatus(TEST()
             ?'Mode Uji Sementara: survey tersimpan di memori sementara dan tidak akan disimpan setelah aplikasi ditutup.'
