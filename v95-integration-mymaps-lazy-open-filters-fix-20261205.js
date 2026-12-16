@@ -7183,12 +7183,16 @@ init();
     v95FieldChooseCustomer=async function(code){
       if(!OFFLINE()||TEST())return previousChoose.apply(this,arguments);
       // Ask Google OAuth during the customer-selection gesture. This opens no database connection.
-      let uploadToken=null;
-      if(!v95GoogleTokenIsValid()){
-        try{uploadToken=v95RequestGoogleTokenFromGesture();}catch(error){console.warn('Izin upload Google Drive:',error.message||error);}
-      }
+      let driveToken=null;
+      try{
+        // Request both read and write Drive scopes in one user gesture so
+        // existing thumbnails and new uploads work without a second popup.
+        driveToken=v95GoogleDriveReadScopeInSession()
+          ?(v95GoogleTokenIsValid()?Promise.resolve(v95GoogleAccessToken):v95RequestGoogleTokenFromGesture())
+          :v95RequestGoogleDriveReadTokenFromGesture();
+      }catch(error){console.warn('Izin Google Drive:',error.message||error);}
       const result=await previousChoose.apply(this,arguments);
-      if(uploadToken){try{await uploadToken;}catch(error){console.warn('Izin upload Drive:',error.message||error);}}
+      if(driveToken){try{await driveToken;}catch(error){console.warn('Izin Drive:',error.message||error);}}
       await renderOfflinePhotos();
       const note=document.getElementById('v95FieldSurveyPhotoStatus');
       if(note)note.textContent='Mode Offline: internet tetap digunakan untuk Google Drive. File foto disimpan di Drive; metadata tetap di SQLite lokal sampai Sinkronkan.';
