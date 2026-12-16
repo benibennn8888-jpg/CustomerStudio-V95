@@ -113,3 +113,49 @@ class SnapshotReconcileTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TemporaryTestModeSafetyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        cls.integration = (root / "v95-integration-mymaps-lazy-open-filters-fix-20261205.js").read_text(encoding="utf-8")
+        cls.html = (root / "index.html").read_text(encoding="utf-8")
+        start = cls.integration.index("async function v95StartDeveloperMode()")
+        end = cls.integration.index("\\n}\\n", start) + 3
+        cls.test_mode = cls.integration[start:end]
+        startup = cls.integration.index("window.v95OpenSelectedOfflineMode=async function(){")
+        startup_end = cls.integration.index("\\n    };", startup) + 7
+        cls.startup_mode = cls.integration[startup:startup_end]
+
+    def test_test_mode_uses_existing_snapshot_as_memory_copy(self):
+        self.assertIn("window.CDS_V95_TEST_MODE=true", self.test_mode)
+        self.assertIn("let saved=await idbGet()", self.test_mode)
+        self.assertIn("db=new SQL.Database(bytes)", self.test_mode)
+        self.assertIn("bytes=null;saved=null", self.test_mode)
+        self.assertNotIn("idbSet(", self.test_mode)
+        self.assertNotIn("localStorage.setItem", self.test_mode)
+        self.assertNotIn("sessionStorage.setItem", self.test_mode)
+
+    def test_permanent_indexeddb_write_is_blocked_during_test_mode(self):
+        self.assertRegex(
+            self.html,
+            r"async function idbSet\\(bytes,name\\)\\{if\\(window\\.CDS_V95_TEST_MODE\\)throw new Error"
+        )
+
+    def test_test_mode_blocks_browser_network_entry_points(self):
+        for guard in (
+            "window.fetch=function",
+            "XMLHttpRequest.prototype.send=function",
+            "window.WebSocket=function",
+            "window.EventSource=function",
+            "navigator.sendBeacon=function",
+        ):
+            with self.subTest(guard=guard):
+                self.assertIn(guard, self.test_mode)
+
+    def test_startup_button_is_reenabled_after_success_or_failure(self):
+        self.assertIn("finally{", self.startup_mode)
+        self.assertIn("button.disabled=false", self.startup_mode)
+        self.assertIn("Mode Offline Normal gagal dibuka", self.startup_mode)
