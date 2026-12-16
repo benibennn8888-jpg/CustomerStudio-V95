@@ -6066,23 +6066,30 @@ init();
       &&!window.CDS_V95_TEST_MODE);
   }
   function v95RefreshOfflineManualControls(){
-    const ready=v95OfflineManualCloudReady();
+    // Keep both controls clickable whenever a real offline account session and
+    // local DB exist. The click handler can recreate the lightweight bridge;
+    // a missing bridge must not silently grey out the manual retry controls.
+    const canStart=!!(db&&v95Session?.user?.id&&!window.CDS_V95_TEST_MODE);
+    const bridgeReady=v95OfflineManualCloudReady();
     const busy=offlinePushInProgress||offlinePullInProgress;
     const syncButton=document.getElementById('v95SyncNow');
     const refreshButton=document.getElementById('v95RefreshData');
+    const unavailable=window.CDS_V95_TEST_MODE
+      ?'Mode Uji Lokal aktif: akses cloud memang dinonaktifkan.'
+      :'Sesi lokal belum siap. Login dengan akun ini terlebih dahulu.';
     if(syncButton){
-      syncButton.disabled=!ready||busy;
-      syncButton.title=ready
-        ?(busy?'Proses cloud sedang berjalan.':'Kirim antrean perubahan lokal ke Turso secara manual.')
-        :(window.CDS_V95_TEST_MODE?'Mode Uji Lokal aktif: akses cloud memang dinonaktifkan.':'Sesi cloud belum siap. Keluar dari Mode Offline, login online dengan akun yang sama, lalu buka Mode Offline kembali.');
+      syncButton.disabled=!canStart||busy;
+      syncButton.title=busy?'Proses cloud sedang berjalan.'
+        :bridgeReady?'Kirim antrean perubahan lokal ke Turso secara manual.'
+        :canStart?'Klik untuk memulihkan sesi cloud lalu menyinkronkan antrean lokal.':unavailable;
     }
     if(refreshButton){
-      refreshButton.disabled=!ready||busy;
-      refreshButton.title=ready
-        ?(busy?'Proses cloud sedang berjalan.':'Periksa perubahan cloud secara manual dan bertahap.')
-        :(window.CDS_V95_TEST_MODE?'Mode Uji Lokal aktif: akses cloud memang dinonaktifkan.':'Sesi cloud belum siap. Keluar dari Mode Offline, login online dengan akun yang sama, lalu buka Mode Offline kembali.');
+      refreshButton.disabled=!canStart||busy;
+      refreshButton.title=busy?'Proses cloud sedang berjalan.'
+        :bridgeReady?'Periksa perubahan cloud secara manual dan bertahap.'
+        :canStart?'Klik untuk memulihkan sesi cloud lalu memeriksa update.':unavailable;
     }
-    return ready;
+    return bridgeReady;
   }
   window.v95RefreshOfflineManualControls=v95RefreshOfflineManualControls;
 
@@ -6106,7 +6113,6 @@ init();
     const syncButton=document.getElementById('v95SyncNow');
     if(syncButton){
       syncButton.onclick=async()=>{
-        if(!v95OfflineManualCloudReady())return;
         try{await v95SyncAllPendingChanges();}
         catch(error){v95SetCloudStatus('Mode Offline · sinkronisasi tertunda · '+(error.message||String(error)),false);alert('Sinkronisasi belum tuntas: '+(error.message||error));}
       };
