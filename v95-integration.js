@@ -197,7 +197,7 @@ async function v95LoadRemoteTable(nextDb, table, index, total){
       if(lastKey===null||lastKey===undefined)throw new Error(`${table}: cursor primary key tidak tersedia.`);
       v95SetLoadProgress(Math.min(92,4+Math.round((index/total)*88)),`Mengambil ${table}: ${loaded.toLocaleString('id-ID')} baris…`);
       await new Promise(resolve=>setTimeout(resolve,0));
-      if(data.length<1000)break;
+      if(data.length<5000)break;
     }
   }finally{statement.free();}
   return loaded;
