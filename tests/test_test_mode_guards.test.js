@@ -89,7 +89,7 @@ test('sendBeacon is rejected in temporary mode and delegates normally otherwise'
 
 
 test('offline manual sync allows only explicit outbound Worker write routes', () => {
-  const workerWriteRoute = /^\\/v1\\/data\\/[a-z0-9_-]+\\/(bulk-upsert|bulk-delete-filter)$/;
+  const workerWriteRoute = new RegExp('^/v1/data/[a-z0-9_-]+/(bulk-upsert|bulk-delete-filter)$');
   assert.equal(workerWriteRoute.test('/v1/data/customers/bulk-upsert'), true);
   assert.equal(workerWriteRoute.test('/v1/data/assignments/bulk-delete-filter'), true);
   assert.equal(workerWriteRoute.test('/v1/data/customers/search'), false);
