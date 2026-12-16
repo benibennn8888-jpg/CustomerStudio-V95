@@ -284,35 +284,48 @@ async function readRows(ctx, table, body) {
   }
   return {data:rows, count};
 }
-async function recordChange(ctx, table, pkValue, operation) {
-  const stamp = new Date().toISOString();
-  const ownerId = ctx.profile.owner_id;
-  const key = String(pkValue);
-  // Keep cursor replacement and audit logging atomic. If any statement fails,
-  // restore the previous cursor row and do not leave a partial audit record.
-  await ctx.db.execute("BEGIN");
-  try {
-    // Reinsert the existing cursor row so PostgreSQL/TiDB identity allocation
-    // advances naturally and clients receive a new monotonically increasing ID.
-    await ctx.db.execute({
-      sql:"DELETE FROM v95_sync_changes WHERE owner_id=? AND table_name=? AND pk_value=?",
-      args:[ownerId,table,key]
-    });
-    await ctx.db.execute({
-      sql:"INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
-      args:[ownerId,table,key,operation,stamp]
-    });
-    await ctx.db.execute({
-      sql: "INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
-      args: [ownerId,table,key,operation,stamp]
-    });
-    await ctx.db.execute("COMMIT");
-  } catch (error) {
-    try { await ctx.db.execute("ROLLBACK"); } catch (_) {}
-    throw error;
+async function recordChanges(ctx, table, changes) {
+  if (!Array.isArray(changes) || !changes.length) return;
+  // Keep the final operation per key and write sync cursor/audit rows in batches.
+  const latest = new Map();
+  for (const item of changes) {
+    if (item?.pkValue === undefined || item?.pkValue === null) continue;
+    latest.set(String(item.pkValue), item.operation === "D" ? "D" : "U");
+  }
+  const unique = [...latest.entries()].map(([pkValue, operation]) => ({pkValue, operation}));
+  const batchSize = 100;
+  for (let offset = 0; offset < unique.length; offset += batchSize) {
+    const batch = unique.slice(offset, offset + batchSize);
+    const stamp = new Date().toISOString();
+    const ownerId = ctx.profile.owner_id;
+    const marks = batch.map(() => "(?,?,?,?,?)").join(",");
+    const values = batch.flatMap(item => [ownerId, table, item.pkValue, item.operation, stamp]);
+    await ctx.db.execute("BEGIN");
+    try {
+      const keys = batch.map(item => item.pkValue);
+      const keyMarks = keys.map(() => "?").join(",");
+      await ctx.db.execute({
+        sql: "DELETE FROM v95_sync_changes WHERE owner_id=? AND table_name=? AND pk_value IN (" + keyMarks + ")",
+        args: [ownerId, table, ...keys]
+      });
+      await ctx.db.execute({
+        sql: "INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) VALUES " + marks,
+        args: values
+      });
+      await ctx.db.execute({
+        sql: "INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES " + marks,
+        args: values
+      });
+      await ctx.db.execute("COMMIT");
+    } catch (error) {
+      try { await ctx.db.execute("ROLLBACK"); } catch (_) {}
+      throw error;
+    }
   }
 }
-
+async function recordChange(ctx, table, pkValue, operation) {
+  return recordChanges(ctx, table, [{pkValue, operation}]);
+}
 async function reorderCustomerAssignments(ctx) {
   if (!canAccess(ctx.profile, "assignments")) {
     throw Object.assign(new Error("Tidak memiliki hak akses untuk mengurutkan Data Customer."), {status:403});
@@ -463,7 +476,7 @@ async function updateWhere(ctx, table, values, filters) {
   const sql = "UPDATE " + quote(table) + " SET " + keys.map(k => quote(k) + "=?").join(",") +
     " WHERE " + filter.where + " RETURNING *";
   const result = await ctx.db.execute({sql:sql,args:[...valuesArgs,...filter.args]});
-  for (const row of result.rows) await recordChange(ctx, table, row[TABLES[table][0]], "U");
+  await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[TABLES[table][0]],operation:"U"})));
   return result.rows;
 }
 async function updateOne(ctx, table, key, values) {
@@ -483,7 +496,7 @@ async function deleteWhere(ctx, table, filters) {
     sql:"DELETE FROM " + quote(table) + " WHERE " + filter.where + " RETURNING " + quote(pk),
     args:filter.args
   });
-  for (const row of result.rows) await recordChange(ctx, table, row[pk], "D");
+  await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[pk],operation:"D"})));
   return Number(result.rows.length || 0);
 }
 async function deleteMany(ctx, table, keys) {
