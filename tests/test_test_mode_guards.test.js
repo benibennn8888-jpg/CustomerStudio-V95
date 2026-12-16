@@ -11,7 +11,7 @@ const start = source.indexOf(startMarker);
 const end = source.indexOf(endMarker, start);
 assert.notEqual(start, -1, 'network/storage guard block exists');
 assert.notEqual(end, -1, 'network/storage guard block has an end');
-const guardSource = 'if (true) {\\n' + source.slice(start, end);
+const guardSource = 'if (true) {\n' + source.slice(start, end);
 
 function makeContext() {
   class MockStorage {
