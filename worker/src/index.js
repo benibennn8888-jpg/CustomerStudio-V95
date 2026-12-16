@@ -408,55 +408,86 @@ async function upsertRows(ctx, table, rows, options = {}) {
       }
     }
   }
-  const out = [];
-  for (const input of rows) {
-    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Setiap row harus berupa object.");
-    if (table === "assignments" && mode === "insert" && input.customer_code && input.da_code) {
+
+  // Duplicate assignment validation is grouped into small indexed reads.
+  if (table === "assignments" && mode === "insert") {
+    const pairs = rows
+      .filter(input => input && typeof input === "object" && !Array.isArray(input) && input.customer_code && input.da_code)
+      .map(input => ({customer_code:String(input.customer_code),da_code:String(input.da_code)}));
+    const seen = new Set();
+    for (const pair of pairs) {
+      const key = JSON.stringify([pair.customer_code,pair.da_code]);
+      if (seen.has(key)) throw Object.assign(new Error("Assignment customer dan DA duplikat dalam satu batch."), {status:409});
+      seen.add(key);
+    }
+    for (let offset = 0; offset < pairs.length; offset += 40) {
+      const group = pairs.slice(offset, offset + 40);
+      if (!group.length) continue;
+      const predicates = group.map(() => "(customer_code=? AND da_code=?)").join(" OR ");
       const existing = await ctx.db.execute({
-        sql:"SELECT assignment_id,hp,minggu FROM assignments WHERE owner_id=? AND customer_code=? AND da_code=? LIMIT 1",
-        args:[ctx.profile.owner_id,String(input.customer_code),String(input.da_code)]
+        sql:"SELECT customer_code,da_code FROM assignments WHERE owner_id=? AND (" + predicates + ")",
+        args:[ctx.profile.owner_id,...group.flatMap(pair => [pair.customer_code,pair.da_code])]
       });
-      if (existing.rows.length) {
+      const found = new Set(existing.rows.map(row => JSON.stringify([String(row.customer_code),String(row.da_code)])));
+      if (group.some(pair => found.has(JSON.stringify([pair.customer_code,pair.da_code])))) {
         throw Object.assign(new Error("Assignment untuk customer dan DA tersebut sudah ada. Muat ulang Data Customer agar tidak terjadi duplikasi."), {status:409});
       }
     }
-    if (input.owner_id && String(input.owner_id) !== ctx.profile.owner_id) {
-      throw Object.assign(new Error("owner_id tidak cocok dengan sesi login."), {status:403});
-    }
-    const row = Object.assign({},input,{owner_id:ctx.profile.owner_id});
-    const keys = Object.keys(row);
-    if (keys.some(k => !columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
-    if (mode === "upsert" && conflictCols.some(k => row[k] === undefined || row[k] === null)) {
-      throw new Error("Nilai kunci konflik upsert wajib disertakan.");
-    }
-    if (mode === "insert" && keys.length === 1 && keys[0] === "owner_id") throw new Error("Data kosong tidak dapat disimpan.");
-    const values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
-    let sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")";
-    if (mode === "upsert") {
-      const mutable = keys.filter(k => !conflictCols.includes(k) && k !== "owner_id");
-      const conflict = mutable.length
-        ? " DO UPDATE SET " + mutable.map(k => quote(k) + "=excluded." + quote(k)).join(",") +
-          " WHERE " + quote(table) + ".owner_id=excluded.owner_id"
-        : " DO NOTHING";
-      sql += " ON CONFLICT(" + conflictCols.map(quote).join(",") + ")" + conflict;
-    }
-    sql += " RETURNING *";
-    const result = await ctx.db.execute({sql:sql,args:values});
-    if (result.rows[0]) {
-      out.push(result.rows[0]);
-      await recordChange(ctx, table, result.rows[0][pk], "U");
-    } else if (mode === "upsert" && conflictCols.length === 1) {
-      // If a globally unique primary key belongs to another tenant, do not
-      // silently acknowledge and discard the local queue record.
-      const collision = await ctx.db.execute({
-        sql:"SELECT owner_id FROM " + quote(table) + " WHERE " + quote(conflictCols[0]) + "=? LIMIT 1",
-        args:[row[conflictCols[0]]]
-      });
-      if (collision.rows[0] && String(collision.rows[0].owner_id) !== ctx.profile.owner_id) {
-        throw Object.assign(new Error("Primary key sudah dipakai oleh tenant lain. Perubahan tidak diterapkan."), {status:409});
+  }
+
+  const out = [];
+  const pendingChanges = [];
+  const flushChanges = async () => {
+    if (!pendingChanges.length) return;
+    const batch = pendingChanges.splice(0, pendingChanges.length);
+    await recordChanges(ctx, table, batch.map(pkValue => ({pkValue,operation:"U"})));
+  };
+  try {
+    for (const input of rows) {
+      if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Setiap row harus berupa object.");
+      if (input.owner_id && String(input.owner_id) !== ctx.profile.owner_id) {
+        throw Object.assign(new Error("owner_id tidak cocok dengan sesi login."), {status:403});
+      }
+      const row = Object.assign({},input,{owner_id:ctx.profile.owner_id});
+      const keys = Object.keys(row);
+      if (keys.some(k => !columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
+      if (mode === "upsert" && conflictCols.some(k => row[k] === undefined || row[k] === null)) {
+        throw new Error("Nilai kunci konflik upsert wajib disertakan.");
+      }
+      if (mode === "insert" && keys.length === 1 && keys[0] === "owner_id") throw new Error("Data kosong tidak dapat disimpan.");
+      const values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
+      let sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")";
+      if (mode === "upsert") {
+        const mutable = keys.filter(k => !conflictCols.includes(k) && k !== "owner_id");
+        const conflict = mutable.length
+          ? " DO UPDATE SET " + mutable.map(k => quote(k) + "=excluded." + quote(k)).join(",") +
+            " WHERE " + quote(table) + ".owner_id=excluded.owner_id"
+          : " DO NOTHING";
+        sql += " ON CONFLICT(" + conflictCols.map(quote).join(",") + ")" + conflict;
+      }
+      sql += " RETURNING *";
+      const result = await ctx.db.execute({sql:sql,args:values});
+      if (result.rows[0]) {
+        out.push(result.rows[0]);
+        pendingChanges.push(result.rows[0][pk]);
+        if (pendingChanges.length >= 100) await flushChanges();
+      } else if (mode === "upsert" && conflictCols.length === 1) {
+        // Reject cross-tenant primary-key collisions; ordinary no-op upserts are not logged.
+        const collision = await ctx.db.execute({
+          sql:"SELECT owner_id FROM " + quote(table) + " WHERE " + quote(conflictCols[0]) + "=? LIMIT 1",
+          args:[row[conflictCols[0]]]
+        });
+        if (collision.rows[0] && String(collision.rows[0].owner_id) !== ctx.profile.owner_id) {
+          throw Object.assign(new Error("Primary key sudah dipakai oleh tenant lain. Perubahan tidak diterapkan."), {status:409});
+        }
       }
     }
+  } catch (error) {
+    try { await flushChanges(); }
+    catch (syncError) { error.message = (error.message || String(error)) + " (Pencatatan sinkronisasi tertunda: " + (syncError.message || String(syncError)) + ")"; }
+    throw error;
   }
+  await flushChanges();
   return out;
 }
 async function updateWhere(ctx, table, values, filters) {
