@@ -1497,24 +1497,7 @@ body.v95-tools-modal-open{overflow:hidden}
    </div>
   </div>
  </div>
- <div class="card v95-active-dashboard" id="v95ActiveDashboard" style="margin-bottom:14px">
-  <div class="sectiontitle"><h2>Rekap Customer Aktif per Depo & Divisi</h2><span class="hint">Single counting · HP/Rute 1–6</span></div>
-  <div class="hint" style="margin-bottom:10px">Customer aktif = status Customer Aktif, digarap DA Aktif sesuai Master Sales, dan HP/Rute 1–6. Divisi: AB2, AB3, AB4, SPC BB; AB23 hanya untuk Depo 2443-PWK. Jumlah per divisi dihitung unik berdasarkan kode customer.</div>
-  <div id="v95ActiveByDepo" class="tablewrap"><div class="muted" style="padding:12px">Menyiapkan rekap…</div></div>
-  <div class="sectiontitle" style="margin-top:18px"><h3>Single Counting per Divisi</h3><span class="hint">Customer unik dalam divisi</span></div>
-  <div id="v95ActiveByDivision" class="tablewrap"></div>
-  <div class="sectiontitle" style="margin-top:18px"><h3>Kelengkapan Data Customer Aktif</h3></div>
-  <div id="v95ActiveQuality" class="grid v95-quality-grid">
-   <div class="card"><div class="kpi-label">Customer aktif unik</div><div class="metric">—</div></div>
-   <div class="card"><div class="kpi-label">No. Identitas kosong</div><div class="metric">—</div></div>
-   <div class="card"><div class="kpi-label">Belum ada foto toko</div><div class="metric">—</div></div>
-   <div class="card"><div class="kpi-label">Belum disurvei</div><div class="metric">—</div></div>
-   <div class="card"><div class="kpi-label">Belum ada foto ATAU belum disurvei</div><div class="metric">—</div></div>
-   <div class="card"><div class="kpi-label">Foto toko belum lengkap (LRR/DLM/CHL/PJG)</div><div class="metric">—</div></div>
-  </div>
-  <div id="v95ActiveDashboardFoot" class="hint" style="margin-top:10px">Rekap memakai data Turso yang dimuat ke cache SQLite.</div>
- </div>
- <div class="grid" style="margin-top:12px;grid-template-columns:repeat(2,minmax(0,1fr))"><div class="card"><h3>Customer per Depo</h3><div id="depoStats" class="muted">Memuat ringkasan…</div></div><div class="card"><h3>Customer per Divisi</h3><div id="divStats" class="muted">Memuat ringkasan…</div></div></div>
+
 </section>
 <section id="routeRecap" class="page">
  <div class="sectiontitle"><h2>Rekap Jumlah Customer Aktif per DA</h2><div class="actions"><button id="rrSettingsOpen">⚙ Pengaturan</button><button id="rrExport" class="primary">⇩ Export Excel</button><button id="rrReset">Reset Filter</button></div></div>
@@ -3046,8 +3029,7 @@ function dashboard(){
  if(dashboardInFlight.promise&&dashboardInFlight.db===sourceDb&&dashboardInFlight.rev===sourceRev)return dashboardInFlight.promise;
  const run=++dashboardPaintSequence;
  $('metrics').innerHTML=[['Customer','…'],['Penugasan DA','…'],['Master DA','…'],['Area Cover','…']].map((x,i)=>`<div class="card kpi" role="button" tabindex="0" onclick="setPage(['customers','customers','sales','cover'][${i}])"><div class="kpi-label">${x[0]}</div><div class="metric">${x[1]}</div><div class="hint">Menghitung ringkasan…</div></div>`).join('');
- $('depoStats').innerHTML='<p class="muted">Menyiapkan ringkasan per depo…</p>';
- $('divStats').innerHTML='<p class="muted">Menyiapkan ringkasan per divisi…</p>';
+ // Rekap per Depo/Divisi dihapus agar dashboard tidak menjalankan GROUP BY besar.
  $('dbStatus').dataset.v95Summary='Menghitung ringkasan…';
  if(window.v95RefreshDatabaseStatusUi)window.v95RefreshDatabaseStatusUi();else $('dbStatus').textContent='Menghitung ringkasan database…';
  $('dbDetails').innerHTML='<p>Ringkasan diproses oleh SQLite agar tidak memindahkan seluruh penugasan ke JavaScript.</p>';
@@ -3060,26 +3042,18 @@ function dashboard(){
      (SELECT COUNT(*) FROM customers) AS customers,
      (SELECT COUNT(*) FROM sales) AS sales,
      (SELECT COUNT(*) FROM area_cover) AS area_cover`);
-   // assignments already has idx_assign_depo_div. GROUP BY in SQLite returns
-   // only distinct Depo/Divisi combinations (normally a few dozen rows), rather
-   // than iterating all 72k+ assignment records in JavaScript.
-   const grouped=rows('SELECT depo,divisi,COUNT(*) AS n FROM assignments GROUP BY depo,divisi');
-   const depoMap=new Map(),divMap=new Map();let assignmentCount=0;
-   for(const r of grouped){
-    const depo=String(r.depo??'').trim()||'(kosong)';
-    const divisi=String(r.divisi??'').trim()||'(kosong)';
-    const n=Number(r.n)||0;assignmentCount+=n;
-    depoMap.set(depo,(depoMap.get(depo)||0)+n);
-    divMap.set(divisi,(divMap.get(divisi)||0)+n);
-   }
+   // Hanya ambil total penugasan. Rekap per Depo/Divisi sudah dihapus
+   // dari Dashboard agar tidak memicu GROUP BY pada seluruh tabel assignments.
+   const assignmentTotal=val('SELECT COUNT(*) AS n FROM assignments');
+   const assignmentCount=Number(assignmentTotal?.n)||0;
    if(!isCurrent(run))return false;
    const value={
     customers:Number(totals?.customers)||0,
     assignments:assignmentCount,
     sales:Number(totals?.sales)||0,
     areaCover:Number(totals?.area_cover)||0,
-    depoRows:[...depoMap].map(([depo,n])=>({depo,n})).sort((x,y)=>y.n-x.n||x.depo.localeCompare(y.depo)),
-    divRows:[...divMap].map(([divisi,n])=>({divisi,n})).sort((x,y)=>y.n-x.n||x.divisi.localeCompare(y.divisi))
+    depoRows:[],
+    divRows:[]
    };
    dashboardSummaryCache={db:sourceDb,rev:sourceRev,value};
    if(!isCurrent(run))return false;
@@ -3089,8 +3063,7 @@ function dashboard(){
   }catch(error){
    if(isCurrent(run)){
     $('metrics').innerHTML=[['Customer'],['Penugasan DA'],['Master DA'],['Area Cover']].map(x=>`<div class="card kpi"><div class="kpi-label">${x[0]}</div><div class="metric">—</div><div class="hint">Ringkasan gagal dimuat</div></div>`).join('');
-    $('depoStats').innerHTML='<p class="muted">Ringkasan per depo belum tersedia.</p>';
-    $('divStats').innerHTML='<p class="muted">Ringkasan per divisi belum tersedia.</p>';
+    // Rekap per Depo/Divisi tidak lagi dirender di Dashboard.
     $('dbStatus').dataset.v95Summary='Ringkasan belum dapat dihitung.';
     if(window.v95RefreshDatabaseStatusUi)window.v95RefreshDatabaseStatusUi();else $('dbStatus').textContent='Ringkasan belum dapat dihitung.';
     $('dbDetails').textContent='Gagal membaca ringkasan: '+(error.message||error);
@@ -3132,8 +3105,7 @@ window.v95RefreshDatabaseStatusUi=v95RefreshDatabaseStatusUi;
 function paintDashboardSummary(value){
  if(!value)return;
  $('metrics').innerHTML=[[value.customers,'Customer'],[value.assignments,'Penugasan DA'],[value.sales,'Master DA'],[value.areaCover,'Area Cover']].map((x,i)=>`<div class="card kpi" role="button" tabindex="0" onclick="setPage(['customers','customers','sales','cover'][${i}])"><div class="kpi-label">${x[1]}</div><div class="metric">${Number(x[0]).toLocaleString('id-ID')}</div><div class="hint">Lihat detail →</div></div>`).join('');
- $('depoStats').innerHTML=value.depoRows.map(r=>`<p>${esc(r.depo)} <b style="float:right">${Number(r.n).toLocaleString('id-ID')}</b></p>`).join('')||'<p class="muted">Belum ada data.</p>';
- $('divStats').innerHTML=value.divRows.map(r=>`<p>${esc(r.divisi)} <b style="float:right">${Number(r.n).toLocaleString('id-ID')}</b></p>`).join('')||'<p class="muted">Belum ada data.</p>';
+ // Rekap per Depo/Divisi sengaja tidak dirender di Dashboard.
  $('dbStatus').dataset.v95Summary=Number(value.customers).toLocaleString('id-ID')+' customer · '+Number(value.assignments).toLocaleString('id-ID')+' penugasan';
  $('dbDetails').dataset.v95Summary=`<p>Customer: <b>${Number(value.customers).toLocaleString('id-ID')}</b></p><p>Penugasan DA: <b>${Number(value.assignments).toLocaleString('id-ID')}</b></p><p>Master DA: <b>${Number(value.sales).toLocaleString('id-ID')}</b></p><p>Area Cover: <b>${Number(value.areaCover).toLocaleString('id-ID')}</b></p>`;
  if(window.v95RefreshDatabaseStatusUi)window.v95RefreshDatabaseStatusUi();else $('dbStatus').innerHTML='<b>Database aktif (sumber cloud belum diverifikasi).</b> '+$('dbStatus').dataset.v95Summary;
