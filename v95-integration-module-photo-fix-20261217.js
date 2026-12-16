@@ -35,7 +35,7 @@
   window.v95FieldRefreshCustomers=async function(...args){
    const result=await oldRefresh.apply(this,args);
    if(result!==false&&typeof v95FieldActiveCustomers!=='undefined'&&Array.isArray(v95FieldActiveCustomers)){
-    surveyWarmDb=window.db||null;surveyWarmRevision=revision;surveyWarmPromise=null;
+    surveyWarmDb=typeof db!=='undefined'?db:null;surveyWarmRevision=revision;surveyWarmPromise=null;
    }
    return result;
   };
@@ -44,7 +44,7 @@
   const oldOpen=window.v95FieldOpenPage;
   window.v95FieldOpenPage=function(...args){
    const dbNow=typeof db!=='undefined'?db:null;
-   if(dbNow&&dbNow===surveyWarmDb&&surveyWarmRevision===revision&&Array.isArray(window.v95FieldActiveCustomers)){
+   if(dbNow&&dbNow===surveyWarmDb&&surveyWarmRevision===revision&&typeof v95FieldActiveCustomers!=='undefined'&&Array.isArray(v95FieldActiveCustomers)){
     const count=document.getElementById('v95FieldSurveyActiveCount');
     const info=document.getElementById('v95FieldSurveySearchInfo');
     if(count)count.textContent=Number(v95FieldActiveCustomers.length).toLocaleString('id-ID');
@@ -57,7 +57,7 @@
    surveyWarmDb=null;surveyWarmRevision=-1;
    const result=oldOpen.apply(this,args);
    surveyWarmPromise=Promise.resolve(result).then(value=>{
-    if(dbNow&&dbNow===(window.db||null)&&Array.isArray(window.v95FieldActiveCustomers)){
+    if(dbNow&&dbNow===(typeof db!=='undefined'?db:null)&&Array.isArray(window.v95FieldActiveCustomers)){
      surveyWarmDb=dbNow;surveyWarmRevision=revision;
     }
     return value;
@@ -72,7 +72,7 @@
  const setPage=window.setPage;
  if(typeof setPage==='function'&&!setPage.__v95ModuleCacheWrapped){
   const wrappedSetPage=function(page,...args){
-   const dbNow=window.db||null;
+   const dbNow=typeof db!=='undefined'?db:null;
    if(page==='customers'&&dbNow&&dbNow===customerWarmDb&&customerWarmRevision===revision){
     const title=document.getElementById('pageTitle');
     if(title)title.textContent='Data Customer';
