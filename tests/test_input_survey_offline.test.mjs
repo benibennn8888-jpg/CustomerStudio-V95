@@ -52,7 +52,7 @@ test('offline customer list, survey status, and selected-date loading use local 
 });
 
 test('Offline survey entry saves locally while Drive photo access remains available separately', () => {
-  assert.match(source, /Survey tersimpan di SQLite\\/IndexedDB lokal/);
+  assert.ok(source.includes('Survey tersimpan di SQLite/IndexedDB lokal'));
   assert.match(source, /Mode Offline: internet tetap digunakan untuk Google Drive/);
   assert.match(source, /v95OfflineDrivePhotosEnabled=true/);
 });
