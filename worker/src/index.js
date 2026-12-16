@@ -41,7 +41,7 @@ const MAX_LIMIT = 5000, MAX_ROWS = 100, MAX_KEYS = 500;
 const quote = s => '"' + String(s).replaceAll('"','""') + '"';
 export function nextCustomerPhotoId(maxId) {
   const value = String(maxId ?? "0");
-  if (!/^\\d+$/.test(value)) throw new Error("Nilai maksimum ID foto tidak valid.");
+  if (!/^\d+$/.test(value)) throw new Error("Nilai maksimum ID foto tidak valid.");
   return (BigInt(value) + 1n).toString();
 }
 
