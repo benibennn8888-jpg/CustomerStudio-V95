@@ -37,6 +37,8 @@ jobs:
 
       - name: Execute temporary mode storage and network guard tests
         run: node --test tests/test_test_mode_guards.test.js
+      - name: Test offline Input Survey persistence and sync queue
+        run: node --test tests/test_input_survey_offline.test.mjs
       - name: Test Worker no-op upsert change-feed guard
         run: node --test tests/test_worker_upsert_noop.test.mjs
 
