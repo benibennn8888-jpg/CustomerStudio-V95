@@ -64,8 +64,10 @@ export function buildSurveyHistoryDatesQuery(ownerId) {
   const tenantId = String(ownerId || "");
   if (!tenantId) throw new Error("owner_id diperlukan untuk membaca tanggal survey.");
   return {
-    sql: "SELECT survey_date, COUNT(*) AS total FROM customer_survey_history WHERE owner_id=? AND survey_date IS NOT NULL AND survey_date<>'' GROUP BY survey_date ORDER BY survey_date DESC LIMIT 1000",
-    args: [tenantId]
+    // The selector covers both imported Survey Langganan dates and dates
+    // present only in Input Survey. UNION counts a customer once per date.
+    sql: "SELECT survey_date, COUNT(*) AS total FROM (SELECT customer_code,survey_date FROM customer_survey_history WHERE owner_id=? AND survey_date IS NOT NULL AND survey_date<>'' UNION SELECT customer_code,survey_date FROM customer_survey_entries WHERE owner_id=? AND survey_date IS NOT NULL AND survey_date<>'') AS survey_dates GROUP BY survey_date ORDER BY survey_date DESC LIMIT 1000",
+    args: [tenantId,tenantId]
   };
 }
 const json = (value, status, headers) => new Response(JSON.stringify(value), {
