@@ -5877,6 +5877,46 @@ init();
     try{const result=await v95Client?.auth?.getSession?.();if(result?.data?.session?.user?.id)return result.data.session;}catch(_){}
     return storedSupabaseSession();
   }
+  async function ensureManualCloudBridge(session,userId){
+    if(window.CDS_V95_TEST_MODE)return false;
+    const expectedUser=String(userId||session?.user?.id||'');
+    if(!expectedUser||!V95_CFG.SUPABASE_URL||!V95_CFG.SUPABASE_PUBLISHABLE_KEY||!V95_CFG.TURSO_WORKER_URL)return false;
+    try{
+      if(!v95Client?.auth?.getSession){
+        if(!window.supabase?.createClient)throw new Error('Library autentikasi belum termuat.');
+        // Re-create only the lightweight auth + Worker bridge. No database
+        // baseline, realtime subscription, or background sync is started here.
+        const authClient=window.supabase.createClient(
+          V95_CFG.SUPABASE_URL,V95_CFG.SUPABASE_PUBLISHABLE_KEY,
+          {auth:{persistSession:true,autoRefreshToken:false,detectSessionInUrl:false},global:{fetch:v95AuthAwareFetch}}
+        );
+        v95Client=v95CreateTursoSupabaseBridge(authClient,V95_CFG.TURSO_WORKER_URL);
+      }
+      let current=null;
+      const currentResult=await v95Client.auth.getSession();
+      if(!currentResult?.error)current=currentResult?.data?.session||null;
+      if(String(current?.user?.id||'')!==expectedUser){
+        const supplied=session||storedSupabaseSession();
+        if(String(supplied?.user?.id||'')!==expectedUser||!supplied?.access_token||!supplied?.refresh_token){
+          throw new Error('Sesi cloud akun ini tidak tersedia pada browser.');
+        }
+        const restored=await v95Client.auth.setSession({
+          access_token:supplied.access_token,refresh_token:supplied.refresh_token
+        });
+        if(restored?.error)throw restored.error;
+        current=restored?.data?.session||null;
+      }
+      if(String(current?.user?.id||'')!==expectedUser||!current?.access_token){
+        throw new Error('Sesi autentikasi cloud belum dapat dipulihkan.');
+      }
+      v95Session=current;
+      try{v95BindSupabaseAuthLifecycle()}catch(_){}
+      return true;
+    }catch(error){
+      console.warn('V95 offline manual cloud session:',error?.message||error);
+      return false;
+    }
+  }
   function readCachedAccess(id){
     const record=safeJson(localStorage.getItem(accessKey(id)));
     if(!record)return {exists:false,profile:null,verifiedAt:0};
@@ -5893,6 +5933,33 @@ init();
     return {user_id:id,owner_id:String(meta.owner_id||id),email:String(session?.user?.email||''),display_name:String(session?.user?.user_metadata?.full_name||session?.user?.email||'Pengguna'),role:'USER',allowed_modules:modules,is_active:true,offline_legacy:true,offline_verified_at:verifiedAt};
   }
   function setHint(message){const hint=document.getElementById('v95OfflineOpenHint');if(hint)hint.textContent=message;}
+  function v95OfflineManualCloudReady(){
+    const expectedUser=String(window.CDS_V95_OFFLINE_PROFILE?.user_id||v95ActiveAccess?.user_id||'');
+    return !!(db&&v95Client?.auth?.getSession&&v95Session?.user?.id
+      &&(!expectedUser||String(v95Session.user.id)===expectedUser)
+      &&!window.CDS_V95_TEST_MODE);
+  }
+  function v95RefreshOfflineManualControls(){
+    const ready=v95OfflineManualCloudReady();
+    const busy=offlinePushInProgress||offlinePullInProgress;
+    const syncButton=document.getElementById('v95SyncNow');
+    const refreshButton=document.getElementById('v95RefreshData');
+    if(syncButton){
+      syncButton.disabled=!ready||busy;
+      syncButton.title=ready
+        ?(busy?'Proses cloud sedang berjalan.':'Kirim antrean perubahan lokal ke Turso secara manual.')
+        :(window.CDS_V95_TEST_MODE?'Mode Uji Lokal aktif: akses cloud memang dinonaktifkan.':'Sesi cloud belum siap. Keluar dari Mode Offline, login online dengan akun yang sama, lalu buka Mode Offline kembali.');
+    }
+    if(refreshButton){
+      refreshButton.disabled=!ready||busy;
+      refreshButton.title=ready
+        ?(busy?'Proses cloud sedang berjalan.':'Periksa perubahan cloud secara manual dan bertahap.')
+        :(window.CDS_V95_TEST_MODE?'Mode Uji Lokal aktif: akses cloud memang dinonaktifkan.':'Sesi cloud belum siap. Keluar dari Mode Offline, login online dengan akun yang sama, lalu buka Mode Offline kembali.');
+    }
+    return ready;
+  }
+  window.v95RefreshOfflineManualControls=v95RefreshOfflineManualControls;
+
   function paintOffline(pending){
     document.documentElement.dataset.v95Mode='offline';
     let banner=document.getElementById('v95OfflineBanner');
@@ -5910,22 +5977,19 @@ init();
     banner.hidden=false;
     const status=document.getElementById('dbStatus');if(status)status.textContent='MODE OFFLINE · SQLite lokal aktif · '+Number(pending||0).toLocaleString('id-ID')+' perubahan menunggu sinkronisasi';
     const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Database inti berjalan pada SQLite lokal dan tersimpan ke IndexedDB. Akses Worker/Turso dan Supabase REST ditahan; fitur tambahan yang belum memiliki tabel lokal (misalnya arsip survey/foto dan beberapa form cloud) belum dapat digunakan Offline. Gunakan “Kembali ke Mode Online” untuk menyambungkan kembali.';
-    const canUseManualCloud=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
     const syncButton=document.getElementById('v95SyncNow');
     if(syncButton){
-      syncButton.disabled=!canUseManualCloud;
-      syncButton.title=canUseManualCloud?'Kirim antrean perubahan lokal ke Turso secara manual.':'Sinkronisasi membutuhkan sesi akun dan database lokal.';
       syncButton.onclick=async()=>{
+        if(!v95OfflineManualCloudReady())return;
         try{await v95SyncAllPendingChanges();}
         catch(error){v95SetCloudStatus('Mode Offline · sinkronisasi tertunda · '+(error.message||String(error)),false);alert('Sinkronisasi belum tuntas: '+(error.message||error));}
       };
     }
     const refreshButton=document.getElementById('v95RefreshData');
     if(refreshButton){
-      refreshButton.disabled=!canUseManualCloud;
-      refreshButton.title=canUseManualCloud?'Periksa perubahan cloud secara manual dan bertahap.':'Pemeriksaan update membutuhkan sesi akun dan database lokal.';
       refreshButton.onclick=()=>v95RefreshCloudDatabase().catch(error=>alert('Pembaruan database gagal: '+(error.message||error)));
     }
+    v95RefreshOfflineManualControls();
     const deviceButton=document.getElementById('v95DeviceOfflineButton');if(deviceButton){deviceButton.disabled=true;deviceButton.textContent='Mode Offline Aktif';deviceButton.title='Mode Offline hanya berlaku di browser/perangkat ini';}
     const backup=document.getElementById('backupBtn');if(backup)backup.disabled=!db;
     const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=!db;
@@ -5984,7 +6048,10 @@ init();
     if(typeof readTask!=='function')throw new Error('Aksi baca offline tidak valid.');
     if(!offlineModeActive)return readTask();
     if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan membaca database cloud.');
-    if(!db||!v95Client||!v95Session)throw new Error('Database lokal atau sesi akun belum siap.');
+    if(!db)throw new Error('Database lokal belum siap.');
+    if(!await ensureManualCloudBridge(v95Session,window.CDS_V95_OFFLINE_PROFILE?.user_id||v95Session?.user?.id)){
+      throw new Error('Sesi cloud belum siap. Keluar dari Mode Offline, login online dengan akun yang sama, lalu buka Mode Offline kembali.');
+    }
     if(offlinePushInProgress)throw new Error('Sinkronisasi lokal sedang berjalan. Coba lagi setelah selesai.');
     if(offlinePullInProgress)return readTask();
     offlinePullInProgress=true;
@@ -5995,9 +6062,7 @@ init();
     try{return await readTask();}
     finally{
       offlinePullInProgress=false;
-      const ready=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
-      if(syncButton)syncButton.disabled=!ready;
-      if(refreshButton)refreshButton.disabled=!ready;
+      v95RefreshOfflineManualControls();
     }
   };
   window.v95FetchMoveRouteHistoryDates=async function(){
@@ -6020,18 +6085,14 @@ init();
     return payload.data;
   };
   v95CanUseCloudActions=function(){
-    if(offlineModeActive)return !!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
+    if(offlineModeActive)return v95OfflineManualCloudReady();
     return originalCanUseCloudActions.apply(this,arguments);
   };
   const originalSetCloudStatus=v95SetCloudStatus;
   v95SetCloudStatus=function(message,good){
     originalSetCloudStatus.apply(this,arguments);
     if(offlineModeActive){
-      const canUseManualCloud=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
-      const syncButton=document.getElementById('v95SyncNow');
-      if(syncButton)syncButton.disabled=!canUseManualCloud||offlinePushInProgress||offlinePullInProgress;
-      const refreshButton=document.getElementById('v95RefreshData');
-      if(refreshButton)refreshButton.disabled=!canUseManualCloud||offlinePushInProgress||offlinePullInProgress;
+      v95RefreshOfflineManualControls();
     }
   };
   v95SyncChanges=async function(){
@@ -6041,7 +6102,10 @@ init();
   v95SyncAllPendingChanges=async function(){
     if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan mengirim sinkronisasi.');
     if(!offlineModeActive)return originalSyncAll.apply(this,arguments);
-    if(!db||!v95Client||!v95Session)throw new Error('Database lokal atau sesi akun belum siap untuk sinkronisasi.');
+    if(!db)throw new Error('Database lokal belum siap untuk sinkronisasi.');
+    if(!await ensureManualCloudBridge(v95Session,window.CDS_V95_OFFLINE_PROFILE?.user_id||v95Session?.user?.id)){
+      throw new Error('Sesi cloud belum siap. Keluar dari Mode Offline, login online dengan akun yang sama, lalu buka Mode Offline kembali.');
+    }
     if(offlinePushInProgress)throw new Error('Sinkronisasi sedang berjalan.');
     offlinePushInProgress=true;
     try{
@@ -6054,11 +6118,7 @@ init();
       throw error;
     }finally{
       offlinePushInProgress=false;
-      const canUseManualCloud=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
-      const syncButton=document.getElementById('v95SyncNow');
-      if(syncButton)syncButton.disabled=!canUseManualCloud;
-      const refreshButton=document.getElementById('v95RefreshData');
-      if(refreshButton)refreshButton.disabled=!canUseManualCloud;
+      v95RefreshOfflineManualControls();
     }
   };
   // Background pulls remain blocked in Offline Mode. Only the explicit
@@ -6071,11 +6131,14 @@ init();
   v95RefreshCloudDatabase=async function(){
     if(!offlineModeActive)return originalRefreshCloudDatabase.apply(this,arguments);
     if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan memeriksa atau mengambil update cloud.');
-    if(!db||!v95Client||!v95Session)throw new Error('Database lokal atau sesi akun belum siap untuk memeriksa update.');
+    if(!db)throw new Error('Database lokal belum siap untuk memeriksa update.');
+    if(!await ensureManualCloudBridge(v95Session,window.CDS_V95_OFFLINE_PROFILE?.user_id||v95Session?.user?.id)){
+      throw new Error('Sesi cloud belum siap. Keluar dari Mode Offline, login online dengan akun yang sama, lalu buka Mode Offline kembali.');
+    }
     if(offlinePushInProgress||offlinePullInProgress)throw new Error('Proses sinkronisasi lain masih berjalan. Tunggu sampai selesai.');
     if(!v95TursoCacheVerified(v95Session))throw new Error('Baseline cache Turso belum diverifikasi. Untuk menjaga RU dan mencegah unduhan ulang seluruh database, buka Mode Online saat koneksi tersedia lalu jalankan Periksa update.');
     const button=document.getElementById('v95RefreshData');
-    const canUseManualCloud=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
+    const canUseManualCloud=v95OfflineManualCloudReady();
     offlinePullInProgress=true;
     if(button){button.disabled=true;button.textContent='↻ Memeriksa update…';}
     const syncButton=document.getElementById('v95SyncNow');if(syncButton)syncButton.disabled=true;
@@ -6125,8 +6188,8 @@ init();
       throw error;
     }finally{
       offlinePullInProgress=false;
-      if(button){button.disabled=!canUseManualCloud;button.textContent='↻ Periksa update';}
-      if(syncButton)syncButton.disabled=!canUseManualCloud;
+      if(button)button.textContent='↻ Periksa update';
+      v95RefreshOfflineManualControls();
     }
   };
   v95RetryTursoBaseline=async function(){if(offlineModeActive)throw new Error('Mode Offline aktif. Baseline Turso tidak dijalankan agar database lokal tetap aman.');return originalRetryTursoBaseline.apply(this,arguments)};
@@ -6157,6 +6220,9 @@ init();
       }
       if(profile.is_active!==true||String(profile.user_id||'')!==userId)throw new Error('Profil akses lokal tidak aktif atau bukan milik akun ini.');
       v95Session=session;v95ActiveAccess=profile;v95ActiveOwnerId=String(profile.owner_id||userId);
+      // Normal Offline Mode keeps a lightweight, manually used auth bridge.
+      // Temporary Trial Mode deliberately remains isolated from all cloud access.
+      if(!window.CDS_V95_TEST_MODE)await ensureManualCloudBridge(session,userId);
       // Persist the current in-memory database before restoring it as this device's offline snapshot.
       if(db&&!offlineModeActive)await v95OriginalPersist();
       const restored=await v95TryRestoreLocalCache(session);
