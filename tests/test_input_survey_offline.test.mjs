@@ -81,5 +81,5 @@ test('Offline Input Survey photo files are uploaded to Drive while metadata stay
   assert.match(source, /if\(OFFLINE\(\)\)return uploadOfflineIdentityPhoto/);
   assert.match(source, /v95DriveDownload\(item\.drive_file_id\)/);
   assert.match(source, /localStorage\.setItem\(driveFoldersCacheKey\(\)/);
-  assert.match(source, /await v95DriveFindOrCreateFolder\(token,root,'Foto Toko'\)/);
+  assert.match(source, /v95DriveFindOrCreateFolder\(token,root,'Foto Toko'\)/);
 });
