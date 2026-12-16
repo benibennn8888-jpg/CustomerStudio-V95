@@ -5911,8 +5911,21 @@ init();
     const status=document.getElementById('dbStatus');if(status)status.textContent='MODE OFFLINE · SQLite lokal aktif · '+Number(pending||0).toLocaleString('id-ID')+' perubahan menunggu sinkronisasi';
     const runtime=document.getElementById('runtimeStatus');if(runtime)runtime.textContent='Database inti berjalan pada SQLite lokal dan tersimpan ke IndexedDB. Akses Worker/Turso dan Supabase REST ditahan; fitur tambahan yang belum memiliki tabel lokal (misalnya arsip survey/foto dan beberapa form cloud) belum dapat digunakan Offline. Gunakan “Kembali ke Mode Online” untuk menyambungkan kembali.';
     const canUseManualCloud=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
-    const syncButton=document.getElementById('v95SyncNow');if(syncButton)syncButton.disabled=!canUseManualCloud;
-    const refreshButton=document.getElementById('v95RefreshData');if(refreshButton)refreshButton.disabled=!canUseManualCloud;
+    const syncButton=document.getElementById('v95SyncNow');
+    if(syncButton){
+      syncButton.disabled=!canUseManualCloud;
+      syncButton.title=canUseManualCloud?'Kirim antrean perubahan lokal ke Turso secara manual.':'Sinkronisasi membutuhkan sesi akun dan database lokal.';
+      syncButton.onclick=async()=>{
+        try{await v95SyncAllPendingChanges();}
+        catch(error){v95SetCloudStatus('Mode Offline · sinkronisasi tertunda · '+(error.message||String(error)),false);alert('Sinkronisasi belum tuntas: '+(error.message||error));}
+      };
+    }
+    const refreshButton=document.getElementById('v95RefreshData');
+    if(refreshButton){
+      refreshButton.disabled=!canUseManualCloud;
+      refreshButton.title=canUseManualCloud?'Periksa perubahan cloud secara manual dan bertahap.':'Pemeriksaan update membutuhkan sesi akun dan database lokal.';
+      refreshButton.onclick=()=>v95RefreshCloudDatabase().catch(error=>alert('Pembaruan database gagal: '+(error.message||error)));
+    }
     const deviceButton=document.getElementById('v95DeviceOfflineButton');if(deviceButton){deviceButton.disabled=true;deviceButton.textContent='Mode Offline Aktif';deviceButton.title='Mode Offline hanya berlaku di browser/perangkat ini';}
     const backup=document.getElementById('backupBtn');if(backup)backup.disabled=!db;
     const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=!db;
@@ -5954,7 +5967,9 @@ init();
       const searchRouteMatch=workerPath.match(/^\/v1\/data\/([a-z0-9_-]+)\/search$/);
       const allowedPullTable=!!searchRouteMatch&&(searchRouteMatch[1]==='v95_sync_changes'
         ||Object.prototype.hasOwnProperty.call(V95_TABLES,searchRouteMatch[1]));
-      const allowedOfflinePull=offlineModeActive&&offlinePullInProgress&&workerMethod==='POST'&&allowedPullTable;
+      const allowedOfflineDateSummary=offlineModeActive&&offlinePullInProgress&&workerMethod==='POST'
+        &&workerPath==='/v1/data/move_route_history/dates';
+      const allowedOfflinePull=offlineModeActive&&offlinePullInProgress&&workerMethod==='POST'&&(allowedPullTable||allowedOfflineDateSummary);
       if(offlineModeActive&&((isWorker&&!(allowedOfflinePush||allowedOfflinePull))||isSupabaseRest)){
         window.CDS_V95_OFFLINE_BLOCKED_REQUESTS=Number(window.CDS_V95_OFFLINE_BLOCKED_REQUESTS||0)+1;
         const message='Permintaan database cloud ditahan karena Mode Offline aktif. Data operasional lokal tidak diubah.';
@@ -5963,6 +5978,47 @@ init();
       return originalWindowFetch(input,init);
     };
   }
+  // One explicit, read-only history operation may run while Offline Mode is active.
+  // All other cloud reads remain blocked unless a supported manual action opens this gate.
+  window.v95WithManualOfflineRead=async function(readTask){
+    if(typeof readTask!=='function')throw new Error('Aksi baca offline tidak valid.');
+    if(!offlineModeActive)return readTask();
+    if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba tidak diizinkan membaca database cloud.');
+    if(!db||!v95Client||!v95Session)throw new Error('Database lokal atau sesi akun belum siap.');
+    if(offlinePushInProgress)throw new Error('Sinkronisasi lokal sedang berjalan. Coba lagi setelah selesai.');
+    if(offlinePullInProgress)return readTask();
+    offlinePullInProgress=true;
+    const syncButton=document.getElementById('v95SyncNow');
+    const refreshButton=document.getElementById('v95RefreshData');
+    if(syncButton)syncButton.disabled=true;
+    if(refreshButton)refreshButton.disabled=true;
+    try{return await readTask();}
+    finally{
+      offlinePullInProgress=false;
+      const ready=!!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
+      if(syncButton)syncButton.disabled=!ready;
+      if(refreshButton)refreshButton.disabled=!ready;
+    }
+  };
+  window.v95FetchMoveRouteHistoryDates=async function(){
+    if(!db||!v95Client||!v95Session)throw new Error('Sesi Turso atau database lokal belum siap.');
+    if(offlineModeActive&&!offlinePullInProgress)throw new Error('Mode Offline: gunakan Periksa update atau Muat ulang riwayat untuk membaca daftar tanggal.');
+    const auth=await v95Client.auth.getSession();
+    if(auth.error)throw new Error('Memeriksa sesi untuk daftar tanggal: '+auth.error.message);
+    const token=auth.data?.session?.access_token||v95Session?.access_token||'';
+    if(!token)throw new Error('Token login tidak tersedia untuk membaca daftar tanggal.');
+    const base=String(V95_CFG.TURSO_WORKER_URL||'').replace(/\/+$/,'');
+    if(!base)throw new Error('Alamat Worker Turso belum dikonfigurasi.');
+    const response=await window.fetch(base+'/v1/data/move_route_history/dates',{
+      method:'POST',
+      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      body:'{}'
+    });
+    let payload={};try{payload=await response.json()}catch(_){}
+    if(!response.ok)throw new Error(payload.error||('Worker HTTP '+response.status));
+    if(!Array.isArray(payload.data))throw new Error('Worker mengembalikan daftar tanggal yang tidak valid.');
+    return payload.data;
+  };
   v95CanUseCloudActions=function(){
     if(offlineModeActive)return !!(db&&v95Client&&v95Session&&!window.CDS_V95_TEST_MODE);
     return originalCanUseCloudActions.apply(this,arguments);
@@ -6032,6 +6088,14 @@ init();
       const result=await originalPullChanges(cursor,{batchSize:100});
       if(!result.available)throw new Error('Log perubahan Turso belum tersedia atau belum dapat dibaca melalui Worker.');
       if(Number(result.applied||0)>0)offlinePullUiRefreshPending=true;
+      if(document.getElementById('moveRoutePage')?.classList.contains('active')
+          &&typeof window.mvRefreshHistoryDateOptions==='function'){
+        try{await window.mvRefreshHistoryDateOptions(true);}
+        catch(dateError){
+          console.warn('Memperbarui daftar tanggal riwayat:',dateError.message||dateError);
+          if(typeof toast==='function')toast('Perubahan cloud diperiksa, tetapi daftar tanggal belum diperbarui: '+(dateError.message||dateError));
+        }
+      }
       if(!result.hasMore&&offlinePullUiRefreshPending){
         const active=document.querySelector('.page.active')?.id;
         if(document.getElementById('dashboard')?.classList.contains('active')){

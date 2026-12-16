@@ -4,6 +4,21 @@
 (function () {
   'use strict';
 
+  // The active V95 integration exposes the authenticated owner through
+  // v95GetAccessContext(); this add-on must not use a removed legacy global.
+  function mvGetAccessOwnerId() {
+    try {
+      const context = typeof window.v95GetAccessContext === 'function' ? (window.v95GetAccessContext() || {}) : {};
+      const offlineProfile = window.CDS_V95_OFFLINE_PROFILE || {};
+      const profile = context.access || context.profile || offlineProfile;
+      const sessionUserId = typeof v95Session !== 'undefined' ? v95Session?.user?.id : '';
+      return String(context.owner_id || profile?.owner_id || offlineProfile.owner_id || sessionUserId || '');
+    } catch (_) {
+      const sessionUserId = typeof v95Session !== 'undefined' ? v95Session?.user?.id : '';
+      return String(window.CDS_V95_OFFLINE_PROFILE?.owner_id || sessionUserId || '');
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // 1) Shared lightweight photo editor for every image file input in the app.
   // ---------------------------------------------------------------------------
@@ -431,7 +446,9 @@
       db.run('UPDATE move_route_history SET result_json=? WHERE id=?',[JSON.stringify(obj),id]);
       await persist();
       let cloudOk=false;
-      if(typeof window.mvSyncHistoryAcrossDevices==='function'){
+      if (window.CDS_V95_OFFLINE_MODE) {
+        cloudOk=false;
+      } else if(typeof window.mvSyncHistoryAcrossDevices==='function'){
         await window.mvSyncHistoryAcrossDevices({publishDate:document.getElementById('mvHistoryDate')?.value||'',skipAssignments:true});
         cloudOk=true;
       }else if(typeof v95SyncChanges==='function'){
@@ -440,7 +457,7 @@
       if(typeof mvShowHistory==='function')mvShowHistory();
       if(typeof toast==='function')toast(cloudOk
         ?(checked?'Tanda proses tersimpan dan tersinkron ke semua perangkat.':'Tanda proses dibatalkan dan tersinkron ke semua perangkat.')
-        :'Tanda proses tersimpan lokal; sinkronisasi cloud belum tersedia.');
+        :(window.CDS_V95_OFFLINE_MODE?'Tanda proses disimpan di SQLite lokal. Tekan Sinkronkan saat ingin mengirim perubahan.':'Tanda proses tersimpan lokal; sinkronisasi cloud belum tersedia.'));
     }catch(e){
       if(typeof mvShowHistory==='function')mvShowHistory();
       alert('Tanda proses tersimpan di perangkat ini, tetapi belum terkonfirmasi di Turso: '+(e.message||e)+'. Coba Muat ulang riwayat saat koneksi tersedia.');
@@ -736,7 +753,7 @@
       // INSERT column list server-side and omits assignment_id completely,
       // forcing PostgreSQL's identity generator to allocate a fresh ID.
       delete payload.assignment_id;
-      payload.owner_id = v95AccessProfile?.owner_id||v95Session?.user?.id;
+      payload.owner_id = mvGetAccessOwnerId();
       const { data, error } = await v95Client
         .rpc('v95_insert_assignment_cr', { p_payload: payload })
         .single();
@@ -954,7 +971,7 @@
 
   async function mvFetchCloudHistoryRows(date) {
     const targetDate = String(date || '').trim();
-    const ownerId = String(v95AccessProfile?.owner_id||v95Session?.user?.id||'');
+    const ownerId = String(mvGetAccessOwnerId()||'');
     if (!v95Client || !ownerId) throw new Error('Sesi Turso belum tersedia.');
     if (!targetDate) return [];
     const all = [];
@@ -978,12 +995,83 @@
   }
 
   async function mvFetchLatestCloudHistoryDate() {
-    const ownerId = String(v95AccessProfile?.owner_id||v95Session?.user?.id||'');
+    const ownerId = String(mvGetAccessOwnerId()||'');
     const { data, error } = await v95Client.from('move_route_history')
       .select('process_date').eq('owner_id', ownerId)
       .order('process_date', { ascending: false }).limit(1);
     if (error) throw new Error('Membaca tanggal riwayat terbaru: ' + error.message);
     return String(data?.[0]?.process_date || '');
+  }
+
+  let mvCloudHistoryDateRows = [];
+  let mvHistoryDateFetchedAt = 0;
+  let mvHistoryDateFetchPromise = null;
+
+  function mvApplyHistoryDateOptions(paint=true) {
+    const el = document.getElementById('mvHistoryDate');
+    if (!el || !db) return;
+    const merged = new Map();
+    const localDates = rows('SELECT process_date,COUNT(*) AS total,MAX(created_at) AS last_run FROM move_route_history GROUP BY process_date');
+    for (const item of localDates) {
+      const date = String(item.process_date || '').trim();
+      if (!date) continue;
+      merged.set(date,{date,total:Number(item.total||0),lastRun:String(item.last_run||'')});
+    }
+    for (const item of mvCloudHistoryDateRows) {
+      const date = String(item.process_date || '').trim();
+      if (!date) continue;
+      const previous = merged.get(date);
+      merged.set(date,{
+        date,
+        total:Math.max(Number(previous?.total||0),Number(item.total||0)),
+        lastRun:[String(previous?.lastRun||''),String(item.last_run||'')].sort().at(-1)||''
+      });
+    }
+    const dates = [...merged.values()].sort((a,b)=>b.date.localeCompare(a.date));
+    const previous = String(el.value || mvSelectedHistory || '');
+    el.innerHTML = '<option value="">Pilih tanggal proses</option>' + dates.map(item =>
+      '<option value="'+esc(item.date)+'">'+esc(item.date)+' · '+item.total.toLocaleString('id-ID')+' data</option>'
+    ).join('');
+    el.value = dates.some(item=>item.date===previous) ? previous : (dates[0]?.date||'');
+    mvSelectedHistory = el.value;
+    if (paint && typeof mvShowHistory === 'function') mvShowHistory();
+  }
+
+  async function mvRefreshHistoryDateOptions(force=false) {
+    if (!db) return [];
+    if (typeof window.v95FetchMoveRouteHistoryDates !== 'function') {
+      mvApplyHistoryDateOptions();
+      return mvCloudHistoryDateRows;
+    }
+    const now = Date.now();
+    if (!force && mvHistoryDateFetchedAt && now-mvHistoryDateFetchedAt<60000) {
+      mvApplyHistoryDateOptions();
+      return mvCloudHistoryDateRows;
+    }
+    if (mvHistoryDateFetchPromise) return mvHistoryDateFetchPromise;
+    mvHistoryDateFetchPromise = (async()=>{
+      const data = await window.v95FetchMoveRouteHistoryDates();
+      mvCloudHistoryDateRows = Array.isArray(data) ? data : [];
+      mvHistoryDateFetchedAt = Date.now();
+      mvApplyHistoryDateOptions();
+      return mvCloudHistoryDateRows;
+    })();
+    try { return await mvHistoryDateFetchPromise; }
+    finally { mvHistoryDateFetchPromise = null; }
+  }
+  window.mvRefreshHistoryDateOptions = mvRefreshHistoryDateOptions;
+
+  // The base renderer rebuilds the date selector from SQLite; merge the
+  // already-fetched compact cloud date list back without another network read.
+  if (typeof mvLoadHistory === 'function' && !window.__mvCloudDatesLoadWrapped) {
+    window.__mvCloudDatesLoadWrapped = true;
+    const previousMvLoadHistory = mvLoadHistory;
+    mvLoadHistory = function(...args) {
+      const result = previousMvLoadHistory.apply(this,args);
+      if (mvCloudHistoryDateRows.length) mvApplyHistoryDateOptions(false);
+      return result;
+    };
+    window.mvLoadHistory = mvLoadHistory;
   }
 
   function mvHistoryVersionMs(row) {
@@ -1060,7 +1148,7 @@
     const cloudIds = new Set((cloudRows || []).map(x => String(x.id)));
     const missing = (localRows || []).filter(x => !cloudIds.has(String(x.id)));
     if (!missing.length) return { deleted: 0, pendingDeletes: 0 };
-    const ownerId = String(v95AccessProfile?.owner_id||v95Session?.user?.id||'');
+    const ownerId = String(mvGetAccessOwnerId()||'');
     const ids = missing.map(x => String(x.id));
     const tombstones = new Map();
     for (let i = 0; i < ids.length; i += 100) {
@@ -1101,7 +1189,7 @@
       .map(r => String(r.customer_code || '').trim()).filter(Boolean))];
     if (!customerCodes.length) return { refreshed: 0, deleted: 0, skippedPending: 0 };
 
-    const ownerId = String(v95AccessProfile?.owner_id||v95Session?.user?.id||'');
+    const ownerId = String(mvGetAccessOwnerId()||'');
     const remoteRows = [];
     for (let i = 0; i < customerCodes.length; i += 60) {
       const { data, error } = await v95Client.from('assignments').select('*')
@@ -1148,10 +1236,63 @@
   async function mvSyncHistoryAcrossDevices(options = {}) {
     if (mvCloudHistorySyncPromise) return mvCloudHistorySyncPromise;
     if (!db) throw new Error('Database lokal belum siap.');
+
+    // Offline Mode only imports the one selected date into SQLite. It never
+    // publishes, deletes cloud rows, or refreshes assignment data automatically.
+    if (window.CDS_V95_OFFLINE_MODE) {
+      if (typeof window.v95WithManualOfflineRead !== 'function') {
+        throw new Error('Layanan baca manual Mode Offline belum siap. Muat ulang aplikasi.');
+      }
+      mvCloudHistorySyncPromise = (async()=>{
+        try {
+          return await window.v95WithManualOfflineRead(async()=>{
+            const ownerId = mvGetAccessOwnerId();
+            if (!v95Client || !ownerId || !v95Session?.user?.id) throw new Error('Sesi akun lokal belum siap untuk membaca riwayat Turso.');
+            try { await mvRefreshHistoryDateOptions(false); }
+            catch (dateError) { console.warn('Daftar tanggal cloud belum dapat diperbarui:',dateError.message||dateError); }
+            const selectedBefore = document.getElementById('mvHistoryDate')?.value || '';
+            let targetDate = String(options.publishDate || selectedBefore || '').trim();
+            if (options.preferLatest || !targetDate) {
+              const remoteLatest = await mvFetchLatestCloudHistoryDate();
+              const localLatest = String(rows('SELECT MAX(process_date) AS d FROM move_route_history')[0]?.d || '');
+              targetDate = [remoteLatest,localLatest].filter(Boolean).sort().at(-1) || '';
+            }
+            if (!targetDate) {
+              const status = document.getElementById('mvStatus');
+              if (status) status.textContent = 'Mode Offline · belum ada riwayat pada cloud maupun database lokal.';
+              return {date:'',cloudRows:0,changed:0,published:0,assignments:0,offline:true};
+            }
+            const cloudRows = await mvFetchCloudHistoryRows(targetDate);
+            const localBefore = rows('SELECT id,process_date,created_at,customer_code,target_da,target_route,target_week,result_json FROM move_route_history WHERE process_date=? ORDER BY id',[targetDate]);
+            const tombstones = await mvResolveCloudTombstones(targetDate,cloudRows,localBefore);
+            const reconcile = await mvReconcileCloudHistoryRows(cloudRows);
+            const cacheChanged = !!(reconcile.changed || reconcile.clearedStaleQueue || reconcile.idCollisions || tombstones.deleted);
+            if (cacheChanged) {
+              if (typeof window.v95FlushCloudMirrorPersist === 'function') await window.v95FlushCloudMirrorPersist(true);
+              else if (typeof persist === 'function') await persist();
+            }
+            const dateEl = document.getElementById('mvHistoryDate');
+            if (dateEl) { mvSelectedHistory = targetDate; dateEl.value = targetDate; }
+            mvApplyHistoryDateOptions(false);
+            if (typeof mvLoadHistory === 'function') mvLoadHistory();
+            if (typeof mvShowHistory === 'function') mvShowHistory();
+            const status = document.getElementById('mvStatus');
+            if (status) status.textContent = 'Mode Offline · riwayat '+targetDate+' dimuat dari Turso ke SQLite lokal · '+cloudRows.length+' baris. Perubahan lokal tidak dikirim.';
+            return {
+              date:targetDate,cloudRows:cloudRows.length,changed:reconcile.changed,
+              published:0,assignments:0,offline:true,tombstones:tombstones.deleted||0,
+              keptNewerLocal:reconcile.keptNewerLocal||0
+            };
+          });
+        } finally { mvCloudHistorySyncPromise = null; }
+      })();
+      return mvCloudHistorySyncPromise;
+    }
+
     if (!v95Client || !v95CloudReady || !v95Session?.user?.id) throw new Error('Turso belum tersambung. Login kembali dan pastikan status Online.');
 
     mvCloudHistorySyncPromise = (async () => {
-      const ownerId = String(v95AccessProfile?.owner_id||v95Session.user.id);
+      const ownerId = String(mvGetAccessOwnerId());
       const selectedBefore = document.getElementById('mvHistoryDate')?.value || '';
       let targetDate = String(options.publishDate || selectedBefore || '').trim();
       if (options.preferLatest || !targetDate) {
@@ -1283,7 +1424,7 @@
           v95ScheduleCloudMirrorPersist(1200);
         } else {
           const { data, error } = await v95Client.from('move_route_history')
-            .select(mvHistoryColumns.join(',')).eq('owner_id',(v95AccessProfile?.owner_id||v95Session.user.id)).eq('id',id).maybeSingle();
+            .select(mvHistoryColumns.join(',')).eq('owner_id',(mvGetAccessOwnerId())).eq('id',id).maybeSingle();
           if (error) throw new Error('Sinkronisasi riwayat '+id+': '+error.message);
           if (data) {
             await mvReconcileCloudHistoryRows([data]);
@@ -1306,7 +1447,7 @@
       const local = rows('SELECT * FROM assignments WHERE assignment_id=?',[id])[0];
       const pending = rows("SELECT op FROM _v95_change_queue WHERE table_name='assignments' AND pk_json=? LIMIT 1",[JSON.stringify(id)])[0];
       const { data, error } = await v95Client.from('assignments').select('*')
-        .eq('owner_id',(v95AccessProfile?.owner_id||v95Session.user.id)).eq('assignment_id',id).maybeSingle();
+        .eq('owner_id',(mvGetAccessOwnerId())).eq('assignment_id',id).maybeSingle();
       if (error) throw new Error('Sinkronisasi assignment '+id+': '+error.message);
       const cols = rows('PRAGMA table_info("assignments")').map(x=>x.name);
       const same = local && data && cols.every(c => String(local[c] ?? '') === String(data[c] ?? ''));
@@ -1330,6 +1471,12 @@
     const mvProcessBeforeCloudHistory = mvProcess;
     mvProcess = async function (...args) {
       await mvProcessBeforeCloudHistory.apply(this,args);
+      if (window.CDS_V95_OFFLINE_MODE) {
+        if (typeof toast === 'function') toast('Riwayat disimpan di SQLite lokal. Tekan Sinkronkan saat koneksi tersedia untuk mengirim perubahan.');
+        const status = document.getElementById('mvStatus');
+        if (status) status.textContent = 'Mode Offline · riwayat tersimpan lokal. Belum dikirim ke Turso.';
+        return;
+      }
       try {
         await mvSyncHistoryAcrossDevices({publishDate:typeof mvToday==='function'?mvToday():'',preferLatest:true});
         if (typeof toast === 'function') toast('Riwayat tanggal ini tersinkron ke Turso. Perangkat lain menerima perubahan melalui polling saat aplikasi aktif.');
@@ -1352,8 +1499,10 @@
       reloadHistoryButton.textContent = 'Memuat tanggal ini…';
       try {
         const date = document.getElementById('mvHistoryDate')?.value || '';
-        const result = await mvSyncHistoryAcrossDevices({publishDate:date,preferLatest:!date,skipAssignments:false});
-        if (typeof toast === 'function') toast(`Sinkron tanggal ${result.date} selesai · ${result.cloudRows} riwayat · ${result.changed} diperbarui.`);
+        const result = await mvSyncHistoryAcrossDevices({publishDate:date,preferLatest:!date,skipAssignments:!!window.CDS_V95_OFFLINE_MODE});
+        if (typeof toast === 'function') toast(result.offline
+          ? `Riwayat tanggal ${result.date} dimuat ke SQLite lokal · ${result.cloudRows} baris. Tidak ada data yang dikirim.`
+          : `Sinkron tanggal ${result.date} selesai · ${result.cloudRows} riwayat · ${result.changed} diperbarui.`);
       } catch (e) {
         const status = document.getElementById('mvStatus');
         if (status) status.textContent = 'Sinkronisasi gagal: ' + (e.message || e);
@@ -1365,17 +1514,38 @@
     };
   }
 
-  // Opening the module refreshes only the latest selected day, not the whole table.
+  const mvDateSelect=document.getElementById('mvHistoryDate');
+  if(mvDateSelect&&!mvDateSelect.dataset.v95CloudHistoryDateBound){
+    mvDateSelect.dataset.v95CloudHistoryDateBound='1';
+    mvDateSelect.addEventListener('change',()=>{
+      const date=String(mvDateSelect.value||'').trim();
+      if(!date)return;
+      mvSyncHistoryAcrossDevices({publishDate:date,preferLatest:false,skipAssignments:!!window.CDS_V95_OFFLINE_MODE})
+        .catch(error=>{
+          const status=document.getElementById('mvStatus');
+          if(status)status.textContent='Memuat riwayat tanggal '+date+' tertunda: '+(error.message||error);
+        });
+    });
+  }
+
+  // Opening the module fetches only a grouped date summary and the latest selected day online.
   let mvLastPageCloudRefreshAt = 0;
   const setPageBeforeMoveRouteCloud = window.setPage;
   if (typeof setPageBeforeMoveRouteCloud === 'function' && !window.__mvRouteCloudSetPageWrapped) {
     window.__mvRouteCloudSetPageWrapped = true;
     window.setPage = function(page,...args) {
       const result = setPageBeforeMoveRouteCloud.apply(this,[page,...args]);
-      if (page === 'moveRoutePage' && Date.now()-mvLastPageCloudRefreshAt > 30000) {
+      if (page === 'moveRoutePage' && !window.CDS_V95_OFFLINE_MODE && Date.now()-mvLastPageCloudRefreshAt > 30000) {
         mvLastPageCloudRefreshAt = Date.now();
-        setTimeout(() => mvSyncHistoryAcrossDevices({publishDate:document.getElementById('mvHistoryDate')?.value||'',preferLatest:true,skipAssignments:false})
-          .catch(e => { const status=document.getElementById('mvStatus'); if(status)status.textContent='Sinkronisasi tanggal terbaru tertunda: '+(e.message||e); }),150);
+        setTimeout(async()=>{
+          try {
+            await mvRefreshHistoryDateOptions(true);
+            await mvSyncHistoryAcrossDevices({publishDate:document.getElementById('mvHistoryDate')?.value||'',preferLatest:true,skipAssignments:false});
+          } catch(e) {
+            const status=document.getElementById('mvStatus');
+            if(status)status.textContent='Sinkronisasi riwayat tanggal terbaru tertunda: '+(e.message||e);
+          }
+        },150);
       }
       return result;
     };

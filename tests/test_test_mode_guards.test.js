@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const source = fs.readFileSync('v95-integration-mymaps-lazy-open-filters-fix-20261205.js', 'utf8');
+const photoSource = fs.readFileSync('v95-integration-photo-editor-moveroute-20261207.js', 'utf8');
 const startMarker = '// Block additional browser networking APIs that bypass fetch/XHR.';
 const endMarker = "    const wall=document.getElementById('v95AuthWall')";
 const start = source.indexOf(startMarker);
@@ -115,4 +116,17 @@ test('offline manual sync and update permit only bounded explicit Worker routes'
   assert.ok(source.includes("Object.prototype.hasOwnProperty.call(V95_TABLES,searchRouteMatch[1])"));
   assert.ok(source.includes("if(!v95TursoCacheVerified(v95Session))throw new Error"));
   assert.ok(source.includes("v95RunBackgroundSync=async function(){if(offlineModeActive)return"));
+  assert.ok(source.includes("syncButton.onclick=async()=>"));
+  assert.ok(source.includes("refreshButton.onclick=()=>v95RefreshCloudDatabase()"));
+  assert.ok(source.includes("window.v95WithManualOfflineRead=async function(readTask)"));
+  assert.ok(source.includes("window.v95FetchMoveRouteHistoryDates=async function()"));
+  assert.ok(source.includes("workerPath==='/v1/data/move_route_history/dates'"));
+  assert.ok(source.includes("window.mvRefreshHistoryDateOptions(true)"));
+  assert.equal(photoSource.includes("v95AccessProfile"), false);
+  assert.ok(photoSource.includes("function mvGetAccessOwnerId()"));
+  assert.ok(photoSource.includes("window.CDS_V95_OFFLINE_MODE"));
+  assert.ok(photoSource.includes("window.v95WithManualOfflineRead"));
+  assert.ok(photoSource.includes("mvRefreshHistoryDateOptions"));
+  assert.ok(photoSource.includes("mvDateSelect.addEventListener('change'"));
+  assert.ok(photoSource.includes("published:0,assignments:0,offline:true"));
 });

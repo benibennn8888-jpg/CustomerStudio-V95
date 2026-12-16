@@ -7,6 +7,7 @@ on:
     paths:
       - "v95-integration.js"
       - "v95-integration-mymaps-lazy-open-filters-fix-20261205.js"
+      - "v95-integration-photo-editor-moveroute-20261207.js"
       - "index.html"
       - "worker/src/**"
       - "worker/sql/**"
@@ -39,6 +40,9 @@ jobs:
 
       - name: Check active integration script syntax
         run: node --check v95-integration-mymaps-lazy-open-filters-fix-20261205.js
+
+      - name: Check Move Route and photo add-on syntax
+        run: node --check v95-integration-photo-editor-moveroute-20261207.js
 
       - name: Check inline JavaScript in index.html
         run: |
