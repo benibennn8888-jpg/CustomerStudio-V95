@@ -1752,9 +1752,14 @@ async function v95StartDeveloperMode(){
     const backupInfo=document.querySelector('#openDbBtn')?.closest('.card')?.querySelector('p');if(backupInfo)backupInfo.textContent='Mode Uji Coba menggunakan salinan sementara. Backup dan pemulihan dinonaktifkan agar database lokal utama tetap aman.';
     if(open)open.disabled=true;
     const button=document.getElementById('v95DeveloperModeButton');if(button)button.textContent='Keluar Mode Uji';
+    if(typeof afterOpen==='function')afterOpen();
+    // afterOpen enables normal export controls; re-disable them after UI setup
+    // so test mode cannot present a misleading persistent-backup workflow.
     const backup=document.getElementById('backupBtn');if(backup)backup.disabled=true;
     const restoreMain=document.getElementById('restoreBtn');if(restoreMain)restoreMain.disabled=true;
-    if(typeof afterOpen==='function')afterOpen();
+    const sync=document.getElementById('v95SyncNow');if(sync)sync.disabled=true;
+    const refresh=document.getElementById('v95RefreshData');if(refresh)refresh.disabled=true;
+    const signOut=document.getElementById('v95SignOut');if(signOut)signOut.disabled=true;
     return {developer:true,test:true,temporary:true,localOnly:true};
   }catch(error){
     try{db?.close()}catch(_){}db=null;
