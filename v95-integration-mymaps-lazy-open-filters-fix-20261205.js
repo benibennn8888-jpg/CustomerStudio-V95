@@ -6267,8 +6267,13 @@ init();
     offlinePushInProgress=true;
     try{
       const result=await originalSyncAll.apply(this,arguments);
+      // Keep the offline push gate open while posting only the two survey
+      // tables through their tenant-scoped bulk-upsert endpoints.
+      const surveySync=typeof window.v95FieldSyncOfflineSurveyQueue==='function'
+        ?await window.v95FieldSyncOfflineSurveyQueue():{synced:0,pending:0};
       const pending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
-      v95SetCloudStatus('Mode Offline · sinkronisasi lokal selesai · '+pending.toLocaleString('id-ID')+' perubahan masih menunggu.',pending===0);
+      const surveyPending=Number(surveySync.pending||0);
+      v95SetCloudStatus('Mode Offline · sinkronisasi selesai · '+pending.toLocaleString('id-ID')+' perubahan database dan '+surveyPending.toLocaleString('id-ID')+' survey masih menunggu.',pending===0&&surveyPending===0);
       return result;
     }catch(error){
       v95SetCloudStatus('Mode Offline · sinkronisasi tertunda · '+(error.message||String(error)),false);
@@ -6508,5 +6513,361 @@ init();
   };
   const card=backupButton?.closest('.card');
   if(card){const note=card.querySelector('p');if(note)note.textContent='Backup berisi database SQLite aktif dan dapat dipulihkan ke browser ini. Foto yang tersimpan di Google Drive tidak termasuk file database.';}
+})();
+
+
+
+/* V95 Input Survey offline-first storage.
+   Survey entry rows are held in the same local SQLite/IndexedDB database as the
+   customer cache. They are pushed through the existing Worker bulk-upsert
+   routes only from the explicit Sync action. Photo bytes remain Google Drive
+   assets and are deliberately unavailable while offline. */
+(function v95InstallInputSurveyOffline(){
+  'use strict';
+  const TABLE='v95_offline_survey_entries';
+  const TEST=()=>!!window.CDS_V95_TEST_MODE;
+  const OFFLINE=()=>!!window.CDS_V95_OFFLINE_MODE||TEST();
+  const originalSave=typeof v95FieldSaveSurvey==='function'?v95FieldSaveSurvey:null;
+  const originalLoadToday=typeof v95FieldLoadTodayEntry==='function'?v95FieldLoadTodayEntry:null;
+  const originalLoadStatus=typeof v95FieldLoadSurveyStatusMap==='function'?v95FieldLoadSurveyStatusMap:null;
+  const originalRefreshCustomers=typeof v95FieldRefreshCustomers==='function'?v95FieldRefreshCustomers:null;
+  const originalOpenPage=typeof v95FieldOpenPage==='function'?v95FieldOpenPage:null;
+  const originalChooseCustomer=typeof v95FieldChooseCustomer==='function'?v95FieldChooseCustomer:null;
+
+  function ensureStore(){
+    if(!db)throw new Error('Database SQLite lokal belum siap.');
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS '+TABLE+' ('+
+      'owner_id TEXT NOT NULL,'+
+      'customer_code TEXT NOT NULL,'+
+      'survey_date TEXT NOT NULL,'+
+      'store_category TEXT NOT NULL,'+
+      'road_type TEXT NOT NULL,'+
+      'location_type TEXT NOT NULL,'+
+      'number_code TEXT NOT NULL,'+
+      'store_problem_reason TEXT,'+
+      'survey_lat REAL,'+
+      'survey_lon REAL,'+
+      'gps_accuracy_m REAL,'+
+      'gps_captured_at TEXT,'+
+      'updated_at TEXT NOT NULL,'+
+      'sync_status INTEGER NOT NULL DEFAULT 0,'+
+      'PRIMARY KEY(owner_id,customer_code,survey_date))'
+    );
+    db.exec('CREATE INDEX IF NOT EXISTS idx_v95_offline_survey_date ON '+TABLE+'(owner_id,survey_date)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_v95_offline_survey_customer ON '+TABLE+'(owner_id,customer_code,survey_date)');
+  }
+  function ownerId(){
+    const value=String(
+      (typeof v95DataOwnerId==='function'?v95DataOwnerId():'')||
+      window.CDS_V95_OFFLINE_PROFILE?.owner_id||
+      v95Session?.user?.id||(TEST()?'__V95_TEMPORARY_TEST__':'')
+    ).trim();
+    if(!value)throw new Error('Pemilik data survey tidak ditemukan. Masuk kembali dengan akun yang benar.');
+    return value;
+  }
+  function readLocal(code,date){
+    ensureStore();
+    return rows('SELECT * FROM '+TABLE+' WHERE owner_id=? AND customer_code=? AND survey_date=?',[ownerId(),String(code),String(date)])[0]||null;
+  }
+  function writeLocal(data,status){
+    ensureStore();
+    const uid=ownerId(),now=new Date().toISOString();
+    const sql='INSERT INTO '+TABLE+'(owner_id,customer_code,survey_date,store_category,road_type,location_type,number_code,store_problem_reason,survey_lat,survey_lon,gps_accuracy_m,gps_captured_at,updated_at,sync_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) '+
+      'ON CONFLICT(owner_id,customer_code,survey_date) DO UPDATE SET '+
+      'store_category=excluded.store_category,road_type=excluded.road_type,location_type=excluded.location_type,number_code=excluded.number_code,store_problem_reason=excluded.store_problem_reason,survey_lat=excluded.survey_lat,survey_lon=excluded.survey_lon,gps_accuracy_m=excluded.gps_accuracy_m,gps_captured_at=excluded.gps_captured_at,updated_at=excluded.updated_at,sync_status=excluded.sync_status';
+    const stmt=db.prepare(sql);
+    try{
+      stmt.run([
+        uid,String(data.customer_code),String(data.survey_date),
+        String(data.store_category||''),String(data.road_type||''),String(data.location_type||''),
+        String(data.number_code||''),data.store_problem_reason||null,
+        data.survey_lat==null?null:Number(data.survey_lat),
+        data.survey_lon==null?null:Number(data.survey_lon),
+        data.gps_accuracy_m==null?null:Number(data.gps_accuracy_m),
+        data.gps_captured_at||null,now,Number(status)
+      ]);
+    }finally{stmt.free();}
+    return readLocal(data.customer_code,data.survey_date);
+  }
+  async function persistLocal(){
+    if(!TEST()&&typeof persist==='function')await persist();
+  }
+  function buildHistoryNote(data){
+    const gps=data.survey_lat!==null&&data.survey_lat!==undefined?'; GPS: '+data.survey_lat+','+data.survey_lon:'';
+    const problem=data.store_problem_reason?'; Toko bermasalah: '+data.store_problem_reason:'';
+    return 'Kategori toko: '+data.store_category+'; Tipe jalan: '+data.road_type+'; Lokasi: '+data.location_type+'; Angka: '+data.number_code+problem+gps;
+  }
+  function applyEntry(data){
+    if(!data)return false;
+    const set=(id,value)=>{const el=document.getElementById(id);if(el)el.value=value==null?'':String(value);};
+    set('v95FieldStoreCategory',data.store_category);
+    set('v95FieldRoadType',data.road_type);
+    set('v95FieldLocation',data.location_type);
+    set('v95FieldNumberCode',data.number_code);
+    set('v95FieldProblemReason',data.store_problem_reason);
+    if(data.survey_lat!=null&&data.survey_lon!=null){
+      v95FieldSurveyGps={lat:Number(data.survey_lat),lon:Number(data.survey_lon),accuracy:Number(data.gps_accuracy_m||0),capturedAt:data.gps_captured_at||data.updated_at||''};
+      const status=document.getElementById('v95FieldSurveyGpsStatus');
+      if(status)status.textContent='GPS survey tersimpan: '+v95FieldSurveyGps.lat.toFixed(6)+', '+v95FieldSurveyGps.lon.toFixed(6)+' · akurasi ±'+Math.round(v95FieldSurveyGps.accuracy)+' m';
+    }else{
+      v95FieldSurveyGps=null;
+      const status=document.getElementById('v95FieldSurveyGpsStatus');
+      if(status)status.textContent='GPS belum diambil untuk survey ini.';
+    }
+    v95FieldRememberLastUsedValues();
+    v95FieldSavedSignature=v95FieldSurveySignature();
+    v95FieldSetPhotoCardsEnabled(false);
+    v95FieldSetStatus('Data survey tanggal ini sudah tersimpan di database lokal. Foto Google Drive memerlukan Mode Online.');
+    return true;
+  }
+  function localLatestByCustomer(){
+    ensureStore();
+    return rows('SELECT customer_code,MAX(survey_date) AS survey_date FROM '+TABLE+' WHERE owner_id=? GROUP BY customer_code',[ownerId()]);
+  }
+  function mergeLocalSurveyStatus(){
+    if(!db)return false;
+    try{
+      const local=localLatestByCustomer();
+      if(!(v95FieldSurveyStatusByCustomer instanceof Map))v95FieldSurveyStatusByCustomer=new Map();
+      for(const row of local){
+        const code=String(row.customer_code||''),date=v95SurveyParseDate(row.survey_date);
+        if(!code||!date)continue;
+        const prior=v95FieldSurveyStatusByCustomer.get(code)||'';
+        if(!prior||date>prior)v95FieldSurveyStatusByCustomer.set(code,date);
+      }
+      v95FieldSurveyStatusLoaded=true;
+      v95FieldSurveyStatusUpdatedAt=Date.now();
+      if(!TEST()&&typeof v95FieldPersistSurveyStatusCache==='function')v95FieldPersistSurveyStatusCache();
+      if(typeof v95FieldSurveyStatusPaintState==='function')v95FieldSurveyStatusPaintState();
+      return true;
+    }catch(error){
+      console.warn('Status survey lokal:',error.message||error);
+      return false;
+    }
+  }
+  function pendingCount(){
+    try{return Number(rows('SELECT COUNT(*) AS n FROM '+TABLE+' WHERE owner_id=? AND sync_status=0',[ownerId()])[0]?.n||0);}
+    catch(_){return 0;}
+  }
+
+  window.v95FieldSyncOfflineSurveyQueue=async function(){
+    if(TEST())throw new Error('Mode Uji Lokal tidak diizinkan mengirim data survey ke cloud.');
+    if(navigator.onLine===false)throw new Error('Tidak ada koneksi internet. Hasil survey tetap tersimpan lokal dan belum disinkronkan.');
+    if(!db||!v95Client||!v95Session)throw new Error('Sesi akun untuk sinkronisasi survey belum siap.');
+    const uid=ownerId();
+    ensureStore();
+    const queued=rows('SELECT * FROM '+TABLE+' WHERE owner_id=? AND sync_status=0 ORDER BY updated_at,customer_code,survey_date',[uid]);
+    if(!queued.length)return {synced:0,pending:0};
+    let synced=0;
+    for(let offset=0;offset<queued.length;offset+=100){
+      const batch=queued.slice(offset,offset+100);
+      const entries=batch.map(x=>({
+        owner_id:uid,customer_code:String(x.customer_code),survey_date:String(x.survey_date),
+        store_category:x.store_category,road_type:x.road_type,location_type:x.location_type,
+        number_code:String(x.number_code),store_problem_reason:x.store_problem_reason||null,
+        survey_lat:x.survey_lat==null?null:Number(x.survey_lat),
+        survey_lon:x.survey_lon==null?null:Number(x.survey_lon),
+        gps_accuracy_m:x.gps_accuracy_m==null?null:Number(x.gps_accuracy_m),
+        gps_captured_at:x.gps_captured_at||null,updated_at:x.updated_at
+      }));
+      const entryResult=await v95Client.from('customer_survey_entries').upsert(entries,{onConflict:'owner_id,customer_code,survey_date'});
+      if(entryResult.error)throw new Error('Sinkronisasi hasil Input Survey gagal: '+entryResult.error.message);
+      const history=batch.map(x=>({
+        owner_id:uid,customer_code:String(x.customer_code),survey_date:String(x.survey_date),
+        survey_source:'Input Survey Android',notes:buildHistoryNote(x),source_file:null,updated_at:x.updated_at
+      }));
+      const historyResult=await v95Client.from('customer_survey_history').upsert(history,{onConflict:'owner_id,customer_code,survey_date'});
+      if(historyResult.error)throw new Error('Hasil Input Survey terkirim, tetapi riwayat tanggal gagal disinkronkan: '+historyResult.error.message);
+      db.run('BEGIN');
+      try{
+        for(const x of batch){
+          db.run('UPDATE '+TABLE+' SET sync_status=1 WHERE owner_id=? AND customer_code=? AND survey_date=?',[uid,x.customer_code,x.survey_date]);
+        }
+        db.run('COMMIT');
+      }catch(error){try{db.run('ROLLBACK')}catch(_){}throw error;}
+      synced+=batch.length;
+      await persistLocal();
+    }
+    const remaining=pendingCount();
+    const msg='Survey lokal tersinkron: '+synced.toLocaleString('id-ID')+' record'+(remaining?' · '+remaining.toLocaleString('id-ID')+' masih menunggu.':' · antrean kosong.');
+    if(typeof v95SetCloudStatus==='function')v95SetCloudStatus('Mode '+(window.CDS_V95_OFFLINE_MODE?'Offline':'Online')+' · '+msg,true);
+    if(typeof v95FieldSetStatus==='function'&&document.getElementById('v95FieldSurveySaveStatus'))v95FieldSetStatus(msg);
+    if(typeof toast==='function')toast(msg);
+    return {synced,pending:remaining};
+  };
+
+  if(typeof originalLoadToday==='function'){
+    v95FieldLoadTodayEntry=async function(){
+      if(!v95FieldSelectedCustomer)return;
+      const date=document.getElementById('v95FieldSurveyDate')?.value||'';
+      const local=readLocal(v95FieldSelectedCustomer.customer_code,date);
+      if(local&&(OFFLINE()||Number(local.sync_status)===0)){
+        applyEntry(local);
+        return;
+      }
+      if(OFFLINE()){
+        v95FieldSavedSignature='';
+        v95FieldSetPhotoCardsEnabled(false);
+        v95FieldSetStatus('Belum ada hasil survey tersimpan untuk customer dan tanggal ini. Isi formulir lalu tekan Simpan Data Survey.');
+        return;
+      }
+      await originalLoadToday();
+      if(v95FieldSavedSignature===v95FieldSurveySignature()){
+        try{
+          const data=v95FieldValidateSurvey();
+          writeLocal(data,1);
+          await persistLocal();
+        }catch(error){console.warn('Cache lokal hasil survey:',error.message||error);}
+      }
+    };
+  }
+
+  if(typeof originalLoadStatus==='function'){
+    v95FieldLoadSurveyStatusMap=async function(force=false){
+      if(OFFLINE()){
+        if(TEST())v95FieldSurveyStatusByCustomer=new Map();
+        else{try{v95FieldRestoreSurveyStatusCache();}catch(_){}}
+        const ok=mergeLocalSurveyStatus();
+        return ok||!!v95FieldSurveyStatusLoaded;
+      }
+      const result=await originalLoadStatus(force);
+      mergeLocalSurveyStatus();
+      return result;
+    };
+  }
+
+  if(typeof originalRefreshCustomers==='function'){
+    v95FieldRefreshCustomers=async function(){
+      if(OFFLINE()&&db){
+        const ready=v95CloudReady;
+        v95CloudReady=true;
+        try{return await originalRefreshCustomers.apply(this,arguments);}
+        finally{v95CloudReady=ready;}
+      }
+      return originalRefreshCustomers.apply(this,arguments);
+    };
+  }
+
+  if(typeof originalOpenPage==='function'){
+    v95FieldOpenPage=function(){
+      if(OFFLINE()&&db){
+        ensureStore();
+        v95FieldRefreshCustomers().catch(error=>console.warn('Refresh customer Input Survey lokal:',error.message||error));
+        return;
+      }
+      return originalOpenPage.apply(this,arguments);
+    };
+  }
+
+  if(typeof originalChooseCustomer==='function'){
+    v95FieldChooseCustomer=async function(code){
+      if(!OFFLINE())return originalChooseCustomer.apply(this,arguments);
+      const selected=v95FieldActiveCustomers.find(x=>x.customer_code===String(code));
+      if(!selected)return;
+      ensureStore();
+      v95FieldSelectedCustomer=selected;
+      v95FieldSavedSignature='';
+      v95FieldSurveyGps=null;
+      const gpsStatus=document.getElementById('v95FieldSurveyGpsStatus');
+      if(gpsStatus)gpsStatus.textContent='Belum diambil. Gunakan GPS HP Android saat berada di lokasi toko.';
+      const search=document.getElementById('v95FieldSurveySearch');
+      if(search)search.value=selected.customer_code+' - '+selected.customer_label;
+      const suggestions=document.getElementById('v95FieldSurveyCustomerResults');
+      if(suggestions)suggestions.innerHTML='';
+      const badge=document.getElementById('v95FieldSurveySelected');
+      if(badge)badge.innerHTML='<b>'+v95Esc(selected.customer_code)+' · '+v95Esc(selected.customer_label)+'</b><span>'+v95Esc(selected.depo||'-')+' · '+v95Esc(selected.divisi||'-')+'</span><span>'+v95Esc(selected.kecamatan||'-')+' · '+v95Esc(selected.kelurahan||'-')+'</span>'+(selected.lat!==null&&selected.lon!==null?'<span>GPS toko: '+selected.lat.toFixed(6)+', '+selected.lon.toFixed(6)+'</span>':'<span>Koordinat toko belum tersedia pada database.</span>');
+      const form=document.getElementById('v95FieldSurveyFormPanel');
+      const photos=document.getElementById('v95FieldSurveyPhotosPanel');
+      if(form)form.hidden=false;
+      if(photos)photos.hidden=false;
+      v95FieldApplyLastUsedValues();
+      document.getElementById('v95FieldSurveyDate').value=v95FieldLocalToday();
+      v95FieldSetStatus('Mode Offline: isi data survey. Data akan disimpan di database lokal perangkat ini.');
+      v95FieldRenderPhotoCardShell();
+      v95FieldClearPhotoUrls();
+      v95FieldSetPhotoCardsEnabled(false);
+      const photoStatus=document.getElementById('v95FieldSurveyPhotoStatus');
+      if(photoStatus)photoStatus.textContent='Upload foto KTP/NPWP dan foto toko memerlukan Mode Online karena file disimpan ke Google Drive.';
+      await v95FieldLoadTodayEntry();
+    };
+  }
+
+  if(originalSave){
+    v95FieldSaveSurvey=async function(){
+      const button=document.getElementById('v95FieldSurveySave');
+      let data;
+      try{
+        data=v95FieldValidateSurvey();
+        if(button){button.disabled=true;button.textContent='Menyimpan lokal…';}
+        const localOnly=OFFLINE()||navigator.onLine===false;
+        if(localOnly){
+          writeLocal(data,TEST()?2:0);
+          await persistLocal();
+          v95FieldRememberLastUsedValues();
+          v95FieldSavedSignature=v95FieldSurveySignature();
+          v95FieldSetPhotoCardsEnabled(false);
+          const photoNote=document.getElementById('v95FieldSurveyPhotoStatus');
+          if(photoNote)photoNote.textContent='Upload foto KTP/NPWP dan foto toko memerlukan Mode Online karena file disimpan ke Google Drive.';
+          const pending=TEST()?0:pendingCount();
+          v95FieldSetStatus(TEST()
+            ?'Mode Uji Sementara: survey tersimpan di memori sementara dan tidak akan disimpan setelah aplikasi ditutup.'
+            :'Survey tersimpan di SQLite/IndexedDB lokal · '+pending.toLocaleString('id-ID')+' record menunggu sinkronisasi. Foto Google Drive menyusul saat Online.');
+          v95FieldSetSurveyStatusForCustomer(data.customer_code,data.survey_date);
+          const info=document.getElementById('v95FieldSurveySearchInfo');
+          if(info&&!TEST())info.textContent=String(info.textContent||'')+' · Antrean survey lokal: '+pending.toLocaleString('id-ID')+' menunggu sinkronisasi.';
+          if(typeof toast==='function')toast('Data survey tersimpan lokal.');
+          return;
+        }
+        if(!v95CloudReady||!v95Session||!v95Client)throw new Error('Koneksi cloud belum siap. Aktifkan Mode Offline untuk menyimpan data secara lokal.');
+        const record={owner_id:ownerId(),...data,updated_at:new Date().toISOString()};
+        const entryResult=await v95Client.from('customer_survey_entries').upsert(record,{onConflict:'owner_id,customer_code,survey_date'});
+        if(entryResult.error)throw new Error(entryResult.error.message);
+        await v95UpsertSurveyRecord(data.customer_code,data.survey_date,'Input Survey Android',buildHistoryNote(data),'');
+        writeLocal(data,1);
+        await persistLocal();
+        v95FieldRememberLastUsedValues();
+        v95FieldSavedSignature=v95FieldSurveySignature();
+        v95FieldSetPhotoCardsEnabled(true);
+        v95FieldSetStatus('Survey tersimpan di cloud dan cache lokal · '+v95DateDisplay(data.survey_date)+'. Foto dapat diunggah sekarang.');
+        v95FieldSetSurveyStatusForCustomer(data.customer_code,data.survey_date);
+        v95DashboardCache.at=0;
+        if(typeof toast==='function')toast('Data survey tersimpan.');
+      }catch(error){
+        if(data&&db){
+          try{
+            writeLocal(data,TEST()?2:0);
+            await persistLocal();
+            v95FieldSavedSignature=v95FieldSurveySignature();
+            v95FieldSetPhotoCardsEnabled(false);
+            const pending=TEST()?0:pendingCount();
+            v95FieldSetStatus('Cloud belum berhasil menyimpan. Data aman di SQLite/IndexedDB lokal · '+pending.toLocaleString('id-ID')+' menunggu sinkronisasi. '+(error.message||error),true);
+            if(typeof toast==='function')toast('Survey disimpan lokal; sinkronkan saat cloud tersedia.');
+            return;
+          }catch(localError){console.error('Fallback simpan survey lokal:',localError);}
+        }
+        v95FieldSetStatus(error.message||String(error),true);
+        alert('Penyimpanan data survey gagal: '+(error.message||error));
+      }finally{
+        if(button){button.disabled=false;button.textContent='Simpan Data Survey';}
+      }
+    };
+  }
+
+  if(typeof v95SyncAllPendingChanges==='function'){
+    const previousSyncAll=v95SyncAllPendingChanges;
+    v95SyncAllPendingChanges=async function(){
+      if(!window.CDS_V95_OFFLINE_MODE){
+        const result=await previousSyncAll.apply(this,arguments);
+        if(!TEST())await window.v95FieldSyncOfflineSurveyQueue();
+        return result;
+      }
+      return previousSyncAll.apply(this,arguments);
+    };
+    window.v95SyncAllPendingChanges=v95SyncAllPendingChanges;
+  }
+  window.v95FieldOfflineSurveyPendingCount=pendingCount;
+  const footer=document.querySelector('#inputSurveyPage .v95-field-survey-footer span');
+  if(footer)footer.textContent='Hasil Input Survey disimpan di SQLite lokal saat Offline dan masuk antrean Sinkronkan. Foto KTP/NPWP dan foto toko disimpan ke Google Drive saat Online.';
 })();
 
