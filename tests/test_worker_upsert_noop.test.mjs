@@ -80,6 +80,45 @@ test("Customer photo inserts are idempotent by Drive file ID and retry a concurr
   assert.match(worker, /SELECT COALESCE\(MAX\(id\),0\) AS max_id FROM customer_photos/);
   assert.match(worker, /const allocateCustomerPhotoId = table === "customer_photos" && mode === "insert"/);
   assert.match(worker, /if \(!isCustomerPhotoPrimaryKeyCollision\(error\) \|\| attempt >= 4\) throw error/);
-  assert.match(worker, /row\.id = nextCustomerPhotoId\(latestMax\.rows\?\.\[0\]\?\.max_id\)/);
+  assert.match(worker, /row\.id = await reserveNextCustomerPhotoId\(ctx\)/);
   assert.match(worker, /File foto tersebut sudah terdaftar pada akun lain/);
+});
+
+test("Customer photo ID reservation repairs stale serial/identity sequence and takes next sequence value", async () => {
+  const { reserveNextCustomerPhotoId } = await import("../worker/src/index.js");
+  const calls=[];
+  const ctx={db:{execute:async input=>{
+    calls.push(input);
+    if(String(input.sql).includes("COALESCE(MAX(id)"))return {rows:[{max_id:"800"}]};
+    if(String(input.sql).includes("pg_get_serial_sequence"))return {rows:[{sequence_name:"public.customer_photos_id_seq"}]};
+    if(String(input.sql).includes("setval"))return {rows:[{aligned:800}]};
+    if(String(input.sql).includes("nextval"))return {rows:[{next_id:"801"}]};
+    throw new Error("Unexpected SQL: "+input.sql);
+  }}};
+  assert.equal(await reserveNextCustomerPhotoId(ctx),"801");
+  assert.match(calls[1].sql,/pg_get_serial_sequence\('customer_photos','id'\)/);
+  assert.match(calls[2].sql,/setval\(\?::regclass, \?::bigint, true\)/);
+  assert.deepEqual(calls[2].args,["public.customer_photos_id_seq","800"]);
+  assert.match(calls[3].sql,/nextval\(\?::regclass\)/);
+});
+
+test("Customer photo ID reservation falls back to MAX plus one when no serial sequence is attached", async () => {
+  const { reserveNextCustomerPhotoId } = await import("../worker/src/index.js");
+  let call=0;
+  const ctx={db:{execute:async input=>{
+    call++;
+    if(String(input.sql).includes("COALESCE(MAX(id)"))return {rows:[{max_id:"2147483650"}]};
+    if(String(input.sql).includes("pg_get_serial_sequence"))return {rows:[{sequence_name:null}]};
+    throw new Error("Unexpected SQL: "+input.sql);
+  }}};
+  assert.equal(await reserveNextCustomerPhotoId(ctx),"2147483651");
+  assert.equal(call,2);
+});
+
+test("Customer photo inserts serialize allocator and release lock after success or retry exhaustion", () => {
+  const worker=fs.readFileSync("worker/src/index.js","utf8");
+  assert.match(worker,/pg_advisory_lock\(\?::bigint\)/);
+  assert.match(worker,/pg_advisory_unlock\(\?::bigint\)/);
+  assert.match(worker,/await reserveNextCustomerPhotoId\(ctx\)/);
+  assert.match(worker,/finally \{[\s\S]*?if \(customerPhotoIdLockHeld\)/);
 });

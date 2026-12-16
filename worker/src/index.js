@@ -51,6 +51,50 @@ export function isCustomerPhotoPrimaryKeyCollision(error) {
   return constraint === "customer_photos_pkey" || message.includes("customer_photos_pkey");
 }
 
+const CUSTOMER_PHOTO_ID_LOCK_KEY = 2026121601;
+
+export async function reserveNextCustomerPhotoId(ctx) {
+  const maxResult = await ctx.db.execute({
+    sql:"SELECT COALESCE(MAX(id),0) AS max_id FROM customer_photos",
+    args:[]
+  });
+  const maxId = String(maxResult.rows?.[0]?.max_id ?? "0");
+  // Validate and retain decimal precision for BIGINT identifiers.
+  nextCustomerPhotoId(maxId);
+
+  // Tables imported from the previous database may have a sequence counter
+  // below MAX(id). Align the attached PostgreSQL serial/identity sequence
+  // before reserving a value. If there is no sequence, use MAX(id)+1.
+  const sequenceResult = await ctx.db.execute({
+    sql:"SELECT pg_get_serial_sequence('customer_photos','id') AS sequence_name",
+    args:[]
+  });
+  const sequenceName = String(sequenceResult.rows?.[0]?.sequence_name || "").trim();
+  if (!sequenceName) return nextCustomerPhotoId(maxId);
+
+  const maxValue = BigInt(maxId);
+  if (maxValue > 0n) {
+    await ctx.db.execute({
+      sql:"SELECT setval(?::regclass, ?::bigint, true) AS aligned",
+      args:[sequenceName,maxValue.toString()]
+    });
+  } else {
+    await ctx.db.execute({
+      sql:"SELECT setval(?::regclass, 1, false) AS aligned",
+      args:[sequenceName]
+    });
+  }
+  const nextResult = await ctx.db.execute({
+    sql:"SELECT nextval(?::regclass) AS next_id",
+    args:[sequenceName]
+  });
+  const nextId = nextResult.rows?.[0]?.next_id;
+  if (nextId === undefined || nextId === null) {
+    throw new Error("Sequence ID customer_photos tidak menghasilkan ID baru.");
+  }
+  return String(nextId);
+}
+
 
 export function buildUpsertConflictClause(table, mutable) {
   if (!mutable.length) return " DO NOTHING";
@@ -504,11 +548,12 @@ async function upsertRows(ctx, table, rows, options = {}) {
     }
     const row = Object.assign({},input,{owner_id:ctx.profile.owner_id});
     const allocateCustomerPhotoId = table === "customer_photos" && mode === "insert" && (row.id === undefined || row.id === null);
+    let customerPhotoIdLockHeld = false;
     if (allocateCustomerPhotoId) {
       const driveFileId = String(row.drive_file_id || "").trim();
       if (!driveFileId) throw new Error("drive_file_id wajib disertakan untuk metadata foto.");
       // Retries of the same Drive upload are idempotent: never create a second
-      // metadata row when the first request reached TiDB but its response was lost.
+      // metadata row when the first request reached the database but its response was lost.
       const existingPhoto = await ctx.db.execute({
         sql:"SELECT * FROM customer_photos WHERE drive_file_id=? LIMIT 1",
         args:[driveFileId]
@@ -521,11 +566,25 @@ async function upsertRows(ctx, table, rows, options = {}) {
         continue;
       }
       if (!columns.includes("id")) throw new Error("Kolom primary key customer_photos.id tidak ditemukan.");
-      const maxPhotoId = await ctx.db.execute({
-        sql:"SELECT COALESCE(MAX(id),0) AS max_id FROM customer_photos",
-        args:[]
+      // Serialize Worker photo inserts while repairing/reserving the sequence.
+      // The lock is connection-scoped and released after the INSERT attempt.
+      await ctx.db.execute({
+        sql:"SELECT pg_advisory_lock(?::bigint) AS locked",
+        args:[CUSTOMER_PHOTO_ID_LOCK_KEY]
       });
-      row.id = nextCustomerPhotoId(maxPhotoId.rows?.[0]?.max_id);
+      customerPhotoIdLockHeld = true;
+      try {
+        row.id = await reserveNextCustomerPhotoId(ctx);
+      } catch (error) {
+        try {
+          await ctx.db.execute({
+            sql:"SELECT pg_advisory_unlock(?::bigint) AS unlocked",
+            args:[CUSTOMER_PHOTO_ID_LOCK_KEY]
+          });
+        } catch (_) {}
+        customerPhotoIdLockHeld = false;
+        throw error;
+      }
     }
     const keys = Object.keys(row);
     if (keys.some(k => !columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
@@ -566,22 +625,32 @@ async function upsertRows(ctx, table, rows, options = {}) {
     let result;
     if (allocateCustomerPhotoId) {
       let attempt = 0;
-      for (;;) {
-        try {
-          result = await ctx.db.execute({sql:sql,args:values});
-          break;
-        } catch (error) {
-          if (!isCustomerPhotoPrimaryKeyCollision(error) || attempt >= 4) throw error;
-          // Concurrent photo uploads can calculate the same MAX(id)+1. Re-read
-          // the committed maximum and retry with a fresh globally unique key.
-          attempt++;
-          const latestMax = await ctx.db.execute({
-            sql:"SELECT COALESCE(MAX(id),0) AS max_id FROM customer_photos",
-            args:[]
-          });
-          row.id = nextCustomerPhotoId(latestMax.rows?.[0]?.max_id);
-          values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
-          await new Promise(resolve => setTimeout(resolve, attempt * 10));
+      try {
+        for (;;) {
+          try {
+            result = await ctx.db.execute({sql:sql,args:values});
+            break;
+          } catch (error) {
+            if (!isCustomerPhotoPrimaryKeyCollision(error) || attempt >= 4) throw error;
+            // Repair/reserve again while holding the advisory lock. This also
+            // handles a manual insert that bypassed the Worker allocator.
+            attempt++;
+            row.id = await reserveNextCustomerPhotoId(ctx);
+            values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
+            await new Promise(resolve => setTimeout(resolve, attempt * 10));
+          }
+        }
+      } finally {
+        if (customerPhotoIdLockHeld) {
+          try {
+            await ctx.db.execute({
+              sql:"SELECT pg_advisory_unlock(?::bigint) AS unlocked",
+              args:[CUSTOMER_PHOTO_ID_LOCK_KEY]
+            });
+          } catch (unlockError) {
+            console.error("Gagal melepas lock ID customer_photos:",unlockError.message||unlockError);
+          }
+          customerPhotoIdLockHeld = false;
         }
       }
     } else {
