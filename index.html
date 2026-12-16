@@ -1709,6 +1709,9 @@ body.v95-tools-modal-open{overflow:hidden}
    <select id="mvHistoryDate"><option value="">Pilih tanggal proses</option></select>
    <select id="mvHistorySite"><option value="">Semua Depo/Site Tobe</option><option value="222612">222612 · CLP</option><option value="222613">222613 · PWK</option></select>
    <button type="button" id="mvRefreshHistory">Muat ulang riwayat</button>
+   <button type="button" id="mvRestoreArchivePick">Pulihkan arsip Pindah Rute</button>
+   <input type="file" id="mvRestoreArchiveFile" accept=".json,application/json" style="display:none">
+   <span id="mvRestoreArchiveStatus" class="hint" style="grid-column:1/-1">Arsip hanya menambahkan riwayat yang belum ada; Data Customer tidak diubah.</span>
   </div>
   <div id="mvHistorySummary" class="notice" style="margin-top:10px">Belum ada riwayat proses.</div>
   <div class="actions" style="margin-top:10px"><button type="button" id="mvExportHistory" class="primary" disabled>Ekspor CSV tanggal terpilih</button><button type="button" id="mvDeleteHistory" disabled>Hapus riwayat tanggal terpilih</button></div>
@@ -2427,6 +2430,7 @@ body.v95-tools-modal-open{overflow:hidden}
   <div class="filters" style="grid-template-columns:minmax(220px,320px) auto auto;align-items:end">
    <label>Tanggal survey<select id="v95SurveyExportDate"><option value="">Memuat tanggal…</option></select></label>
    <button type="button" id="v95SurveyRefreshDates">Muat tanggal</button>
+   <button type="button" id="v95SurveyRestoreLegacy">Pulihkan tanggal dari Supabase lama</button>
    <button type="button" id="v95SurveyExportZip" class="primary" disabled>Export ZIP Foto + List</button>
   </div>
   <div id="v95SurveyExportSummary" class="notice">Pilih tanggal survey.</div>
@@ -10425,6 +10429,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-user-access-20261211.js?v=20261211-v95-dwk-access-module-2"></script>
 <script src="v95-integration-instant-ready-20261214.js?v=20261214-customer-filter-auto-warm-sort-persist-1"></script>
 <script src="v95-integration-android-performance-20261214.js?v=20261214-android-nav-survey-2"></script>
+<script src="v95-integration-history-recovery-20261216.js?v=20261216-safe-history-recovery-1"></script>
 
 <style id="v95-android-nav-performance">
 @media(max-width:620px){
