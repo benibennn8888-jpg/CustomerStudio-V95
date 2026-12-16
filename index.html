@@ -2749,7 +2749,7 @@ async function importSourceFiles(){
    if(duplicateOld)throw Error(`Data lama memiliki ${duplicateOld.toLocaleString('id-ID')} kelompok assignment dengan identitas ganda. Import dibatalkan agar tidak salah memasangkan ID/riwayat.`);
    const oldKey="upper(trim(COALESCE(assignments.customer_code,''))) || char(31) || upper(trim(COALESCE(assignments.da_code,''))) || char(31) || upper(trim(COALESCE(assignments.hp,''))) || char(31) || upper(trim(COALESCE(assignments.minggu,'')))";
    const fields=['customer_code','customer_label','da_code','hp','hb','minggu','depo','area','team','divisi','nama_da','urut','status_customer','alamat','kecamatan','kelurahan','lk','tipe_rute','nuk','gps','gps_lat','gps_lon'];
-   const customerFields=['customer_label','status_customer','no_identitas','alamat','kecamatan','kelurahan','lk','tipe_rute','nuk','gps','gps_lat','gps_lon'];
+   const customerFields=['customer_label','status_customer','no_identitas','alamat','kecamatan','kelurahan','gps','gps_lat','gps_lon'];
    const assignmentChanged="("+fields.map(k=>'assignments."'+k+'" IS NOT s."'+k+'"').join(' OR ')+")";
    const customerChanged="("+customerFields.map(k=>'customers."'+k+'" IS NOT s."'+k+'"').join(' OR ')+")";
    const assignmentNew=Number(rowsFromDb(next,'SELECT COUNT(*) AS n FROM _v95_import_assignments s WHERE NOT EXISTS(SELECT 1 FROM assignments WHERE '+oldKey+'=s.snapshot_key)')[0]?.n||0);
@@ -10070,7 +10070,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   const hpOrder="CASE WHEN trim(COALESCE(a.hp,'')) GLOB '[0-9]*' THEN CAST(trim(a.hp) AS INTEGER) ELSE 999 END";
   const hpText="upper(trim(COALESCE(a.hp,'')))";
   const weekText="lower(trim(COALESCE(a.minggu,'')))";
-  const nukRaw="replace(upper(trim(COALESCE(NULLIF(trim(a.nuk),''),NULLIF(trim(c.nuk),''),''))),' ','')";
+  const nukRaw="replace(upper(trim(COALESCE(NULLIF(trim(a.nuk),''),''))),' ','')";
   // Treat NUK 1 as 1-1 and NUK 2 as 2-2. Four-part weekly patterns
   // always precede the corresponding two-part patterns.
   const nukText=`CASE ${nukRaw} WHEN '1' THEN '1-1' WHEN '2' THEN '2-2' ELSE ${nukRaw} END`;
