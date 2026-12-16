@@ -270,9 +270,14 @@ async function readRows(ctx, table, body) {
   }
   if (body.head === true) return {data:[], count};
   const pk = TABLES[table]?.[0] || (isAccessTable ? "created_at" : "id");
+  // Customer assignment ordering is temporarily disabled: TiDB's distributed
+  // sort can exceed the query memory quota on the full tenant dataset.
+  // For assignments, read the stored rows without ORDER BY; all other tables
+  // retain their requested order or primary-key fallback.
+  const effectiveOrder = table === "assignments" ? "" :
+    (order.length ? " ORDER BY " + order.join(",") : " ORDER BY " + quote(pk));
   const sql = "SELECT " + selected.map(quote).join(",") + " FROM " + quote(table) +
-    " WHERE " + filter.where + (order.length ? " ORDER BY " + order.join(",") : " ORDER BY " + quote(pk)) +
-    " LIMIT ? OFFSET ?";
+    " WHERE " + filter.where + effectiveOrder + " LIMIT ? OFFSET ?";
   const result = await ctx.db.execute({sql:sql,args:[...filter.args,limit,offset]});
   const rows = result.rows;
   // PostgreSQL ARRAY values are stored as JSON text in Turso. Convert the
@@ -658,11 +663,9 @@ export default {
       const parts = path.split("/").filter(Boolean);
       if (parts[1] !== "data" || !parts[2]) return send({error:"Endpoint tidak ditemukan."},404);
       const table = parts[2];
-      if (table === "assignments" && canAccess(ctx.profile,"assignments")) await ensureCustomerSortSchema(ctx.db, ctx.profile.owner_id);
+      // Assignment sort schema/index migration is intentionally skipped while ORDER BY is disabled.
       if (table === "assignments" && parts.length === 4 && parts[3] === "reorder-customer-list" && request.method === "POST") {
-        const body = await readBody(request,8*1024);
-        if (body.algorithm !== "customer-order-v1") return send({error:"Versi aturan urutan Data Customer tidak dikenal."},400);
-        return send(await reorderCustomerAssignments(ctx));
+        return send({error:"Pengurutan Data Customer sementara dinonaktifkan untuk menjaga performa TiDB."},410);
       }
       const isReadOnlySystem = table === "v95_user_access" || table === "v95_sync_changes";
       if ((!TABLES[table] && !isReadOnlySystem) || table === "v95_change_log") return send({error:"Tabel tidak tersedia melalui API umum."},404);
