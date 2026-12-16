@@ -510,7 +510,7 @@ body.dark #lpdPage .lpd-table thead th{
 #customerClearPanel .customer-clear-danger{background:#b42318!important;color:#fff!important;border:1px solid #b42318!important}
 #customerClearPanel .customer-clear-danger:disabled{opacity:.45;cursor:not-allowed}
 /* V95 online mode: the authoritative database is loaded from Supabase after login. */
-#openDbBtn{display:none!important}
+#openDbBtn{display:none!important}body.v95-developer-mode #openDbBtn{display:inline-flex!important}
 @media(max-width:760px){#salesAddDaPanel .sales-add-defaults{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #salesNamePreview table{min-width:1000px;width:100%;border-collapse:separate;border-spacing:0}
 #salesNamePreview th{position:sticky;top:0;background:#eef2f8!important;color:#25324a;z-index:2}
@@ -1477,7 +1477,7 @@ body.v95-tools-modal-open{overflow:hidden}
 </nav><div class="sidefoot">Turso Cloud · Google Drive<br>Customer Data Studio V95</div></aside>
 <main class="main">
 <header class="top"><div><div class="eyebrow">Customer data management</div><div class="title" id="pageTitle">Dashboard</div><div class="desc">Ringkasan data customer, sales, dan persebaran wilayah.</div></div>
-<div class="actions"><span class="status" id="dbStatus">Turso belum terhubung</span><span class="status v95-module-status" id="v95ModuleStatus" title="Status tampilan modul aktif">Modul: Dashboard · Menyiapkan</span><span id="v95UserIdentity" class="v95-user-identity" style="display:none"></span><div class="v95-cloud-actions"><button id="v95SyncNow" type="button" title="Kirim perubahan lokal ke Turso" disabled>↥ Sinkronkan</button><button id="v95RefreshData" type="button" title="Unduh perubahan database terbaru dari Turso. Hanya dijalankan saat diminta." disabled>↻ Periksa update</button><button id="v95SignOut" type="button" disabled>Keluar</button></div><button id="themeBtn">☾ Tema</button></div></header>
+<div class="actions"><span class="status" id="dbStatus">Turso belum terhubung</span><span class="status v95-module-status" id="v95ModuleStatus" title="Status tampilan modul aktif">Modul: Dashboard · Menyiapkan</span><span id="v95UserIdentity" class="v95-user-identity" style="display:none"></span><div class="v95-cloud-actions"><button id="v95DeveloperModeButton" type="button" title="Buka database uji terpisah di IndexedDB tanpa koneksi cloud" onclick="if(window.CDS_V95_DEVELOPER_MODE){location.search=''}else{location.search='?developer=1'}">Developer / Mode Uji Lokal</button><button id="v95DeviceOfflineButton" type="button" title="Aktifkan mode offline hanya pada browser/perangkat ini" disabled onclick="if(typeof window.v95OpenOfflineMode==='function'){window.v95OpenOfflineMode(this)}else{alert('Fungsi Mode Offline belum siap. Muat ulang aplikasi.')}">Mode Offline</button><button id="v95SyncNow" type="button" title="Kirim perubahan lokal ke Turso" disabled>↥ Sinkronkan</button><button id="v95RefreshData" type="button" title="Unduh perubahan database terbaru dari Turso. Hanya dijalankan saat diminta." disabled>↻ Periksa update</button><button id="v95SignOut" type="button" disabled>Keluar</button></div><button id="themeBtn">☾ Tema</button></div></header>
 <div class="toolbar"><span id="runtimeStatus" class="muted small">Menyiapkan SQLite WASM…</span></div>
 <section id="dashboard" class="page active">
  <div class="sectiontitle"><h2>Ringkasan Database</h2><span class="hint">Klik kartu untuk membuka data terkait</span></div>
@@ -2530,14 +2530,25 @@ body.v95-tools-modal-open{overflow:hidden}
  <div class="v95-auth-card">
   <div class="eyebrow">Customer data management</div>
   <h2>CustomerStudio V95</h2>
-  <p>Masuk menggunakan akun CustomerStudio yang telah diaktifkan oleh Owner/Admin. Akses menu mengikuti hak modul akun.</p>
-  <form id="v95LoginForm">
+  <p>Silakan pilih mode penggunaan sebelum aplikasi memuat data.</p>
+  <div id="v95StartupModeChooser" style="display:block;margin:16px 0;padding:14px;border:1px solid #cbd5e1;border-radius:12px;background:rgba(148,163,184,.08)">
+   <button type="button" class="primary" style="width:100%;margin-bottom:9px" onclick="window.v95ChooseStartupMode?.('normal')">Login Normal · Database Cloud</button>
+   <button type="button" class="secondary" style="width:100%;background:#334155;border-color:#334155;color:#fff" onclick="window.v95ChooseStartupMode?.('offline')">Mode Offline / Manual</button>
+   <div class="small muted" style="margin-top:9px;line-height:1.5">Mode Offline memakai database lokal pada komputer ini. Anda dapat memilih Offline Normal atau Mode Uji Coba sementara.</div>
+  </div>
+  <div id="v95OfflineManualOptions" style="display:none;margin:12px 0;padding:13px;border:1px solid #cbd5e1;border-radius:10px">
+   <label style="display:flex;gap:9px;align-items:flex-start;font-weight:600"><input id="v95EnableTemporaryTest" type="checkbox" style="width:auto;margin-top:3px"> Aktifkan Mode Uji Coba (perubahan tidak disimpan)</label>
+   <div class="small muted" style="margin:7px 0 10px 25px;line-height:1.5">Jika dicentang, aplikasi membuka salinan sementara dari database lokal. Perubahan hanya berada di memori dan dibuang saat aplikasi ditutup atau dimuat ulang. Tidak ada akses cloud maupun sinkronisasi.</div>
+   <button type="button" class="primary" id="v95OpenOfflineManual" style="width:100%" onclick="window.v95OpenSelectedOfflineMode?.()">Buka Mode Offline / Manual</button>
+   <button type="button" class="secondary" style="width:100%;margin-top:7px" onclick="window.v95ChooseStartupMode?.('back')">Kembali</button>
+  </div>
+  <form id="v95LoginForm" style="display:none">
    <label>Email pengguna<input id="v95LoginEmail" type="email" autocomplete="username" required placeholder="Email akun Supabase"></label>
    <label>Password aplikasi<input id="v95LoginPassword" type="password" autocomplete="current-password" required placeholder="Password Supabase Auth"></label>
    <button type="submit" class="primary" id="v95LoginButton">Masuk ke CustomerStudio V95</button>
   </form>
   <div id="v95AuthStatus" class="v95-auth-status">Memeriksa konfigurasi aplikasi…</div>
-  <div id="v95OfflineOpenWrap" style="display:block;margin-top:14px;padding-top:12px;border-top:1px solid #d8dee8">
+  <div id="v95OfflineOpenWrap" style="display:none;margin-top:14px;padding-top:12px;border-top:1px solid #d8dee8">
    <button type="button" id="v95OfflineOpenButton" class="secondary" style="width:100%;background:#334155;border-color:#334155;color:#fff;cursor:pointer;opacity:1" onclick="document.getElementById('v95AuthStatus').textContent='Perintah Mode Offline diterima. Memeriksa sesi dan database lokal…';if(typeof window.v95OpenOfflineMode==='function'){window.v95OpenOfflineMode(this)}else{document.getElementById('v95OfflineOpenHint').textContent='Fungsi offline belum dimuat oleh skrip aplikasi. Muat ulang halaman; database lokal tidak diubah.';document.getElementById('v95AuthStatus').textContent='Skrip Mode Offline belum siap. Coba muat ulang halaman.'}">Buka Mode Offline · Database terakhir di komputer ini</button>
    <div id="v95OfflineOpenHint" class="small muted" style="margin-top:7px;line-height:1.5">Memeriksa sesi akun dan database lokal dari komputer ini. Cache tidak akan dihapus.</div>
   </div>
@@ -2549,15 +2560,28 @@ body.v95-tools-modal-open{overflow:hidden}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.16.0/sql-wasm.js"></script><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
+window.CDS_V95_DEVELOPER_MODE=new URLSearchParams(window.location.search).get('developer')==='1';
 let SQL=null,db=null,map=null,markers=null,page=0,pageSize=50,lastCustomerQuery='',mapReady=false;const $=id=>document.getElementById(id);
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function rows(sql,params=[]){if(!db)return[];const st=db.prepare(sql);st.bind(params);let a=[];while(st.step())a.push(st.getAsObject());st.free();return a}function val(sql,p=[]){return rows(sql,p)[0]||{}}
-function idbOpen(){return new Promise((res,rej)=>{let r=indexedDB.open('CustomerStudioSQLite',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}async function idbSet(bytes){let x=await idbOpen();await new Promise((res,rej)=>{let t=x.transaction('files','readwrite');t.objectStore('files').put(bytes,'main');t.oncomplete=res;t.onerror=()=>rej(t.error)});x.close()}async function idbGet(){let x=await idbOpen();let v=await new Promise((res,rej)=>{let r=x.transaction('files').objectStore('files').get('main');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});x.close();return v}async function persist(){if(!db)return;const bytes=db.export();await idbSet(bytes);if(window.v95RefreshDatabaseStatusUi)window.v95RefreshDatabaseStatusUi();else $('dbStatus').innerHTML='<b>Database lokal tersimpan di browser.</b>'}
+function idbOpen(name){return new Promise((res,rej)=>{let r=indexedDB.open(name||'CustomerStudioSQLite',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}async function idbSet(bytes,name){if(window.CDS_V95_TEST_MODE)throw new Error('Mode Uji Coba: penulisan ke IndexedDB permanen diblokir.');let x=await idbOpen(name);await new Promise((res,rej)=>{let t=x.transaction('files','readwrite');t.objectStore('files').put(bytes,'main');t.oncomplete=res;t.onerror=()=>rej(t.error)});x.close()}async function idbGet(name){let x=await idbOpen(name);let v=await new Promise((res,rej)=>{let r=x.transaction('files').objectStore('files').get('main');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});x.close();return v}async function persist(){if(!db)return;if(window.CDS_V95_TEST_MODE){if(window.v95RefreshDatabaseStatusUi)window.v95RefreshDatabaseStatusUi();return;}const bytes=db.export();await idbSet(bytes);if(window.v95RefreshDatabaseStatusUi)window.v95RefreshDatabaseStatusUi();else $('dbStatus').innerHTML='<b>Database lokal tersimpan di browser.</b>'}
 async function init(){$('runtimeStatus').textContent='Menyiapkan autentikasi CustomerStudio V95…'}
 function normHead(v){return String(v??'').trim().toLowerCase().replace(/\s+/g,' ')}
 function cell(row,idx){return idx>=0&&idx<row.length?String(row[idx]??'').trim():''}
 function splitPipeLine(line){let out=[],cur='',quoted=false;for(let i=0;i<line.length;i++){let ch=line[i];if(ch==='"'){if(quoted&&line[i+1]==='"'){cur+='"';i++}else quoted=!quoted}else if(ch==='|'&&!quoted){out.push(cur);cur=''}else cur+=ch}out.push(cur);return out}
-function gpsParts(gps){let m=String(gps??'').match(/[+-]?\d+(?:\.\d+)?/g);if(!m||m.length<2)return [null,null];let lat=Number(m[0]),lon=Number(m[1]);return Number.isFinite(lat)&&Number.isFinite(lon)?[lat,lon]:[null,null]}
+function gpsParts(gps){
+ let m=String(gps??'').match(/[+-]?\d+(?:\.\d+)?/g);
+ if(!m||m.length<2)return [null,null];
+ let lat=Number(m[0]),lon=Number(m[1]);
+ if(!Number.isFinite(lat)||!Number.isFinite(lon))return [null,null];
+ // 0,0 is a source placeholder, not a usable customer location.
+ if(lat===0&&lon===0)return [null,null];
+ // Some source rows are exported as longitude,latitude. Swap only when the
+ // first value cannot be latitude but the second can be.
+ if(Math.abs(lat)>90&&Math.abs(lon)<=90){const swap=lat;lat=lon;lon=swap;}
+ if(Math.abs(lat)>90||Math.abs(lon)>180)return [null,null];
+ return [lat,lon];
+}
 function excelRows(file){return file.arrayBuffer().then(buf=>{let wb=XLSX.read(buf,{type:'array',cellDates:false});let ws=wb.Sheets[wb.SheetNames[0]];return XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false})})}
 function progressImport(pct,msg){$('importProgressBox').style.display='block';$('importProgressBar').style.width=Math.max(0,Math.min(100,pct))+'%';$('importProgressText').textContent=msg;$('importStatus').textContent=msg}
 
@@ -2629,9 +2653,9 @@ async function importSourceFiles(){
  const selected=mainImportSelection();
  if(!selected.length){alert('Pilih minimal satu sumber: Data Customer, Master DA, atau Area Cover.');return}
  if(!db)throw Error('Database utama Supabase belum siap. Login dan tunggu sampai pemuatan database selesai sebelum import. Import dibatalkan agar Master Sales lama tidak tertimpa database kosong.');
- if(typeof v95CloudReady!=='undefined'&&!v95CloudReady)throw Error('Sinkronisasi database utama belum siap. Tunggu sampai status Turso Online sebelum import.');
+ if(typeof v95CloudReady!=='undefined'&&!v95CloudReady&&!window.CDS_V95_TEST_MODE)throw Error('Sinkronisasi database utama belum siap. Tunggu sampai status cloud Online sebelum import. Mode Uji Coba menggunakan database sementara lokal.');
  if(!SQL||!window.XLSX)throw Error('Library SQLite atau Excel belum siap. Periksa koneksi internet.');
- if(db&&!confirm(`Import sumber terpilih: ${selected.join(', ')}.\n\n${sf?'Master DA Excel hanya menambahkan kode DA yang belum ada. Data DA lama tidak ditimpa atau dihapus.\n\n':''}${hasTxt?`Semua ${txtFiles.length} file TXT akan diproses bersama dalam satu transaksi database. Data Customer akan diganti sesuai file yang dipilih. Keputusan ACC per-penugasan Pecah Wilayah akan dipertahankan dan dipasangkan ulang bila ditemukan penugasan yang cocok; keputusan tanpa pasangan tetap disimpan sebagai riwayat.\n\n`:''}Sumber lain dan modul LPD/Pecah Wilayah tetap dipertahankan. Lanjutkan?`))return;
+ if(db&&!confirm(`Import sumber terpilih: ${selected.join(', ')}.\n\n${sf?'Master DA Excel hanya menambahkan kode DA yang belum ada. Data DA lama tidak ditimpa atau dihapus.\n\n':''}${hasTxt?`Semua ${txtFiles.length} file TXT akan diproses bersama dalam satu transaksi database. TXT dianggap snapshot lengkap: customer/assignment yang tidak ada pada seluruh file terpilih akan dihapus dari data aktif. Baris tidak valid atau duplikat akan membatalkan import tanpa mengganti snapshot lama. Keputusan ACC per-penugasan Pecah Wilayah akan dipertahankan dan dipasangkan ulang bila ditemukan penugasan yang cocok; keputusan tanpa pasangan tetap disimpan sebagai riwayat.\n\n`:''}Sumber lain dan modul LPD/Pecah Wilayah tetap dipertahankan. Lanjutkan?`))return;
  const btn=$('startImportBtn');btn.disabled=true;
  let next=null,previous=db;
  try{
@@ -2684,93 +2708,134 @@ async function importSourceFiles(){
   const salesMap=mainSalesMapFromDb(next);
   if(hasTxt&&!salesMap.size)throw Error('Master Sales belum tersedia. Import Master DA terlebih dahulu atau pilih Master DA bersamaan dengan Data Customer.');
 
-  let customerImported=0,customerSkipped=0,coverCount=0,approvalRemapped=0,approvalUnmatched=0;const unmatchedDA=new Set(),txtImportDetails=[];
+  let customerImported=0,customerSkipped=0,coverCount=0,approvalRemapped=0,approvalUnmatched=0,snapshotStats=null;const unmatchedDA=new Set(),txtImportDetails=[];
   if(hasTxt){
-   // Preserve per-assignment ACC decisions before replacing source assignments.
-   // Assignment IDs are regenerated on import, so they are rebound to the new row
-   // using the previous assignment identity; approvals without a unique match stay stored.
+   // The TXT files are authoritative full snapshots. Build the new snapshot in TEMP
+   // staging tables first; live tables and sync triggers are untouched until validation passes.
    const hasApproval=rowsFromDb(next,"SELECT name FROM sqlite_master WHERE type='table' AND name='pw_area_adjustment_approval'").length>0;
    const approvalSnapshots=hasApproval?rowsFromDb(next,`SELECT ap.id,ap.assignment_id,ap.map_id,ap.customer_code,ap.divisi,ap.depo,ap.team,ap.kecamatan,ap.da_asis,ap.da_tobe,ap.approval_status,ap.approval_ref,ap.updated_at,
     a.da_code old_da_code,a.hp old_hp,a.minggu old_minggu
     FROM pw_area_adjustment_approval ap LEFT JOIN assignments a ON a.assignment_id=ap.assignment_id ORDER BY ap.id`):[];
+   next.exec(`CREATE TEMP TABLE _v95_import_customers(
+    customer_code TEXT PRIMARY KEY,customer_label TEXT NOT NULL,status_customer TEXT,no_identitas TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL
+   );
+   CREATE TEMP TABLE _v95_import_assignments(
+    snapshot_key TEXT PRIMARY KEY,customer_code TEXT NOT NULL,customer_label TEXT NOT NULL,da_code TEXT NOT NULL,hp TEXT,hb TEXT,minggu TEXT,depo TEXT,area TEXT,team TEXT,divisi TEXT,nama_da TEXT,urut TEXT,status_customer TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL
+   );`);
+   const insC=next.prepare('INSERT INTO _v95_import_customers VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
+   const insA=next.prepare('INSERT INTO _v95_import_assignments VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+   const assignmentKeys=new Set(),customerFingerprints=new Map();
+   try{
+    for(let fi=0;fi<txtFilesChecked.length;fi++){
+     const entry=txtFilesChecked[fi],file=entry.file;
+     const raw=await file.text(),lines=raw.replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());
+     if(lines.length<2)throw Error(`File TXT ${file.name} tidak memiliki baris data.`);
+     const header=splitPipeLine(lines[0]).map(normHead);
+     const indexes=entry.indexes;
+     if(indexes['customer']!==header.indexOf(normHead('Customer'))||indexes['kd da']!==header.indexOf(normHead('Kd DA')))throw Error(`Header file ${file.name} berubah saat dibaca. Pilih ulang file dan coba lagi.`);
+     const ix=name=>indexes[normHead(name)]??header.indexOf(normHead(name));
+     let fileImported=0;
+     for(let i=1;i<lines.length;i++){
+      const r=splitPipeLine(lines[i]),label=cell(r,ix('Customer'));
+      const code=label.includes('-')?label.slice(0,label.indexOf('-')).trim():label,da=cell(r,ix('Kd DA'));
+      if(!code||!da)throw Error(`File ${file.name}, baris ${i+1}: kode customer atau Kd DA kosong. Snapshot tidak diterapkan.`);
+      const status=cell(r,ix('Status Customer')),ident=cell(r,ix('No. Identitas')),alamat=cell(r,ix('Alamat'));
+      const kec=cell(r,ix('Kecamatan')),kel=cell(r,ix('Kelurahan')),lk=cell(r,ix('LK'));
+      const tipe=cell(r,ix('Tipe Rute')),nuk=cell(r,ix('NUK')),hp=cell(r,ix('HP')),hb=cell(r,ix('HB'));
+      const minggu=cell(r,ix('Minggu')),gps=cell(r,ix('Titik GPS')),[lat,lon]=gpsParts(gps);
+      const sale=salesMap.get(da.toUpperCase())||{};
+      if(!sale.divisi)unmatchedDA.add(da);
+      // LK, Tipe Rute, and NUK are assignment-level fields in this source. Keep them on assignments only;
+      // customer-wide rows must not conflict when one customer has multiple DA/route assignments.
+      const customerValues=[code,label,status,ident,alamat,kec,kel,'','','',gps,lat,lon];
+      const customerKey=code.trim().toUpperCase();
+      const fingerprint=JSON.stringify(customerValues.slice(1));
+      if(customerFingerprints.has(customerKey)&&customerFingerprints.get(customerKey)!==fingerprint)throw Error(`Data customer ${code} berbeda antarbaris/file TXT. Snapshot tidak diterapkan.`);
+      if(!customerFingerprints.has(customerKey)){customerFingerprints.set(customerKey,fingerprint);insC.run(customerValues);}
+      const snapshotKey=[code,sale.depo||'',da,hp,minggu].map(v=>String(v??'').trim().toUpperCase()).join('\u001f');
+      if(assignmentKeys.has(snapshotKey))throw Error(`Assignment duplikat ditemukan: ${code} / Depo ${sale.depo||'(belum terpetakan)'} / ${da} / HP ${hp} / Minggu ${minggu}. Snapshot tidak diterapkan.`);
+      assignmentKeys.add(snapshotKey);
+      insA.run([snapshotKey,code,label,da,hp,hb,minggu,sale.depo||'',sale.area||'',sale.team||'',sale.divisi||'',sale.nama_da||'',sale.urut||'',status,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon]);
+      customerImported++;fileImported++;
+      if(i%3000===0){
+       const fraction=(fi+(i/Math.max(1,lines.length-1)))/txtFilesChecked.length;
+       progressImport(8+Math.round(fraction*70),`Membaca snapshot TXT ${fi+1}/${txtFilesChecked.length} · ${file.name} · ${i.toLocaleString('id-ID')} / ${(lines.length-1).toLocaleString('id-ID')} baris…`);
+       await new Promise(resolve=>setTimeout(resolve,0));
+      }
+     }
+     txtImportDetails.push(`${file.name}: ${fileImported.toLocaleString('id-ID')} assignment tervalidasi`);
+    }
+   }finally{insC.free();insA.free()}
+   if(!customerImported)throw Error('Tidak ada assignment valid di seluruh file TXT. Snapshot lama tetap dipertahankan.');
+   const duplicateOld=Number(rowsFromDb(next,`SELECT COUNT(*) AS n FROM (
+    SELECT 1 FROM assignments GROUP BY upper(trim(COALESCE(customer_code,''))),upper(trim(COALESCE(depo,''))),upper(trim(COALESCE(da_code,''))),upper(trim(COALESCE(hp,''))),upper(trim(COALESCE(minggu,''))) HAVING COUNT(*)>1
+   )`)[0]?.n||0);
+   if(duplicateOld)throw Error(`Data lama memiliki ${duplicateOld.toLocaleString('id-ID')} kelompok assignment dengan identitas ganda. Import dibatalkan agar tidak salah memasangkan ID/riwayat.`);
+   const oldKey="upper(trim(COALESCE(assignments.customer_code,''))) || char(31) || upper(trim(COALESCE(assignments.depo,''))) || char(31) || upper(trim(COALESCE(assignments.da_code,''))) || char(31) || upper(trim(COALESCE(assignments.hp,''))) || char(31) || upper(trim(COALESCE(assignments.minggu,'')))";
+   const fields=['customer_code','customer_label','da_code','hp','hb','minggu','depo','area','team','divisi','nama_da','urut','status_customer','alamat','kecamatan','kelurahan','lk','tipe_rute','nuk','gps','gps_lat','gps_lon'];
+   const customerFields=['customer_label','status_customer','no_identitas','alamat','kecamatan','kelurahan','gps','gps_lat','gps_lon'];
+   const assignmentChanged="("+fields.map(k=>'assignments."'+k+'" IS NOT s."'+k+'"').join(' OR ')+")";
+   const customerChanged="("+customerFields.map(k=>'customers."'+k+'" IS NOT s."'+k+'"').join(' OR ')+")";
+   const assignmentNew=Number(rowsFromDb(next,'SELECT COUNT(*) AS n FROM _v95_import_assignments s WHERE NOT EXISTS(SELECT 1 FROM assignments WHERE '+oldKey+'=s.snapshot_key)')[0]?.n||0);
+   const assignmentRemoved=Number(rowsFromDb(next,'SELECT COUNT(*) AS n FROM assignments WHERE NOT EXISTS(SELECT 1 FROM _v95_import_assignments s WHERE s.snapshot_key='+oldKey+')')[0]?.n||0);
+   const assignmentUpdated=Number(rowsFromDb(next,'SELECT COUNT(*) AS n FROM assignments JOIN _v95_import_assignments s ON s.snapshot_key='+oldKey+' WHERE '+assignmentChanged)[0]?.n||0);
+   const customerNew=Number(rowsFromDb(next,'SELECT COUNT(*) AS n FROM _v95_import_customers s WHERE NOT EXISTS(SELECT 1 FROM customers c WHERE c.customer_code=s.customer_code)')[0]?.n||0);
+   const customerRemoved=Number(rowsFromDb(next,'SELECT COUNT(*) AS n FROM customers c WHERE NOT EXISTS(SELECT 1 FROM _v95_import_customers s WHERE s.customer_code=c.customer_code)')[0]?.n||0);
+   const customerUpdated=Number(rowsFromDb(next,'SELECT COUNT(*) AS n FROM customers JOIN _v95_import_customers s ON s.customer_code=customers.customer_code WHERE '+customerChanged)[0]?.n||0);
+   const assignmentUnchanged=customerImported-assignmentNew-assignmentUpdated;
+   snapshotStats={assignments:{unchanged:assignmentUnchanged,updated:assignmentUpdated,added:assignmentNew,removed:assignmentRemoved},customers:{updated:customerUpdated,added:customerNew,removed:customerRemoved}};
+   progressImport(80,'Menerapkan hanya perubahan snapshot ke database lokal…');
    next.run('BEGIN');
    try{
-    next.run('DELETE FROM assignments');next.run('DELETE FROM customers');
-    const insC=next.prepare('INSERT OR REPLACE INTO customers VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
-    const insA=next.prepare(`INSERT INTO assignments(customer_code,customer_label,da_code,hp,hb,minggu,depo,area,team,divisi,nama_da,urut,status_customer,alamat,kecamatan,kelurahan,lk,tipe_rute,nuk,gps,gps_lat,gps_lon) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-    try{
-     for(let fi=0;fi<txtFilesChecked.length;fi++){
-      const entry=txtFilesChecked[fi],file=entry.file;
-      const raw=await file.text(),lines=raw.replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());
-      if(lines.length<2)throw Error(`File TXT ${file.name} tidak memiliki baris data.`);
-      const header=splitPipeLine(lines[0]).map(normHead);
-      const indexes=entry.indexes;
-      if(indexes['customer']!==header.indexOf(normHead('Customer'))||indexes['kd da']!==header.indexOf(normHead('Kd DA')))
-       throw Error(`Header file ${file.name} berubah saat dibaca. Pilih ulang file dan coba lagi.`);
-      const ix=name=>indexes[normHead(name)]??header.indexOf(normHead(name));
-      let fileImported=0,fileSkipped=0;
-      for(let i=1;i<lines.length;i++){
-       const r=splitPipeLine(lines[i]),label=cell(r,ix('Customer'));
-       const code=label.includes('-')?label.slice(0,label.indexOf('-')).trim():label,da=cell(r,ix('Kd DA'));
-       if(!code||!da){customerSkipped++;fileSkipped++;continue}
-       const status=cell(r,ix('Status Customer')),ident=cell(r,ix('No. Identitas')),alamat=cell(r,ix('Alamat'));
-       const kec=cell(r,ix('Kecamatan')),kel=cell(r,ix('Kelurahan')),lk=cell(r,ix('LK'));
-       const tipe=cell(r,ix('Tipe Rute')),nuk=cell(r,ix('NUK')),hp=cell(r,ix('HP')),hb=cell(r,ix('HB'));
-       const minggu=cell(r,ix('Minggu')),gps=cell(r,ix('Titik GPS')),[lat,lon]=gpsParts(gps);
-       const sale=salesMap.get(da.toUpperCase())||{};
-       if(!sale.divisi)unmatchedDA.add(da);
-       insC.run([code,label,status,ident,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon]);
-       insA.run([code,label,da,hp,hb,minggu,sale.depo||'',sale.area||'',sale.team||'',sale.divisi||'',sale.nama_da||'',sale.urut||'',status,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon]);
-       customerImported++;fileImported++;
-       if(i%3000===0){
-        const fraction=(fi+(i/Math.max(1,lines.length-1)))/txtFilesChecked.length;
-        progressImport(8+Math.round(fraction*70),`Memproses TXT ${fi+1}/${txtFilesChecked.length} · ${file.name} · ${i.toLocaleString('id-ID')} / ${(lines.length-1).toLocaleString('id-ID')} baris…`);
-        await new Promise(resolve=>setTimeout(resolve,0));
-       }
-      }
-      txtImportDetails.push(`${file.name}: ${fileImported.toLocaleString('id-ID')} masuk, ${fileSkipped.toLocaleString('id-ID')} dilewati`);
-     }
-    }finally{insC.free();insA.free()}
-    if(approvalSnapshots.length){
-     const exact=next.prepare(`SELECT assignment_id FROM assignments
-      WHERE upper(trim(customer_code))=upper(trim(?))
-       AND upper(trim(COALESCE(divisi,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(depo,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(team,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(kecamatan,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(da_code,'')))=upper(trim(COALESCE(?,'')))
-       AND trim(COALESCE(hp,''))=trim(COALESCE(?,''))
-       AND trim(COALESCE(minggu,''))=trim(COALESCE(?,''))
-      ORDER BY assignment_id LIMIT 2`);
-     const uniqueFallback=next.prepare(`SELECT assignment_id FROM assignments
-      WHERE upper(trim(customer_code))=upper(trim(?))
-       AND upper(trim(COALESCE(divisi,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(depo,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(team,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(kecamatan,'')))=upper(trim(COALESCE(?,'')))
-       AND upper(trim(COALESCE(da_code,'')))=upper(trim(COALESCE(?,'')))
-      ORDER BY assignment_id LIMIT 2`);
-     const collision=next.prepare('SELECT 1 FROM pw_area_adjustment_approval WHERE assignment_id=? AND map_id=? AND id<>? LIMIT 1');
-     const updateApproval=next.prepare('UPDATE pw_area_adjustment_approval SET assignment_id=? WHERE id=?');
-     try{
-      for(const ap of approvalSnapshots){
-       const da=ap.old_da_code||ap.da_asis||'';
-       const hasOldRoute=ap.old_hp!==null&&ap.old_hp!==undefined||ap.old_minggu!==null&&ap.old_minggu!==undefined;
-       const stmt=hasOldRoute?exact:uniqueFallback;
-       const params=hasOldRoute
-        ?[ap.customer_code,ap.divisi,ap.depo,ap.team,ap.kecamatan,da,ap.old_hp,ap.old_minggu]
-        :[ap.customer_code,ap.divisi,ap.depo,ap.team,ap.kecamatan,da];
-       stmt.bind(params);const matches=[];while(stmt.step())matches.push(stmt.getAsObject());stmt.reset();
-       if(matches.length!==1){approvalUnmatched++;continue;}
-       const newAssignmentId=Number(matches[0].assignment_id);
-       collision.bind([newAssignmentId,ap.map_id,ap.id]);const hasCollision=collision.step();collision.reset();
-       if(hasCollision){approvalUnmatched++;continue;}
-       updateApproval.run([newAssignmentId,ap.id]);updateApproval.reset();approvalRemapped++;
-      }
-     }finally{exact.free();uniqueFallback.free();collision.free();updateApproval.free()}
-    }
+    // Update matched customer rows only when at least one business field changed.
+    next.run('UPDATE customers SET '+customerFields.map(k=>'"'+k+'"=(SELECT s."'+k+'" FROM _v95_import_customers s WHERE s.customer_code=customers.customer_code)').join(',')+' WHERE EXISTS(SELECT 1 FROM _v95_import_customers s WHERE s.customer_code=customers.customer_code AND '+customerChanged+')');
+    next.run('INSERT INTO customers(customer_code,'+customerFields.map(k=>'"'+k+'"').join(',')+') SELECT s.customer_code,'+customerFields.map(k=>'s."'+k+'"').join(',')+' FROM _v95_import_customers s WHERE NOT EXISTS(SELECT 1 FROM customers c WHERE c.customer_code=s.customer_code)');
+    next.run('DELETE FROM customers WHERE NOT EXISTS(SELECT 1 FROM _v95_import_customers s WHERE s.customer_code=customers.customer_code)');
+    // Preserve assignment_id for rows with the same natural identity; write only deltas.
+    next.run('UPDATE assignments SET '+fields.map(k=>'"'+k+'"=(SELECT s."'+k+'" FROM _v95_import_assignments s WHERE s.snapshot_key='+oldKey+')').join(',')+' WHERE EXISTS(SELECT 1 FROM _v95_import_assignments s WHERE s.snapshot_key='+oldKey+' AND '+assignmentChanged+')');
+    next.run('INSERT INTO assignments('+fields.map(k=>'"'+k+'"').join(',')+') SELECT '+fields.map(k=>'s."'+k+'"').join(',')+' FROM _v95_import_assignments s WHERE NOT EXISTS(SELECT 1 FROM assignments WHERE '+oldKey+'=s.snapshot_key)');
+    next.run('DELETE FROM assignments WHERE NOT EXISTS(SELECT 1 FROM _v95_import_assignments s WHERE s.snapshot_key='+oldKey+')');
+        if(approvalSnapshots.length){
+         const exact=next.prepare(`SELECT assignment_id FROM assignments
+          WHERE upper(trim(customer_code))=upper(trim(?))
+           AND upper(trim(COALESCE(divisi,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(depo,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(team,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(kecamatan,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(da_code,'')))=upper(trim(COALESCE(?,'')))
+           AND trim(COALESCE(hp,''))=trim(COALESCE(?,''))
+           AND trim(COALESCE(minggu,''))=trim(COALESCE(?,''))
+          ORDER BY assignment_id LIMIT 2`);
+         const uniqueFallback=next.prepare(`SELECT assignment_id FROM assignments
+          WHERE upper(trim(customer_code))=upper(trim(?))
+           AND upper(trim(COALESCE(divisi,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(depo,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(team,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(kecamatan,'')))=upper(trim(COALESCE(?,'')))
+           AND upper(trim(COALESCE(da_code,'')))=upper(trim(COALESCE(?,'')))
+          ORDER BY assignment_id LIMIT 2`);
+         const collision=next.prepare('SELECT 1 FROM pw_area_adjustment_approval WHERE assignment_id=? AND map_id=? AND id<>? LIMIT 1');
+         const updateApproval=next.prepare('UPDATE pw_area_adjustment_approval SET assignment_id=? WHERE id=?');
+         try{
+          for(const ap of approvalSnapshots){
+           const da=ap.old_da_code||ap.da_asis||'';
+           const hasOldRoute=ap.old_hp!==null&&ap.old_hp!==undefined||ap.old_minggu!==null&&ap.old_minggu!==undefined;
+           const stmt=hasOldRoute?exact:uniqueFallback;
+           const params=hasOldRoute
+            ?[ap.customer_code,ap.divisi,ap.depo,ap.team,ap.kecamatan,da,ap.old_hp,ap.old_minggu]
+            :[ap.customer_code,ap.divisi,ap.depo,ap.team,ap.kecamatan,da];
+           stmt.bind(params);const matches=[];while(stmt.step())matches.push(stmt.getAsObject());stmt.reset();
+           if(matches.length!==1){approvalUnmatched++;continue;}
+           const newAssignmentId=Number(matches[0].assignment_id);
+           collision.bind([newAssignmentId,ap.map_id,ap.id]);const hasCollision=collision.step();collision.reset();
+           if(hasCollision){approvalUnmatched++;continue;}
+           updateApproval.run([newAssignmentId,ap.id]);updateApproval.reset();approvalRemapped++;
+          }
+         }finally{exact.free();uniqueFallback.free();collision.free();updateApproval.free()}
+        }
     next.run('COMMIT');
    }catch(e){try{next.run('ROLLBACK')}catch(_){}throw e}
+   next.exec('DROP TABLE _v95_import_assignments; DROP TABLE _v95_import_customers;');
    next.exec('CREATE INDEX IF NOT EXISTS idx_assign_customer ON assignments(customer_code); CREATE INDEX IF NOT EXISTS idx_assign_da ON assignments(da_code); CREATE INDEX IF NOT EXISTS idx_assign_depo_div ON assignments(depo,divisi); CREATE INDEX IF NOT EXISTS idx_customer_kec ON customers(kecamatan);');
   }else if(sf){
    next.run(`UPDATE assignments SET
@@ -2796,15 +2861,25 @@ async function importSourceFiles(){
   const oldDb=previous,importedDb=next;db=importedDb;next=null;
   // Re-install the local queue hooks on the cloned SQLite instance. Triggers are
   // carried by export(), while JavaScript hooks are instance-bound and must be rebound.
-  if(typeof v95InstallChangeQueue==='function')v95InstallChangeQueue(db);
+  if(!window.CDS_V95_DEVELOPER_MODE&&typeof v95InstallChangeQueue==='function')v95InstallChangeQueue(db);
+  // Keep a large snapshot import local until the operator explicitly starts cloud sync.
+  // This prevents an automatic burst of RU-consuming writes immediately after import.
+  const queuedImportChanges=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue")[0]?.n||0);
+  if(hasTxt&&queuedImportChanges>0){
+   db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('sync_hold_after_snapshot_import','1')");
+  }
   try{await persist()}catch(e){db=oldDb;importedDb.close();throw e}
+  if(hasTxt&&queuedImportChanges>0&&typeof v95SetCloudStatus==='function'){
+   v95SetCloudStatus(`Snapshot tersimpan lokal · ${queuedImportChanges.toLocaleString('id-ID')} perubahan menunggu. Tekan Sinkronkan saat siap agar pengiriman cloud berjalan bertahap.`,true);
+  }
   if(oldDb&&oldDb!==db)oldDb.close();
   afterOpen();
   const summary=[];
-  if(hasTxt)summary.push(`${customerImported.toLocaleString('id-ID')} penugasan dari ${txtFiles.length} TXT Data Customer`);
+  if(hasTxt)summary.push(`${customerImported.toLocaleString('id-ID')} assignment dalam snapshot TXT`);
+  if(hasTxt&&snapshotStats){const q=snapshotStats.assignments;summary.push(`Assignment: ${q.unchanged.toLocaleString('id-ID')} tetap · ${q.updated.toLocaleString('id-ID')} berubah · ${q.added.toLocaleString('id-ID')} baru · ${q.removed.toLocaleString('id-ID')} dihapus`);const c=snapshotStats.customers;summary.push(`Customer: ${c.updated.toLocaleString('id-ID')} berubah · ${c.added.toLocaleString('id-ID')} baru · ${c.removed.toLocaleString('id-ID')} dihapus`);}
   if(sf)summary.push(`${salesAdded.toLocaleString('id-ID')} DA baru ditambahkan · ${salesAlreadyPresent.toLocaleString('id-ID')} kode DA sudah ada dilewati · total ${salesCount.toLocaleString('id-ID')} Master DA`);
   if(cf)summary.push(`${coverCount.toLocaleString('id-ID')} Area Cover`);
-  if(hasTxt)summary.push(`${customerSkipped.toLocaleString('id-ID')} baris dilewati`);
+  if(hasTxt&&customerSkipped)summary.push(`${customerSkipped.toLocaleString('id-ID')} baris dilewati`);
   if(hasTxt&&unmatchedDA.size)summary.push(`${unmatchedDA.size.toLocaleString('id-ID')} kode DA tidak ditemukan di Master Sales`);
   if(hasTxt&&approvalRemapped)summary.push(`${approvalRemapped.toLocaleString('id-ID')} keputusan ACC dipertahankan dan dipasangkan ulang ke penugasan baru`);
   if(hasTxt&&approvalUnmatched)summary.push(`${approvalUnmatched.toLocaleString('id-ID')} keputusan ACC tetap disimpan sebagai riwayat; tidak ada penugasan baru yang cocok secara unik`);
@@ -2818,7 +2893,7 @@ async function importSourceFiles(){
  }finally{btn.disabled=false}
 }
 
-async function openFile(file){if(!SQL)throw Error('SQLite belum siap');$('dbStatus').textContent='Membaca database…';let bytes=new Uint8Array(await file.arrayBuffer());let next=new SQL.Database(bytes);let required=['customers','assignments','sales','area_cover'];let names=rowsFromDb(next,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name);for(let t of required)if(!names.includes(t))throw Error('Tabel '+t+' tidak ditemukan.');if(typeof v95EnsureLocalSchema==='function')v95EnsureLocalSchema(next);if(typeof v95InstallChangeQueue==='function')v95InstallChangeQueue(next);if(db)db.close();db=next;await persist();afterOpen()}
+async function openFile(file){if(!SQL)throw Error('SQLite belum siap');$('dbStatus').textContent='Membaca database…';let bytes=new Uint8Array(await file.arrayBuffer());let next=new SQL.Database(bytes);let required=['customers','assignments','sales','area_cover'];let names=rowsFromDb(next,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>x.name);for(let t of required)if(!names.includes(t))throw Error('Tabel '+t+' tidak ditemukan.');if(typeof v95EnsureLocalSchema==='function')v95EnsureLocalSchema(next);if(!window.CDS_V95_DEVELOPER_MODE&&typeof v95InstallChangeQueue==='function')v95InstallChangeQueue(next);if(db)db.close();db=next;await persist();afterOpen()}
 function rowsFromDb(d,s,p=[]){let st=d.prepare(s),a=[];try{if(p&&p.length)st.bind(p);while(st.step())a.push(st.getAsObject());}finally{st.free()}return a}
 function afterOpen(){
  // Keep login/open responsive: avoid repeated full-table COUNT scans here.
@@ -10028,7 +10103,7 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
   const hpOrder="CASE WHEN trim(COALESCE(a.hp,'')) GLOB '[0-9]*' THEN CAST(trim(a.hp) AS INTEGER) ELSE 999 END";
   const hpText="upper(trim(COALESCE(a.hp,'')))";
   const weekText="lower(trim(COALESCE(a.minggu,'')))";
-  const nukRaw="replace(upper(trim(COALESCE(NULLIF(trim(a.nuk),''),NULLIF(trim(c.nuk),''),''))),' ','')";
+  const nukRaw="replace(upper(trim(COALESCE(NULLIF(trim(a.nuk),''),''))),' ','')";
   // Treat NUK 1 as 1-1 and NUK 2 as 2-2. Four-part weekly patterns
   // always precede the corresponding two-part patterns.
   const nukText=`CASE ${nukRaw} WHEN '1' THEN '1-1' WHEN '2' THEN '2-2' ELSE ${nukRaw} END`;
