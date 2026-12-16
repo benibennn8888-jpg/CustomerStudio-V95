@@ -1761,6 +1761,29 @@ async function v95StartDeveloperMode(){
         const nativeSendBeacon=navigator.sendBeacon.bind(navigator);
         navigator.sendBeacon=function(url,data){if(window.CDS_V95_TEST_MODE)return false;return nativeSendBeacon(url,data);};
       }
+      // Test mode must not persist preferences, tokens, or any other browser
+      // storage writes through modules that bypass the main SQLite persist().
+      if(window.Storage&&!window.__v95TestStorageGuard){
+        window.__v95TestStorageGuard=true;
+        for(const method of ['setItem','removeItem','clear']){
+          const nativeMethod=Storage.prototype[method];
+          Storage.prototype[method]=function(...args){
+            if(window.CDS_V95_TEST_MODE)throw new Error('Penyimpanan browser dinonaktifkan selama Mode Uji Coba.');
+            return nativeMethod.apply(this,args);
+          };
+        }
+      }
+      // Block read-write IndexedDB transactions across every database/store.
+      if(window.IDBDatabase&&!window.__v95TestIndexedDbGuard){
+        window.__v95TestIndexedDbGuard=true;
+        const nativeTransaction=IDBDatabase.prototype.transaction;
+        IDBDatabase.prototype.transaction=function(storeNames,mode,options){
+          if(window.CDS_V95_TEST_MODE&&(mode==='readwrite'||mode==='versionchange')){
+            throw new Error('Penulisan IndexedDB dinonaktifkan selama Mode Uji Coba.');
+          }
+          return nativeTransaction.call(this,storeNames,mode,options);
+        };
+      }
     }
     const wall=document.getElementById('v95AuthWall');if(wall)wall.classList.remove('show');
     const form=document.getElementById('v95LoginForm');if(form)form.style.display='none';
