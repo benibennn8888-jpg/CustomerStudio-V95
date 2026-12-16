@@ -148,8 +148,8 @@ class TemporaryTestModeSafetyTests(unittest.TestCase):
         for guard in (
             "window.fetch=function",
             "XMLHttpRequest.prototype.send=function",
-            "window.WebSocket=function",
-            "window.EventSource=function",
+            "window.WebSocket=new Proxy",
+            "window.EventSource=new Proxy",
             "navigator.sendBeacon=function",
         ):
             with self.subTest(guard=guard):
