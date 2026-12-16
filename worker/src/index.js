@@ -39,10 +39,28 @@ const VALID_MODULES = new Set(["dashboard","customers","importPage","sales","rou
 const MAX_LIMIT = 5000, MAX_ROWS = 100, MAX_KEYS = 500;
 
 const quote = s => '"' + String(s).replaceAll('"','""') + '"';
-export function nextCustomerPhotoId(maxId) {
+export function nextCustomerPhotoId(maxId, columnType = "integer", nowMs = Date.now(), entropy = 0) {
   const value = String(maxId ?? "0");
   if (!/^\d+$/.test(value)) throw new Error("Nilai maksimum ID foto tidak valid.");
-  return (BigInt(value) + 1n).toString();
+  const next = BigInt(value) + 1n;
+  const type = String(columnType || "").toLowerCase();
+  // BIGINT photo IDs use a time-ordered 64-bit value. This avoids a stale
+  // AUTO_INCREMENT/identity counter after bulk import and keeps newer uploads
+  // ordered after the legacy sequential IDs. Narrow integer columns retain
+  // MAX(id)+1 to avoid overflow.
+  if (/\bbigint\b|\bint8\b|\bnumeric\b|\bdecimal\b/.test(type)) {
+    const timestamp = BigInt(Math.trunc(Number(nowMs))) * 1000000n;
+    const random = BigInt(Math.abs(Math.trunc(Number(entropy) || 0)) % 1000000);
+    const candidate = timestamp + random;
+    return (candidate > next ? candidate : next).toString();
+  }
+  return next.toString();
+}
+
+function customerPhotoIdEntropy() {
+  const value = new Uint32Array(1);
+  crypto.getRandomValues(value);
+  return value[0] % 1000000;
 }
 
 export function isCustomerPhotoPrimaryKeyCollision(error) {
@@ -521,11 +539,18 @@ async function upsertRows(ctx, table, rows, options = {}) {
         continue;
       }
       if (!columns.includes("id")) throw new Error("Kolom primary key customer_photos.id tidak ditemukan.");
-      const maxPhotoId = await ctx.db.execute({
-        sql:"SELECT COALESCE(MAX(id),0) AS max_id FROM customer_photos",
-        args:[]
-      });
-      row.id = nextCustomerPhotoId(maxPhotoId.rows?.[0]?.max_id);
+      const [maxPhotoId,photoIdInfo] = await Promise.all([
+        ctx.db.execute({
+          sql:"SELECT COALESCE(MAX(id),0) AS max_id FROM customer_photos",
+          args:[]
+        }),
+        ctx.db.execute({
+          sql:"SELECT data_type FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=? AND column_name='id' LIMIT 1",
+          args:["customer_photos"]
+        })
+      ]);
+      const photoIdType=String(photoIdInfo.rows?.[0]?.data_type||"integer");
+      row.id = nextCustomerPhotoId(maxPhotoId.rows?.[0]?.max_id,photoIdType,Date.now(),customerPhotoIdEntropy());
     }
     const keys = Object.keys(row);
     if (keys.some(k => !columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
@@ -571,17 +596,14 @@ async function upsertRows(ctx, table, rows, options = {}) {
           result = await ctx.db.execute({sql:sql,args:values});
           break;
         } catch (error) {
-          if (!isCustomerPhotoPrimaryKeyCollision(error) || attempt >= 4) throw error;
-          // Concurrent photo uploads can calculate the same MAX(id)+1. Re-read
-          // the committed maximum and retry with a fresh globally unique key.
+          if (!isCustomerPhotoPrimaryKeyCollision(error) || attempt >= 32) throw error;
+          // Advance the candidate on each collision instead of re-reading a
+          // potentially stale MAX(id) snapshot. The value remains monotonic and
+          // each retry converges even when concurrent uploads collide.
           attempt++;
-          const latestMax = await ctx.db.execute({
-            sql:"SELECT COALESCE(MAX(id),0) AS max_id FROM customer_photos",
-            args:[]
-          });
-          row.id = nextCustomerPhotoId(latestMax.rows?.[0]?.max_id);
+          row.id = nextCustomerPhotoId(row.id,photoIdType,Date.now(),customerPhotoIdEntropy());
           values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
-          await new Promise(resolve => setTimeout(resolve, attempt * 10));
+          await new Promise(resolve => setTimeout(resolve, Math.min(attempt * 5,50)));
         }
       }
     } else {
