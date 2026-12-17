@@ -1655,6 +1655,7 @@ body.v95-tools-modal-open{overflow:hidden}
   <div class="actions" style="margin-bottom:10px">
    <button type="button" id="mvModeManual" class="primary">Input satu per satu</button>
    <button type="button" id="mvModePaste">Paste banyak data</button>
+   <button type="button" id="mvModeProposal">Paste Usulan WhatsApp</button>
   </div>
   <div id="mvManualBox">
    <div class="filters" style="grid-template-columns:repeat(4,minmax(130px,1fr))">
@@ -1678,6 +1679,15 @@ body.v95-tools-modal-open{overflow:hidden}
    <label><b>Paste satu customer per baris</b><textarea id="mvPaste" rows="7" style="width:100%;margin-top:7px" placeholder="22123456/221219/3/1-3&#10;22123457/221220/4/2-4"></textarea></label>
    <div class="actions" style="margin-top:10px"><button type="button" id="mvParsePaste" class="primary">Masukkan ke antrean</button><button type="button" id="mvPasteClear">Bersihkan teks</button></div>
    <div class="hint" style="margin-top:7px">Urutan: Kode Customer / DA Tobe / Rute / Pekan. Pemisah wajib garis miring (/).</div>
+  </div>
+  <div id="mvProposalBox" style="display:none">
+   <label><b>Tempel pesan usulan dari WhatsApp sales</b><textarea id="mvProposalText" rows="9" style="width:100%;margin-top:7px" placeholder="Contoh:\nUsulan pindah rute\nDA Tobe: 319\nR3 P2\n22123456 - PAK BUDI\n22123457 - TOKO MAKMUR\n\nAtau format per customer:\n22123458 / DA 221319 / Rute 3 / Pekan 2"></textarea></label>
+   <div class="actions" style="margin-top:10px">
+    <button type="button" id="mvParseProposal" class="primary">Baca & Pratinjau Usulan</button>
+    <button type="button" id="mvProposalClear">Bersihkan teks</button>
+   </div>
+   <div class="hint" style="margin-top:7px">Aplikasi akan mengenali kode customer 8 digit, DA Tobe, Rute (R1–R7), dan Pekan (P1 = 1-3; P2 = 2-4). Periksa hasil pratinjau sebelum dimasukkan ke antrean.</div>
+   <div id="mvProposalPreview" style="display:none;margin-top:12px"></div>
   </div>
  </div>
  <div class="card" style="margin-bottom:12px">
@@ -10664,4 +10674,5 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
 <script src="v95-integration-survey-cold-open-fix-20261217.js?v=20261217-survey-cold-open-1"></script>
 <script src="v95-integration-history-date-list-fix-20261217.js?v=20261217-cloud-history-dates-1"></script>
 <script src="v95-customer-sort.js?v=20261217-pr130"></script>
+<script src="v95-integration-moveroute-whatsapp-proposal-20261217.js?v=1"></script>
 </body></html>
