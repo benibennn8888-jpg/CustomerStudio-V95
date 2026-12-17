@@ -350,7 +350,10 @@ async function readRows(ctx, table, body) {
       filter.where += " AND 1=0";
     }
   }
-  const order = (Array.isArray(body.order) ? body.order : []).map(item => {
+  // The initial Assignments snapshot must not trigger a distributed ORDER BY
+  // sort in TiDB. It is paged by assignment_id using the primary-key index.
+  // Other tables retain their requested ordering behavior.
+  const order = table === "assignments" ? [] : (Array.isArray(body.order) ? body.order : []).map(item => {
     if (!columns.includes(String(item.column))) throw new Error("Kolom pengurutan tidak valid.");
     return quote(item.column) + (String(item.direction).toLowerCase() === "desc" ? " DESC" : " ASC");
   });
@@ -366,11 +369,17 @@ async function readRows(ctx, table, body) {
   }
   if (body.head === true) return {data:[], count};
   const pk = TABLES[table]?.[0] || (isAccessTable ? "created_at" : "id");
-  // Keyset pagination requires a deterministic order matching the primary-key
-  // cursor. The assignments read path orders by assignment_id (its primary key),
-  // not by the expensive multi-column customer presentation sort.
-  const effectiveOrder = order.length ? " ORDER BY " + order.join(",") : " ORDER BY " + quote(pk);
-  const sql = "SELECT " + selected.map(quote).join(",") + " FROM " + quote(table) +
+  // Assignments snapshot uses a primary-key index range scan without an
+  // explicit ORDER BY. This avoids TiDB's distributed sort memory quota.
+  // FORCE INDEX keeps the keyset cursor on assignment_id instead of sorting
+  // the tenant's full assignment set for every 5,000-row page.
+  const assignmentSnapshot = table === "assignments";
+  const effectiveOrder = order.length ? " ORDER BY " + order.join(",") :
+    (assignmentSnapshot ? "" : " ORDER BY " + quote(pk));
+  const fromTable = assignmentSnapshot
+    ? quote(table) + " FORCE INDEX (PRIMARY)"
+    : quote(table);
+  const sql = "SELECT " + selected.map(quote).join(",") + " FROM " + fromTable +
     " WHERE " + filter.where + effectiveOrder + " LIMIT ? OFFSET ?";
   const result = await ctx.db.execute({sql:sql,args:[...filter.args,limit,offset]});
   const rows = result.rows;
