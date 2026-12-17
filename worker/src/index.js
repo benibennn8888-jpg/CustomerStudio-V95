@@ -337,7 +337,12 @@ async function readRows(ctx, table, body) {
     const visibleTables = Object.entries(TABLES)
       .filter(([, definition]) => definition[1].some(module => ctx.profile.allowed_modules.includes(module)))
       .map(([name]) => name);
-    if (canAccess(ctx.profile,"assignments")) visibleTables.push("customer_sort_order");
+    if (canAccess(ctx.profile,"assignments")) {
+      visibleTables.push("customer_sort_order");
+      // Full customer purge marker must reach every device authorized for customer data.
+      // It is intentionally exposed without revealing unrelated module change rows.
+      visibleTables.push("customer_data_purge");
+    }
     if (visibleTables.length) {
       filter.where += " AND table_name IN (" + visibleTables.map(() => "?").join(",") + ")";
       filter.args.push(...visibleTables);
