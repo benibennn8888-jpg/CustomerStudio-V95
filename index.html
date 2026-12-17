@@ -2712,6 +2712,9 @@ async function importSourceFiles(){
    const insC=next.prepare('INSERT INTO _v95_import_customers VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
    const insA=next.prepare('INSERT INTO _v95_import_assignments VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
    const assignmentKeys=new Set(),customerFingerprints=new Map();
+   // Batch all staging writes in one SQLite transaction. Per-row autocommit
+   // becomes increasingly expensive on 100k+ rows and can stall the UI near EOF.
+   next.run('BEGIN');
    try{
     for(let fi=0;fi<txtFilesChecked.length;fi++){
      const entry=txtFilesChecked[fi],file=entry.file;
@@ -2763,6 +2766,10 @@ async function importSourceFiles(){
      }
      txtImportDetails.push(`${file.name}: ${fileImported.toLocaleString('id-ID')} assignment tervalidasi`);
     }
+    next.run('COMMIT');
+   }catch(e){
+    try{next.run('ROLLBACK')}catch(_){}
+    throw e;
    }finally{insC.free();insA.free()}
    if(!customerImported)throw Error('Tidak ada assignment valid di seluruh file TXT. Snapshot lama tetap dipertahankan.');
    progressImport(79,'Pembacaan TXT selesai. Memeriksa duplikasi dan menghitung perubahan snapshot…');
