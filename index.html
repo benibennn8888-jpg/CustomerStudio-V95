@@ -9733,28 +9733,42 @@ async function customerClearSelectedDepots(){
 async function customerClearAll(){
  const btn=$('customerClearAllBtn');
  try{
-  if(!db)throw new Error('Database utama belum siap. Pastikan sudah login dan pemuatan data Supabase selesai. Tidak perlu membuka file SQLite.');
+  if(!db)throw new Error('Database lokal belum siap.');
+  if(typeof window.v95PurgeCustomerDataCloud!=='function')throw new Error('Fitur penghapusan cloud belum tersedia. Muat ulang aplikasi setelah pembaruan Worker diterapkan.');
+  if(window.CDS_V95_TURSO_STATUS!=='online')throw new Error('Koneksi database cloud belum online. Penghapusan dibatalkan agar data tidak hanya terhapus di komputer ini.');
   const c=Number(val('SELECT COUNT(*) n FROM customers').n||0),a=Number(val('SELECT COUNT(*) n FROM assignments').n||0);
-  if(!c&&!a){toast('Data Customer dan penugasan sudah kosong.');customerClearRefresh();return;}
-  const msg=`KONFIRMASI HAPUS DATA CUSTOMER\n\nAkan menghapus:\n• ${c.toLocaleString('id-ID')} baris Customer\n• ${a.toLocaleString('id-ID')} baris Penugasan DA\n\nTetap dipertahankan:\n• Master Sales/DA\n• Area Cover\n• Data LPD, Trafik Kiriman, Pecah Wilayah, riwayat dan pengaturan lainnya\n• Foto/dokumen serta riwayat survei pada penyimpanan terpisah\n\nTindakan ini tidak dapat dibatalkan dari aplikasi. Lanjutkan?`;
+  if(!c&&!a){toast('Data Customer dan penugasan lokal sudah kosong.');customerClearRefresh();return;}
+  const msg=`KONFIRMASI HAPUS DATA CUSTOMER DI SEMUA PERANGKAT\\n\\nData cloud dan cache lokal akan dikosongkan:\\n• ${c.toLocaleString('id-ID')} baris Customer lokal\\n• ${a.toLocaleString('id-ID')} baris Penugasan lokal\\n\\nPenghapusan cloud akan dicatat untuk sinkronisasi ke komputer lain.\\n\\nMaster Sales/DA, Area Cover, LPD, Trafik, Pecah Wilayah, riwayat, foto, dan dokumen tetap dipertahankan.\\n\\nTindakan ini tidak dapat dibatalkan. Lanjutkan?`;
   if(!confirm(msg))return;
-  btn.disabled=true;btn.textContent='Menghapus…';$('customerClearStatus').textContent='Menghapus data Customer dan Penugasan…';
+  btn.disabled=true;btn.textContent='Menghapus di cloud…';
+  $('customerClearStatus').textContent='Menghapus data pada database cloud. Jangan tutup aplikasi…';
+  // Cloud first: if the request fails, leave the local DB untouched.
+  const cloud=await window.v95PurgeCustomerDataCloud();
+  $('customerClearStatus').textContent='Cloud terhapus ('+Number(cloud.deleted_customers).toLocaleString('id-ID')+' customer, '+Number(cloud.deleted_assignments).toLocaleString('id-ID')+' penugasan). Membersihkan cache perangkat…';
   db.run('BEGIN');
-  try{db.run('DELETE FROM assignments');db.run('DELETE FROM customers');db.run('COMMIT');}
-  catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
+  try{
+   db.run('DELETE FROM assignments');
+   db.run('DELETE FROM customers');
+   // The server already committed authoritative tombstones. Drop local
+   // per-row queue entries to avoid re-sending tens of thousands of deletes.
+   db.run("DELETE FROM _v95_change_queue WHERE table_name IN ('assignments','customers')");
+   db.run('COMMIT');
+  }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
   await persist();
-  afterOpen();
-  fillFilters();
+  afterOpen();fillFilters();
   if(typeof loadCustomers==='function')loadCustomers();
   if(typeof dashboard==='function')dashboard();
   if(typeof v95RefreshCustomerLinkedFilters==='function')v95RefreshCustomerLinkedFilters(false);
-  $('customerClearStatus').textContent='Selesai · data customer dan penugasan dihapus. Perubahan masuk antrean sinkronisasi cloud.';
+  $('customerClearStatus').textContent='Berhasil diverifikasi di cloud dan perangkat ini · '+Number(cloud.deleted_customers).toLocaleString('id-ID')+' customer cloud dan '+Number(cloud.deleted_assignments).toLocaleString('id-ID')+' penugasan cloud dihapus. Perangkat lain akan menerima penghapusan melalui sinkronisasi.';
   customerClearRefresh();
-  toast('Seluruh data Customer dan Penugasan berhasil dihapus. Master Sales tetap ada.');
+  toast('Data Customer berhasil dihapus dari cloud dan cache lokal.');
  }catch(e){
-  $('customerClearStatus').textContent='Penghapusan gagal: '+(e.message||e);
-  alert('Hapus data Customer gagal: '+(e.message||e));
- }finally{btn.disabled=!(db&&(Number(val('SELECT COUNT(*) n FROM customers').n||0)||Number(val('SELECT COUNT(*) n FROM assignments').n||0)));btn.textContent='Hapus Semua Data Customer';}
+  $('customerClearStatus').textContent='Penghapusan belum berhasil: '+(e.message||e)+' Data lokal tidak sengaja dihapus jika penghapusan cloud gagal.';
+  alert('Hapus data Customer belum berhasil: '+(e.message||e));
+ }finally{
+  btn.disabled=!(db&&(Number(val('SELECT COUNT(*) n FROM customers').n||0)||Number(val('SELECT COUNT(*) n FROM assignments').n||0)));
+  btn.textContent='Hapus Semua Data Customer';
+ }
 }
 function customerClearBind(){
  $('customerClearAllBtn').onclick=customerClearAll;
