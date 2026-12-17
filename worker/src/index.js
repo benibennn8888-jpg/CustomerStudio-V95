@@ -390,33 +390,48 @@ async function readRows(ctx, table, body) {
   }
   return {data:rows, count};
 }
-async function recordChange(ctx, table, pkValue, operation) {
-  const stamp = new Date().toISOString();
+async function recordChanges(ctx, table, changes) {
+  if (!Array.isArray(changes) || !changes.length) return 0;
   const ownerId = ctx.profile.owner_id;
-  const key = String(pkValue);
-  // Keep cursor replacement and audit logging atomic. If any statement fails,
-  // restore the previous cursor row and do not leave a partial audit record.
-  await ctx.db.execute("BEGIN");
-  try {
-    // Reinsert the existing cursor row so PostgreSQL/TiDB identity allocation
-    // advances naturally and clients receive a new monotonically increasing ID.
-    await ctx.db.execute({
-      sql:"DELETE FROM v95_sync_changes WHERE owner_id=? AND table_name=? AND pk_value=?",
-      args:[ownerId,table,key]
-    });
-    await ctx.db.execute({
-      sql:"INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
-      args:[ownerId,table,key,operation,stamp]
-    });
-    await ctx.db.execute({
-      sql: "INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,?,?,?,?)",
-      args: [ownerId,table,key,operation,stamp]
-    });
-    await ctx.db.execute("COMMIT");
-  } catch (error) {
-    try { await ctx.db.execute("ROLLBACK"); } catch (_) {}
-    throw error;
+  // Keep only the final operation per key within this request.
+  const unique = new Map();
+  for (const item of changes) {
+    if (!item || item.pkValue === undefined || item.pkValue === null) continue;
+    unique.set(String(item.pkValue), String(item.operation || "U"));
   }
+  const entries = [...unique.entries()];
+  // One bounded transaction per 100 changed keys instead of one transaction
+  // and three SQL statements for every row written by a bulk operation.
+  for (let offset = 0; offset < entries.length; offset += 100) {
+    const batch = entries.slice(offset, offset + 100);
+    const stamp = new Date().toISOString();
+    const keys = batch.map(([key]) => key);
+    await ctx.db.execute("BEGIN");
+    try {
+      await ctx.db.execute({
+        sql:"DELETE FROM v95_sync_changes WHERE owner_id=? AND table_name=? AND pk_value IN (" + keys.map(() => "?").join(",") + ")",
+        args:[ownerId,table,...keys]
+      });
+      const valuesSql = batch.map(() => "(?,?,?,?,?)").join(",");
+      const values = batch.flatMap(([key,operation]) => [ownerId,table,key,operation,stamp]);
+      await ctx.db.execute({
+        sql:"INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) VALUES " + valuesSql,
+        args:values
+      });
+      await ctx.db.execute({
+        sql:"INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES " + valuesSql,
+        args:values
+      });
+      await ctx.db.execute("COMMIT");
+    } catch (error) {
+      try { await ctx.db.execute("ROLLBACK"); } catch (_) {}
+      throw error;
+    }
+  }
+  return entries.length;
+}
+async function recordChange(ctx, table, pkValue, operation) {
+  return recordChanges(ctx, table, [{pkValue,operation}]);
 }
 
 async function reorderCustomerAssignments(ctx) {
@@ -502,6 +517,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
     }
   }
   const out = [];
+  const changedKeys = [];
   // For multi-row upserts, prefetch existing tenant owners in one bounded query
   // per request. This preserves cross-tenant PK protection without issuing one
   // SELECT for every unchanged row after the no-op upsert guard below.
@@ -667,7 +683,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
     }
     if (result.rows[0]) {
       out.push(result.rows[0]);
-      await recordChange(ctx, table, result.rows[0][pk], "U");
+      changedKeys.push({pkValue:result.rows[0][pk],operation:"U"});
     } else if (mode === "upsert" && conflictCols.length === 1) {
       // If a globally unique primary key belongs to another tenant, do not
       // silently acknowledge and discard the local queue record.
@@ -693,6 +709,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
       }
     }
   }
+  await recordChanges(ctx, table, changedKeys);
   return out;
 }
 async function updateWhere(ctx, table, values, filters) {
@@ -712,7 +729,7 @@ async function updateWhere(ctx, table, values, filters) {
   const sql = "UPDATE " + quote(table) + " SET " + keys.map(k => quote(k) + "=?").join(",") +
     " WHERE " + filter.where + " RETURNING *";
   const result = await ctx.db.execute({sql:sql,args:[...valuesArgs,...filter.args]});
-  for (const row of result.rows) await recordChange(ctx, table, row[TABLES[table][0]], "U");
+  await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[TABLES[table][0]],operation:"U"})));
   return result.rows;
 }
 async function updateOne(ctx, table, key, values) {
@@ -732,7 +749,7 @@ async function deleteWhere(ctx, table, filters) {
     sql:"DELETE FROM " + quote(table) + " WHERE " + filter.where + " RETURNING " + quote(pk),
     args:filter.args
   });
-  for (const row of result.rows) await recordChange(ctx, table, row[pk], "D");
+  await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[pk],operation:"D"})));
   return Number(result.rows.length || 0);
 }
 async function purgeCustomerData(ctx) {
