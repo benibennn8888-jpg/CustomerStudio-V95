@@ -2644,20 +2644,38 @@ async function importCustomerTxtWithWorker(files,previous){
  if(!base)throw Error('Database lokal tersimpan tidak ditemukan. Buka ulang aplikasi sampai sinkronisasi lokal selesai, lalu coba import lagi. Data aktif tidak diubah.');
  if(!(base instanceof Uint8Array))base=new Uint8Array(base);
  const buffer=base.byteOffset===0&&base.byteLength===base.buffer.byteLength?base.buffer:base.slice().buffer;
+ // Free the in-memory SQL.js database before the Worker opens its own copy.
+ // The durable IndexedDB snapshot remains available for rollback/recovery.
+ if(previous){previous.close();if(db===previous)db=null;}
+ const restorePrevious=async()=>{
+  const saved=await idbGet();if(!saved)throw new Error('Import gagal dan database lokal tidak dapat dipulihkan otomatis. Data tersimpan tetap ada di IndexedDB; muat ulang aplikasi.');
+  const restored=new SQL.Database(saved instanceof Uint8Array?saved:new Uint8Array(saved));
+  if(!window.CDS_V95_DEVELOPER_MODE&&typeof v95InstallChangeQueue==='function')v95InstallChangeQueue(restored);
+  db=restored;afterOpen();
+ };
  const worker=new Worker('v95-customer-import-worker.js?v=20261217-worker-1');
- const result=await new Promise((resolve,reject)=>{
-  let settled=false;const finish=(fn,value)=>{if(settled)return;settled=true;worker.terminate();fn(value)};
-  worker.onmessage=e=>{const m=e.data||{};if(m.type==='progress')progressImport(m.pct,m.message);else if(m.type==='done')finish(resolve,m);else if(m.type==='error')finish(reject,new Error(m.message||'Worker import gagal.'));};
-  worker.onerror=e=>finish(reject,new Error('Worker import gagal dimuat: '+(e.message||'periksa koneksi dan file worker.')));
-  worker.postMessage({type:'import',baseBuffer:buffer,files},[buffer]);
- });
- progressImport(96,'Memuat hasil Worker dan menyimpan database lokal…');
- const output=new Uint8Array(result.buffer),importedDb=new SQL.Database(output);
+ let result;
  try{
+  result=await new Promise((resolve,reject)=>{
+   let settled=false;const finish=(fn,value)=>{if(settled)return;settled=true;worker.terminate();fn(value)};
+   worker.onmessage=e=>{const m=e.data||{};if(m.type==='progress')progressImport(m.pct,m.message);else if(m.type==='done')finish(resolve,m);else if(m.type==='error')finish(reject,new Error(m.message||'Worker import gagal.'));};
+   worker.onerror=e=>finish(reject,new Error('Worker import gagal dimuat: '+(e.message||'periksa koneksi dan file worker.')));
+   worker.postMessage({type:'import',baseBuffer:buffer,files},[buffer]);
+  });
+ }catch(e){try{await restorePrevious()}catch(recovery){throw new Error((e.message||e)+'; '+recovery.message)}throw e;}
+ progressImport(96,'Memuat hasil Worker dan menyimpan database lokal…');
+ let importedDb=null;
+ try{
+  const output=new Uint8Array(result.buffer);
+  importedDb=new SQL.Database(output);
   if(!window.CDS_V95_DEVELOPER_MODE&&typeof v95InstallChangeQueue==='function')v95InstallChangeQueue(importedDb);
   if(!window.CDS_V95_TEST_MODE)await idbSet(output);
- }catch(e){importedDb.close();throw e;}
- const oldDb=previous;db=importedDb;if(oldDb&&oldDb!==db)oldDb.close();afterOpen();
+  db=importedDb;afterOpen();
+ }catch(e){
+  if(importedDb)importedDb.close();
+  try{await restorePrevious()}catch(recovery){throw new Error((e.message||e)+'; '+recovery.message)}
+  throw e;
+ }
  const st=result.stats||{},summary=[
   (st.imported||0).toLocaleString('id-ID')+' assignment dalam snapshot TXT',
   'Assignment: '+(st.assignmentUpdated||0).toLocaleString('id-ID')+' berubah · '+(st.assignmentNew||0).toLocaleString('id-ID')+' baru · '+(st.assignmentRemoved||0).toLocaleString('id-ID')+' dihapus',
