@@ -152,6 +152,46 @@ function v95ShowAuthWall(show){
   const wall=document.getElementById('v95AuthWall');
   if(wall)wall.classList.toggle('show',!!show);
 }
+
+// Startup mode controls are part of the V95 core. The login screen's inline
+// buttons call these globals; without them the optional-chained handlers fail
+// silently and the credential form remains hidden.
+window.v95AuthReady = false;
+window.v95ChooseStartupMode = function(mode){
+  const chooser=document.getElementById('v95StartupModeChooser');
+  const offlineOptions=document.getElementById('v95OfflineManualOptions');
+  const loginForm=document.getElementById('v95LoginForm');
+  const loginButton=document.getElementById('v95LoginButton');
+  if(mode==='normal'){
+    if(chooser)chooser.style.display='none';
+    if(offlineOptions)offlineOptions.style.display='none';
+    if(loginForm)loginForm.style.display='block';
+    if(loginButton)loginButton.disabled=!window.v95AuthReady;
+    v95SetAuthStatus(window.v95AuthReady
+      ?'Masukkan email dan password akun Supabase untuk masuk.'
+      :'Menyiapkan autentikasi. Form login akan aktif setelah pemeriksaan aplikasi selesai.');
+    document.getElementById('v95LoginEmail')?.focus();
+    return;
+  }
+  if(mode==='offline'){
+    if(chooser)chooser.style.display='none';
+    if(loginForm)loginForm.style.display='none';
+    if(offlineOptions)offlineOptions.style.display='block';
+    v95SetAuthStatus('Pilih Offline Normal atau Mode Uji Coba sementara.');
+    return;
+  }
+  if(mode==='back'){
+    if(chooser)chooser.style.display='block';
+    if(offlineOptions)offlineOptions.style.display='none';
+    if(loginForm)loginForm.style.display='none';
+    v95SetAuthStatus('Silakan pilih mode penggunaan.');
+  }
+};
+window.v95OpenSelectedOfflineMode = function(){
+  const button=document.getElementById('v95OfflineOpenButton');
+  if(typeof window.v95OpenOfflineMode==='function')return window.v95OpenOfflineMode(button);
+  v95SetAuthStatus('Fungsi Mode Offline belum siap. Muat ulang halaman; database lokal tidak diubah.',true);
+};
 function v95ConfigCheck(){
   const missing=[];
   if(!/^https:\/\//.test(V95_CFG.SUPABASE_URL||''))missing.push('SUPABASE_URL');
@@ -1439,7 +1479,12 @@ async function v95Init(){
       }catch(err){document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Login / persiapan database gagal: '+(err.message||err),true);}
       finally{btn.disabled=false;}
     });
-    document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Turso.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
+    window.v95AuthReady=true;
+    const readyLoginButton=document.getElementById('v95LoginButton');
+    if(readyLoginButton)readyLoginButton.disabled=false;
+    const readyLoginForm=document.getElementById('v95LoginForm');
+    if(readyLoginForm && readyLoginForm.style.display!=='none')v95SetAuthStatus('Masukkan email dan password akun Supabase untuk masuk.');
+        document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Turso.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
     const refreshButton=document.getElementById('v95RefreshData');
     if(refreshButton)refreshButton.onclick=()=>v95RefreshCloudDatabase().catch(e=>alert('Pembaruan database gagal: '+(e.message||e)));
     document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;if(v95RealtimeChannel){try{await v95Client.removeChannel(v95RealtimeChannel)}catch(_){}v95RealtimeChannel=null;}await v95Client.auth.signOut();v95CloudReady=false;v95Session=null;v95AccessProfile=null;v95StandaloneRoutePlannerOnly=false;window.v95RoutePlannerStandaloneOnly=false;window.v95RoutePlannerSetStandaloneMode?.(false);window.v95ApplyUserAccessUi?.(null);v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk membuka cache lokal.');};
