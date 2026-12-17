@@ -43,6 +43,9 @@ async function runImport({baseBuffer,files}){
      if(!code||!da)throw Error('File '+file.name+', baris '+(i+1)+': kode customer atau Kd DA kosong. Snapshot tidak diterapkan.');
      const status=cell(r,ix['status customer']),ident=cell(r,ix['no. identitas']),alamat=cell(r,ix.alamat),kec=cell(r,ix.kecamatan),kel=cell(r,ix.kelurahan),lk=cell(r,ix.lk),tipe=cell(r,ix['tipe rute']),nuk=cell(r,ix.nuk),hp=cell(r,ix.hp),hb=cell(r,ix.hb),minggu=cell(r,ix.minggu),gps=cell(r,ix['titik gps']);
      const [lat,lon]=gpsParts(gps),sale=salesMap.get(da.toUpperCase())||{};if(!sale.divisi)unmatchedDA.add(da);
+     // Keep the source customer key exactly as the eight-digit identifier before any display-name suffix.
+     // A malformed Customer cell must abort the snapshot rather than silently creating an unsearchable row.
+     if(!/^\\d{8}$/.test(norm(code)))throw Error('File '+file.name+', baris '+(i+1)+': kolom Customer tidak berisi kode 8 digit yang valid ('+code+'). Snapshot lama tetap dipertahankan.');
      const customerKey=norm(code),dashAt=label.indexOf('-'),canonicalLabel=dashAt>=0?customerKey+label.slice(dashAt):customerKey;
      const customerValues=[customerKey,canonicalLabel,status,ident,alamat,kec,kel,'','','',gps,lat,lon];
      const fingerprint=JSON.stringify(customerValues.slice(1).map(normSpace));
@@ -103,10 +106,18 @@ async function runImport({baseBuffer,files}){
   }catch(e){try{db.run('ROLLBACK');}catch(_){}throw e;}
   db.exec('DROP TABLE _v95_import_assignments; DROP TABLE _v95_import_customers;');
   postProgress(94,'Worker menyimpan hasil database…');await yieldToWorker();
+  // Final integrity check: every unique customer and every parsed assignment must exist in the live tables before export.
+  const finalCustomerCount=Number(rows(db,'SELECT COUNT(*) n FROM customers')[0]?.n||0);
+  const finalAssignmentCount=Number(rows(db,'SELECT COUNT(*) n FROM assignments')[0]?.n||0);
+  const expectedCustomers=Number(rows(db,'SELECT COUNT(*) n FROM _v95_import_customers')[0]?.n||0);
+  const expectedAssignments=Number(rows(db,'SELECT COUNT(*) n FROM _v95_import_assignments')[0]?.n||0);
+  const missingCustomers=Number(rows(db,'SELECT COUNT(*) n FROM _v95_import_customers s LEFT JOIN customers c ON c.customer_code=s.customer_code WHERE c.customer_code IS NULL')[0]?.n||0);
+  const missingAssignments=Number(rows(db,'SELECT COUNT(*) n FROM _v95_import_assignments s LEFT JOIN assignments a ON a.customer_code=s.customer_code AND a.da_code=s.da_code AND a.hp IS s.hp AND a.minggu IS s.minggu AND a.depo IS s.depo WHERE a.assignment_id IS NULL')[0]?.n||0);
+  if(missingCustomers||missingAssignments)throw Error('Verifikasi hasil import gagal: '+missingCustomers+' customer dan '+missingAssignments+' assignment belum ditemukan di database hasil. Snapshot tidak disimpan.');
   const queue=Number(rows(db,'SELECT COUNT(*) n FROM _v95_change_queue')[0]?.n||0);
   if(queue)db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('sync_hold_after_snapshot_import','1')");
   const out=db.export(),buffer=out.buffer.slice(out.byteOffset,out.byteOffset+out.byteLength);
-  self.postMessage({type:'done',buffer,stats:{imported,files:fileDetails,assignmentNew:stats.assignmentNew,assignmentRemoved:stats.assignmentRemoved,assignmentUpdated:stats.assignmentUpdated,customerNew:stats.customerNew,customerRemoved:stats.customerRemoved,customerUpdated:stats.customerUpdated,approvalRemapped,approvalUnmatched,unmatchedDA:[...unmatchedDA],queued:queue}},[buffer]);
+  self.postMessage({type:'done',buffer,stats:{imported,files:fileDetails,assignmentNew:stats.assignmentNew,assignmentRemoved:stats.assignmentRemoved,assignmentUpdated:stats.assignmentUpdated,customerNew:stats.customerNew,customerRemoved:stats.customerRemoved,customerUpdated:stats.customerUpdated,approvalRemapped,approvalUnmatched,unmatchedDA:[...unmatchedDA],queued:queue,finalCustomerCount,finalAssignmentCount,expectedCustomers,expectedAssignments}},[buffer]);
  }finally{db.close();}
 }
 self.onmessage=async event=>{if(event.data?.type!=='import')return;try{await runImport(event.data);}catch(e){self.postMessage({type:'error',message:e?.message||String(e)});}};
