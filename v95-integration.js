@@ -1273,6 +1273,23 @@ async function v95RefreshCloudDatabase(){
   }
 }
 
+window.v95GetLocalMonitoringSnapshot = function(){
+  const snapshot={ready:!!db,mode:window.CDS_V95_OFFLINE_MODE?'offline':(v95CloudReady?'online':'not-ready'),queue_total:0,queue_upserts:0,queue_deletes:0,local_db_bytes:0};
+  if(!db)return snapshot;
+  try{
+    const result=db.exec("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN op='D' THEN 1 ELSE 0 END),0) AS deletes, COALESCE(SUM(CASE WHEN op<>'D' THEN 1 ELSE 0 END),0) AS upserts FROM _v95_change_queue");
+    const values=result?.[0]?.values?.[0]||[0,0,0];
+    snapshot.queue_total=Number(values[0]||0);
+    snapshot.queue_deletes=Number(values[1]||0);
+    snapshot.queue_upserts=Number(values[2]||0);
+  }catch(error){snapshot.queue_error=String(error.message||error);}
+  try{
+    const pageCount=Number(db.exec("PRAGMA page_count")?.[0]?.values?.[0]?.[0]||0);
+    const pageSize=Number(db.exec("PRAGMA page_size")?.[0]?.values?.[0]?.[0]||0);
+    snapshot.local_db_bytes=pageCount*pageSize;
+  }catch(_){}
+  return snapshot;
+};
 function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
   const base = String(workerUrl || "").replace(/\/+$/, "");
   if (!base) return authClient;
@@ -1351,7 +1368,7 @@ function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
     }
   }
 
-  window.v95PurgeCustomerDataCloud = async function(){
+  window.v95RequestMonitoringSummary = async function(){\n    const result=await request("/v1/monitoring/summary","GET");\n    if(result.error)throw new Error(result.error.message||"Monitoring TiDB gagal dimuat.");\n    return result.data;\n  };\n\n  window.v95PurgeCustomerDataCloud = async function(){
     const result=await request("/v1/data/customer-data/purge","POST",{});
     if(result.error)throw new Error(result.error.message||"Penghapusan database cloud gagal.");
     const data=result.data?.data;
