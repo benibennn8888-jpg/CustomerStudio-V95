@@ -2654,7 +2654,7 @@ async function importCustomerTxtWithWorker(files,previous){
  if(!base)throw Error('Database lokal tersimpan tidak ditemukan. Buka ulang aplikasi sampai sinkronisasi lokal selesai, lalu coba import lagi. Data aktif tidak diubah.');
  if(!(base instanceof Uint8Array))base=new Uint8Array(base);
  const buffer=base.byteOffset===0&&base.byteLength===base.buffer.byteLength?base.buffer:base.slice().buffer;
- const worker=new Worker('v95-customer-import-worker.js?v=20261217-worker-5');
+ const worker=new Worker('v95-customer-import-worker.js?v=20261217-worker-6');
  const navButtons=[...document.querySelectorAll('.nav button')];navButtons.forEach(button=>button.disabled=true);
  const unlockNavigation=()=>navButtons.forEach(button=>button.disabled=false);
  // Free the in-memory SQL.js database before the Worker opens its own copy.
@@ -2696,7 +2696,9 @@ async function importCustomerTxtWithWorker(files,previous){
  if(st.approvalRemapped)summary.push(st.approvalRemapped.toLocaleString('id-ID')+' keputusan ACC dipasangkan ulang');
  if(st.approvalUnmatched)summary.push(st.approvalUnmatched.toLocaleString('id-ID')+' keputusan ACC tetap disimpan sebagai riwayat');
  if(st.unmatchedDA?.length)summary.push(st.unmatchedDA.length+' kode DA tidak ditemukan di Master Sales');
- progressImport(100,'Selesai · '+summary.join(' · ')+'. '+(st.files||[]).join(' | '));
+ const sourceCheck=(st.files||[]).map(f=>`${f.name}: ${Number(f.sourceLines||0).toLocaleString('id-ID')} baris sumber (termasuk header), ${Number(f.dataRows||0).toLocaleString('id-ID')} baris data, ${Number(f.importedAssignments||0).toLocaleString('id-ID')} assignment diproses`);
+ if(sourceCheck.length)summary.push('Cross-check jumlah baris: '+sourceCheck.join(' | '));
+ progressImport(100,'Selesai · '+summary.join(' · '));
  if(st.queued&&typeof v95SetCloudStatus==='function')v95SetCloudStatus('Snapshot tersimpan lokal · '+st.queued.toLocaleString('id-ID')+' perubahan menunggu. Tekan Sinkronkan saat siap.',true);
  toast('Snapshot Data Customer berhasil diimpor melalui Worker.');updateMainImportSelection();
 }
