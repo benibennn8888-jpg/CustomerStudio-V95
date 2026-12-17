@@ -7,12 +7,14 @@
  if(window.__mvWhatsAppProposalInstalled)return;
  window.__mvWhatsAppProposalInstalled=true;
  const $=id=>document.getElementById(id);
- const normalizeDA=value=>{
-  let v=String(value||'').trim().replace(/\.0$/,'');
-  const digits=v.match(/\d{3,6}/);
-  if(!digits)return '';
-  v=digits[0];
-  return v.length===3?'221'+v:v.length===6?v:'';
+ const findDepot=line=>{const v=String(line||'').toLowerCase();if(/\\b(cilacap|clp|depo\\s*clc)\\b/.test(v))return 'CLC';if(/\\b(pwk|purwokerto)\\b/.test(v))return 'PWK';return '';};
+ const normalizeDA=(value,depot='')=>{
+  let v=String(value||'').trim().replace(/\\.0$/,'').replace(/\\s+/g,'');
+  if(/^22[a-z]{2}\\d{2}$/i.test(v))return v;
+  if(/^\\d{2}$/.test(v))return depot==='CLC'?'2212'+v:depot==='PWK'?'2213'+v:'';
+  if(/^\\d{3}$/.test(v))return '221'+v;
+  if(/^\\d{6}$/.test(v))return v;
+  return '';
  };
  const normalizeWeek=value=>{
   const v=String(value||'').toLowerCase().replace(/pekan|minggu|week|p/g,'').trim();
@@ -33,32 +35,34 @@
   return m?normalizeWeek(m[1]):'';
  };
  const findDA=line=>{
-  let m=line.match(/\b(?:da\s*(?:tobe|tujuan|baru)?|tobe|sales)\s*[:=#-]?\s*(?:[A-Za-z .]+\/\s*)?(\d{3}|\d{6})\b/i);
-  if(!m)m=line.match(/\b(?:da|tobe)\s*[:=#-]?\s*(\d{3}|\d{6})\b/i);
-  if(!m){
-   const slash=line.split('/').map(x=>x.trim());
-   if(slash.length>=4){const candidate=slash.find(x=>/^\d{3}$|^\d{6}$/.test(x));if(candidate)return normalizeDA(candidate);}
-  }
-  return m?normalizeDA(m[1]):'';
+  let m=line.match(/\\b(?:da\\s*(?:tobe|tujuan|baru)?|tobe|sales)\\s*[:=#-]?\\s*(?:[A-Za-z .]+\\/\\s*)?(22[a-z]{2}\\d{2}|\\d{2}|\\d{3}|\\d{6})\\b/i);
+  if(!m)m=line.match(/\\b(?:da|tobe)\\s*[:=#-]?\\s*(22[a-z]{2}\\d{2}|\\d{2}|\\d{3}|\\d{6})\\b/i);
+  return m?m[1]:'';
  };
  const parse=text=>{
-  const lines=String(text||'').replace(/\r/g,'').split('\n');
-  let ctx={da:'',route:'',week:''},items=[],errors=[],sawCode=false;
+  const lines=String(text||'').replace(/\\r/g,'').split('\\n');
+  const now=new Date();
+  const weekday=(now.getDay()+6)%7+1;
+  const fallbackRoute=String(weekday);
+  const fallbackWeek=(Math.floor((now.getDate()-1)/7)%2===0)?'1-3':'2-4';
+  let ctx={da:'',route:'',week:'',depot:''},items=[],errors=[],sawCode=false;
   lines.forEach((raw,index)=>{
    const line=raw.trim();if(!line)return;
-   let da=findDA(line),route=findRoute(line),week=findWeek(line);
-   const slashParts=line.split('/').map(x=>x.trim());
-   if(slashParts.length>=4&&/\b\d{8}\b/.test(line)){
-    if(!da)da=normalizeDA(slashParts[1]);
-    if(!route&&/^[1-7]$/.test(slashParts[2]))route=slashParts[2];
-    if(!week)week=normalizeWeek(slashParts[3]);
-   }
-   if(da)ctx.da=da;if(route)ctx.route=route;if(week)ctx.week=week;
-   const codes=[...line.matchAll(/(?<!\d)(\d{8})(?!\d)/g)].map(m=>m[1]);
+   const depot=findDepot(line);if(depot)ctx.depot=depot;
+   const explicitTobe=/\\btobe\\b/i.test(line);
+   const explicitAsal=/\\bda\\s*asal\\b/i.test(line);
+   let rawDA=findDA(line);
+   let da=rawDA?normalizeDA(rawDA,ctx.depot):'';
+   let route=findRoute(line),week=findWeek(line);
+   // Rute pada judul tarik/R7 adalah label usulan, bukan rute tujuan.
+   if(/tarik\\s+langganan/i.test(line)&&!explicitTobe)route='';
+   if(da&&!explicitAsal)ctx.da=da;
+   if(route)ctx.route=route;if(week)ctx.week=week;
+   const codes=[...line.matchAll(/(?<!\\d)(\\d{8})(?!\\d)/g)].map(m=>m[1]);
    if(!codes.length)return;
    sawCode=true;
    codes.forEach(code=>{
-    const item={code,da:da||ctx.da,route:route||ctx.route,week:week||ctx.week,line:index+1};
+    const item={code,da:ctx.da,route:ctx.route||fallbackRoute,week:ctx.week||fallbackWeek,line:index+1};
     if(!item.da||!item.route||!item.week){
      const missing=[!item.da?'DA Tobe':null,!item.route?'Rute':null,!item.week?'Pekan':null].filter(Boolean);
      errors.push({line:index+1,code,message:'Belum ditemukan '+missing.join(', ')+' untuk customer ini.'});
