@@ -4385,15 +4385,25 @@ $('mvAdd').onclick=()=>{try{mvAddManualAndContinue()}catch(e){alert(e.message)}}
 $('mvManualClear').onclick=()=>{['mvCustomer','mvDA','mvRoute','mvWeek'].forEach(id=>$(id).value='');$('mvCustomer').focus()};
 $('mvDA').addEventListener('focus',mvRefreshDAOptions);
 $('mvEditDA').setAttribute('list','mvDAOptions');
-['mvCustomer','mvDA','mvRoute','mvWeek'].forEach(id=>{
+// Enter moves through the four manual fields; Enter on Pekan adds the row.
+const mvManualFieldOrder=['mvCustomer','mvDA','mvRoute','mvWeek'];
+mvManualFieldOrder.forEach((id,index)=>{
  $(id).addEventListener('keydown',e=>{
-  const isEnter=e.key==='Enter';
-  const isWeekEnter=isEnter&&id==='mvWeek';
-  const isShortcut=isEnter&&(e.ctrlKey||e.metaKey);
-  if(isWeekEnter||isShortcut){
+  if(e.key!=='Enter')return;
+  // Keep Ctrl/Cmd+Enter as a fast-submit shortcut from any field.
+  if(e.ctrlKey||e.metaKey){
    e.preventDefault();
    try{mvAddManualAndContinue()}catch(err){alert(err.message)}
+   return;
   }
+  e.preventDefault();
+  if(index<mvManualFieldOrder.length-1){
+   const next=$(mvManualFieldOrder[index+1]);
+   next.focus();
+   if(typeof next.select==='function')next.select();
+   return;
+  }
+  try{mvAddManualAndContinue()}catch(err){alert(err.message)}
  });
 });
 $('mvKeepRef').addEventListener('change',e=>{
