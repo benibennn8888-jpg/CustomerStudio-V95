@@ -743,32 +743,20 @@ async function purgeCustomerData(ctx) {
       args:[owner]
     })).rows?.[0]?.n||0);
 
-    // Replace each current per-row cursor with a deletion tombstone. Bulk
-    // INSERT...SELECT keeps this to a few database statements, not thousands
-    // of client HTTP requests, while preserving incremental sync for devices.
+    // A single tenant-scoped purge marker tells every other device to clear
+    // both local tables. This avoids generating/reading hundreds of thousands
+    // of per-row tombstones during a full customer reset.
     await ctx.db.execute({
-      sql:"DELETE FROM v95_sync_changes WHERE owner_id=? AND table_name='assignments' AND pk_value IN (SELECT CAST(assignment_id AS TEXT) FROM assignments WHERE owner_id=?)",
-      args:[owner,owner]
+      sql:"DELETE FROM v95_sync_changes WHERE owner_id=? AND table_name='customer_data_purge' AND pk_value='all'",
+      args:[owner]
     });
     await ctx.db.execute({
-      sql:"DELETE FROM v95_sync_changes WHERE owner_id=? AND table_name='customers' AND pk_value IN (SELECT customer_code FROM customers WHERE owner_id=?)",
-      args:[owner,owner]
+      sql:"INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,'customer_data_purge','all','D',?)",
+      args:[owner,stamp]
     });
     await ctx.db.execute({
-      sql:"INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) SELECT owner_id,'assignments',CAST(assignment_id AS TEXT),'D',? FROM assignments WHERE owner_id=?",
-      args:[stamp,owner]
-    });
-    await ctx.db.execute({
-      sql:"INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) SELECT owner_id,'customers',customer_code,'D',? FROM customers WHERE owner_id=?",
-      args:[stamp,owner]
-    });
-    await ctx.db.execute({
-      sql:"INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) SELECT owner_id,'assignments',CAST(assignment_id AS TEXT),'D',? FROM assignments WHERE owner_id=?",
-      args:[stamp,owner]
-    });
-    await ctx.db.execute({
-      sql:"INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) SELECT owner_id,'customers',customer_code,'D',? FROM customers WHERE owner_id=?",
-      args:[stamp,owner]
+      sql:"INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) VALUES(?,'customer_data_purge','all','D',?)",
+      args:[owner,stamp]
     });
     await ctx.db.execute({sql:"DELETE FROM assignments WHERE owner_id=?",args:[owner]});
     await ctx.db.execute({sql:"DELETE FROM customers WHERE owner_id=?",args:[owner]});
