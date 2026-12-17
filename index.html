@@ -2640,10 +2640,11 @@ async function importCustomerTxtWithWorker(files,previous){
  progressImport(3,'Menunggu penyimpanan lokal selesai sebelum Worker…');
  await new Promise(resolve=>setTimeout(resolve,1500));
  progressImport(4,'Membaca database lokal tersimpan…');
- let base=window.CDS_V95_TEST_MODE?previous.export():await idbGet();
+ let base=await idbGet();
  if(!base)throw Error('Database lokal tersimpan tidak ditemukan. Buka ulang aplikasi sampai sinkronisasi lokal selesai, lalu coba import lagi. Data aktif tidak diubah.');
  if(!(base instanceof Uint8Array))base=new Uint8Array(base);
  const buffer=base.byteOffset===0&&base.byteLength===base.buffer.byteLength?base.buffer:base.slice().buffer;
+ const worker=new Worker('v95-customer-import-worker.js?v=20261217-worker-1');
  const navButtons=[...document.querySelectorAll('.nav button')];navButtons.forEach(button=>button.disabled=true);
  const unlockNavigation=()=>navButtons.forEach(button=>button.disabled=false);
  // Free the in-memory SQL.js database before the Worker opens its own copy.
@@ -2655,7 +2656,6 @@ async function importCustomerTxtWithWorker(files,previous){
   if(!window.CDS_V95_DEVELOPER_MODE&&typeof v95InstallChangeQueue==='function')v95InstallChangeQueue(restored);
   db=restored;afterOpen();
  };
- const worker=new Worker('v95-customer-import-worker.js?v=20261217-worker-1');
  let result;
  try{
   result=await new Promise((resolve,reject)=>{
@@ -2671,7 +2671,7 @@ async function importCustomerTxtWithWorker(files,previous){
   const output=new Uint8Array(result.buffer);
   importedDb=new SQL.Database(output);
   if(!window.CDS_V95_DEVELOPER_MODE&&typeof v95InstallChangeQueue==='function')v95InstallChangeQueue(importedDb);
-  if(!window.CDS_V95_TEST_MODE)await idbSet(output);
+  await idbSet(output);
   db=importedDb;afterOpen();unlockNavigation();
  }catch(e){
   if(importedDb)importedDb.close();
@@ -2701,7 +2701,7 @@ async function importSourceFiles(){
  const btn=$('startImportBtn');btn.disabled=true;
  let next=null,previous=db;
  try{
-  if(hasTxt&&!sf&&!cf){
+  if(hasTxt&&!sf&&!cf&&!window.CDS_V95_TEST_MODE){
    await importCustomerTxtWithWorker(txtFiles,previous);
    return;
   }
