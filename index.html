@@ -4429,23 +4429,31 @@ function mvHistorySelectedSites(){
 function mvGetFilteredHistory(){
  const date=$('mvHistoryDate').value,sites=mvHistorySelectedSites();
  if(!date)return [];
- let recs=rows('SELECT id,created_at,result_json FROM move_route_history WHERE process_date=? ORDER BY id',[date]).map(x=>({...JSON.parse(x.result_json),_historyId:x.id,_historyCreatedAt:x.created_at}));
+ // Kolom target_da di SQLite adalah sumber utama yang sama dengan kolom target_da tabel riwayat.
+ // Jangan mengandalkan bentuk/versi result_json karena arsip lama bisa memiliki struktur berbeda.
+ let recs=rows('SELECT id,created_at,target_da,result_json FROM move_route_history WHERE process_date=? ORDER BY id',[date]).map(x=>({
+  ...JSON.parse(x.result_json),
+  _historyId:x.id,
+  _historyCreatedAt:x.created_at,
+  _historyTargetDA:String(x.target_da??'').trim()
+ }));
  const selectedPrefixes=sites.map(site=>site==='222612'?'2212':site==='222613'?'2213':'').filter(Boolean);
  recs=recs.map(x=>{
   const d=x.detail||{};
-  const rawDA=String(d.target_da||x.row?.[16]||x.target_da||'').trim().toUpperCase();
-  const normalizedDA=rawDA.replace(/[^A-Z0-9]/g,'');
-  const prefix=normalizedDA.slice(0,4);
+  const rawDA=String(x._historyTargetDA||d.target_da||x.row?.[16]||'').trim();
+  const prefix=rawDA.replace(/[^0-9]/g,'').slice(0,4);
   const targetSite=prefix==='2212'?'222612':prefix==='2213'?'222613':'';
   if(x.row&&targetSite)x.row[15]=targetSite;
   if(targetSite)d.target_site=targetSite;
+  // Pastikan DA yang tampil sama dengan nilai kanonis di kolom SQLite.
+  if(!d.target_da&&x._historyTargetDA)d.target_da=x._historyTargetDA;
   return x;
  });
- // Filter directly from the first four characters of DA Tobe, never from stored Site Tobe.
+ // Filter memakai kolom SQLite target_da, bukan label Site atau metadata JSON.
  if(selectedPrefixes.length)recs=recs.filter(x=>{
-  const d=x.detail||{};
-  const rawDA=String(d.target_da||x.row?.[16]||x.target_da||'').trim().toUpperCase().replace(/[^A-Z0-9]/g,'');
-  return selectedPrefixes.includes(rawDA.slice(0,4));
+  const canonicalDA=String(x._historyTargetDA||x.detail?.target_da||x.row?.[16]||'').trim();
+  const prefix=canonicalDA.replace(/[^0-9]/g,'').slice(0,4);
+  return selectedPrefixes.includes(prefix);
  });
  return recs;
 }
