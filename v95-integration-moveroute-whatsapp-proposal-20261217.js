@@ -46,7 +46,13 @@
   let ctx={da:'',route:'',week:''},items=[],errors=[],sawCode=false;
   lines.forEach((raw,index)=>{
    const line=raw.trim();if(!line)return;
-   const da=findDA(line),route=findRoute(line),week=findWeek(line);
+   let da=findDA(line),route=findRoute(line),week=findWeek(line);
+   const slashParts=line.split('/').map(x=>x.trim());
+   if(slashParts.length>=4&&/\b\d{8}\b/.test(line)){
+    if(!da)da=normalizeDA(slashParts[1]);
+    if(!route&&/^[1-7]$/.test(slashParts[2]))route=slashParts[2];
+    if(!week)week=normalizeWeek(slashParts[3]);
+   }
    if(da)ctx.da=da;if(route)ctx.route=route;if(week)ctx.week=week;
    const codes=[...line.matchAll(/(?<!\d)(\d{8})(?!\d)/g)].map(m=>m[1]);
    if(!codes.length)return;
