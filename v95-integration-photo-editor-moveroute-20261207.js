@@ -549,8 +549,141 @@
     };
   }
 
+  // Remember the last CR/PR export directory using a File System Access handle
+  // stored in IndexedDB. The selected path never leaves this browser profile.
+  const MV_EXPORT_PREF_DB='CustomerStudioExportPreferences';
+  const MV_EXPORT_PREF_STORE='settings';
+  const MV_EXPORT_PREF_KEY='move-route-crpr-directory';
+  let mvExportDirectoryHandle=null;
+  let mvExportDirectoryGeneration=0;
+
+  function mvOpenExportPreferences(){
+    return new Promise((resolve,reject)=>{
+      const request=indexedDB.open(MV_EXPORT_PREF_DB,1);
+      request.onupgradeneeded=()=>{
+        const database=request.result;
+        if(!database.objectStoreNames.contains(MV_EXPORT_PREF_STORE))database.createObjectStore(MV_EXPORT_PREF_STORE);
+      };
+      request.onsuccess=()=>resolve(request.result);
+      request.onerror=()=>reject(request.error||new Error('Tidak dapat membuka penyimpanan preferensi folder ekspor.'));
+    });
+  }
+  async function mvReadSavedExportDirectory(){
+    const database=await mvOpenExportPreferences();
+    try{
+      return await new Promise((resolve,reject)=>{
+        const request=database.transaction(MV_EXPORT_PREF_STORE,'readonly').objectStore(MV_EXPORT_PREF_STORE).get(MV_EXPORT_PREF_KEY);
+        request.onsuccess=()=>resolve(request.result||null);
+        request.onerror=()=>reject(request.error||new Error('Tidak dapat membaca folder ekspor terakhir.'));
+      });
+    }finally{database.close();}
+  }
+  async function mvStoreExportDirectory(handle){
+    const database=await mvOpenExportPreferences();
+    try{
+      await new Promise((resolve,reject)=>{
+        const transaction=database.transaction(MV_EXPORT_PREF_STORE,'readwrite');
+        transaction.objectStore(MV_EXPORT_PREF_STORE).put(handle,MV_EXPORT_PREF_KEY);
+        transaction.oncomplete=resolve;
+        transaction.onerror=()=>reject(transaction.error||new Error('Tidak dapat menyimpan folder ekspor.'));
+        transaction.onabort=()=>reject(transaction.error||new Error('Penyimpanan folder ekspor dibatalkan.'));
+      });
+    }finally{database.close();}
+  }
+  const mvExportDirectoryLoad=mvReadSavedExportDirectory().then(handle=>{
+    if(mvExportDirectoryGeneration===0&&handle)mvExportDirectoryHandle=handle;
+    mvUpdateExportFolderStatus();
+    return mvExportDirectoryHandle;
+  }).catch(error=>{
+    console.warn('Memuat folder ekspor terakhir:',error.message||error);
+    return null;
+  });
+
+  function mvUpdateExportFolderStatus(message){
+    const label=document.getElementById('mvExportFolderStatus');
+    const button=document.getElementById('mvChooseExportFolder');
+    if(button)button.textContent=mvExportDirectoryHandle?'Ganti Folder Export':'Pilih Folder Export';
+    if(!label)return;
+    if(message){label.textContent=message;return;}
+    label.textContent=mvExportDirectoryHandle
+      ?('Folder ekspor terakhir: '+mvExportDirectoryHandle.name)
+      :'Folder ekspor belum dipilih · pilih saat ekspor pertama';
+    label.title=mvExportDirectoryHandle
+      ?'File CR/PR berikutnya akan disimpan ke folder ini. Klik Ganti Folder Export untuk mengubahnya.'
+      :'Folder akan diminta saat ekspor pertama. Pemilihan disimpan pada browser ini.';
+  }
+
+  async function mvChooseExportDirectory(){
+    if(typeof window.showDirectoryPicker!=='function'){
+      alert('Pemilihan folder langsung tidak didukung browser ini. Gunakan Chrome atau Edge terbaru pada Windows.');
+      return;
+    }
+    try{
+      // showDirectoryPicker must be invoked directly from this button click.
+      const pickerPromise=window.showDirectoryPicker({id:'customerstudio-crpr-export',mode:'readwrite'});
+      const handle=await pickerPromise;
+      mvExportDirectoryGeneration++;
+      mvExportDirectoryHandle=handle;
+      try{
+        await mvStoreExportDirectory(handle);
+        mvUpdateExportFolderStatus('Folder ekspor tersimpan: '+handle.name);
+      }catch(storageError){
+        console.warn('Folder ekspor dipilih tetapi belum dapat disimpan permanen:',storageError);
+        mvUpdateExportFolderStatus('Folder dipilih untuk sesi ini: '+handle.name+' · penyimpanan permanen tidak tersedia');
+      }
+      const status=document.getElementById('mvStatus');
+      if(status)status.textContent='Folder ekspor CR/PR terakhir disimpan: '+handle.name+'. Ekspor berikutnya akan menggunakan folder ini.';
+    }catch(error){
+      if(error?.name==='AbortError')return;
+      console.error('Memilih folder ekspor:',error);
+      alert('Folder ekspor tidak dapat disimpan: '+(error.message||error));
+    }
+  }
+
+  async function mvGetExportDirectoryFromClick(){
+    if(typeof window.showDirectoryPicker!=='function')return null;
+    let handle=mvExportDirectoryHandle;
+    if(!handle){
+      // If a folder has never been chosen, open the picker as part of the Export click.
+      const pickerPromise=window.showDirectoryPicker({id:'customerstudio-crpr-export',mode:'readwrite'});
+      handle=await pickerPromise;
+      mvExportDirectoryGeneration++;
+      mvExportDirectoryHandle=handle;
+      try{
+        await mvStoreExportDirectory(handle);
+        mvUpdateExportFolderStatus();
+      }catch(storageError){
+        console.warn('Folder ekspor dipilih tetapi belum dapat disimpan permanen:',storageError);
+        mvUpdateExportFolderStatus('Folder dipilih untuk sesi ini: '+handle.name+' · penyimpanan permanen tidak tersedia');
+      }
+      return handle;
+    }
+    // requestPermission is called immediately from the user's Export click so the
+    // browser can renew a permission that was withheld between sessions.
+    const permissionPromise=typeof handle.requestPermission==='function'
+      ?handle.requestPermission({mode:'readwrite'})
+      :Promise.resolve('granted');
+    const permission=await permissionPromise;
+    if(permission!=='granted'){
+      throw new Error('Izin folder ekspor belum diberikan. Klik Ganti Folder, lalu pilih kembali folder tujuan.');
+    }
+    return handle;
+  }
+
+  async function mvWriteCsvToExportDirectory(directory,filename,rowsData){
+    const fileHandle=await directory.getFileHandle(filename,{create:true});
+    const writable=await fileHandle.createWritable();
+    try{
+      await writable.write(new Blob([mvCsv(rowsData)],{type:'text/csv;charset=utf-8;'}));
+      await writable.close();
+    }catch(error){
+      try{await writable.abort();}catch(_){}
+      throw error;
+    }
+  }
+
   if(typeof mvExportSelected==='function'){
-    mvExportSelected=function(){
+    mvExportSelected=async function(){
       const date=document.getElementById('mvHistoryDate')?.value;if(!date)return;
       const recs=mvGetFilteredHistory();
       const ready=recs.filter(x=>['CR','PR'].includes(x.detail?.proses)&&!x._done);
@@ -567,12 +700,33 @@
       if(document.getElementById('mvHistorySitePWK')?.checked)selectedPrefixes.push('2213');
       const siteCode=sites.length===1?(sites[0]==='222613'?'PWK':'CLC'):(selectedPrefixes.length===1?(selectedPrefixes[0]==='2213'?'PWK':'CLC'):'ALL');
       const dateLabel=date.slice(8,10)+date.slice(5,7)+date.slice(2,4);
-      exportable.forEach((kind,i)=>{
-        const subset=ready.filter(x=>x.detail?.proses===kind);
-        const filename=`${kind}_${siteCode}_${dateLabel}_1.csv`;
-        setTimeout(()=>mvDownloadCsv(subset.map(mvPrepareCsvRow),filename),i*500);
-      });
-      const status=document.getElementById('mvStatus');if(status)status.textContent=`Ekspor ${exportable.length} file: ${exportable.map(k=>k+'_'+siteCode).join(', ')} · ${dateLabel}. ${skipped} baris lama dilewati karena sudah diproses/sudah cocok pada Data Customer.`;
+      const files=exportable.map(kind=>({
+        kind,
+        filename:`${kind}_${siteCode}_${dateLabel}_1.csv`,
+        rows:ready.filter(x=>x.detail?.proses===kind).map(mvPrepareCsvRow)
+      }));
+      const status=document.getElementById('mvStatus');
+
+      // Older browsers keep their normal Downloads behavior. Supported browsers
+      // save straight into the remembered folder and replace same-name files.
+      if(typeof window.showDirectoryPicker!=='function'){
+        files.forEach((file,i)=>setTimeout(()=>mvDownloadCsv(file.rows,file.filename),i*500));
+        if(status)status.textContent=`Ekspor ${files.length} file CR/PR ke folder unduhan browser. Browser ini belum mendukung folder ekspor tersimpan.`;
+        return;
+      }
+      try{
+        const directory=await mvGetExportDirectoryFromClick();
+        if(!directory)return;
+        for(const file of files)await mvWriteCsvToExportDirectory(directory,file.filename,file.rows);
+        mvUpdateExportFolderStatus('Tersimpan di folder: '+directory.name);
+        if(status)status.textContent=`Ekspor selesai: ${files.map(file=>file.filename).join(', ')} · lokasi: ${directory.name} · ${skipped} baris dilewati karena sudah diproses/sudah sesuai Data Customer.`;
+        if(typeof toast==='function')toast(`${files.length} file CR/PR disimpan ke folder ${directory.name}.`);
+      }catch(error){
+        if(error?.name==='AbortError')return;
+        console.error('Ekspor CR/PR ke folder tersimpan:',error);
+        alert('Ekspor CR/PR gagal disimpan ke folder tujuan: '+(error.message||error)+'. File tidak dialihkan diam-diam ke folder lain.');
+        if(status)status.textContent='Ekspor gagal: '+(error.message||error);
+      }
     };
   }
 
@@ -583,6 +737,25 @@
   if (mvExportHistoryButton) {
     mvExportHistoryButton.onclick = mvExportSelected;
     window.mvExportSelected = mvExportSelected;
+    if(!document.getElementById('mvChooseExportFolder')){
+      const folderButton=document.createElement('button');
+      folderButton.type='button';
+      folderButton.id='mvChooseExportFolder';
+      folderButton.textContent='Ganti Folder Export';
+      folderButton.title='Pilih folder tujuan CR/PR dan simpan sebagai lokasi ekspor terakhir';
+      folderButton.addEventListener('click',mvChooseExportDirectory);
+      mvExportHistoryButton.insertAdjacentElement('afterend',folderButton);
+    }
+    if(!document.getElementById('mvExportFolderStatus')){
+      const folderStatus=document.createElement('span');
+      folderStatus.id='mvExportFolderStatus';
+      folderStatus.className='hint';
+      folderStatus.style.display='block';
+      folderStatus.style.flexBasis='100%';
+      folderStatus.style.marginTop='4px';
+      mvExportHistoryButton.parentElement.appendChild(folderStatus);
+    }
+    mvUpdateExportFolderStatus();
   }
 
   // Existing history edits should retain the manual processed flag.
