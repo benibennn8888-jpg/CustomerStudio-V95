@@ -10552,6 +10552,11 @@ if(db){try{lpdEnsureStore();lpdRender()}catch(e){console.warn('LPD first render:
     const target=event.target instanceof Element?event.target.closest('#customerSortApply'):null;
     if(!target)return;
     event.preventDefault();
+    if(typeof window.__v95RunPersistedCustomerSort==='function'){
+      event.stopImmediatePropagation();
+      window.__v95RunPersistedCustomerSort();
+      return;
+    }
     applyCustomerSort();
   },true);
   if(el('prevPage'))el('prevPage').onclick=()=>{if(Number(page||0)>0){page--;scheduleLoad(true)}};
