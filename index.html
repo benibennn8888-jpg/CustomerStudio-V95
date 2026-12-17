@@ -4465,7 +4465,7 @@ function mvGetHistoryById(id){
  return r?({...JSON.parse(r.result_json),_historyId:r.id,_historyCreatedAt:r.created_at}):null;
 }
 function mvShowHistory(){
- if(!db||!$('mvHistoryDate').value){$('mvHistorySummary').textContent='Belum ada riwayat proses.';$('mvHistoryBody').innerHTML='<tr><td colspan="13" class="muted">Pilih tanggal untuk melihat detail.</td></tr>';$('mvExportHistory').disabled=true;$('mvDeleteHistory').disabled=true;$('mvApplyHistory').disabled=true;return}
+ if(!db||!$('mvHistoryDate').value){$('mvHistorySummary').textContent='Belum ada riwayat proses.';$('mvHistoryBody').innerHTML='<tr><td colspan="14" class="muted">Pilih tanggal untuk melihat detail.</td></tr>';$('mvExportHistory').disabled=true;$('mvDeleteHistory').disabled=true;$('mvApplyHistory').disabled=true;return}
  const date=$('mvHistoryDate').value;mvSelectedHistory=date;
  const recs=mvGetFilteredHistory();
  const counts=recs.reduce((a,x)=>(a[x.detail.proses]=(a[x.detail.proses]||0)+1,a),{});
