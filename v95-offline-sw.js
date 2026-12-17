@@ -1,10 +1,10 @@
 /* CustomerStudio V95 app-shell cache for browsers that have previously opened the app. */
-const V95_CACHE = 'customerstudio-v95-shell-v13';
+const V95_CACHE = 'customerstudio-v95-shell-v14';
 const V95_APP_FILES = [
   './','./index.html','./v95-config.js','./v95-customer-import-worker.js?v=20261217-worker-2',
   './v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261216-input-survey-offline-drive-1',
   './v95-integration-dwk-report-20261205.js?v=20261214-dwk-point2-auto-notes-1',
-  './v95-integration-photo-editor-moveroute-20261207.js?v=20261216-history-id-int32-collision-safe-1',
+  './v95-integration-photo-editor-moveroute-20261207.js?v=20261217-moveroute-filter-columns-146-1',
   './v95-integration-multifilter-input-20261208.js?v=20261210-v20-11-rkp-depot-performance',
   './v95-integration-open-performance-20261208.js?v=20261210-v20-11-rkp-depot-performance',
   './v95-integration-traffic-kiriman-20261208.js?v=20261211-v20-12-32-route-planner-dbll-tobe-bridge',

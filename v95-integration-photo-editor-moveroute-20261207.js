@@ -419,17 +419,31 @@
 
   if(typeof mvGetFilteredHistory==='function'){
     mvGetFilteredHistory=function(){
-      const date=document.getElementById('mvHistoryDate')?.value,site=document.getElementById('mvHistorySite')?.value||'';
+      const date=document.getElementById('mvHistoryDate')?.value;
       if(!date||!db)return [];
-      let recs=rows('SELECT id,created_at,result_json FROM move_route_history WHERE process_date=? ORDER BY created_at,id',[date]).map(rec=>{
+      const prefixes=[];
+      if(document.getElementById('mvHistorySiteCLC')?.checked)prefixes.push('2212');
+      if(document.getElementById('mvHistorySitePWK')?.checked)prefixes.push('2213');
+      const source=rows('SELECT id,created_at,target_da,result_json FROM move_route_history WHERE process_date=? ORDER BY id',[date]);
+      let recs=source.map(rec=>{
         let item={};try{item=JSON.parse(rec.result_json||'{}')}catch(_){}
-        item.detail=item.detail||{};item._historyId=Number(rec.id);item._historyCreatedAt=rec.created_at;
-        item._dbCheck=mvCheckCurrentDatabase(item.detail);item._manualProcessed=!!item.detail.manual_processed;
+        item.detail=item.detail||{};
+        item._historyId=Number(rec.id);item._historyCreatedAt=rec.created_at;
+        item._historyTargetDA=String(rec.target_da??'').trim();
+        if(item._historyTargetDA)item.detail.target_da=item._historyTargetDA;
+        item._dbCheck=mvCheckCurrentDatabase(item.detail);
+        item._manualProcessed=!!item.detail.manual_processed;
         item._dataApplied=!!item.detail.data_applied;
-        item._done=item._dbCheck.match||item._manualProcessed||item._dataApplied;
+        item._done=!!item._dbCheck.match||item._manualProcessed||item._dataApplied;
         return item;
       });
-      if(site)recs=recs.filter(x=>String(x.row?.[15]||x.detail?.target_site||'')===site);
+      if(prefixes.length){
+        recs=recs.filter(item=>{
+          const da=String(item._historyTargetDA||item.detail?.target_da||item.row?.[16]||'');
+          const prefix=da.replace(/[^0-9]/g,'').slice(0,4);
+          return prefixes.includes(prefix);
+        });
+      }
       return recs;
     };
   }
@@ -480,12 +494,22 @@
   }
 
   function ensureMoveRouteHeader(){
-    const body=document.getElementById('mvHistoryBody');const tr=body?.closest('table')?.querySelector('thead tr');if(!tr||tr.dataset.v95StatusCols==='1')return;
-    const th=document.createElement('th');th.textContent='Status Data Customer';
-    const th2=document.createElement('th');th2.textContent='Sudah Proses';
-    const last=tr.lastElementChild;if(last){tr.insertBefore(th,last);tr.insertBefore(th2,last);}else{tr.append(th,th2);}
-    tr.dataset.v95StatusCols='1';
-    body.addEventListener('change',e=>{const input=e.target.closest('input[data-mv-processed-id]');if(input)window.mvToggleProcessed(Number(input.dataset.mvProcessedId),input.checked);});
+    const body=document.getElementById('mvHistoryBody');
+    const tr=body?.closest('table')?.querySelector('thead tr');
+    if(!body||!tr)return;
+    // Normalize the base HTML header; do not append duplicate columns.
+    const expected=['No','Kode Customer','Nama Customer','DA Asis','Rute Asis','Pekan Asis','DA Tobe','Rute Tobe','Pekan Tobe','Proses','Cek Area Sales','Status Data Customer','Sudah Proses','Aksi'];
+    const current=[...tr.children].map(cell=>String(cell.textContent||'').trim());
+    if(current.join('|')!==expected.join('|')){
+      tr.innerHTML=expected.map(label=>'<th>'+label+'</th>').join('');
+    }
+    if(body.dataset.v95ProcessedChangeBound!=='1'){
+      body.addEventListener('change',e=>{
+        const input=e.target.closest('input[data-mv-processed-id]');
+        if(input)window.mvToggleProcessed(Number(input.dataset.mvProcessedId),input.checked);
+      });
+      body.dataset.v95ProcessedChangeBound='1';
+    }
   }
 
   if(typeof mvShowHistory==='function'){
@@ -505,9 +529,12 @@
       // Apply readiness MUST follow the live Data Customer status only.
       // A manual checkbox is for CSV batching and must never suppress CR/PR apply.
       const pendingApply=recs.filter(x=>['CR','PR'].includes(x.detail?.proses)&&!x._dbCheck?.match).length;
-      const site=document.getElementById('mvHistorySite')?.value||'';
+      const selectedSites=[];
+      if(document.getElementById('mvHistorySiteCLC')?.checked)selectedSites.push('CLC');
+      if(document.getElementById('mvHistorySitePWK')?.checked)selectedSites.push('PWK');
+      const siteLabel=selectedSites.length?('Filter '+selectedSites.join(' + ')+' · '):'Semua Depo · ';
       const summary=document.getElementById('mvHistorySummary');
-      if(summary)summary.innerHTML=`<b>${esc(date)}</b> · ${site?('Site Tobe '+esc(site)+' · '):''}${recs.length.toLocaleString('id-ID')} customer · <span class="mv-pill mv-CR">CR ${counts.CR||0}</span> <span class="mv-pill mv-PR">PR ${counts.PR||0}</span> <span class="mv-pill mv-Tetap">Tetap ${counts.Tetap||0}</span><br><b>Validasi Data Customer:</b> ${autoDone} sudah ada pada rute · <b>Ditandai sudah proses:</b> ${manualDone} · <b>Siap ekspor:</b> ${pendingExport} · <b>Siap diterapkan:</b> ${pendingApply}`;
+      if(summary)summary.innerHTML=`<b>${esc(date)}</b> · ${siteLabel}${recs.length.toLocaleString('id-ID')} customer · <span class="mv-pill mv-CR">CR ${counts.CR||0}</span> <span class="mv-pill mv-PR">PR ${counts.PR||0}</span> <span class="mv-pill mv-Tetap">Tetap ${counts.Tetap||0}</span><br><b>Validasi Data Customer:</b> ${autoDone} sudah ada pada rute · <b>Ditandai sudah proses:</b> ${manualDone} · <b>Siap ekspor:</b> ${pendingExport} · <b>Siap diterapkan:</b> ${pendingApply}`;
       if(body)body.innerHTML=recs.map((x,i)=>{
         const d=x.detail||{},dbCheck=x._dbCheck||{match:false,status:'Belum diperiksa'},checked=x._done?'checked':'',disabled=(x._dbCheck?.match||x._dataApplied)?'disabled':'';
         const dbBadge=dbCheck.match?`<span class="mv-db-ok" title="${esc(dbCheck.detail)}">✓ ${esc(dbCheck.status)}</span>`:
@@ -530,9 +557,15 @@
       const skipped=recs.filter(x=>['CR','PR'].includes(x.detail?.proses)&&x._done).length;
       const exportable=['CR','PR'].filter(kind=>ready.some(x=>x.detail?.proses===kind));
       if(!exportable.length){alert(`Tidak ada data CR/PR yang perlu diekspor. ${skipped} baris sudah diproses atau sudah sesuai Data Customer.`);return;}
-      const sites=[...new Set(ready.filter(x=>exportable.includes(x.detail?.proses)).map(x=>String(x.row?.[15]||x.detail?.target_site||'')).filter(Boolean))];
-      const selectedSite=document.getElementById('mvHistorySite')?.value||'';
-      const siteCode=selectedSite==='222613'?'PWK':selectedSite==='222612'?'CLP':(sites.length===1?(sites[0]==='222613'?'PWK':sites[0]==='222612'?'CLP':sites[0]):'ALL');
+      const sites=[...new Set(ready.filter(x=>exportable.includes(x.detail?.proses)).map(x=>{
+        const da=String(x._historyTargetDA||x.detail?.target_da||'').replace(/[^0-9]/g,'');
+        const prefix=da.slice(0,4);
+        return prefix==='2212'?'222612':prefix==='2213'?'222613':'';
+      }).filter(Boolean))];
+      const selectedPrefixes=[];
+      if(document.getElementById('mvHistorySiteCLC')?.checked)selectedPrefixes.push('2212');
+      if(document.getElementById('mvHistorySitePWK')?.checked)selectedPrefixes.push('2213');
+      const siteCode=sites.length===1?(sites[0]==='222613'?'PWK':'CLC'):(selectedPrefixes.length===1?(selectedPrefixes[0]==='2213'?'PWK':'CLC'):'ALL');
       const dateLabel=date.slice(8,10)+date.slice(5,7)+date.slice(2,4);
       exportable.forEach((kind,i)=>{
         const subset=ready.filter(x=>x.detail?.proses===kind);
@@ -819,7 +852,10 @@
     if (!pending.length) return alert('Tidak ada CR/PR yang perlu diterapkan. Semua usulan CR/PR sudah berstatus “Sudah ada pada rute” di Data Customer.');
     const crCount = pending.filter(x => x.detail.proses === 'CR').length;
     const prCount = pending.filter(x => x.detail.proses === 'PR').length;
-    const site = document.getElementById('mvHistorySite')?.selectedOptions?.[0]?.textContent || 'Semua Depo/Site Tobe';
+    const selectedSites=[];
+    if(document.getElementById('mvHistorySiteCLC')?.checked)selectedSites.push('CLC');
+    if(document.getElementById('mvHistorySitePWK')?.checked)selectedSites.push('PWK');
+    const site=selectedSites.length?selectedSites.join(' + '):'Semua Depo';
     const ok = confirm(
       `Terapkan ${pending.length} usulan ke Data Customer?\n\n` +
       `CR: ${crCount} assignment baru (customer master tetap satu; yang ditambah adalah penugasan).\n` +
@@ -1420,7 +1456,7 @@
 
       const status = document.getElementById('mvStatus');
       const storageStatus = document.getElementById('mvHistoryCloudStatus');
-      if (storageStatus) storageStatus.textContent = 'Polling Turso · SQLite lokal sebagai cache';
+      if (storageStatus) storageStatus.textContent = 'Polling Turso · SQLite lokal sebagai cache · UI #146';
       if (status) status.textContent = `Sinkron tanggal ${targetDate} · ${cloudRows.length} riwayat cloud · diperbarui ${reconcile.changed} · dikirim ${published} · assignment diperbarui ${assignmentRefresh.refreshed} · tombstone diterapkan ${tombstones.deleted}.`;
       return {date:targetDate,cloudRows:cloudRows.length,changed:reconcile.changed,published,clearedStaleQueue:reconcile.clearedStaleQueue,keptNewerLocal:reconcile.keptNewerLocal,assignments:assignmentRefresh.refreshed};
     })();
