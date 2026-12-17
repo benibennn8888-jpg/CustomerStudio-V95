@@ -47,12 +47,8 @@
    worker.postMessage({type:'build',buffer:transfer},[transfer]);
   }catch(error){if(db===null)await restore(snapshot,error);else{alert('Tidak dapat memulai pengurutan: '+error.message);close()}}
  }
- // This listener runs before the older document-capture listener. Stop it so
- // the legacy handler cannot send the sort request to the cloud database.
- document.addEventListener('click',event=>{
-  const target=event.target instanceof Element?event.target.closest('#customerSortApply'):null;
-  if(!target)return;
-  event.preventDefault();event.stopImmediatePropagation();event.stopPropagation();run();
- },true);
+ // The existing V95 integration's delegated capture handler calls this hook.
+ // It must be routed there because that handler is registered before this file.
+ window.__v95RunPersistedCustomerSort=run;
  try{const meta=rows("SELECT value FROM _v95_customer_sort_meta WHERE key='dirty'");if(meta.length&&meta[0].value==='0')button.textContent='✓ Urutan Baku Tersimpan';else button.textContent='↻ Perbarui Urutan Baku'}catch(_){button.textContent=originalLabel}
 })();
