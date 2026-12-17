@@ -10,6 +10,8 @@
    try{
     const state=originalRows("SELECT value FROM _v95_customer_sort_meta WHERE key='dirty'");
     const ready=state.length&&String(state[0].value)==='0';
+    const sortButton=document.getElementById('customerSortApply');
+    if(sortButton&&!running)sortButton.textContent=ready?'↻ Perbarui Urutan Baku':'↕ Buat Urutan Baku';
     const start=sql.indexOf(marker),end=sql.indexOf(') SELECT * FROM filtered',start);
     if(ready&&start>=0&&end>start){
      const where=sql.slice(start+marker.length,end).trim();
