@@ -2753,7 +2753,9 @@ async function importSourceFiles(){
       assignmentKeys.add(snapshotKey);
       insA.run([snapshotKey,customerKey,canonicalLabel,da,hp,hb,minggu,sale.depo||'',sale.area||'',sale.team||'',sale.divisi||'',sale.nama_da||'',sale.urut||'',status,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon]);
       customerImported++;fileImported++;
-      if(i%3000===0){
+      // Yield frequently: a 3,000-row synchronous block can freeze the UI
+      // on large TXT snapshots (100k+ rows), especially on modest PCs.
+      if(i%250===0||i===lines.length-1){
        const fraction=(fi+(i/Math.max(1,lines.length-1)))/txtFilesChecked.length;
        progressImport(8+Math.round(fraction*70),`Membaca snapshot TXT ${fi+1}/${txtFilesChecked.length} · ${file.name} · ${i.toLocaleString('id-ID')} / ${(lines.length-1).toLocaleString('id-ID')} baris…`);
        await new Promise(resolve=>setTimeout(resolve,0));
@@ -2763,6 +2765,8 @@ async function importSourceFiles(){
     }
    }finally{insC.free();insA.free()}
    if(!customerImported)throw Error('Tidak ada assignment valid di seluruh file TXT. Snapshot lama tetap dipertahankan.');
+   progressImport(79,'Pembacaan TXT selesai. Memeriksa duplikasi dan menghitung perubahan snapshot…');
+   await new Promise(resolve=>setTimeout(resolve,0));
    const duplicateOld=Number(rowsFromDb(next,`SELECT COUNT(*) AS n FROM (
     SELECT 1 FROM assignments GROUP BY upper(trim(COALESCE(customer_code,''))),upper(trim(COALESCE(depo,''))),upper(trim(COALESCE(da_code,''))),upper(trim(COALESCE(hp,''))),upper(trim(COALESCE(minggu,''))) HAVING COUNT(*)>1
    )`)[0]?.n||0);
@@ -2780,7 +2784,8 @@ async function importSourceFiles(){
    const customerUpdated=Number(rowsFromDb(next,'SELECT COUNT(*) AS n FROM customers JOIN _v95_import_customers s ON s.customer_code=customers.customer_code WHERE '+customerChanged)[0]?.n||0);
    const assignmentUnchanged=customerImported-assignmentNew-assignmentUpdated;
    snapshotStats={assignments:{unchanged:assignmentUnchanged,updated:assignmentUpdated,added:assignmentNew,removed:assignmentRemoved},customers:{updated:customerUpdated,added:customerNew,removed:customerRemoved}};
-   progressImport(80,'Menerapkan hanya perubahan snapshot ke database lokal…');
+   progressImport(82,'Validasi selesai. Menerapkan perubahan snapshot ke database lokal…');
+   await new Promise(resolve=>setTimeout(resolve,0));
    next.run('BEGIN');
    try{
     // Update matched customer rows only when at least one business field changed.
