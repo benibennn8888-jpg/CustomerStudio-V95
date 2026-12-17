@@ -37,14 +37,20 @@
  const findDA=line=>{
   let m=line.match(/\b(?:da\s*(?:tobe|tujuan|baru)?|tobe|sales)\s*[:=#-]?\s*(?:[A-Za-z .]+\/\s*)?(22[a-z]{2}\d{2}|\d{2}|\d{3}|\d{6})\b/i);
   if(!m)m=line.match(/\b(?:da|tobe)\s*[:=#-]?\s*(22[a-z]{2}\d{2}|\d{2}|\d{3}|\d{6})\b/i);
+  if(!m&&!/\b\d{8}\b/.test(line)&&!/^\s*\[/.test(line)){
+   m=line.match(/(?:^|\s)(?:[A-Za-z][A-Za-z .'-]{1,30})\s*[\/ ]\s*(22[a-z]{2}\d{2}|\d{2}|\d{3}|\d{6})\s*$/i);
+  }
   return m?m[1]:'';
  };
  const parse=text=>{
   const lines=String(text||'').replace(/\r/g,'').split('\n');
   const now=new Date();
-  const weekday=(now.getDay()+6)%7+1;
-  const fallbackRoute=String(weekday);
-  const fallbackWeek=(Math.floor((now.getDate()-1)/7)%2===0)?'1-3':'2-4';
+  const anchor=new Date(2026,9,27);
+  const today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+  const dayOffset=Math.round((today-anchor)/86400000);
+  const fallbackRoute=String(((1+dayOffset%7+7)%7)+1);
+  const completedCycles=Math.floor((dayOffset+1)/7);
+  const fallbackWeek=(completedCycles%2===0)?'1-3':'2-4';
   let ctx={da:'',route:'',week:'',depot:''},items=[],errors=[],sawCode=false;
   lines.forEach((raw,index)=>{
    const line=raw.trim();if(!line)return;
