@@ -83,11 +83,13 @@ async function runImport({baseBuffer,files}){
   postProgress(82,'Worker menerapkan snapshot ke salinan database…');await yieldToWorker();
   db.run('BEGIN');
   try{
-   db.run('UPDATE customers SET '+customerFields.map(k=>'"'+k+'"=(SELECT s."'+k+'" FROM _v95_import_customers s WHERE s.customer_code=customers.customer_code)').join(',')+' WHERE EXISTS(SELECT 1 FROM _v95_import_customers s WHERE s.customer_code=customers.customer_code AND '+customerFields.map(k=>'customers."'+k+'" IS NOT s."'+k+'"').join(' OR ')+')');
+   const customerChangedForUpdate='('+customerFields.map(k=>'customers."'+k+'" IS NOT s."'+k+'"').join(' OR ')+')';
+   db.run('UPDATE customers SET '+customerFields.map(k=>'"'+k+'"=(SELECT s."'+k+'" FROM _v95_import_customers s WHERE s.customer_code=customers.customer_code)').join(',')+' WHERE EXISTS(SELECT 1 FROM _v95_import_customers s WHERE s.customer_code=customers.customer_code AND '+customerChangedForUpdate+')');
    db.run('INSERT INTO customers(customer_code,'+customerFields.map(k=>'"'+k+'"').join(',')+') SELECT s.customer_code,'+customerFields.map(k=>'s."'+k+'"').join(',')+' FROM _v95_import_customers s LEFT JOIN customers c ON c.customer_code=s.customer_code WHERE c.customer_code IS NULL');
    db.run('DELETE FROM customers WHERE NOT EXISTS(SELECT 1 FROM _v95_import_customers s WHERE s.customer_code=customers.customer_code)');
    const match='(SELECT s.snapshot_key FROM _v95_import_assignments s JOIN _v95_old_assignment_keys k ON k.snapshot_key=s.snapshot_key WHERE k.assignment_id=assignments.assignment_id)';
-   db.run('UPDATE assignments SET '+fields.map(k=>'"'+k+'"=(SELECT s."'+k+'" FROM _v95_import_assignments s JOIN _v95_old_assignment_keys k ON k.snapshot_key=s.snapshot_key WHERE k.assignment_id=assignments.assignment_id)').join(',')+' WHERE EXISTS(SELECT 1 FROM _v95_import_assignments s JOIN _v95_old_assignment_keys k ON k.snapshot_key=s.snapshot_key WHERE k.assignment_id=assignments.assignment_id AND '+fields.map(k=>'assignments."'+k+'" IS NOT s."'+k+'"').join(' OR ')+')');
+   const assignmentChangedForUpdate='('+fields.map(k=>'assignments."'+k+'" IS NOT s."'+k+'"').join(' OR ')+')';
+   db.run('UPDATE assignments SET '+fields.map(k=>'"'+k+'"=(SELECT s."'+k+'" FROM _v95_import_assignments s JOIN _v95_old_assignment_keys k ON k.snapshot_key=s.snapshot_key WHERE k.assignment_id=assignments.assignment_id)').join(',')+' WHERE EXISTS(SELECT 1 FROM _v95_import_assignments s JOIN _v95_old_assignment_keys k ON k.snapshot_key=s.snapshot_key WHERE k.assignment_id=assignments.assignment_id AND '+assignmentChangedForUpdate+')');
    db.run('INSERT INTO assignments('+fields.map(k=>'"'+k+'"').join(',')+') SELECT '+fields.map(k=>'s."'+k+'"').join(',')+' FROM _v95_import_assignments s LEFT JOIN _v95_old_assignment_keys k ON k.snapshot_key=s.snapshot_key WHERE k.assignment_id IS NULL');
    db.run('DELETE FROM assignments WHERE NOT EXISTS(SELECT 1 FROM _v95_old_assignment_keys k JOIN _v95_import_assignments s ON s.snapshot_key=k.snapshot_key WHERE k.assignment_id=assignments.assignment_id)');
    if(approvalSnapshots.length){
