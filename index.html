@@ -4496,7 +4496,7 @@ function mvExportSelected(){
  const date=$('mvHistoryDate').value;if(!date)return;
  const recs=mvGetFilteredHistory().filter(x=>['CR','PR'].includes(x.detail?.proses)&&!x.detail?.processed);
  if(!recs.length){alert('Tidak ada CR/PR yang belum ditandai Sudah Proses.');return}
- const dateLabel=new Date(date+'T00:00:00').toLocaleDateString('id-ID',{day:'2-digit',month:'short'}).replace(/\\./g,'').toUpperCase();
+ const dateLabel=new Date(date+'T00:00:00').toLocaleDateString('id-ID',{day:'2-digit',month:'short'}).replace(/\./g,'').toUpperCase();
  const groups=new Map();
  for(const x of recs){const site=mvSiteFromTargetDA(x.detail?.target_da)||String(x.row?.[15]||'');const depot=site==='222612'?'CLC':site==='222613'?'PWK':'';if(!depot)continue;const key=x.detail.proses+'|'+depot;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(x)}
  if(!groups.size){alert('Tidak ada DA Tobe dengan prefix 2212 (CLC) atau 2213 (PWK).');return}
