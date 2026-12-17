@@ -9684,8 +9684,8 @@ function customerClearRefresh(){
   [...select.options].forEach(o=>{o.selected=previous.includes(o.value)});
   selectedBtn.disabled=!depots.length||!previous.some(x=>depots.some(d=>d.depo===x));
   allBtn.disabled=cloudState!=='online'||typeof window.v95PurgeCustomerDataCloud!=='function';
-  $('customerClearStatus').textContent=offline
-   ?'Mode offline. Penghapusan seluruh data dinonaktifkan sampai koneksi cloud aktif agar tidak hanya menghapus perangkat ini.'
+  $('customerClearStatus').textContent=cloudState!=='online'
+   ?'Koneksi cloud belum terverifikasi. Penghapusan seluruh data dinonaktifkan agar tidak hanya menghapus perangkat ini.'
    :'Cloud siap. Hapus Semua akan menghapus data cloud terlebih dahulu, lalu menyamakan cache perangkat ini.';
  }catch(error){
   selectedBtn.disabled=true;allBtn.disabled=true;
@@ -9737,7 +9737,7 @@ async function customerClearAll(){
   if(typeof window.v95PurgeCustomerDataCloud!=='function')throw new Error('Fitur penghapusan cloud belum tersedia. Muat ulang aplikasi setelah pembaruan Worker diterapkan.');
   if(window.CDS_V95_TURSO_STATUS!=='online')throw new Error('Koneksi database cloud belum online. Penghapusan dibatalkan agar data tidak hanya terhapus di komputer ini.');
   const c=Number(val('SELECT COUNT(*) n FROM customers').n||0),a=Number(val('SELECT COUNT(*) n FROM assignments').n||0);
-  const msg=`KONFIRMASI HAPUS DATA CUSTOMER DI SEMUA PERANGKAT\\n\\nData cloud dan cache lokal akan dikosongkan:\\n• ${c.toLocaleString('id-ID')} baris Customer lokal\\n• ${a.toLocaleString('id-ID')} baris Penugasan lokal\\n\\nPenghapusan cloud akan dicatat untuk sinkronisasi ke komputer lain.\\n\\nMaster Sales/DA, Area Cover, LPD, Trafik, Pecah Wilayah, riwayat, foto, dan dokumen tetap dipertahankan.\\n\\nTindakan ini tidak dapat dibatalkan. Lanjutkan?`;
+  const msg=`KONFIRMASI HAPUS DATA CUSTOMER DI SEMUA PERANGKAT\n\nData cloud dan cache lokal akan dikosongkan:\n• ${c.toLocaleString('id-ID')} baris Customer lokal\n• ${a.toLocaleString('id-ID')} baris Penugasan lokal\n\nPenghapusan cloud akan dicatat untuk sinkronisasi ke komputer lain.\n\nMaster Sales/DA, Area Cover, LPD, Trafik, Pecah Wilayah, riwayat, foto, dan dokumen tetap dipertahankan.\n\nTindakan ini tidak dapat dibatalkan. Lanjutkan?`;
   if(!confirm(msg))return;
   btn.disabled=true;btn.textContent='Menghapus di cloud…';
   $('customerClearStatus').textContent='Menghapus data pada database cloud. Jangan tutup aplikasi…';
