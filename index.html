@@ -9683,10 +9683,10 @@ function customerClearRefresh(){
   select.innerHTML=depots.map(x=>`<option value="${esc(x.depo)}">${esc(x.depo)} · ${Number(x.assignment_count).toLocaleString('id-ID')} penugasan · ${Number(x.customer_count).toLocaleString('id-ID')} customer</option>`).join('')||'<option value="" disabled>Tidak ada penugasan per depo.</option>';
   [...select.options].forEach(o=>{o.selected=previous.includes(o.value)});
   selectedBtn.disabled=!depots.length||!previous.some(x=>depots.some(d=>d.depo===x));
-  allBtn.disabled=!(c||a);
+  allBtn.disabled=cloudState!=='online'||typeof window.v95PurgeCustomerDataCloud!=='function';
   $('customerClearStatus').textContent=offline
-   ?'Database lokal siap. Penghapusan akan tersimpan pada perangkat dan menunggu sinkronisasi saat online.'
-   :'Database siap. Penghapusan akan disimpan lokal dan masuk antrean sinkronisasi cloud.';
+   ?'Mode offline. Penghapusan seluruh data dinonaktifkan sampai koneksi cloud aktif agar tidak hanya menghapus perangkat ini.'
+   :'Cloud siap. Hapus Semua akan menghapus data cloud terlebih dahulu, lalu menyamakan cache perangkat ini.';
  }catch(error){
   selectedBtn.disabled=true;allBtn.disabled=true;
   $('customerClearStatus').textContent='Gagal membaca ringkasan database: '+(error.message||error);
@@ -9766,7 +9766,7 @@ async function customerClearAll(){
   $('customerClearStatus').textContent='Penghapusan belum berhasil: '+(e.message||e)+' Data lokal tidak sengaja dihapus jika penghapusan cloud gagal.';
   alert('Hapus data Customer belum berhasil: '+(e.message||e));
  }finally{
-  btn.disabled=!(db&&(Number(val('SELECT COUNT(*) n FROM customers').n||0)||Number(val('SELECT COUNT(*) n FROM assignments').n||0)));
+  btn.disabled=!db||window.CDS_V95_TURSO_STATUS!=='online'||typeof window.v95PurgeCustomerDataCloud!=='function';
   btn.textContent='Hapus Semua Data Customer';
  }
 }
