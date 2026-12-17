@@ -601,13 +601,15 @@
 
   function mvUpdateExportFolderStatus(message){
     const label=document.getElementById('mvExportFolderStatus');
+    const button=document.getElementById('mvChooseExportFolder');
+    if(button)button.textContent=mvExportDirectoryHandle?'Ganti Folder Export':'Pilih Folder Export';
     if(!label)return;
     if(message){label.textContent=message;return;}
     label.textContent=mvExportDirectoryHandle
       ?('Folder ekspor terakhir: '+mvExportDirectoryHandle.name)
       :'Folder ekspor belum dipilih · pilih saat ekspor pertama';
     label.title=mvExportDirectoryHandle
-      ?'File CR/PR berikutnya akan disimpan ke folder ini. Klik Ganti Folder untuk mengubahnya.'
+      ?'File CR/PR berikutnya akan disimpan ke folder ini. Klik Ganti Folder Export untuk mengubahnya.'
       :'Folder akan diminta saat ekspor pertama. Pemilihan disimpan pada browser ini.';
   }
 
@@ -622,8 +624,13 @@
       const handle=await pickerPromise;
       mvExportDirectoryGeneration++;
       mvExportDirectoryHandle=handle;
-      await mvStoreExportDirectory(handle);
-      mvUpdateExportFolderStatus('Folder ekspor tersimpan: '+handle.name);
+      try{
+        await mvStoreExportDirectory(handle);
+        mvUpdateExportFolderStatus('Folder ekspor tersimpan: '+handle.name);
+      }catch(storageError){
+        console.warn('Folder ekspor dipilih tetapi belum dapat disimpan permanen:',storageError);
+        mvUpdateExportFolderStatus('Folder dipilih untuk sesi ini: '+handle.name+' · penyimpanan permanen tidak tersedia');
+      }
       const status=document.getElementById('mvStatus');
       if(status)status.textContent='Folder ekspor CR/PR terakhir disimpan: '+handle.name+'. Ekspor berikutnya akan menggunakan folder ini.';
     }catch(error){
@@ -642,8 +649,13 @@
       handle=await pickerPromise;
       mvExportDirectoryGeneration++;
       mvExportDirectoryHandle=handle;
-      await mvStoreExportDirectory(handle);
-      mvUpdateExportFolderStatus();
+      try{
+        await mvStoreExportDirectory(handle);
+        mvUpdateExportFolderStatus();
+      }catch(storageError){
+        console.warn('Folder ekspor dipilih tetapi belum dapat disimpan permanen:',storageError);
+        mvUpdateExportFolderStatus('Folder dipilih untuk sesi ini: '+handle.name+' · penyimpanan permanen tidak tersedia');
+      }
       return handle;
     }
     // requestPermission is called immediately from the user's Export click so the
