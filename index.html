@@ -4416,12 +4416,36 @@ function mvLoadHistory(){
  if(dates.some(d=>d.process_date===old))el.value=old;else el.value=dates[0]?.process_date||'';
  mvSelectedHistory=el.value;mvShowHistory();
 }
+function mvHistorySelectedSites(){
+ const el=$('mvHistorySite');
+ if(!el)return [];
+ const decode=value=>{
+  if(Array.isArray(value))return value.flatMap(v=>decode(v));
+  const raw=String(value??'').trim();
+  if(!raw)return [];
+  const marker='__V95_MULTI_FILTER__';
+  const at=raw.indexOf(marker);
+  if(at>=0){
+   const payload=raw.slice(at+marker.length).trim();
+   try{return decode(JSON.parse(payload))}catch(_){return []}
+  }
+  return [raw];
+ };
+ if(typeof window.v95MultiFilterValues==='function'){
+  const values=decode(window.v95MultiFilterValues('mvHistorySite'));
+  if(values.length)return values;
+ }
+ const value=decode(el.value);
+ if(value.length)return value;
+ if(el.multiple)return [...el.selectedOptions].map(o=>String(o.value)).filter(Boolean);
+ return [];
+}
 function mvGetFilteredHistory(){
- const date=$('mvHistoryDate').value,site=$('mvHistorySite')?.value||'';
+ const date=$('mvHistoryDate').value,sites=mvHistorySelectedSites();
  if(!date)return [];
  let recs=rows('SELECT id,created_at,result_json FROM move_route_history WHERE process_date=? ORDER BY id',[date]).map(x=>({...JSON.parse(x.result_json),_historyId:x.id,_historyCreatedAt:x.created_at}));
  recs=recs.map(x=>{const d=x.detail||{};const targetSite=mvSiteFromTargetDA(d.target_da)||String(x.row?.[15]||d.target_site||'');if(x.row)x.row[15]=targetSite;d.target_site=targetSite;return x;});
- if(site)recs=recs.filter(x=>String(x.detail?.target_site||x.row?.[15]||'')===site);
+ if(sites.length)recs=recs.filter(x=>sites.includes(String(x.detail?.target_site||x.row?.[15]||'')));
  return recs;
 }
 function mvSaveHistoryRecord(x){
