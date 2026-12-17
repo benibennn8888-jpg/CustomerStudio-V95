@@ -53,7 +53,8 @@ function mount(){
    <div class="vm-card"><div class="vm-label">Peringatan kapasitas</div><div class="vm-value" id="vmAlert">—</div><div class="vm-note">Peringatan 70%, 85%, dan 95% jika batas kapasitas tersedia.</div></div>
   </div>
   <div class="vm-card" style="margin-bottom:10px"><div class="vm-head"><b>Rincian tabel TiDB</b><span class="vm-muted" id="vmTableNote">Statistik ukuran bersifat perkiraan</span></div><div class="vm-tablewrap" id="vmTables"><div class="vm-muted">Klik Refresh monitoring untuk mengambil statistik.</div></div></div>
-  <div class="vm-muted" id="vmFootnote">Catatan: jumlah baris dan ukuran TiDB berasal dari statistik metadata; Hyperdrive quota harian belum dapat dibaca tanpa Cloudflare Analytics API. Monitoring tidak mengunduh isi customer.</div>
+  <div class="vm-card" style="margin-bottom:10px"><div class="vm-head"><b>Daftar antrean lokal</b><span class="vm-muted">Maksimal 30 kelompok teratas</span></div><div class="vm-tablewrap" id="vmQueueList"><div class="vm-muted">Antrean belum dibaca.</div></div></div>
+  <div class="vm-muted" id="vmFootnote">Catatan: ukuran TiDB memakai statistik metadata jika didukung. Hyperdrive quota harian dan batas kapasitas cluster memerlukan integrasi Cloudflare/TiDB metrics. Monitoring tidak mengunduh isi customer.</div>
  `;
  metrics.insertAdjacentElement('afterend',panel);
  panel.querySelector('#vmRefresh').addEventListener('click',()=>refresh(true));
@@ -68,6 +69,8 @@ function renderLocal(){
  if(note)note.textContent=heap?'Heap JavaScript terpakai / batas heap browser.':'Browser ini tidak menyediakan performance.memory.';
  if(document.getElementById('vmQueue'))document.getElementById('vmQueue').textContent=fmt(local.queue_total);
  if(document.getElementById('vmQueueNote'))document.getElementById('vmQueueNote').textContent=fmt(local.queue_upserts)+' perubahan tambah/ubah · '+fmt(local.queue_deletes)+' penghapusan';
+ const queueList=document.getElementById('vmQueueList');
+ if(queueList)queueList.innerHTML=local.queue_by_table?.length?'<table><thead><tr><th>Tabel lokal</th><th>Operasi</th><th>Antrean</th></tr></thead><tbody>'+local.queue_by_table.map(row=>'<tr><td>'+esc(row.table_name)+'</td><td>'+(row.operation==='D'?'Hapus':'Tambah/Ubah')+'</td><td>'+fmt(row.total)+'</td></tr>').join('')+'</tbody></table>':'<div class="vm-muted">Tidak ada antrean lokal atau database belum siap.</div>';
  if(document.getElementById('vmLocalDb'))document.getElementById('vmLocalDb').textContent=bytes(local.local_db_bytes);
  if(document.getElementById('vmMode'))document.getElementById('vmMode').textContent='Mode '+(local.mode||'belum siap')+' · '+(local.ready?'SQLite siap':'database lokal belum siap');
  if(document.getElementById('vmHyperdrive'))document.getElementById('vmHyperdrive').textContent='Tidak tersedia';
@@ -87,11 +90,11 @@ async function refresh(manual){
   if(typeof window.v95RequestMonitoringSummary!=='function')throw new Error('Worker monitoring belum tersedia. Perlu deploy Worker dan aplikasi.');
   const data=await window.v95RequestMonitoringSummary();
   const total=Number(data.data_bytes||0)+Number(data.index_bytes||0);
-  document.getElementById('vmTidbSize').textContent=bytes(total);
-  document.getElementById('vmTidbRows').textContent=fmt(data.estimated_rows)+' estimasi baris · data '+bytes(data.data_bytes)+' · index '+bytes(data.index_bytes);
+  document.getElementById('vmTidbSize').textContent=data.storage_available?bytes(total):'Tidak tersedia';
+  document.getElementById('vmTidbRows').textContent=data.storage_available?fmt(data.estimated_rows)+' estimasi baris · data '+bytes(data.data_bytes)+' · index '+bytes(data.index_bytes):'Metadata tabel terbaca, tetapi ukuran/row estimate tidak didukung oleh endpoint TiDB ini.';
   document.getElementById('vmConnection').textContent='Terhubung';
   document.getElementById('vmConnectionNote').textContent='TiDB melalui Hyperdrive · '+fmt(data.tables?.length||0)+' tabel';
-  document.getElementById('vmAlert').textContent='Statistik tersedia';
+  document.getElementById('vmAlert').textContent=data.storage_available?'Batas cluster belum diketahui':'Perlu metrik kapasitas';
   document.getElementById('vmTables').innerHTML='<table><thead><tr><th>Tabel</th><th>Estimasi baris</th><th>Data</th><th>Index</th></tr></thead><tbody>'+
    (data.tables||[]).map(row=>'<tr><td>'+esc(row.name)+'</td><td>'+fmt(row.estimated_rows)+'</td><td>'+bytes(row.data_bytes)+'</td><td>'+bytes(row.index_bytes)+'</td></tr>').join('')+
    '</tbody></table>';
