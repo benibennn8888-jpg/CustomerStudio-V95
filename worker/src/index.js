@@ -965,22 +965,33 @@ export default {
       if (ctx.error) return send({error:ctx.error},ctx.status);
       if (path === "/v1/monitoring/summary" && request.method === "GET") {
         if (ctx.profile.role !== "OWNER") return send({error:"Monitoring ukuran database hanya tersedia untuk Owner."},403);
-        const result = await ctx.db.execute({
-          sql:"SELECT table_name, COALESCE(table_rows,0) AS estimated_rows, COALESCE(data_length,0) AS data_bytes, COALESCE(index_length,0) AS index_bytes FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE' ORDER BY table_name",
-          args:[]
-        });
-        const tables = (result.rows || []).map(row => ({
-          name:String(row.table_name || ""),
-          estimated_rows:Number(row.estimated_rows || 0),
-          data_bytes:Number(row.data_bytes || 0),
-          index_bytes:Number(row.index_bytes || 0)
-        }));
+        let tables = [];
+        let statisticsAvailable = true;
+        try {
+          const result = await ctx.db.execute({
+            sql:"SELECT table_name, COALESCE(table_rows,0) AS estimated_rows, COALESCE(data_length,0) AS data_bytes, COALESCE(index_length,0) AS index_bytes FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE' ORDER BY table_name",
+            args:[]
+          });
+          tables = (result.rows || []).map(row => ({
+            name:String(row.table_name || ""),
+            estimated_rows:Number(row.estimated_rows || 0),
+            data_bytes:Number(row.data_bytes || 0),
+            index_bytes:Number(row.index_bytes || 0)
+          }));
+        } catch (statisticsError) {
+          statisticsAvailable = false;
+          const result = await ctx.db.execute({
+            sql:"SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE' ORDER BY table_name",
+            args:[]
+          });
+          tables = (result.rows || []).map(row => ({name:String(row.table_name || ""),estimated_rows:0,data_bytes:0,index_bytes:0}));
+        }
         const total = tables.reduce((sum,row)=>({
           estimated_rows:sum.estimated_rows+row.estimated_rows,
           data_bytes:sum.data_bytes+row.data_bytes,
           index_bytes:sum.index_bytes+row.index_bytes
         }),{estimated_rows:0,data_bytes:0,index_bytes:0});
-        return send({database:"TiDB",connection:"Hyperdrive",sampled_at:new Date().toISOString(),tables,...total,storage_estimate:"information_schema statistics; row counts and byte sizes are estimates and may lag TiDB statistics",hyperdrive_usage:{available:false,reason:"Exact daily Hyperdrive query quota is not exposed by the Worker database connection. Connect Cloudflare Analytics API to show account-level usage."}});
+        return send({database:"TiDB",connection:"Hyperdrive",sampled_at:new Date().toISOString(),tables,...total,storage_available:statisticsAvailable,storage_estimate:"information_schema statistics; row counts and byte sizes are estimates and may lag TiDB statistics",hyperdrive_usage:{available:false,reason:"Exact daily Hyperdrive query quota is not exposed by the Worker database connection. Connect Cloudflare Analytics API to show account-level usage."}});
       }
       if (path === "/v1/data/customer-data/purge" && request.method === "POST") {
         const result=await purgeCustomerData(ctx);
