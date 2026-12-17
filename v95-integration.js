@@ -1031,7 +1031,15 @@ function v95MarkTursoCacheBackend(session){
   if(!V95_CFG.TURSO_WORKER_URL)return;
   try{localStorage.setItem(v95TursoCacheBackendKey(session),'turso-worker-v1');}catch(e){console.warn('Simpan penanda backend cache:',e.message||e);}
 }
+async function v95EnsureSqlEngine(){
+  if(SQL)return SQL;
+  if(!window.initSqlJs)throw new Error('SQLite WASM belum termuat. Periksa koneksi CDN sql.js lalu muat ulang aplikasi.');
+  // Match the WASM binary to the sql.js version loaded by index.html (1.16.0).
+  SQL=await initSqlJs({locateFile:f=>'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.16.0/'+f});
+  return SQL;
+}
 async function v95BootSession(session){
+  await v95EnsureSqlEngine();
   v95Session=session;
   v95AccessProfile=null;
   v95CloudReady=false;
@@ -1456,8 +1464,9 @@ function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
 
 async function v95Init(){
   try{
-    if(!window.initSqlJs)throw new Error('SQLite WASM belum termuat.');
-    SQL=await initSqlJs({locateFile:f=>'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/'+f});
+    // Authentication must not wait for the SQLite/WASM download. Users need
+    // to be able to submit credentials even when the local database engine CDN
+    // is slow or unavailable; SQLite is initialized after a session is obtained.
     const missing=v95ConfigCheck();
     if(missing.length){v95ShowAuthWall(true);v95SetAuthStatus('Konfigurasi belum lengkap: '+missing.join(', ')+'. Isi file v95-config.js terlebih dahulu.',true);return;}
     if(!window.supabase?.createClient)throw new Error('Supabase JS library belum termuat.');
