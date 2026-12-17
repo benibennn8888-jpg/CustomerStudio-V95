@@ -2644,6 +2644,8 @@ async function importCustomerTxtWithWorker(files,previous){
  if(!base)throw Error('Database lokal tersimpan tidak ditemukan. Buka ulang aplikasi sampai sinkronisasi lokal selesai, lalu coba import lagi. Data aktif tidak diubah.');
  if(!(base instanceof Uint8Array))base=new Uint8Array(base);
  const buffer=base.byteOffset===0&&base.byteLength===base.buffer.byteLength?base.buffer:base.slice().buffer;
+ const navButtons=[...document.querySelectorAll('.nav button')];navButtons.forEach(button=>button.disabled=true);
+ const unlockNavigation=()=>navButtons.forEach(button=>button.disabled=false);
  // Free the in-memory SQL.js database before the Worker opens its own copy.
  // The durable IndexedDB snapshot remains available for rollback/recovery.
  if(previous){previous.close();if(db===previous)db=null;}
@@ -2662,7 +2664,7 @@ async function importCustomerTxtWithWorker(files,previous){
    worker.onerror=e=>finish(reject,new Error('Worker import gagal dimuat: '+(e.message||'periksa koneksi dan file worker.')));
    worker.postMessage({type:'import',baseBuffer:buffer,files},[buffer]);
   });
- }catch(e){try{await restorePrevious()}catch(recovery){throw new Error((e.message||e)+'; '+recovery.message)}throw e;}
+ }catch(e){try{await restorePrevious()}catch(recovery){unlockNavigation();throw new Error((e.message||e)+'; '+recovery.message)}unlockNavigation();throw e;}
  progressImport(96,'Memuat hasil Worker dan menyimpan database lokal…');
  let importedDb=null;
  try{
@@ -2670,11 +2672,11 @@ async function importCustomerTxtWithWorker(files,previous){
   importedDb=new SQL.Database(output);
   if(!window.CDS_V95_DEVELOPER_MODE&&typeof v95InstallChangeQueue==='function')v95InstallChangeQueue(importedDb);
   if(!window.CDS_V95_TEST_MODE)await idbSet(output);
-  db=importedDb;afterOpen();
+  db=importedDb;afterOpen();unlockNavigation();
  }catch(e){
   if(importedDb)importedDb.close();
-  try{await restorePrevious()}catch(recovery){throw new Error((e.message||e)+'; '+recovery.message)}
-  throw e;
+  try{await restorePrevious()}catch(recovery){unlockNavigation();throw new Error((e.message||e)+'; '+recovery.message)}
+  unlockNavigation();throw e;
  }
  const st=result.stats||{},summary=[
   (st.imported||0).toLocaleString('id-ID')+' assignment dalam snapshot TXT',
