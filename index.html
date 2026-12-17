@@ -2654,7 +2654,7 @@ async function importCustomerTxtWithWorker(files,previous){
  if(!base)throw Error('Database lokal tersimpan tidak ditemukan. Buka ulang aplikasi sampai sinkronisasi lokal selesai, lalu coba import lagi. Data aktif tidak diubah.');
  if(!(base instanceof Uint8Array))base=new Uint8Array(base);
  const buffer=base.byteOffset===0&&base.byteLength===base.buffer.byteLength?base.buffer:base.slice().buffer;
- const worker=new Worker('v95-customer-import-worker.js?v=20261217-worker-1');
+ const worker=new Worker('v95-customer-import-worker.js?v=20261217-worker-2');
  const navButtons=[...document.querySelectorAll('.nav button')];navButtons.forEach(button=>button.disabled=true);
  const unlockNavigation=()=>navButtons.forEach(button=>button.disabled=false);
  // Free the in-memory SQL.js database before the Worker opens its own copy.
@@ -2705,8 +2705,10 @@ async function importSourceFiles(){
  const selected=mainImportSelection();
  if(!selected.length){alert('Pilih minimal satu sumber: Data Customer, Master DA, atau Area Cover.');return}
  if(!db)throw Error('Database utama Supabase belum siap. Login dan tunggu sampai pemuatan database selesai sebelum import. Import dibatalkan agar Master Sales lama tidak tertimpa database kosong.');
- if(typeof v95CloudReady!=='undefined'&&!v95CloudReady&&!window.CDS_V95_TEST_MODE)throw Error('Sinkronisasi database utama belum siap. Tunggu sampai status cloud Online sebelum import. Mode Uji Coba menggunakan database sementara lokal.');
- if(!SQL||!window.XLSX)throw Error('Library SQLite atau Excel belum siap. Periksa koneksi internet.');
+ // Import TXT is a local database operation. It must remain available in Offline Normal mode; cloud readiness is only required when syncing, not when writing the local SQLite/IndexedDB snapshot.
+
+ if(!SQL)throw Error('Library SQLite belum siap. Buka aplikasi sampai database lokal selesai dimuat.');
+ if((sf||cf)&&!window.XLSX)throw Error('Library Excel belum siap. Periksa koneksi atau cache aplikasi.');
  if(db&&!confirm(`Import sumber terpilih: ${selected.join(', ')}.\n\n${sf?'Master DA Excel hanya menambahkan kode DA yang belum ada. Data DA lama tidak ditimpa atau dihapus.\n\n':''}${hasTxt?`Semua ${txtFiles.length} file TXT akan diproses bersama dalam satu transaksi database. TXT dianggap snapshot lengkap: customer/assignment yang tidak ada pada seluruh file terpilih akan dihapus dari data aktif. Baris tidak valid atau duplikat akan membatalkan import tanpa mengganti snapshot lama. Keputusan ACC per-penugasan Pecah Wilayah akan dipertahankan dan dipasangkan ulang bila ditemukan penugasan yang cocok; keputusan tanpa pasangan tetap disimpan sebagai riwayat.\n\n`:''}Sumber lain dan modul LPD/Pecah Wilayah tetap dipertahankan. Lanjutkan?`))return;
  const btn=$('startImportBtn');btn.disabled=true;
  let next=null,previous=db;
