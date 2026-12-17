@@ -1447,7 +1447,7 @@
 
       const status = document.getElementById('mvStatus');
       const storageStatus = document.getElementById('mvHistoryCloudStatus');
-      if (storageStatus) storageStatus.textContent = 'Polling Turso · SQLite lokal sebagai cache';
+      if (storageStatus) storageStatus.textContent = 'Polling Turso · SQLite lokal sebagai cache · UI #146';
       if (status) status.textContent = `Sinkron tanggal ${targetDate} · ${cloudRows.length} riwayat cloud · diperbarui ${reconcile.changed} · dikirim ${published} · assignment diperbarui ${assignmentRefresh.refreshed} · tombstone diterapkan ${tombstones.deleted}.`;
       return {date:targetDate,cloudRows:cloudRows.length,changed:reconcile.changed,published,clearedStaleQueue:reconcile.clearedStaleQueue,keptNewerLocal:reconcile.keptNewerLocal,assignments:assignmentRefresh.refreshed};
     })();
