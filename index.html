@@ -4430,8 +4430,23 @@ function mvGetFilteredHistory(){
  const date=$('mvHistoryDate').value,sites=mvHistorySelectedSites();
  if(!date)return [];
  let recs=rows('SELECT id,created_at,result_json FROM move_route_history WHERE process_date=? ORDER BY id',[date]).map(x=>({...JSON.parse(x.result_json),_historyId:x.id,_historyCreatedAt:x.created_at}));
- recs=recs.map(x=>{const d=x.detail||{};const targetSite=mvSiteFromTargetDA(d.target_da)||String(x.row?.[15]||d.target_site||'');if(x.row)x.row[15]=targetSite;d.target_site=targetSite;return x;});
- if(sites.length)recs=recs.filter(x=>sites.includes(String(x.detail?.target_site||x.row?.[15]||'')));
+ const selectedPrefixes=sites.map(site=>site==='222612'?'2212':site==='222613'?'2213':'').filter(Boolean);
+ recs=recs.map(x=>{
+  const d=x.detail||{};
+  const rawDA=String(d.target_da||x.row?.[16]||x.target_da||'').trim().toUpperCase();
+  const normalizedDA=rawDA.replace(/[^A-Z0-9]/g,'');
+  const prefix=normalizedDA.slice(0,4);
+  const targetSite=prefix==='2212'?'222612':prefix==='2213'?'222613':'';
+  if(x.row&&targetSite)x.row[15]=targetSite;
+  if(targetSite)d.target_site=targetSite;
+  return x;
+ });
+ // Filter directly from the first four characters of DA Tobe, never from stored Site Tobe.
+ if(selectedPrefixes.length)recs=recs.filter(x=>{
+  const d=x.detail||{};
+  const rawDA=String(d.target_da||x.row?.[16]||x.target_da||'').trim().toUpperCase().replace(/[^A-Z0-9]/g,'');
+  return selectedPrefixes.includes(rawDA.slice(0,4));
+ });
  return recs;
 }
 function mvSaveHistoryRecord(x){
