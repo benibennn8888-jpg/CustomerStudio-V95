@@ -2780,7 +2780,7 @@ async function importSourceFiles(){
    progressImport(79,'Menyiapkan indeks pembanding snapshot pada salinan database…');
    await new Promise(resolve=>setTimeout(resolve,0));
    const oldKey="upper(trim(COALESCE(assignments.customer_code,''))) || char(31) || upper(trim(COALESCE(assignments.depo,''))) || char(31) || upper(trim(COALESCE(assignments.da_code,''))) || char(31) || upper(trim(COALESCE(assignments.hp,''))) || char(31) || upper(trim(COALESCE(assignments.minggu,'')))";
-   const indexKey=oldKey.replace(/assignments\\./g,'');
+   const indexKey=oldKey.split('assignments.').join('');
    next.run("CREATE INDEX IF NOT EXISTS idx_v95_assignments_snapshot_key ON assignments("+indexKey+")");
    const duplicateOld=Number(rowsFromDb(next,`SELECT COUNT(*) AS n FROM (
     SELECT 1 FROM assignments GROUP BY ${oldKey} HAVING COUNT(*)>1
