@@ -4436,7 +4436,7 @@ function mvGetFilteredHistory(){
  if($('mvHistorySitePWK')?.checked)prefixes.push('2213');
  const baseSql='SELECT id,created_at,target_da,result_json FROM move_route_history WHERE process_date=?';
  const sql=prefixes.length
-  ? baseSql+' AND substr(replace(replace(trim(COALESCE(target_da,\'\')),\' \\,\'\'),\'.0\',\'\'),1,4) IN ('+prefixes.map(()=>'?').join(',')+') ORDER BY id'
+  ? baseSql+' AND substr(trim(CAST(COALESCE(target_da,\\'\\') AS TEXT)),1,4) IN ('+prefixes.map(()=>'?').join(',')+') ORDER BY id'
   : baseSql+' ORDER BY id';
  const params=[date,...prefixes];
  return rows(sql,params).map(x=>{
