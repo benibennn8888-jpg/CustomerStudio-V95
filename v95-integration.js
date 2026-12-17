@@ -338,7 +338,11 @@ async function v95SyncChanges(){
           const vanished=group.filter(k=>!found.has(String(k)));
           if(vanished.length){const {error}=await v95Client.from(table).delete().in(meta.pk,vanished);if(error)throw new Error(`${table} cleanup: ${error.message}`);}
           const payload=records.map(r=>({...r,owner_id:(v95AccessProfile?.owner_id||v95Session.user.id)}));
-          for(const batch of v95Chunks(payload,100)){
+          // Customer rows are the heaviest baseline payload and each Worker upsert
+          // writes a row plus sync metadata. Keep their HTTP requests smaller to
+          // reduce timeout/connection-reset risk during large first-time syncs.
+          const uploadBatchSize = table === 'customers' ? 25 : 100;
+          for(const batch of v95Chunks(payload,uploadBatchSize)){
             const {error}=await v95Client.from(table).upsert(batch,{onConflict:meta.pk});
             if(error)throw new Error(`${table} upsert: ${error.message}`);
           }
@@ -1143,13 +1147,21 @@ function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
   if (!base) return authClient;
 
   async function request(path, method = "POST", body = null) {
+    let phase = "memeriksa sesi login";
+    let token = "";
+    const endpoint = base + path;
     try {
       const { data: sessionData, error: sessionError } = await authClient.auth.getSession();
       if (sessionError) throw sessionError;
-      const token = sessionData?.session?.access_token;
+      token = sessionData?.session?.access_token || "";
       if (!token) throw new Error("Sesi login Supabase tidak tersedia.");
-      const response = await fetch(base + path, {
+
+      phase = "menghubungi Cloudflare Worker";
+      const response = await fetch(endpoint, {
         method,
+        mode: "cors",
+        credentials: "omit",
+        cache: "no-store",
         headers: {
           Authorization: "Bearer " + token,
           "Content-Type": "application/json"
@@ -1164,15 +1176,44 @@ function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
         const error = new Error(payload.error || ("Worker HTTP " + response.status));
         error.status = response.status;
         error.code = payload.code || "WORKER_ERROR";
+        error.endpoint = endpoint;
         return { data: null, error, count: payload.count ?? null, status: response.status };
       }
       v95SetTursoConnectionState('online');
       return { data: payload, error: null, count: payload.count ?? null, status: response.status };
     } catch (error) {
       v95SetTursoConnectionState('offline');
+      let detail = "";
+      const message = error?.message || String(error);
+      // A browser TypeError such as "Failed to fetch" hides whether the Worker,
+      // CORS preflight, or upstream DB is unavailable. Probe /health using the
+      // same cross-origin Authorization + JSON headers so its preflight follows
+      // the same CORS policy as the failed data request.
+      if (phase === "menghubungi Cloudflare Worker" && /failed to fetch|load failed|networkerror/i.test(message)) {
+        try {
+          const probe = await fetch(base + "/health", {
+            method: "GET",
+            mode: "cors",
+            credentials: "omit",
+            cache: "no-store",
+            headers: {
+              Authorization: "Bearer " + token,
+              "Content-Type": "application/json"
+            }
+          });
+          let health = {};
+          try { health = await probe.json(); } catch (_) {}
+          detail = probe.ok
+            ? ("Pemeriksaan Worker berhasil (HTTP " + probe.status + ", database " + (health.database || "tidak disebutkan") + ").")
+            : ("Worker dapat dijangkau tetapi pemeriksaan kesehatan gagal (HTTP " + probe.status + "): " + (health.detail || health.error || "tanpa detail") + ".");
+        } catch (probeError) {
+          detail = "Pemeriksaan Worker /health juga gagal dijangkau; periksa koneksi jaringan, DNS, atau CORS Worker.";
+        }
+      }
+      const diagnostic = [message, "Tahap: " + phase + ".", "Endpoint: " + endpoint + ".", detail, "Browser online: " + (navigator.onLine ? "ya" : "tidak") + "."].filter(Boolean).join(" ");
       return {
         data: null,
-        error: { message: error?.message || String(error), code: error?.code || "NETWORK_ERROR", status: error?.status || 0 },
+        error: { message: diagnostic, code: error?.code || "NETWORK_ERROR", status: error?.status || 0, endpoint },
         count: null,
         status: 0
       };
