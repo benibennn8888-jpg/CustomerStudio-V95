@@ -2654,7 +2654,7 @@ async function importCustomerTxtWithWorker(files,previous){
  if(!base)throw Error('Database lokal tersimpan tidak ditemukan. Buka ulang aplikasi sampai sinkronisasi lokal selesai, lalu coba import lagi. Data aktif tidak diubah.');
  if(!(base instanceof Uint8Array))base=new Uint8Array(base);
  const buffer=base.byteOffset===0&&base.byteLength===base.buffer.byteLength?base.buffer:base.slice().buffer;
- const worker=new Worker('v95-customer-import-worker.js?v=20261217-worker-4');
+ const worker=new Worker('v95-customer-import-worker.js?v=20261217-worker-5');
  const navButtons=[...document.querySelectorAll('.nav button')];navButtons.forEach(button=>button.disabled=true);
  const unlockNavigation=()=>navButtons.forEach(button=>button.disabled=false);
  // Free the in-memory SQL.js database before the Worker opens its own copy.
