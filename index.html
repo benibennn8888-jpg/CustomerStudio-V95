@@ -1712,7 +1712,7 @@ body.v95-tools-modal-open{overflow:hidden}
   </div>
   <div id="mvHistorySummary" class="notice" style="margin-top:10px">Belum ada riwayat proses.</div>
   <div class="actions" style="margin-top:10px"><button type="button" id="mvApplyHistory" class="primary" disabled>Terapkan CR/PR ke Data Customer</button><button type="button" id="mvExportHistory" class="primary" disabled>Ekspor CR/PR per Depo</button><button type="button" id="mvDeleteHistory" disabled>Hapus riwayat tanggal terpilih</button></div>
-  <div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>No</th><th>Kode Customer</th><th>Nama Customer</th><th>DA Asis</th><th>Rute Asis</th><th>Pekan Asis</th><th>DA Tobe</th><th>Rute Tobe</th><th>Pekan Tobe</th><th>Proses</th><th>Cek Area Sales</th><th>Sudah Proses</th><th>Aksi</th></tr></thead><tbody id="mvHistoryBody"><tr><td colspan="13" class="muted">Pilih tanggal untuk melihat detail.</td></tr></tbody></table></div>
+  <div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>No</th><th>Kode Customer</th><th>Nama Customer</th><th>DA Asis</th><th>Rute Asis</th><th>Pekan Asis</th><th>DA Tobe</th><th>Rute Tobe</th><th>Pekan Tobe</th><th>Proses</th><th>Cek Area Sales</th><th>Status Rute</th><th>Status Data Customer</th><th>Sudah Proses</th><th>Aksi</th></tr></thead><tbody id="mvHistoryBody"><tr><td colspan="15" class="muted">Pilih tanggal untuk melihat detail.</td></tr></tbody></table></div>
  </div>
 </section>
 
@@ -4427,35 +4427,27 @@ function mvHistorySelectedSites(){
  return selected;
 }
 function mvGetFilteredHistory(){
- const date=$('mvHistoryDate').value,sites=mvHistorySelectedSites();
+ const date=$('mvHistoryDate')?.value||'';
  if(!date)return [];
- // Kolom target_da di SQLite adalah sumber utama yang sama dengan kolom target_da tabel riwayat.
- // Jangan mengandalkan bentuk/versi result_json karena arsip lama bisa memiliki struktur berbeda.
- let recs=rows('SELECT id,created_at,target_da,result_json FROM move_route_history WHERE process_date=? ORDER BY id',[date]).map(x=>({
-  ...JSON.parse(x.result_json),
-  _historyId:x.id,
-  _historyCreatedAt:x.created_at,
-  _historyTargetDA:String(x.target_da??'').trim()
- }));
- const selectedPrefixes=sites.map(site=>site==='222612'?'2212':site==='222613'?'2213':'').filter(Boolean);
- recs=recs.map(x=>{
-  const d=x.detail||{};
-  const rawDA=String(x._historyTargetDA||d.target_da||x.row?.[16]||'').trim();
-  const prefix=rawDA.replace(/[^0-9]/g,'').slice(0,4);
-  const targetSite=prefix==='2212'?'222612':prefix==='2213'?'222613':'';
-  if(x.row&&targetSite)x.row[15]=targetSite;
-  if(targetSite)d.target_site=targetSite;
-  // Pastikan DA yang tampil sama dengan nilai kanonis di kolom SQLite.
-  if(!d.target_da&&x._historyTargetDA)d.target_da=x._historyTargetDA;
-  return x;
+ // Ambil pilihan langsung dari checkbox native. Prefix depo ditentukan dari DA Tobe,
+ // bukan metadata site yang dapat berbeda pada arsip lama.
+ const prefixes=[];
+ if($('mvHistorySiteCLC')?.checked)prefixes.push('2212');
+ if($('mvHistorySitePWK')?.checked)prefixes.push('2213');
+ const baseSql='SELECT id,created_at,target_da,result_json FROM move_route_history WHERE process_date=?';
+ const sql=prefixes.length
+  ? baseSql+' AND substr(replace(replace(trim(COALESCE(target_da,\'\')),\' \\,\'\'),\'.0\',\'\'),1,4) IN ('+prefixes.map(()=>'?').join(',')+') ORDER BY id'
+  : baseSql+' ORDER BY id';
+ const params=[date,...prefixes];
+ return rows(sql,params).map(x=>{
+  const item=JSON.parse(x.result_json||'{}');
+  item._historyId=x.id;
+  item._historyCreatedAt=x.created_at;
+  item._historyTargetDA=String(x.target_da??'').trim();
+  item.detail=item.detail||{};
+  if(item._historyTargetDA)item.detail.target_da=item._historyTargetDA;
+  return item;
  });
- // Filter memakai kolom SQLite target_da, bukan label Site atau metadata JSON.
- if(selectedPrefixes.length)recs=recs.filter(x=>{
-  const canonicalDA=String(x._historyTargetDA||x.detail?.target_da||x.row?.[16]||'').trim();
-  const prefix=canonicalDA.replace(/[^0-9]/g,'').slice(0,4);
-  return selectedPrefixes.includes(prefix);
- });
- return recs;
 }
 function mvSaveHistoryRecord(x){
  const id=Number(x._historyId);if(!id)return;
@@ -4478,7 +4470,7 @@ function mvShowHistory(){
  const processed=recs.filter(x=>x.detail?.processed).length;
  const eligible=recs.filter(x=>['CR','PR'].includes(x.detail?.proses)&&!x.detail?.processed);
  $('mvHistorySummary').innerHTML=`<b>${esc(date)}</b> · ${recs.length.toLocaleString('id-ID')} customer · <span class="mv-pill mv-CR">CR ${counts.CR||0}</span> <span class="mv-pill mv-PR">PR ${counts.PR||0}</span> <span class="mv-pill mv-Tetap">Tetap ${counts.Tetap||0}</span> · Ditandai sudah proses: ${processed} · Siap ekspor: ${eligible.length} · Siap diterapkan: ${eligible.length}`;
- $('mvHistoryBody').innerHTML=recs.map((x,i)=>{const d=x.detail||{};return `<tr><td>${i+1}</td><td>${esc(d.code)}</td><td>${esc(d.name)}</td><td>${esc(d.asis_da)}</td><td>${esc(d.asis_route)}</td><td>${esc(d.asis_week)}</td><td>${esc(d.target_da)}</td><td>${esc(d.target_route)}</td><td>${esc(d.target_week)}</td><td><b class="mv-${esc(d.proses)}">${esc(d.proses)}</b></td><td>${esc(d.area_check)}</td><td><label><input type="checkbox" ${d.processed?'checked':''} onchange="mvToggleProcessed(${x._historyId},this.checked)"> Sudah proses</label></td><td><button type="button" class="mv-action" onclick="mvOpenHistoryEdit(${x._historyId})">Edit</button> <button type="button" class="mv-action" onclick="mvDeleteHistoryRow(${x._historyId})">Hapus</button></td></tr>`}).join('')||'<tr><td colspan="13">Tidak ada data untuk filter ini.</td></tr>';
+ $('mvHistoryBody').innerHTML=recs.map((x,i)=>{const d=x.detail||{};return `<tr><td>${i+1}</td><td>${esc(d.code)}</td><td>${esc(d.name)}</td><td>${esc(d.asis_da)}</td><td>${esc(d.asis_route)}</td><td>${esc(d.asis_week)}</td><td>${esc(d.target_da)}</td><td>${esc(d.target_route)}</td><td>${esc(d.target_week)}</td><td><b class="mv-${esc(d.proses)}">${esc(d.proses)}</b></td><td>${esc(d.area_check)}</td><td>${esc(d.route_status_label||d.route_status||'-')}</td><td>${esc(d.customer_status_label||d.customer_status||'-')}</td><td><label><input type="checkbox" ${d.processed?'checked':''} onchange="mvToggleProcessed(${x._historyId},this.checked)"> Sudah proses</label></td><td><button type="button" class="mv-action" onclick="mvOpenHistoryEdit(${x._historyId})">Edit</button> <button type="button" class="mv-action" onclick="mvDeleteHistoryRow(${x._historyId})">Hapus</button></td></tr>`}).join('')||'<tr><td colspan="15">Tidak ada data untuk filter ini.</td></tr>';
  $('mvExportHistory').disabled=!eligible.length;$('mvApplyHistory').disabled=!eligible.length;$('mvDeleteHistory').disabled=!recs.length;
 }
 let mvEditingHistoryId=null;
