@@ -369,6 +369,42 @@ async function v95UploadCustomerBatchWithRetry(batch,attempts=3){
   }
   throw new Error('customers upsert gagal setelah '+attempts+' percobaan: '+(lastError?.message||String(lastError||'unknown error')));
 }
+async function v95RunManualSync(){
+  const button=document.getElementById('v95SyncNow');
+  if(!db){alert('Database lokal belum siap. Tunggu sampai CustomerStudio selesai memuat data.');return;}
+  if(!v95Client||!v95Session){alert('Sesi login belum siap. Silakan login kembali.');return;}
+  if(!v95CloudReady||v95Hydrating){alert('Koneksi database cloud belum siap. Periksa status koneksi sebelum sinkronisasi.');return;}
+  if(v95SyncPromise){
+    if(button){button.disabled=true;button.textContent='↥ Menunggu sinkronisasi…';}
+    try{await v95SyncPromise;}catch(e){alert('Sinkronisasi belum berhasil: '+(e.message||e));}
+    finally{if(button){button.textContent='↥ Sinkronkan';button.disabled=!v95CloudReady;}}
+    return;
+  }
+  const originalText=button?.textContent||'↥ Sinkronkan';
+  if(button){button.disabled=true;button.textContent='↥ Menyinkronkan…';}
+  try{
+    // Persist the current local SQLite snapshot before reading its change queue.
+    await v95OriginalPersist();
+    const before=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+    await v95SyncChanges();
+    const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+    if(remaining>0)throw new Error(remaining.toLocaleString('id-ID')+' perubahan masih menunggu sinkronisasi.');
+    if(typeof toast==='function')toast(before
+      ?before.toLocaleString('id-ID')+' perubahan berhasil disinkronkan ke TiDB.'
+      :'Tidak ada perubahan lokal. Database sudah tersinkron.');
+    else alert(before
+      ?before.toLocaleString('id-ID')+' perubahan berhasil disinkronkan ke TiDB.'
+      :'Tidak ada perubahan lokal. Database sudah tersinkron.');
+  }catch(e){
+    const message='Sinkronisasi belum berhasil: '+(e.message||String(e));
+    if(typeof v95SetCloudStatus==='function')v95SetCloudStatus('Belum tersinkron · '+(e.message||e),false);
+    alert(message);
+  }finally{
+    if(button){button.textContent=originalText;button.disabled=!v95CloudReady;}
+  }
+}
+window.v95RunManualSync=v95RunManualSync;
+
 async function v95SyncChanges(){
   if(!db||!v95Client||!v95Session||!v95CloudReady)return;
   if(v95SyncPromise)return v95SyncPromise;
@@ -467,6 +503,11 @@ function v95SetOnlineReady(session, assignmentCount, fromCache){
   v95ShowAuthWall(false);
   const signOut=document.getElementById('v95SignOut');if(signOut)signOut.disabled=false;
   const refresh=document.getElementById('v95RefreshData');if(refresh)refresh.disabled=false;
+  const syncButton=document.getElementById('v95SyncNow');
+  if(syncButton){
+    syncButton.onclick=()=>v95RunManualSync();
+    syncButton.disabled=false;
+  }
   v95SetCloudStatus(fromCache
     ?`IndexedDB aktif · ${Number(assignmentCount||0).toLocaleString('id-ID')} penugasan · cek cloud berjalan di latar belakang`
     :'Baseline Turso selesai · cache lokal tersimpan',true);
@@ -1517,7 +1558,7 @@ async function v95Init(){
     if(readyLoginButton)readyLoginButton.disabled=false;
     const readyLoginForm=document.getElementById('v95LoginForm');
     if(readyLoginForm && readyLoginForm.style.display!=='none')v95SetAuthStatus('Masukkan email dan password akun Supabase untuk masuk.');
-        document.getElementById('v95SyncNow').onclick=async()=>{try{await v95SyncChanges();toast('Perubahan berhasil disinkronkan ke Turso.')}catch(e){alert('Sinkronisasi belum berhasil: '+e.message)}};
+        document.getElementById('v95SyncNow').onclick=()=>v95RunManualSync();
     const refreshButton=document.getElementById('v95RefreshData');
     if(refreshButton)refreshButton.onclick=()=>v95RefreshCloudDatabase().catch(e=>alert('Pembaruan database gagal: '+(e.message||e)));
     document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;if(v95RealtimeChannel){try{await v95Client.removeChannel(v95RealtimeChannel)}catch(_){}v95RealtimeChannel=null;}await v95Client.auth.signOut();v95CloudReady=false;v95Session=null;v95AccessProfile=null;v95StandaloneRoutePlannerOnly=false;window.v95RoutePlannerStandaloneOnly=false;window.v95RoutePlannerSetStandaloneMode?.(false);window.v95ApplyUserAccessUi?.(null);v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk membuka cache lokal.');};
