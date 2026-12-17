@@ -2635,6 +2635,39 @@ function mainSalesMapFromDb(d){
  })}}finally{st.free()}
  return out;
 }
+async function importCustomerTxtWithWorker(files,previous){
+ if(typeof Worker==='undefined')throw Error('Browser ini tidak mendukung Web Worker. Gunakan Chrome/Edge terbaru.');
+ progressImport(3,'Menyiapkan database lokal tersimpan untuk Worker…');
+ let base=await idbGet();
+ if(!base)throw Error('Database lokal tersimpan tidak ditemukan. Buka ulang aplikasi sampai sinkronisasi lokal selesai, lalu coba import lagi. Data aktif tidak diubah.');
+ if(!(base instanceof Uint8Array))base=new Uint8Array(base);
+ const buffer=base.byteOffset===0&&base.byteLength===base.buffer.byteLength?base.buffer:base.slice().buffer;
+ const worker=new Worker('v95-customer-import-worker.js?v=20261217-worker-1');
+ const result=await new Promise((resolve,reject)=>{
+  let settled=false;const finish=(fn,value)=>{if(settled)return;settled=true;worker.terminate();fn(value)};
+  worker.onmessage=e=>{const m=e.data||{};if(m.type==='progress')progressImport(m.pct,m.message);else if(m.type==='done')finish(resolve,m);else if(m.type==='error')finish(reject,new Error(m.message||'Worker import gagal.'));};
+  worker.onerror=e=>finish(reject,new Error('Worker import gagal dimuat: '+(e.message||'periksa koneksi dan file worker.')));
+  worker.postMessage({type:'import',baseBuffer:buffer,files},[buffer]);
+ });
+ progressImport(96,'Memuat hasil Worker dan menyimpan database lokal…');
+ const output=new Uint8Array(result.buffer),importedDb=new SQL.Database(output);
+ try{
+  if(!window.CDS_V95_DEVELOPER_MODE&&typeof v95InstallChangeQueue==='function')v95InstallChangeQueue(importedDb);
+  if(!window.CDS_V95_TEST_MODE)await idbSet(output);
+ }catch(e){importedDb.close();throw e;}
+ const oldDb=previous;db=importedDb;if(oldDb&&oldDb!==db)oldDb.close();afterOpen();
+ const st=result.stats||{},summary=[
+  (st.imported||0).toLocaleString('id-ID')+' assignment dalam snapshot TXT',
+  'Assignment: '+(st.assignmentUpdated||0).toLocaleString('id-ID')+' berubah · '+(st.assignmentNew||0).toLocaleString('id-ID')+' baru · '+(st.assignmentRemoved||0).toLocaleString('id-ID')+' dihapus',
+  'Customer: '+(st.customerUpdated||0).toLocaleString('id-ID')+' berubah · '+(st.customerNew||0).toLocaleString('id-ID')+' baru · '+(st.customerRemoved||0).toLocaleString('id-ID')+' dihapus'
+ ];
+ if(st.approvalRemapped)summary.push(st.approvalRemapped.toLocaleString('id-ID')+' keputusan ACC dipasangkan ulang');
+ if(st.approvalUnmatched)summary.push(st.approvalUnmatched.toLocaleString('id-ID')+' keputusan ACC tetap disimpan sebagai riwayat');
+ if(st.unmatchedDA?.length)summary.push(st.unmatchedDA.length+' kode DA tidak ditemukan di Master Sales');
+ progressImport(100,'Selesai · '+summary.join(' · ')+'. '+(st.files||[]).join(' | '));
+ if(st.queued&&typeof v95SetCloudStatus==='function')v95SetCloudStatus('Snapshot tersimpan lokal · '+st.queued.toLocaleString('id-ID')+' perubahan menunggu. Tekan Sinkronkan saat siap.',true);
+ toast('Snapshot Data Customer berhasil diimpor melalui Worker.');updateMainImportSelection();
+}
 async function importSourceFiles(){
  const txtFiles=Array.from($('rawTxtFile').files||[]),hasTxt=txtFiles.length>0,sf=$('salesXlsxFile').files[0],cf=$('coverXlsxFile').files[0];
  const selected=mainImportSelection();
@@ -2646,6 +2679,10 @@ async function importSourceFiles(){
  const btn=$('startImportBtn');btn.disabled=true;
  let next=null,previous=db;
  try{
+  if(hasTxt&&!sf&&!cf){
+   await importCustomerTxtWithWorker(txtFiles,previous);
+   return;
+  }
   progressImport(2,'Memvalidasi file sumber yang dipilih…');
   let salesRows=null,si=null,coverRows=null,txtFilesChecked=[];
   if(hasTxt){
