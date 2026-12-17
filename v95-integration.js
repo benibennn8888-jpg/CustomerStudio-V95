@@ -585,7 +585,7 @@ async function v95PullCloudChanges(afterId=null){
     if(data.length<1000)break;
   }
   if(readCursor===cursor){v95CloudDeltaAvailable=true;return {available:true,applied:0,externalChanged:false,dashboardRelevantChanged:false,masterAspChanged:false,customerSortChanged:false,customerSortSyncId:0,cursor};}
-  if(customerDataPurgeSyncId){\n    // The purge marker is authoritative for both tables. Ignore older row-level\n    // deltas, clear local pending edits, and preserve any newer post-purge rows.\n    for(const [key,event] of latest){\n      if((event.table==='assignments'||event.table==='customers')&&event.id<customerDataPurgeSyncId)latest.delete(key);\n    }\n    v95ApplyingCloud=true;\n    try{\n      db.run('BEGIN');\n      try{\n        db.run('DELETE FROM assignments');\n        db.run('DELETE FROM customers');\n        db.run(\"DELETE FROM _v95_change_queue WHERE table_name IN ('assignments','customers')\");\n        db.run('COMMIT');\n      }catch(error){try{db.run('ROLLBACK')}catch(_){}throw error;}\n    }finally{v95ApplyingCloud=false;}\n    dashboardRelevantChanged=true;\n  }\n  if(customerDataPurgeSyncId){
+  if(customerDataPurgeSyncId){
     // The purge marker is authoritative for both tables. Ignore older row-level
     // deltas, clear local pending edits, and preserve newer post-purge rows.
     for(const [key,event] of latest){
