@@ -724,6 +724,67 @@ async function deleteWhere(ctx, table, filters) {
   for (const row of result.rows) await recordChange(ctx, table, row[pk], "D");
   return Number(result.rows.length || 0);
 }
+async function purgeCustomerData(ctx) {
+  for (const table of ["assignments","customers"]) {
+    if (!canAccess(ctx.profile,table)) {
+      throw Object.assign(new Error("Tidak memiliki hak akses untuk menghapus data Customer."),{status:403});
+    }
+  }
+  const owner=ctx.profile.owner_id;
+  const stamp=new Date().toISOString();
+  await ctx.db.execute("BEGIN");
+  try {
+    const assignmentCount=Number((await ctx.db.execute({
+      sql:"SELECT COUNT(*) AS n FROM assignments WHERE owner_id=?",
+      args:[owner]
+    })).rows?.[0]?.n||0);
+    const customerCount=Number((await ctx.db.execute({
+      sql:"SELECT COUNT(*) AS n FROM customers WHERE owner_id=?",
+      args:[owner]
+    })).rows?.[0]?.n||0);
+
+    // Replace each current per-row cursor with a deletion tombstone. Bulk
+    // INSERT...SELECT keeps this to a few database statements, not thousands
+    // of client HTTP requests, while preserving incremental sync for devices.
+    await ctx.db.execute({
+      sql:"DELETE FROM v95_sync_changes WHERE owner_id=? AND table_name='assignments' AND pk_value IN (SELECT CAST(assignment_id AS TEXT) FROM assignments WHERE owner_id=?)",
+      args:[owner,owner]
+    });
+    await ctx.db.execute({
+      sql:"DELETE FROM v95_sync_changes WHERE owner_id=? AND table_name='customers' AND pk_value IN (SELECT customer_code FROM customers WHERE owner_id=?)",
+      args:[owner,owner]
+    });
+    await ctx.db.execute({
+      sql:"INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) SELECT owner_id,'assignments',CAST(assignment_id AS TEXT),'D',? FROM assignments WHERE owner_id=?",
+      args:[stamp,owner]
+    });
+    await ctx.db.execute({
+      sql:"INSERT INTO v95_sync_changes(owner_id,table_name,pk_value,operation,changed_at) SELECT owner_id,'customers',customer_code,'D',? FROM customers WHERE owner_id=?",
+      args:[stamp,owner]
+    });
+    await ctx.db.execute({
+      sql:"INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) SELECT owner_id,'assignments',CAST(assignment_id AS TEXT),'D',? FROM assignments WHERE owner_id=?",
+      args:[stamp,owner]
+    });
+    await ctx.db.execute({
+      sql:"INSERT INTO v95_change_log(owner_id,table_name,pk_value,operation,changed_at) SELECT owner_id,'customers',customer_code,'D',? FROM customers WHERE owner_id=?",
+      args:[stamp,owner]
+    });
+    await ctx.db.execute({sql:"DELETE FROM assignments WHERE owner_id=?",args:[owner]});
+    await ctx.db.execute({sql:"DELETE FROM customers WHERE owner_id=?",args:[owner]});
+    const remaining=Number((await ctx.db.execute({
+      sql:"SELECT (SELECT COUNT(*) FROM assignments WHERE owner_id=?)+(SELECT COUNT(*) FROM customers WHERE owner_id=?) AS n",
+      args:[owner,owner]
+    })).rows?.[0]?.n||0);
+    if(remaining!==0)throw new Error("Verifikasi cloud gagal: masih ada "+remaining+" baris Customer/Penugasan.");
+    await ctx.db.execute("COMMIT");
+    return {deleted_customers:customerCount,deleted_assignments:assignmentCount,remaining:0,verified:true};
+  } catch(error) {
+    try{await ctx.db.execute("ROLLBACK");}catch(_){}
+    throw error;
+  }
+}
+
 async function deleteMany(ctx, table, keys) {
   if (!Array.isArray(keys) || !keys.length || keys.length > MAX_KEYS) throw new Error("keys harus berisi 1–500 primary key.");
   return deleteWhere(ctx, table, [{column:TABLES[table]?.[0],op:"in",value:keys}]);
@@ -886,6 +947,10 @@ export default {
       const ctx = await getContext(request,env);
       requestDb = ctx.db || null;
       if (ctx.error) return send({error:ctx.error},ctx.status);
+      if (path === "/v1/data/customer-data/purge" && request.method === "POST") {
+        const result=await purgeCustomerData(ctx);
+        return send({data:result});
+      }
       if (path === "/v1/me" && request.method === "GET") return send({user:ctx.profile});
       if (path === "/v1/admin/users" && request.method === "GET") return send({data:await listUsers(ctx)});
       if (path === "/v1/admin/users" && request.method === "POST") {
