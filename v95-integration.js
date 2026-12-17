@@ -1282,6 +1282,8 @@ window.v95GetLocalMonitoringSnapshot = function(){
     snapshot.queue_total=Number(values[0]||0);
     snapshot.queue_deletes=Number(values[1]||0);
     snapshot.queue_upserts=Number(values[2]||0);
+    const grouped=db.exec("SELECT table_name, op, COUNT(*) AS total FROM _v95_change_queue GROUP BY table_name, op ORDER BY total DESC LIMIT 30");
+    snapshot.queue_by_table=(grouped?.[0]?.values||[]).map(row=>({table_name:String(row[0]||""),operation:String(row[1]||""),total:Number(row[2]||0)}));
   }catch(error){snapshot.queue_error=String(error.message||error);}
   try{
     const pageCount=Number(db.exec("PRAGMA page_count")?.[0]?.values?.[0]?.[0]||0);
