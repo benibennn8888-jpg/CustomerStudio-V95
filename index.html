@@ -1700,7 +1700,11 @@ body.v95-tools-modal-open{overflow:hidden}
   <div class="sectiontitle"><h3>3. Rekap riwayat per tanggal</h3><span class="hint" id="mvHistoryCloudStatus">Sinkronisasi Turso · SQLite lokal sebagai cache</span></div>
   <div class="filters" style="grid-template-columns:minmax(180px,280px) minmax(180px,240px) auto">
    <select id="mvHistoryDate"><option value="">Pilih tanggal proses</option></select>
-   <select id="mvHistorySite"><option value="">Semua Depo/Site Tobe</option><option value="222612">2212 · CLC</option><option value="222613">2213 · PWK</option></select>
+   <fieldset id="mvHistorySiteFilters" style="display:flex;align-items:center;gap:10px;border:1px solid var(--border,#ddd);border-radius:8px;padding:7px 10px;margin:0;min-width:180px">
+    <legend style="font-size:11px;padding:0 4px">Filter Depo Tobe</legend>
+    <label style="display:flex;align-items:center;gap:5px;white-space:nowrap"><input type="checkbox" id="mvHistorySiteCLC" value="222612"> CLC</label>
+    <label style="display:flex;align-items:center;gap:5px;white-space:nowrap"><input type="checkbox" id="mvHistorySitePWK" value="222613"> PWK</label>
+   </fieldset>
    <button type="button" id="mvRefreshHistory">Muat ulang riwayat</button>
    <button type="button" id="mvRestoreArchivePick">Pulihkan arsip Pindah Rute</button>
    <input type="file" id="mvRestoreArchiveFile" accept=".json,application/json" style="display:none">
@@ -4417,28 +4421,10 @@ function mvLoadHistory(){
  mvSelectedHistory=el.value;mvShowHistory();
 }
 function mvHistorySelectedSites(){
- const el=$('mvHistorySite');
- if(!el)return [];
- const decode=value=>{
-  if(Array.isArray(value))return value.flatMap(v=>decode(v));
-  const raw=String(value??'').trim();
-  if(!raw)return [];
-  const marker='__V95_MULTI_FILTER__';
-  const at=raw.indexOf(marker);
-  if(at>=0){
-   const payload=raw.slice(at+marker.length).trim();
-   try{return decode(JSON.parse(payload))}catch(_){return []}
-  }
-  return [raw];
- };
- if(typeof window.v95MultiFilterValues==='function'){
-  const values=decode(window.v95MultiFilterValues('mvHistorySite'));
-  if(values.length)return values;
- }
- const value=decode(el.value);
- if(value.length)return value;
- if(el.multiple)return [...el.selectedOptions].map(o=>String(o.value)).filter(Boolean);
- return [];
+ const selected=[];
+ if($('mvHistorySiteCLC')?.checked)selected.push('222612');
+ if($('mvHistorySitePWK')?.checked)selected.push('222613');
+ return selected;
 }
 function mvGetFilteredHistory(){
  const date=$('mvHistoryDate').value,sites=mvHistorySelectedSites();
@@ -4600,7 +4586,7 @@ $('mvParsePaste').onclick=()=>{const lines=$('mvPaste').value.split(/\r?\n/).map
 $('mvPasteClear').onclick=()=>$('mvPaste').value='';
 $('mvClearQueue').onclick=()=>{if(confirm('Hapus semua data antrean?')){mvQueue=[];mvRenderQueue()}};
 $('mvRun').onclick=mvProcess;
-$('mvHistoryDate').onchange=()=>mvShowHistory();$('mvHistorySite').onchange=()=>mvShowHistory();
+$('mvHistoryDate').onchange=()=>mvShowHistory();$('mvHistorySiteCLC').onchange=()=>mvShowHistory();$('mvHistorySitePWK').onchange=()=>mvShowHistory();
 $('mvRefreshHistory').onclick=()=>mvLoadHistory();
 $('mvExportHistory').onclick=mvExportSelected;$('mvApplyHistory').onclick=()=>mvApplyHistoryToCustomer().catch(e=>alert('Gagal menerapkan: '+e.message));
 $('mvDeleteHistory').onclick=mvDeleteSelected;$('mvSaveHistoryEdit').onclick=mvSaveHistoryEdit;
