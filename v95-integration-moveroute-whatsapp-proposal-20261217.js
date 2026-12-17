@@ -8,47 +8,47 @@
  window.__mvWhatsAppProposalInstalled=true;
  const $=id=>document.getElementById(id);
  const normalizeDA=value=>{
-  let v=String(value||'').trim().replace(/\\.0$/,'');
-  const digits=v.match(/\\d{3,6}/);
+  let v=String(value||'').trim().replace(/\.0$/,'');
+  const digits=v.match(/\d{3,6}/);
   if(!digits)return '';
   v=digits[0];
   return v.length===3?'221'+v:v.length===6?v:'';
  };
  const normalizeWeek=value=>{
   const v=String(value||'').toLowerCase().replace(/pekan|minggu|week|p/g,'').trim();
-  if(/^(1|1\\s*[-–]\\s*3|1\\s*[,/]\\s*3)$/.test(v))return '1-3';
-  if(/^(2|2\\s*[-–]\\s*4|2\\s*[,/]\\s*4)$/.test(v))return '2-4';
-  if(/^(1\\s*[-–]\\s*2\\s*[-–]\\s*3\\s*[-–]\\s*4|1\\s*[,/]\\s*2\\s*[,/]\\s*3\\s*[,/]\\s*4)$/.test(v))return '1-2-3-4';
+  if(/^(1|1\s*[-–]\s*3|1\s*[,\/]\s*3)$/.test(v))return '1-3';
+  if(/^(2|2\s*[-–]\s*4|2\s*[,\/]\s*4)$/.test(v))return '2-4';
+  if(/^(1\s*[-–]\s*2\s*[-–]\s*3\s*[-–]\s*4|1\s*[,\/]\s*2\s*[,\/]\s*3\s*[,\/]\s*4)$/.test(v))return '1-2-3-4';
   return '';
  };
  const findRoute=line=>{
-  let m=line.match(/\\b(?:rute|route|rt|r)\\s*[:=#.-]?\\s*([1-7])\\b/i);
-  if(!m)m=line.match(/\\b([1-7])\\s*(?:rute|route)\\b/i);
+  let m=line.match(/\b(?:rute|route|rt|r)\s*[:=#.-]?\s*([1-7])\b/i);
+  if(!m)m=line.match(/\b([1-7])\s*(?:rute|route)\b/i);
   return m?m[1]:'';
  };
  const findWeek=line=>{
-  let m=line.match(/\\b(?:pekan|minggu|week|pk|p)\\s*[:=#.-]?\\s*(1\\s*[-–/]\\s*3|2\\s*[-–/]\\s*4|1\\s*[-–/]\\s*2\\s*[-–/]\\s*3\\s*[-–/]\\s*4|[12])\\b/i);
+  let m=line.match(/\b(?:pekan|minggu|week|pk|p)\s*[:=#.-]?\s*(1\s*[-–\/]\s*3|2\s*[-–\/]\s*4|1\s*[-–\/]\s*2\s*[-–\/]\s*3\s*[-–\/]\s*4|[12])\b/i);
   if(m)return normalizeWeek(m[1]);
-  m=line.match(/\\b(1\\s*[-–/]\\s*3|2\\s*[-–/]\\s*4|1\\s*[-–/]\\s*2\\s*[-–/]\\s*3\\s*[-–/]\\s*4)\\b/);
+  m=line.match(/\b(1\s*[-–\/]\s*3|2\s*[-–\/]\s*4|1\s*[-–\/]\s*2\s*[-–\/]\s*3\s*[-–\/]\s*4)\b/);
   return m?normalizeWeek(m[1]):'';
  };
  const findDA=line=>{
-  let m=line.match(/\\b(?:da\\s*(?:tobe|tujuan|baru)?|tobe|sales)\\s*[:=#-]?\\s*(?:[A-Za-z .]+\\/\\s*)?(\\d{3}|\\d{6})\\b/i);
-  if(!m)m=line.match(/\\b(?:da|tobe)\\s*[:=#-]?\\s*(\\d{3}|\\d{6})\\b/i);
+  let m=line.match(/\b(?:da\s*(?:tobe|tujuan|baru)?|tobe|sales)\s*[:=#-]?\s*(?:[A-Za-z .]+\/\s*)?(\d{3}|\d{6})\b/i);
+  if(!m)m=line.match(/\b(?:da|tobe)\s*[:=#-]?\s*(\d{3}|\d{6})\b/i);
   if(!m){
    const slash=line.split('/').map(x=>x.trim());
-   if(slash.length>=4){const candidate=slash.find(x=>/^\\d{3}$|^\\d{6}$/.test(x));if(candidate)return normalizeDA(candidate);}
+   if(slash.length>=4){const candidate=slash.find(x=>/^\d{3}$|^\d{6}$/.test(x));if(candidate)return normalizeDA(candidate);}
   }
   return m?normalizeDA(m[1]):'';
  };
  const parse=text=>{
-  const lines=String(text||'').replace(/\\r/g,'').split('\\n');
+  const lines=String(text||'').replace(/\r/g,'').split('\n');
   let ctx={da:'',route:'',week:''},items=[],errors=[],sawCode=false;
   lines.forEach((raw,index)=>{
    const line=raw.trim();if(!line)return;
    const da=findDA(line),route=findRoute(line),week=findWeek(line);
    if(da)ctx.da=da;if(route)ctx.route=route;if(week)ctx.week=week;
-   const codes=[...line.matchAll(/(?<!\\d)(\\d{8})(?!\\d)/g)].map(m=>m[1]);
+   const codes=[...line.matchAll(/(?<!\d)(\d{8})(?!\d)/g)].map(m=>m[1]);
    if(!codes.length)return;
    sawCode=true;
    codes.forEach(code=>{
