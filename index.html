@@ -2734,15 +2734,24 @@ async function importSourceFiles(){
       if(!sale.divisi)unmatchedDA.add(da);
       // LK, Tipe Rute, and NUK are assignment-level fields in this source. Keep them on assignments only;
       // customer-wide rows must not conflict when one customer has multiple DA/route assignments.
-      const customerValues=[code,label,status,ident,alamat,kec,kel,'','','',gps,lat,lon];
+      // Customer identity fields are shared across all assignment rows.
+      // Ignore case and repeated whitespace when comparing source text, but
+      // keep real differences (address, identity, region, GPS, status) strict.
+      // LK, Tipe Rute, NUK, DA, HP, HB and Minggu remain assignment-level only.
       const customerKey=code.trim().toUpperCase();
-      const fingerprint=JSON.stringify(customerValues.slice(1));
-      if(customerFingerprints.has(customerKey)&&customerFingerprints.get(customerKey)!==fingerprint)throw Error(`Data customer ${code} berbeda antarbaris/file TXT. Snapshot tidak diterapkan.`);
+      const dashAt=label.indexOf('-');
+      const canonicalLabel=dashAt>=0
+        ? customerKey + label.slice(dashAt)
+        : customerKey;
+      const customerValues=[customerKey,canonicalLabel,status,ident,alamat,kec,kel,'','','',gps,lat,lon];
+      const normalizeCustomerField=value=>String(value??'').trim().replace(/\\s+/g,' ').toUpperCase();
+      const fingerprint=JSON.stringify(customerValues.slice(1).map(normalizeCustomerField));
+      if(customerFingerprints.has(customerKey)&&customerFingerprints.get(customerKey)!==fingerprint)throw Error(`Data induk customer ${customerKey} benar-benar berbeda pada file/baris ${file.name}:${i+1} (selain kapitalisasi/spasi). Snapshot tidak diterapkan agar data alamat/GPS tidak tertimpa.`);
       if(!customerFingerprints.has(customerKey)){customerFingerprints.set(customerKey,fingerprint);insC.run(customerValues);}
       const snapshotKey=[code,sale.depo||'',da,hp,minggu].map(v=>String(v??'').trim().toUpperCase()).join('\u001f');
       if(assignmentKeys.has(snapshotKey))throw Error(`Assignment duplikat ditemukan: ${code} / Depo ${sale.depo||'(belum terpetakan)'} / ${da} / HP ${hp} / Minggu ${minggu}. Snapshot tidak diterapkan.`);
       assignmentKeys.add(snapshotKey);
-      insA.run([snapshotKey,code,label,da,hp,hb,minggu,sale.depo||'',sale.area||'',sale.team||'',sale.divisi||'',sale.nama_da||'',sale.urut||'',status,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon]);
+      insA.run([snapshotKey,customerKey,canonicalLabel,da,hp,hb,minggu,sale.depo||'',sale.area||'',sale.team||'',sale.divisi||'',sale.nama_da||'',sale.urut||'',status,alamat,kec,kel,lk,tipe,nuk,gps,lat,lon]);
       customerImported++;fileImported++;
       if(i%3000===0){
        const fraction=(fi+(i/Math.max(1,lines.length-1)))/txtFilesChecked.length;
