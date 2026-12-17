@@ -2744,7 +2744,7 @@ async function importSourceFiles(){
         ? customerKey + label.slice(dashAt)
         : customerKey;
       const customerValues=[customerKey,canonicalLabel,status,ident,alamat,kec,kel,'','','',gps,lat,lon];
-      const normalizeCustomerField=value=>String(value??'').trim().replace(/\\s+/g,' ').toUpperCase();
+      const normalizeCustomerField=value=>String(value??'').trim().replace(/\s+/g,' ').toUpperCase();
       const fingerprint=JSON.stringify(customerValues.slice(1).map(normalizeCustomerField));
       if(customerFingerprints.has(customerKey)&&customerFingerprints.get(customerKey)!==fingerprint)throw Error(`Data induk customer ${customerKey} benar-benar berbeda pada file/baris ${file.name}:${i+1} (selain kapitalisasi/spasi). Snapshot tidak diterapkan agar data alamat/GPS tidak tertimpa.`);
       if(!customerFingerprints.has(customerKey)){customerFingerprints.set(customerKey,fingerprint);insC.run(customerValues);}
