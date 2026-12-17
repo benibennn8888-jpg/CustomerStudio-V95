@@ -2774,11 +2774,17 @@ async function importSourceFiles(){
    if(!customerImported)throw Error('Tidak ada assignment valid di seluruh file TXT. Snapshot lama tetap dipertahankan.');
    progressImport(79,'Pembacaan TXT selesai. Memeriksa duplikasi dan menghitung perubahan snapshot…');
    await new Promise(resolve=>setTimeout(resolve,0));
+   // Build an expression index once on the cloned DB. Without it, every
+   // NOT EXISTS/UPDATE comparison below recomputes normalized natural keys
+   // across the full assignments table (quadratic behavior on large datasets).
+   progressImport(79,'Menyiapkan indeks pembanding snapshot pada salinan database…');
+   await new Promise(resolve=>setTimeout(resolve,0));
+   const oldKey="upper(trim(COALESCE(assignments.customer_code,''))) || char(31) || upper(trim(COALESCE(assignments.depo,''))) || char(31) || upper(trim(COALESCE(assignments.da_code,''))) || char(31) || upper(trim(COALESCE(assignments.hp,''))) || char(31) || upper(trim(COALESCE(assignments.minggu,'')))";
+   next.run("CREATE INDEX IF NOT EXISTS idx_v95_assignments_snapshot_key ON assignments("+oldKey+")");
    const duplicateOld=Number(rowsFromDb(next,`SELECT COUNT(*) AS n FROM (
-    SELECT 1 FROM assignments GROUP BY upper(trim(COALESCE(customer_code,''))),upper(trim(COALESCE(depo,''))),upper(trim(COALESCE(da_code,''))),upper(trim(COALESCE(hp,''))),upper(trim(COALESCE(minggu,''))) HAVING COUNT(*)>1
+    SELECT 1 FROM assignments GROUP BY ${oldKey} HAVING COUNT(*)>1
    )`)[0]?.n||0);
    if(duplicateOld)throw Error(`Data lama memiliki ${duplicateOld.toLocaleString('id-ID')} kelompok assignment dengan identitas ganda. Import dibatalkan agar tidak salah memasangkan ID/riwayat.`);
-   const oldKey="upper(trim(COALESCE(assignments.customer_code,''))) || char(31) || upper(trim(COALESCE(assignments.depo,''))) || char(31) || upper(trim(COALESCE(assignments.da_code,''))) || char(31) || upper(trim(COALESCE(assignments.hp,''))) || char(31) || upper(trim(COALESCE(assignments.minggu,'')))";
    const fields=['customer_code','customer_label','da_code','hp','hb','minggu','depo','area','team','divisi','nama_da','urut','status_customer','alamat','kecamatan','kelurahan','lk','tipe_rute','nuk','gps','gps_lat','gps_lon'];
    const customerFields=['customer_label','status_customer','no_identitas','alamat','kecamatan','kelurahan','gps','gps_lat','gps_lon'];
    const assignmentChanged="("+fields.map(k=>'assignments."'+k+'" IS NOT s."'+k+'"').join(' OR ')+")";
