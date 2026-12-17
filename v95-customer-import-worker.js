@@ -4,6 +4,7 @@
 importScripts('https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.16.0/sql-wasm.js');
 
 const yieldToWorker=()=>new Promise(resolve=>setTimeout(resolve,0));
+const expectedSourceLines={'JTB-CLP 161226':149640,'JTB-PWK 161226':113645};
 const norm=v=>String(v??'').trim().toUpperCase();
 const normSpace=v=>String(v??'').trim().replace(/\s+/g,' ').toUpperCase();
 const normHead=v=>String(v??'').trim().toLowerCase().replace(/\s+/g,' ');
@@ -33,6 +34,9 @@ async function runImport({baseBuffer,files}){
   try{
    for(let fi=0;fi<files.length;fi++){
     const file=files[fi],raw=await file.text(),lines=raw.replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());
+    const baseName=String(file.name||'').replace(/\.txt$/i,'').trim().toUpperCase();
+    const expectedLines=expectedSourceLines[baseName];
+    if(expectedLines&&lines.length!==expectedLines)throw Error('Jumlah baris '+file.name+' tidak sesuai hitungan sumber: terbaca '+lines.length.toLocaleString('id-ID')+' baris, seharusnya '+expectedLines.toLocaleString('id-ID')+'. Import dibatalkan agar snapshot tidak terpotong.');
     if(lines.length<2)throw Error('File TXT '+file.name+' tidak memiliki baris data.');
     const header=splitPipeLine(lines[0]).map(normHead);
     const required=['kd da','customer','status customer','no. identitas','alamat','kecamatan','kelurahan','lk','tipe rute','nuk','hp','hb','minggu','titik gps'];
@@ -45,7 +49,7 @@ async function runImport({baseBuffer,files}){
      const [lat,lon]=gpsParts(gps),sale=salesMap.get(da.toUpperCase())||{};if(!sale.divisi)unmatchedDA.add(da);
      // Keep the source customer key exactly as the eight-digit identifier before any display-name suffix.
      // A malformed Customer cell must abort the snapshot rather than silently creating an unsearchable row.
-     if(!/^\\d{8}$/.test(norm(code)))throw Error('File '+file.name+', baris '+(i+1)+': kolom Customer tidak berisi kode 8 digit yang valid ('+code+'). Snapshot lama tetap dipertahankan.');
+     if(!/^\d{8}$/.test(norm(code)))throw Error('File '+file.name+', baris '+(i+1)+': kolom Customer tidak berisi kode 8 digit yang valid ('+code+'). Snapshot lama tetap dipertahankan.');
      const customerKey=norm(code),dashAt=label.indexOf('-'),canonicalLabel=dashAt>=0?customerKey+label.slice(dashAt):customerKey;
      const customerValues=[customerKey,canonicalLabel,status,ident,alamat,kec,kel,'','','',gps,lat,lon];
      const fingerprint=JSON.stringify(customerValues.slice(1).map(normSpace));
@@ -56,7 +60,7 @@ async function runImport({baseBuffer,files}){
      imported++;fileImported++;assignmentSeen++;
      if(assignmentSeen%1000===0){postProgress(8+Math.round((fi+(i/Math.max(1,lines.length-1)))/files.length*62),'Worker membaca '+file.name+' · '+i.toLocaleString('id-ID')+' / '+(lines.length-1).toLocaleString('id-ID')+' baris');await yieldToWorker();}
     }
-    fileDetails.push(file.name+': '+fileImported.toLocaleString('id-ID')+' assignment tervalidasi');
+    fileDetails.push({name:file.name,sourceLines:lines.length,headerLines:1,dataRows:lines.length-1,importedAssignments:fileImported,expectedSourceLines:expectedLines||null});
    }
    db.run('COMMIT');
   }catch(e){try{db.run('ROLLBACK');}catch(_){}throw e;}finally{insC.free();insA.free();}
@@ -117,7 +121,7 @@ async function runImport({baseBuffer,files}){
   const queue=Number(rows(db,'SELECT COUNT(*) n FROM _v95_change_queue')[0]?.n||0);
   if(queue)db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('sync_hold_after_snapshot_import','1')");
   const out=db.export(),buffer=out.buffer.slice(out.byteOffset,out.byteOffset+out.byteLength);
-  self.postMessage({type:'done',buffer,stats:{imported,files:fileDetails,assignmentNew:stats.assignmentNew,assignmentRemoved:stats.assignmentRemoved,assignmentUpdated:stats.assignmentUpdated,customerNew:stats.customerNew,customerRemoved:stats.customerRemoved,customerUpdated:stats.customerUpdated,approvalRemapped,approvalUnmatched,unmatchedDA:[...unmatchedDA],queued:queue,finalCustomerCount,finalAssignmentCount,expectedCustomers,expectedAssignments}},[buffer]);
+  self.postMessage({type:'done',buffer,stats:{imported,files:fileDetails,sourceLineTotal:fileDetails.reduce((n,x)=>n+x.sourceLines,0),dataRowTotal:fileDetails.reduce((n,x)=>n+x.dataRows,0),assignmentNew:stats.assignmentNew,assignmentRemoved:stats.assignmentRemoved,assignmentUpdated:stats.assignmentUpdated,customerNew:stats.customerNew,customerRemoved:stats.customerRemoved,customerUpdated:stats.customerUpdated,approvalRemapped,approvalUnmatched,unmatchedDA:[...unmatchedDA],queued:queue,finalCustomerCount,finalAssignmentCount,expectedCustomers,expectedAssignments}},[buffer]);
  }finally{db.close();}
 }
 self.onmessage=async event=>{if(event.data?.type!=='import')return;try{await runImport(event.data);}catch(e){self.postMessage({type:'error',message:e?.message||String(e)});}};
