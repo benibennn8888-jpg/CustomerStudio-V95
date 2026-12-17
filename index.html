@@ -4474,7 +4474,7 @@ function mvShowHistory(){
  $('mvHistorySummary').innerHTML=`<b>${esc(date)}</b> · ${recs.length.toLocaleString('id-ID')} customer · <span class="mv-pill mv-CR">CR ${counts.CR||0}</span> <span class="mv-pill mv-PR">PR ${counts.PR||0}</span> <span class="mv-pill mv-Tetap">Tetap ${counts.Tetap||0}</span> · Ditandai sudah proses: ${processed} · Siap ekspor: ${eligible.length} · Siap diterapkan: ${eligible.length}`;
  $('mvHistoryBody').innerHTML=recs.map((x,i)=>{
   const d=x.detail||{};
-  const customerStatus=d.customer_status_label||d.customer_status||d.route_status_label||d.route_status||'Belum ada pada rute';
+  const customerStatus=d.customer_status_label||d.customer_status||(d.proses==='CR'?'Belum ada pada rute':d.proses==='PR'?'DA ada - rute/pekan berbeda':d.proses==='Tetap'?'DA, rute, pekan sudah sesuai':'-');
   return `<tr>
    <td>${i+1}</td>
    <td>${esc(d.code)}</td>
