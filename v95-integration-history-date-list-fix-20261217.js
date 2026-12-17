@@ -6,7 +6,7 @@
  window.__v95MoveRouteCloudDateFetcherInstalled=true;
  window.v95FetchMoveRouteHistoryDates=async function(){
   const config=window.CDS_V95_CONFIG||{};
-  const base=String(config.TURSO_WORKER_URL||'').replace(/\\/+$/,'');
+  const base=String(config.TURSO_WORKER_URL||'').replace(/\/+$/,'');
   if(!base)throw new Error('URL Worker database belum dikonfigurasi.');
   const client=typeof window.v95GetSupabaseClient==='function'?window.v95GetSupabaseClient():null;
   if(!client?.auth?.getSession)throw new Error('Layanan sesi login belum siap.');
@@ -28,6 +28,6 @@
    process_date:String(row.process_date||'').slice(0,10),
    total:Number(row.total)||0,
    last_run:String(row.last_run||'')
-  })).filter(row=>/^\\d{4}-\\d{2}-\\d{2}$/.test(row.process_date));
+  })).filter(row=>/^\d{4}-\d{2}-\d{2}$/.test(row.process_date));
  };
 })();
