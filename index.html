@@ -4420,14 +4420,14 @@ function mvHistorySelectedSites(){
  const el=$('mvHistorySite');
  if(!el)return [];
  const decode=value=>{
-  if(Array.isArray(value))return value.map(v=>String(v).trim()).filter(Boolean);
+  if(Array.isArray(value))return value.flatMap(v=>decode(v));
   const raw=String(value??'').trim();
   if(!raw)return [];
   const marker='__V95_MULTI_FILTER__';
   const at=raw.indexOf(marker);
   if(at>=0){
    const payload=raw.slice(at+marker.length).trim();
-   try{const parsed=JSON.parse(payload);return Array.isArray(parsed)?parsed.map(v=>String(v).trim()).filter(Boolean):parsed?[String(parsed)]:[]}catch(_){return []}
+   try{return decode(JSON.parse(payload))}catch(_){return []}
   }
   return [raw];
  };
