@@ -555,7 +555,8 @@ async function v95PullCloudChanges(afterId=null){
   let externalChanged=false;
   let dashboardRelevantChanged=false;
   let masterAspChanged=false;
-  let customerSortSyncId=0;\n  let customerDataPurgeSyncId=0;
+  let customerSortSyncId=0;
+  let customerDataPurgeSyncId=0;
   const externalTables=new Set(['customer_photos','customer_survey_history','customer_survey_entries','app_settings','traffic_asp_tobe','traffic_asp_area_tobe']);
   for(;;){
     let query=v95Client.from('v95_sync_changes').select('id,table_name,pk_value,operation').eq('owner_id',v95AccessProfile?.owner_id||v95Session.user.id).gt('id',readCursor).order('id',{ascending:true}).limit(1000);
@@ -566,6 +567,7 @@ async function v95PullCloudChanges(afterId=null){
       const id=Number(ev.id)||readCursor;
       readCursor=Math.max(readCursor,id);
       const table=String(ev.table_name||''),pk=String(ev.pk_value??'');
+      if(table==='customer_data_purge'){customerDataPurgeSyncId=Math.max(customerDataPurgeSyncId,id);continue;}
       if(!pk)continue;
       if(table==='customer_sort_order'){
         customerSortSyncId=Math.max(customerSortSyncId,id);
@@ -583,7 +585,25 @@ async function v95PullCloudChanges(afterId=null){
     if(data.length<1000)break;
   }
   if(readCursor===cursor){v95CloudDeltaAvailable=true;return {available:true,applied:0,externalChanged:false,dashboardRelevantChanged:false,masterAspChanged:false,customerSortChanged:false,customerSortSyncId:0,cursor};}
-  if(customerDataPurgeSyncId){\n    // The purge marker is authoritative for both tables. Ignore older row-level\n    // deltas, clear local pending edits, and preserve any newer post-purge rows.\n    for(const [key,event] of latest){\n      if((event.table==='assignments'||event.table==='customers')&&event.id<customerDataPurgeSyncId)latest.delete(key);\n    }\n    v95ApplyingCloud=true;\n    try{\n      db.run('BEGIN');\n      try{\n        db.run('DELETE FROM assignments');\n        db.run('DELETE FROM customers');\n        db.run(\"DELETE FROM _v95_change_queue WHERE table_name IN ('assignments','customers')\");\n        db.run('COMMIT');\n      }catch(error){try{db.run('ROLLBACK')}catch(_){}throw error;}\n    }finally{v95ApplyingCloud=false;}\n    dashboardRelevantChanged=true;\n  }\n  const localPending=new Set(rows('SELECT table_name,pk_json FROM _v95_change_queue').map(x=>{
+  if(customerDataPurgeSyncId){\n    // The purge marker is authoritative for both tables. Ignore older row-level\n    // deltas, clear local pending edits, and preserve any newer post-purge rows.\n    for(const [key,event] of latest){\n      if((event.table==='assignments'||event.table==='customers')&&event.id<customerDataPurgeSyncId)latest.delete(key);\n    }\n    v95ApplyingCloud=true;\n    try{\n      db.run('BEGIN');\n      try{\n        db.run('DELETE FROM assignments');\n        db.run('DELETE FROM customers');\n        db.run(\"DELETE FROM _v95_change_queue WHERE table_name IN ('assignments','customers')\");\n        db.run('COMMIT');\n      }catch(error){try{db.run('ROLLBACK')}catch(_){}throw error;}\n    }finally{v95ApplyingCloud=false;}\n    dashboardRelevantChanged=true;\n  }\n  if(customerDataPurgeSyncId){
+    // The purge marker is authoritative for both tables. Ignore older row-level
+    // deltas, clear local pending edits, and preserve newer post-purge rows.
+    for(const [key,event] of latest){
+      if((event.table==='assignments'||event.table==='customers')&&event.id<customerDataPurgeSyncId)latest.delete(key);
+    }
+    v95ApplyingCloud=true;
+    try{
+      db.run('BEGIN');
+      try{
+        db.run('DELETE FROM assignments');
+        db.run('DELETE FROM customers');
+        db.run("DELETE FROM _v95_change_queue WHERE table_name IN ('assignments','customers')");
+        db.run('COMMIT');
+      }catch(error){try{db.run('ROLLBACK')}catch(_){}throw error;}
+    }finally{v95ApplyingCloud=false;}
+    dashboardRelevantChanged=true;
+  }
+  const localPending=new Set(rows('SELECT table_name,pk_json FROM _v95_change_queue').map(x=>{
     let v;try{v=JSON.parse(x.pk_json)}catch(_){v=x.pk_json;}
     return String(x.table_name)+'|'+String(v);
   }));
@@ -593,7 +613,7 @@ async function v95PullCloudChanges(afterId=null){
     if(!groups.has(ev.table))groups.set(ev.table,[]);
     groups.get(ev.table).push(ev);
   }
-  let applied=0;
+  let applied=customerDataPurgeSyncId?1:0;
   for(const [table,events] of groups){
     const meta=V95_TABLES[table],cols=rows(`PRAGMA table_info("${table}")`).map(x=>x.name);
     for(const batch of v95Chunks(events,80)){
