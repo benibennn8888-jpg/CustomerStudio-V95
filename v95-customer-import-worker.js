@@ -9,7 +9,7 @@ const normSpace=v=>String(v??'').trim().replace(/\s+/g,' ').toUpperCase();
 const normHead=v=>String(v??'').trim().toLowerCase().replace(/\s+/g,' ');
 function splitPipeLine(line){const out=[];let cur='',quoted=false;for(let i=0;i<line.length;i++){const ch=line[i];if(ch==='"'){if(quoted&&line[i+1]==='"'){cur+='"';i++;}else quoted=!quoted;}else if(ch==='|'&&!quoted){out.push(cur);cur='';}else cur+=ch;}out.push(cur);return out;}
 function cell(row,idx){return idx>=0&&idx<row.length?String(row[idx]??'').trim():'';}
-function gpsParts(gps){const m=String(gps??'').match(/[+-]?\d+(?:\\.\d+)?/g);if(!m||m.length<2)return[null,null];let lat=Number(m[0]),lon=Number(m[1]);if(!Number.isFinite(lat)||!Number.isFinite(lon)||(lat===0&&lon===0))return[null,null];if(Math.abs(lat)>90&&Math.abs(lon)<=90){const x=lat;lat=lon;lon=x;}if(Math.abs(lat)>90||Math.abs(lon)>180)return[null,null];return[lat,lon];}
+function gpsParts(gps){const m=String(gps??'').match(/[+-]?\d+(?:\.\d+)?/g);if(!m||m.length<2)return[null,null];let lat=Number(m[0]),lon=Number(m[1]);if(!Number.isFinite(lat)||!Number.isFinite(lon)||(lat===0&&lon===0))return[null,null];if(Math.abs(lat)>90&&Math.abs(lon)<=90){const x=lat;lat=lon;lon=x;}if(Math.abs(lat)>90||Math.abs(lon)>180)return[null,null];return[lat,lon];}
 function rows(d,sql,params=[]){const st=d.prepare(sql),out=[];try{if(params.length)st.bind(params);while(st.step())out.push(st.getAsObject());}finally{st.free();}return out;}
 function postProgress(pct,message){self.postMessage({type:'progress',pct,message});}
 async function runImport({baseBuffer,files}){
