@@ -2637,7 +2637,9 @@ function mainSalesMapFromDb(d){
 }
 async function importCustomerTxtWithWorker(files,previous){
  if(typeof Worker==='undefined')throw Error('Browser ini tidak mendukung Web Worker. Gunakan Chrome/Edge terbaru.');
- progressImport(3,'Menyiapkan database lokal tersimpan untuk Worker…');
+ progressImport(3,'Menunggu penyimpanan lokal selesai sebelum Worker…');
+ await new Promise(resolve=>setTimeout(resolve,1500));
+ progressImport(4,'Membaca database lokal tersimpan…');
  let base=await idbGet();
  if(!base)throw Error('Database lokal tersimpan tidak ditemukan. Buka ulang aplikasi sampai sinkronisasi lokal selesai, lalu coba import lagi. Data aktif tidak diubah.');
  if(!(base instanceof Uint8Array))base=new Uint8Array(base);
