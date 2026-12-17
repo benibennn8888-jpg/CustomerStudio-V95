@@ -59,12 +59,13 @@ async function runImport({baseBuffer,files}){
   }catch(e){try{db.run('ROLLBACK');}catch(_){}throw e;}finally{insC.free();insA.free();}
   if(!imported)throw Error('Tidak ada assignment valid di seluruh file TXT.');
   postProgress(72,'Membuat kunci pembanding Assignment di Worker…');await yieldToWorker();
-  db.run('CREATE TEMP TABLE _v95_old_assignment_keys(assignment_id INTEGER PRIMARY KEY,snapshot_key TEXT NOT NULL UNIQUE)');
+  db.run('CREATE TEMP TABLE _v95_old_assignment_keys(assignment_id INTEGER PRIMARY KEY,snapshot_key TEXT NOT NULL)');
   const oldRows=db.prepare('SELECT assignment_id,customer_code,depo,da_code,hp,minggu FROM assignments');
   const putOld=db.prepare('INSERT INTO _v95_old_assignment_keys(assignment_id,snapshot_key) VALUES(?,?)');
   let oldScanned=0;db.run('BEGIN');
   try{while(oldRows.step()){const r=oldRows.getAsObject(),key=[r.customer_code,r.depo,r.da_code,r.hp,r.minggu].map(norm).join(String.fromCharCode(31));putOld.run([Number(r.assignment_id),key]);putOld.reset();oldScanned++;if(oldScanned%2000===0){postProgress(72+Math.round(oldScanned/Math.max(1,oldScanned+1)*4),'Worker menyiapkan '+oldScanned.toLocaleString('id-ID')+' kunci Assignment lama');await yieldToWorker();}}db.run('COMMIT');}
   catch(e){try{db.run('ROLLBACK');}catch(_){}throw e;}finally{oldRows.free();putOld.free();}
+  db.run('CREATE INDEX idx_v95_old_assignment_snapshot_key ON _v95_old_assignment_keys(snapshot_key)');
   const duplicateOld=Number(rows(db,'SELECT COUNT(*) n FROM (SELECT 1 FROM _v95_old_assignment_keys GROUP BY snapshot_key HAVING COUNT(*)>1)')[0]?.n||0);
   if(duplicateOld)throw Error('Data lama memiliki '+duplicateOld.toLocaleString('id-ID')+' kelompok Assignment dengan identitas ganda. Snapshot dibatalkan.');
   postProgress(77,'Worker menghitung perubahan Customer dan Assignment…');await yieldToWorker();
