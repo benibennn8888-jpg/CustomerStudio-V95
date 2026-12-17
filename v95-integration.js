@@ -352,6 +352,23 @@ function v95InstallChangeQueue(targetDb){
   return changed;
 }
 function v95Chunks(arr,size){const out=[];for(let i=0;i<arr.length;i+=size)out.push(arr.slice(i,i+size));return out;}
+async function v95UploadCustomerBatchWithRetry(batch,attempts=3){
+  let lastError=null;
+  for(let attempt=1;attempt<=attempts;attempt++){
+    const result=await v95Client.from('customers').upsert(batch,{onConflict:V95_TABLES.customers.pk});
+    if(!result.error)return result;
+    lastError=result.error;
+    const status=Number(lastError.status||0);
+    const message=String(lastError.message||lastError);
+    const transient=status===0||status===408||status===429||status===502||status===503||status===504||
+      /failed to fetch|load failed|networkerror|timeout|timed out|connection reset|temporarily unavailable/i.test(message);
+    if(!transient||attempt===attempts)break;
+    const waitMs=500*Math.pow(2,attempt-1);
+    console.warn('CustomerStudio: retry upsert customer batch',attempt,'/',attempts,'status',status,'after',waitMs,'ms');
+    await new Promise(resolve=>setTimeout(resolve,waitMs));
+  }
+  throw new Error('customers upsert gagal setelah '+attempts+' percobaan: '+(lastError?.message||String(lastError||'unknown error')));
+}
 async function v95SyncChanges(){
   if(!db||!v95Client||!v95Session||!v95CloudReady)return;
   if(v95SyncPromise)return v95SyncPromise;
@@ -381,10 +398,17 @@ async function v95SyncChanges(){
           // Customer rows are the heaviest baseline payload and each Worker upsert
           // writes a row plus sync metadata. Keep their HTTP requests smaller to
           // reduce timeout/connection-reset risk during large first-time syncs.
-          const uploadBatchSize = table === 'customers' ? 25 : 100;
+          // Small idempotent customer batches keep Worker/Hyperdrive requests
+          // short. A lost response can be retried safely because customer_code is
+          // the upsert key and the local queue is acknowledged only after success.
+          const uploadBatchSize = table === 'customers' ? 5 : 100;
           for(const batch of v95Chunks(payload,uploadBatchSize)){
-            const {error}=await v95Client.from(table).upsert(batch,{onConflict:meta.pk});
-            if(error)throw new Error(`${table} upsert: ${error.message}`);
+            if(table==='customers'){
+              await v95UploadCustomerBatchWithRetry(batch,3);
+            }else{
+              const {error}=await v95Client.from(table).upsert(batch,{onConflict:meta.pk});
+              if(error)throw new Error(`${table} upsert: ${error.message}`);
+            }
           }
         }
       }
