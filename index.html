@@ -9737,7 +9737,6 @@ async function customerClearAll(){
   if(typeof window.v95PurgeCustomerDataCloud!=='function')throw new Error('Fitur penghapusan cloud belum tersedia. Muat ulang aplikasi setelah pembaruan Worker diterapkan.');
   if(window.CDS_V95_TURSO_STATUS!=='online')throw new Error('Koneksi database cloud belum online. Penghapusan dibatalkan agar data tidak hanya terhapus di komputer ini.');
   const c=Number(val('SELECT COUNT(*) n FROM customers').n||0),a=Number(val('SELECT COUNT(*) n FROM assignments').n||0);
-  if(!c&&!a){toast('Data Customer dan penugasan lokal sudah kosong.');customerClearRefresh();return;}
   const msg=`KONFIRMASI HAPUS DATA CUSTOMER DI SEMUA PERANGKAT\\n\\nData cloud dan cache lokal akan dikosongkan:\\n• ${c.toLocaleString('id-ID')} baris Customer lokal\\n• ${a.toLocaleString('id-ID')} baris Penugasan lokal\\n\\nPenghapusan cloud akan dicatat untuk sinkronisasi ke komputer lain.\\n\\nMaster Sales/DA, Area Cover, LPD, Trafik, Pecah Wilayah, riwayat, foto, dan dokumen tetap dipertahankan.\\n\\nTindakan ini tidak dapat dibatalkan. Lanjutkan?`;
   if(!confirm(msg))return;
   btn.disabled=true;btn.textContent='Menghapus di cloud…';
