@@ -557,9 +557,15 @@
       const skipped=recs.filter(x=>['CR','PR'].includes(x.detail?.proses)&&x._done).length;
       const exportable=['CR','PR'].filter(kind=>ready.some(x=>x.detail?.proses===kind));
       if(!exportable.length){alert(`Tidak ada data CR/PR yang perlu diekspor. ${skipped} baris sudah diproses atau sudah sesuai Data Customer.`);return;}
-      const sites=[...new Set(ready.filter(x=>exportable.includes(x.detail?.proses)).map(x=>String(x.row?.[15]||x.detail?.target_site||'')).filter(Boolean))];
-      const selectedSite=document.getElementById('mvHistorySite')?.value||'';
-      const siteCode=selectedSite==='222613'?'PWK':selectedSite==='222612'?'CLP':(sites.length===1?(sites[0]==='222613'?'PWK':sites[0]==='222612'?'CLP':sites[0]):'ALL');
+      const sites=[...new Set(ready.filter(x=>exportable.includes(x.detail?.proses)).map(x=>{
+        const da=String(x._historyTargetDA||x.detail?.target_da||'').replace(/[^0-9]/g,'');
+        const prefix=da.slice(0,4);
+        return prefix==='2212'?'222612':prefix==='2213'?'222613':'';
+      }).filter(Boolean))];
+      const selectedPrefixes=[];
+      if(document.getElementById('mvHistorySiteCLC')?.checked)selectedPrefixes.push('2212');
+      if(document.getElementById('mvHistorySitePWK')?.checked)selectedPrefixes.push('2213');
+      const siteCode=sites.length===1?(sites[0]==='222613'?'PWK':'CLC'):(selectedPrefixes.length===1?(selectedPrefixes[0]==='2213'?'PWK':'CLC'):'ALL');
       const dateLabel=date.slice(8,10)+date.slice(5,7)+date.slice(2,4);
       exportable.forEach((kind,i)=>{
         const subset=ready.filter(x=>x.detail?.proses===kind);
@@ -846,7 +852,10 @@
     if (!pending.length) return alert('Tidak ada CR/PR yang perlu diterapkan. Semua usulan CR/PR sudah berstatus “Sudah ada pada rute” di Data Customer.');
     const crCount = pending.filter(x => x.detail.proses === 'CR').length;
     const prCount = pending.filter(x => x.detail.proses === 'PR').length;
-    const site = document.getElementById('mvHistorySite')?.selectedOptions?.[0]?.textContent || 'Semua Depo/Site Tobe';
+    const selectedSites=[];
+    if(document.getElementById('mvHistorySiteCLC')?.checked)selectedSites.push('CLC');
+    if(document.getElementById('mvHistorySitePWK')?.checked)selectedSites.push('PWK');
+    const site=selectedSites.length?selectedSites.join(' + '):'Semua Depo';
     const ok = confirm(
       `Terapkan ${pending.length} usulan ke Data Customer?\n\n` +
       `CR: ${crCount} assignment baru (customer master tetap satu; yang ditambah adalah penugasan).\n` +
