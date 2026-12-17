@@ -1700,15 +1700,15 @@ body.v95-tools-modal-open{overflow:hidden}
   <div class="sectiontitle"><h3>3. Rekap riwayat per tanggal</h3><span class="hint" id="mvHistoryCloudStatus">Sinkronisasi Turso · SQLite lokal sebagai cache</span></div>
   <div class="filters" style="grid-template-columns:minmax(180px,280px) minmax(180px,240px) auto">
    <select id="mvHistoryDate"><option value="">Pilih tanggal proses</option></select>
-   <select id="mvHistorySite"><option value="">Semua Depo/Site Tobe</option><option value="222612">222612 · CLP</option><option value="222613">222613 · PWK</option></select>
+   <select id="mvHistorySite"><option value="">Semua Depo/Site Tobe</option><option value="222612">2212 · CLC</option><option value="222613">2213 · PWK</option></select>
    <button type="button" id="mvRefreshHistory">Muat ulang riwayat</button>
    <button type="button" id="mvRestoreArchivePick">Pulihkan arsip Pindah Rute</button>
    <input type="file" id="mvRestoreArchiveFile" accept=".json,application/json" style="display:none">
    <span id="mvRestoreArchiveStatus" class="hint" style="grid-column:1/-1">Arsip hanya menambahkan riwayat yang belum ada; Data Customer tidak diubah.</span>
   </div>
   <div id="mvHistorySummary" class="notice" style="margin-top:10px">Belum ada riwayat proses.</div>
-  <div class="actions" style="margin-top:10px"><button type="button" id="mvExportHistory" class="primary" disabled>Ekspor CSV tanggal terpilih</button><button type="button" id="mvDeleteHistory" disabled>Hapus riwayat tanggal terpilih</button></div>
-  <div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>No</th><th>Kode Customer</th><th>Nama Customer</th><th>DA Asis</th><th>Rute Asis</th><th>Pekan Asis</th><th>DA Tobe</th><th>Rute Tobe</th><th>Pekan Tobe</th><th>Proses</th><th>Cek Area Sales</th><th>Aksi</th></tr></thead><tbody id="mvHistoryBody"><tr><td colspan="12" class="muted">Pilih tanggal untuk melihat detail.</td></tr></tbody></table></div>
+  <div class="actions" style="margin-top:10px"><button type="button" id="mvApplyHistory" class="primary" disabled>Terapkan CR/PR ke Data Customer</button><button type="button" id="mvExportHistory" class="primary" disabled>Ekspor CR/PR per Depo</button><button type="button" id="mvDeleteHistory" disabled>Hapus riwayat tanggal terpilih</button></div>
+  <div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>No</th><th>Kode Customer</th><th>Nama Customer</th><th>DA Asis</th><th>Rute Asis</th><th>Pekan Asis</th><th>DA Tobe</th><th>Rute Tobe</th><th>Pekan Tobe</th><th>Proses</th><th>Cek Area Sales</th><th>Sudah Proses</th><th>Aksi</th></tr></thead><tbody id="mvHistoryBody"><tr><td colspan="13" class="muted">Pilih tanggal untuk melihat detail.</td></tr></tbody></table></div>
  </div>
 </section>
 
@@ -4305,6 +4305,7 @@ function mvGetCustomerDepot(code){
  // kosong, gunakan depo Master Sales berdasarkan kode DA tanpa membedakan kapital.
  return found.find(x=>mvSiteFromDepot(x.depo))?.depo || found.find(x=>x.depo)?.depo || '';
 }
+function mvSiteFromTargetDA(da){const code=String(da??'').trim().toUpperCase().replace(/[^A-Z0-9]/g,'');if(code.startsWith('2212'))return '222612';if(code.startsWith('2213'))return '222613';return '';}
 function mvWeekFlags(w){return w==='1-3'?['yes','no','yes','no']:w==='1-2-3-4'?['yes','yes','yes','yes']:['no','yes','no','yes']}
 function mvQuoteCsv(v){let s=String(v??'');return /[;"\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}
 function mvCsv(rowsData){
@@ -4380,7 +4381,7 @@ function mvBuildResult(item){
  // Asis DA/Rute/Pekan mengikuti assignment pada DA tujuan jika sudah ada.
  row[8]=1;row[9]=asis?.hp||'';row[10]=0;
  for(let i=0;i<4;i++)row[11+i]=asisWeek?(asisFlags[i]):'';
- row[15]=mvSiteFromDepot(daTobe?.depo||daTobe?.depo_code||'');row[16]=item.da;row[17]=1;row[18]=item.route;row[19]=0;
+ row[15]=mvSiteFromTargetDA(item.da)||mvSiteFromDepot(daTobe?.depo||daTobe?.depo_code||'');row[16]=item.da;row[17]=1;row[18]=item.route;row[19]=0;
  for(let i=0;i<4;i++)row[20+i]=tobeFlags[i];
  row[25]=proses;row[27]=name;row[29]=c?.no_identitas||asis?.no_identitas||'';row[30]='-';
  row[31]=c?.status_customer||asis?.status_customer||'';
@@ -4419,18 +4420,33 @@ function mvGetFilteredHistory(){
  const date=$('mvHistoryDate').value,site=$('mvHistorySite')?.value||'';
  if(!date)return [];
  let recs=rows('SELECT id,created_at,result_json FROM move_route_history WHERE process_date=? ORDER BY id',[date]).map(x=>({...JSON.parse(x.result_json),_historyId:x.id,_historyCreatedAt:x.created_at}));
- if(site)recs=recs.filter(x=>String(x.row?.[15]||x.detail?.target_site||'')===site);
+ recs=recs.map(x=>{const d=x.detail||{};const targetSite=mvSiteFromTargetDA(d.target_da)||String(x.row?.[15]||d.target_site||'');if(x.row)x.row[15]=targetSite;d.target_site=targetSite;return x;});
+ if(site)recs=recs.filter(x=>String(x.detail?.target_site||x.row?.[15]||'')===site);
  return recs;
 }
+function mvSaveHistoryRecord(x){
+ const id=Number(x._historyId);if(!id)return;
+ db.run('UPDATE move_route_history SET result_json=? WHERE id=?',[JSON.stringify(x),id]);
+}
+function mvToggleProcessed(id,checked){
+ const x=mvGetHistoryById(id);if(!x)return;
+ x.detail=x.detail||{};x.detail.processed=!!checked;x.detail.processed_at=checked?new Date().toISOString():'';
+ mvSaveHistoryRecord(x);persist().then(()=>mvShowHistory()).catch(e=>alert('Gagal menyimpan status: '+e.message));
+}
+function mvGetHistoryById(id){
+ const r=rows('SELECT id,created_at,result_json FROM move_route_history WHERE id=?',[id])[0];
+ return r?({...JSON.parse(r.result_json),_historyId:r.id,_historyCreatedAt:r.created_at}):null;
+}
 function mvShowHistory(){
- if(!db||!$('mvHistoryDate').value){$('mvHistorySummary').textContent='Belum ada riwayat proses.';$('mvHistoryBody').innerHTML='<tr><td colspan="11" class="muted">Pilih tanggal untuk melihat detail.</td></tr>';$('mvExportHistory').disabled=true;$('mvDeleteHistory').disabled=true;return}
+ if(!db||!$('mvHistoryDate').value){$('mvHistorySummary').textContent='Belum ada riwayat proses.';$('mvHistoryBody').innerHTML='<tr><td colspan="13" class="muted">Pilih tanggal untuk melihat detail.</td></tr>';$('mvExportHistory').disabled=true;$('mvDeleteHistory').disabled=true;$('mvApplyHistory').disabled=true;return}
  const date=$('mvHistoryDate').value;mvSelectedHistory=date;
  const recs=mvGetFilteredHistory();
  const counts=recs.reduce((a,x)=>(a[x.detail.proses]=(a[x.detail.proses]||0)+1,a),{});
- const sites=window.v95MultiFilterValues?window.v95MultiFilterValues('mvHistorySite'):[];
- $('mvHistorySummary').innerHTML=`<b>${esc(date)}</b> · ${sites.length?('Site Tobe '+esc(sites.join(', '))+' · '):''}${recs.length.toLocaleString('id-ID')} customer · <span class="mv-pill mv-CR">CR ${counts.CR||0}</span> <span class="mv-pill mv-PR">PR ${counts.PR||0}</span> <span class="mv-pill mv-Tetap">Tetap ${counts.Tetap||0}</span>`;
- $('mvHistoryBody').innerHTML=recs.map((x,i)=>{const d=x.detail;return `<tr><td>${i+1}</td><td>${esc(d.code)}</td><td>${esc(d.name)}</td><td>${esc(d.asis_da)}</td><td>${esc(d.asis_route)}</td><td>${esc(d.asis_week)}</td><td>${esc(d.target_da)}</td><td>${esc(d.target_route)}</td><td>${esc(d.target_week)}</td><td><b class="mv-${esc(d.proses)}">${esc(d.proses)}</b></td><td>${esc(d.area_check)}</td><td><button type="button" class="mv-action" onclick="mvOpenHistoryEdit(${x._historyId})">Edit</button> <button type="button" class="mv-action" onclick="mvDeleteHistoryRow(${x._historyId})">Hapus</button></td></tr>`}).join('')||'<tr><td colspan="12">Tidak ada data untuk filter ini.</td></tr>';
- $('mvExportHistory').disabled=!recs.some(x=>x.detail.proses==='CR'||x.detail.proses==='PR');$('mvDeleteHistory').disabled=!recs.length;
+ const processed=recs.filter(x=>x.detail?.processed).length;
+ const eligible=recs.filter(x=>['CR','PR'].includes(x.detail?.proses)&&!x.detail?.processed);
+ $('mvHistorySummary').innerHTML=`<b>${esc(date)}</b> · ${recs.length.toLocaleString('id-ID')} customer · <span class="mv-pill mv-CR">CR ${counts.CR||0}</span> <span class="mv-pill mv-PR">PR ${counts.PR||0}</span> <span class="mv-pill mv-Tetap">Tetap ${counts.Tetap||0}</span> · Ditandai sudah proses: ${processed} · Siap ekspor: ${eligible.length} · Siap diterapkan: ${eligible.length}`;
+ $('mvHistoryBody').innerHTML=recs.map((x,i)=>{const d=x.detail||{};return `<tr><td>${i+1}</td><td>${esc(d.code)}</td><td>${esc(d.name)}</td><td>${esc(d.asis_da)}</td><td>${esc(d.asis_route)}</td><td>${esc(d.asis_week)}</td><td>${esc(d.target_da)}</td><td>${esc(d.target_route)}</td><td>${esc(d.target_week)}</td><td><b class="mv-${esc(d.proses)}">${esc(d.proses)}</b></td><td>${esc(d.area_check)}</td><td><label><input type="checkbox" ${d.processed?'checked':''} onchange="mvToggleProcessed(${x._historyId},this.checked)"> Sudah proses</label></td><td><button type="button" class="mv-action" onclick="mvOpenHistoryEdit(${x._historyId})">Edit</button> <button type="button" class="mv-action" onclick="mvDeleteHistoryRow(${x._historyId})">Hapus</button></td></tr>`}).join('')||'<tr><td colspan="13">Tidak ada data untuk filter ini.</td></tr>';
+ $('mvExportHistory').disabled=!eligible.length;$('mvApplyHistory').disabled=!eligible.length;$('mvDeleteHistory').disabled=!recs.length;
 }
 let mvEditingHistoryId=null;
 function mvOpenHistoryEdit(id){
@@ -4478,25 +4494,47 @@ function mvPrepareCsvRow(historyRecord){
 }
 function mvExportSelected(){
  const date=$('mvHistoryDate').value;if(!date)return;
- const recs=mvGetFilteredHistory();
- const exportable=['CR','PR'].filter(kind=>recs.some(x=>x.detail?.proses===kind));
- if(!exportable.length){alert('Tidak ada data CR atau PR untuk diekspor pada filter ini.');return}
- const sites=[...new Set(recs.filter(x=>exportable.includes(x.detail?.proses))
-  .map(x=>String(x.row?.[15]||x.detail?.target_site||'' )).filter(Boolean))];
- const selectedSite=$('mvHistorySite')?.value||'';
- const siteCode=selectedSite==='222613'?'PWK':selectedSite==='222612'?'CLP':
-  (sites.length===1?(sites[0]==='222613'?'PWK':sites[0]==='222612'?'CLP':sites[0]):'ALL');
- const dateLabel=date.slice(8,10)+date.slice(5,7)+date.slice(2,4);
- // Satu file untuk setiap jenis proses pada tanggal/filter yang dipilih.
- // Gabungkan semua batch proses di tanggal yang sama agar tidak menghasilkan
- // file PR/CR terpisah hanya karena waktu prosesnya berbeda.
- exportable.forEach((kind,i)=>{
-  const subset=recs.filter(x=>x.detail?.proses===kind);
-  const filename=`${kind}_${siteCode}_${dateLabel}_1.csv`;
-  setTimeout(()=>mvDownloadCsv(subset.map(mvPrepareCsvRow),filename),i*500);
- });
- $('mvStatus').textContent=`Ekspor ${exportable.length} file: ${exportable.map(k=>k+'_'+siteCode).join(', ')} · ${dateLabel}.`;
+ const recs=mvGetFilteredHistory().filter(x=>['CR','PR'].includes(x.detail?.proses)&&!x.detail?.processed);
+ if(!recs.length){alert('Tidak ada CR/PR yang belum ditandai Sudah Proses.');return}
+ const dateLabel=new Date(date+'T00:00:00').toLocaleDateString('id-ID',{day:'2-digit',month:'short'}).replace(/\./g,'').toUpperCase();
+ const groups=new Map();
+ for(const x of recs){const site=mvSiteFromTargetDA(x.detail?.target_da)||String(x.row?.[15]||'');const depot=site==='222612'?'CLC':site==='222613'?'PWK':'';if(!depot)continue;const key=x.detail.proses+'|'+depot;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(x)}
+ if(!groups.size){alert('Tidak ada DA Tobe dengan prefix 2212 (CLC) atau 2213 (PWK).');return}
+ let delay=0;
+ for(const [key,items] of groups){const [kind,depot]=key.split('|');const filename=`${kind} ${depot} ${dateLabel}.csv`;setTimeout(()=>mvDownloadCsv(items.map(mvPrepareCsvRow),filename),delay);delay+=700;}
+ $('mvStatus').textContent='Ekspor '+[...groups.keys()].join(', ')+' · '+dateLabel;
 }
+async function mvApplyHistoryToCustomer(){
+ const recs=mvGetFilteredHistory().filter(x=>['CR','PR'].includes(x.detail?.proses)&&!x.detail?.processed&&!x.detail?.applied);
+ if(!recs.length)return alert('Tidak ada CR/PR yang siap diterapkan.');
+ if(!confirm('Terapkan '+recs.length+' perubahan CR/PR ke Data Customer? Penugasan aktif akan diperbarui sesuai DA, Rute, dan Pekan Tobe.'))return;
+ const cols=new Set(rows('PRAGMA table_info(assignments)').map(x=>x.name));
+ let applied=0,failed=[];
+ db.run('BEGIN');
+ try{
+  for(const x of recs){
+   const d=x.detail||{},sales=rows('SELECT * FROM sales WHERE upper(trim(da_code))=upper(trim(?)) LIMIT 1',[d.target_da])[0];
+   if(!sales){failed.push(d.code+': DA Tobe tidak ditemukan di Master Sales');continue}
+   let assignmentId=Number(d.asis_assignment_id)||0;
+   if(!assignmentId){const old=rows('SELECT assignment_id FROM assignments WHERE trim(customer_code)=trim(?) ORDER BY assignment_id DESC LIMIT 1',[d.code])[0];assignmentId=Number(old?.assignment_id)||0}
+   if(!assignmentId){failed.push(d.code+': penugasan asal tidak ditemukan');continue}
+   db.run('SAVEPOINT mv_apply_one');
+   const set={da_code:d.target_da,hp:String(d.target_route),minggu:String(d.target_week)};
+   for(const [key,val] of [['nama_da',sales.nama_da],['depo',sales.depo],['divisi',sales.divisi],['team',sales.team],['area',sales.area]])if(cols.has(key))set[key]=val??'';
+   const keys=Object.keys(set).filter(k=>cols.has(k));
+   db.run('UPDATE assignments SET '+keys.map(k=>'"'+k+'"=?').join(',')+' WHERE assignment_id=?',[...keys.map(k=>set[k]),assignmentId]);
+   const check=rows('SELECT customer_code,da_code,hp,minggu FROM assignments WHERE assignment_id=?',[assignmentId])[0];
+   if(!check||String(check.da_code).toUpperCase()!==String(d.target_da).toUpperCase()||String(check.hp)!==String(d.target_route)||String(check.minggu)!==String(d.target_week)){db.run('ROLLBACK TO mv_apply_one');db.run('RELEASE mv_apply_one');failed.push(d.code+': verifikasi hasil update gagal');continue}
+   db.run('RELEASE mv_apply_one');
+   d.applied=true;d.applied_at=new Date().toISOString();d.processed=true;d.processed_at=d.applied_at;x.detail=d;mvSaveHistoryRecord(x);applied++;
+  }
+  db.run('COMMIT');
+ }catch(e){db.run('ROLLBACK');throw e}
+ await persist();mvShowHistory();
+ const msg='Berhasil diterapkan: '+applied+'; gagal: '+failed.length+(failed.length?' · '+failed.slice(0,8).join(' | '):'');
+ $('mvStatus').textContent=msg;alert(msg);
+}
+
 function mvDeleteSelected(){
  const date=$('mvHistoryDate').value;if(!date)return;
  if(!confirm(`Hapus seluruh riwayat proses tanggal ${date}? Tindakan ini tidak dapat dibatalkan.`))return;
@@ -4540,7 +4578,7 @@ $('mvClearQueue').onclick=()=>{if(confirm('Hapus semua data antrean?')){mvQueue=
 $('mvRun').onclick=mvProcess;
 $('mvHistoryDate').onchange=()=>mvShowHistory();$('mvHistorySite').onchange=()=>mvShowHistory();
 $('mvRefreshHistory').onclick=()=>mvLoadHistory();
-$('mvExportHistory').onclick=mvExportSelected;
+$('mvExportHistory').onclick=mvExportSelected;$('mvApplyHistory').onclick=()=>mvApplyHistoryToCustomer().catch(e=>alert('Gagal menerapkan: '+e.message));
 $('mvDeleteHistory').onclick=mvDeleteSelected;$('mvSaveHistoryEdit').onclick=mvSaveHistoryEdit;
 const mvOldAfterOpen=afterOpen;
 afterOpen=function(){mvOldAfterOpen();try{mvEnsureStore();mvRefreshDAOptions();mvLoadHistory()}catch(e){console.warn('Riwayat pindah rute:',e.message)}};
