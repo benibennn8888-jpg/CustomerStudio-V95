@@ -9683,10 +9683,14 @@ function customerClearRefresh(){
   select.innerHTML=depots.map(x=>`<option value="${esc(x.depo)}">${esc(x.depo)} · ${Number(x.assignment_count).toLocaleString('id-ID')} penugasan · ${Number(x.customer_count).toLocaleString('id-ID')} customer</option>`).join('')||'<option value="" disabled>Tidak ada penugasan per depo.</option>';
   [...select.options].forEach(o=>{o.selected=previous.includes(o.value)});
   selectedBtn.disabled=!depots.length||!previous.some(x=>depots.some(d=>d.depo===x));
-  allBtn.disabled=cloudState!=='online'||typeof window.v95PurgeCustomerDataCloud!=='function';
+  // Keep the destructive action gated by a verified online cloud connection.
+  // Missing purge capability is reported explicitly, not hidden behind a disabled button.
+  allBtn.disabled=cloudState!=='online';
   $('customerClearStatus').textContent=cloudState!=='online'
    ?'Koneksi cloud belum terverifikasi. Penghapusan seluruh data dinonaktifkan agar tidak hanya menghapus perangkat ini.'
-   :'Cloud siap. Hapus Semua akan menghapus data cloud terlebih dahulu, lalu menyamakan cache perangkat ini.';
+   :typeof window.v95PurgeCustomerDataCloud!=='function'
+    ?'Koneksi cloud online, tetapi fungsi penghapusan cloud belum dimuat. Muat ulang aplikasi; tombol tetap aman dan tidak akan menghapus data lokal saja.'
+    :'Cloud siap. Hapus Semua akan menghapus data cloud terlebih dahulu, lalu menyamakan cache perangkat ini.';
  }catch(error){
   selectedBtn.disabled=true;allBtn.disabled=true;
   $('customerClearStatus').textContent='Gagal membaca ringkasan database: '+(error.message||error);
@@ -9765,8 +9769,9 @@ async function customerClearAll(){
   $('customerClearStatus').textContent='Penghapusan belum berhasil: '+(e.message||e)+' Data lokal tidak sengaja dihapus jika penghapusan cloud gagal.';
   alert('Hapus data Customer belum berhasil: '+(e.message||e));
  }finally{
-  btn.disabled=!db||window.CDS_V95_TURSO_STATUS!=='online'||typeof window.v95PurgeCustomerDataCloud!=='function';
+  btn.disabled=!db||window.CDS_V95_TURSO_STATUS!=='online';
   btn.textContent='Hapus Semua Data Customer';
+  customerClearRefresh();
  }
 }
 function customerClearBind(){
