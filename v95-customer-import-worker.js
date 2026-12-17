@@ -49,8 +49,8 @@ async function runImport({baseBuffer,files}){
      const [lat,lon]=gpsParts(gps),sale=salesMap.get(da.toUpperCase())||{};if(!sale.divisi)unmatchedDA.add(da);
      // Keep the source customer key exactly as the eight-digit identifier before any display-name suffix.
      // A malformed Customer cell must abort the snapshot rather than silently creating an unsearchable row.
-     const customerKey=String(code??'').replace(/[^0-9]/g,'');
-     if(customerKey.length!==8)throw Error('File '+file.name+', baris '+(i+1)+': kolom Customer harus memiliki tepat 8 digit. Nilai terbaca: ['+String(code).replace(/[\\u0000-\\u001F\\u007F-\\u009F]/g,'?')+'] (panjang '+String(code).length+'). Snapshot lama tetap dipertahankan.');
+     const customerKey=String(code??'').trim().toUpperCase().replace(/[^A-Z0-9]/g,'');
+     if(customerKey.length!==8)throw Error('File '+file.name+', baris '+(i+1)+': kolom Customer harus memiliki tepat 8 karakter alfanumerik. Nilai terbaca: ['+String(code).replace(/[\\u0000-\\u001F\\u007F-\\u009F]/g,'?')+'] (panjang setelah normalisasi '+customerKey.length+'). Snapshot lama tetap dipertahankan.');
      const dashAt=label.indexOf('-'),canonicalLabel=dashAt>=0?customerKey+label.slice(dashAt):customerKey;
      const customerValues=[customerKey,canonicalLabel,status,ident,alamat,kec,kel,'','','',gps,lat,lon];
      const fingerprint=JSON.stringify(customerValues.slice(1).map(normSpace));
