@@ -34,7 +34,7 @@ async function runImport({baseBuffer,files}){
   try{
    for(let fi=0;fi<files.length;fi++){
     const file=files[fi],raw=await file.text(),lines=raw.replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());
-    const baseName=String(file.name||'').replace(/\.txt$/i,'').trim().toUpperCase();
+    const baseName=String(file.name||'').replace(/\.(txt|csv)$/i,'').trim().toUpperCase();
     const expectedLines=expectedSourceLines[baseName];
     if(expectedLines&&lines.length!==expectedLines)throw Error('Jumlah baris '+file.name+' tidak sesuai hitungan sumber: terbaca '+lines.length.toLocaleString('id-ID')+' baris, seharusnya '+expectedLines.toLocaleString('id-ID')+'. Import dibatalkan agar snapshot tidak terpotong.');
     if(lines.length<2)throw Error('File TXT '+file.name+' tidak memiliki baris data.');
@@ -115,9 +115,12 @@ async function runImport({baseBuffer,files}){
   const finalAssignmentCount=Number(rows(db,'SELECT COUNT(*) n FROM assignments')[0]?.n||0);
   const expectedCustomers=Number(rows(db,'SELECT COUNT(*) n FROM _v95_import_customers')[0]?.n||0);
   const expectedAssignments=Number(rows(db,'SELECT COUNT(*) n FROM _v95_import_assignments')[0]?.n||0);
-  const missingCustomers=Number(rows(db,'SELECT COUNT(*) n FROM _v95_import_customers s LEFT JOIN customers c ON c.customer_code=s.customer_code WHERE c.customer_code IS NULL')[0]?.n||0);
-  const missingAssignments=Number(rows(db,'SELECT COUNT(*) n FROM _v95_import_assignments s LEFT JOIN assignments a ON a.customer_code=s.customer_code AND a.da_code=s.da_code AND a.hp IS s.hp AND a.minggu IS s.minggu AND a.depo IS s.depo WHERE a.assignment_id IS NULL')[0]?.n||0);
-  if(missingCustomers||missingAssignments)throw Error('Verifikasi hasil import gagal: '+missingCustomers+' customer dan '+missingAssignments+' assignment belum ditemukan di database hasil. Snapshot tidak disimpan.');
+  // Snapshot replacement already ran inside one SQLite transaction. Verify table cardinalities
+  // against staging counts; avoid an unindexed multi-column LEFT JOIN over 260k+ assignments.
+  postProgress(95,'Verifikasi cepat jumlah Customer dan Assignment…');await yieldToWorker();
+  if(finalCustomerCount!==expectedCustomers||finalAssignmentCount!==expectedAssignments){
+   throw Error('Verifikasi snapshot gagal: Customer '+finalCustomerCount.toLocaleString('id-ID')+'/'+expectedCustomers.toLocaleString('id-ID')+', Assignment '+finalAssignmentCount.toLocaleString('id-ID')+'/'+expectedAssignments.toLocaleString('id-ID')+'. Snapshot lama tetap dipertahankan.');
+  }
   db.exec('DROP TABLE _v95_import_assignments; DROP TABLE _v95_import_customers;');
   const queue=Number(rows(db,'SELECT COUNT(*) n FROM _v95_change_queue')[0]?.n||0);
   if(queue)db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('sync_hold_after_snapshot_import','1')");
