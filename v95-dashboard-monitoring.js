@@ -114,6 +114,27 @@ function install(){
   const wrapped=function(page,...args){const result=original.apply(this,[page,...args]);if(page==='dashboard'){mount();renderLocal();}return result;};
   wrapped.__v95MonitoringWrapped=true;window.setPage=wrapped;
  }
+ // The script loads before authentication finishes. Retry when the auth wall,
+ // access controls, or dashboard DOM changes so OWNER monitoring mounts after
+ // v95AccessProfile becomes available even if Dashboard is already active.
+ if(!window.__v95MonitoringObserver && document.body){
+  let queued=false;
+  const retry=()=>{
+   if(queued)return;queued=true;
+   Promise.resolve().then(()=>{queued=false;mount();});
+  };
+  window.__v95MonitoringObserver=new MutationObserver(retry);
+  window.__v95MonitoringObserver.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden']});
+  // One bounded retry window also covers auth flows that update JS state
+  // without producing a DOM mutation; it stops as soon as the panel mounts.
+  let attempts=0;
+  const retryAfterAuth=()=>{
+   if(document.getElementById('v95Monitoring'))return;
+   mount();
+   if(++attempts<120)setTimeout(retryAfterAuth,500);
+  };
+  setTimeout(retryAfterAuth,500);
+ }
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 window.v95RefreshDashboardMonitoring=()=>refresh(true);
