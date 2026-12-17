@@ -369,17 +369,14 @@ async function readRows(ctx, table, body) {
   }
   if (body.head === true) return {data:[], count};
   const pk = TABLES[table]?.[0] || (isAccessTable ? "created_at" : "id");
-  // Assignments snapshot uses a primary-key index range scan without an
-  // explicit ORDER BY. This avoids TiDB's distributed sort memory quota.
-  // FORCE INDEX keeps the keyset cursor on assignment_id instead of sorting
-  // the tenant's full assignment set for every 5,000-row page.
+  // Assignments snapshot intentionally omits ORDER BY to avoid TiDB's
+  // distributed sort memory quota. The caller advances with a primary-key
+  // range filter (assignment_id > lastKey), allowing the optimizer to use
+  // the key range without an explicit sort or dialect-specific index hint.
   const assignmentSnapshot = table === "assignments";
   const effectiveOrder = order.length ? " ORDER BY " + order.join(",") :
     (assignmentSnapshot ? "" : " ORDER BY " + quote(pk));
-  const fromTable = assignmentSnapshot
-    ? quote(table) + " FORCE INDEX (PRIMARY)"
-    : quote(table);
-  const sql = "SELECT " + selected.map(quote).join(",") + " FROM " + fromTable +
+  const sql = "SELECT " + selected.map(quote).join(",") + " FROM " + quote(table) +
     " WHERE " + filter.where + effectiveOrder + " LIMIT ? OFFSET ?";
   const result = await ctx.db.execute({sql:sql,args:[...filter.args,limit,offset]});
   const rows = result.rows;
