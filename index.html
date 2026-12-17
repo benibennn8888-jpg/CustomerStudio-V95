@@ -1708,7 +1708,7 @@ body.v95-tools-modal-open{overflow:hidden}
   </div>
   <div id="mvHistorySummary" class="notice" style="margin-top:10px">Belum ada riwayat proses.</div>
   <div class="actions" style="margin-top:10px"><button type="button" id="mvApplyHistory" class="primary" disabled>Terapkan CR/PR ke Data Customer</button><button type="button" id="mvExportHistory" class="primary" disabled>Ekspor CR/PR per Depo</button><button type="button" id="mvDeleteHistory" disabled>Hapus riwayat tanggal terpilih</button></div>
-  <div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>No</th><th>Kode Customer</th><th>Nama Customer</th><th>DA Asis</th><th>Rute Asis</th><th>Pekan Asis</th><th>DA Tobe</th><th>Rute Tobe</th><th>Pekan Tobe</th><th>Proses</th><th>Cek Area Sales</th><th>Sudah Proses</th><th>Aksi</th></tr></thead><tbody id="mvHistoryBody"><tr><td colspan="12" class="muted">Pilih tanggal untuk melihat detail.</td></tr></tbody></table></div>
+  <div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>No</th><th>Kode Customer</th><th>Nama Customer</th><th>DA Asis</th><th>Rute Asis</th><th>Pekan Asis</th><th>DA Tobe</th><th>Rute Tobe</th><th>Pekan Tobe</th><th>Proses</th><th>Cek Area Sales</th><th>Sudah Proses</th><th>Aksi</th></tr></thead><tbody id="mvHistoryBody"><tr><td colspan="13" class="muted">Pilih tanggal untuk melihat detail.</td></tr></tbody></table></div>
  </div>
 </section>
 
@@ -4509,7 +4509,6 @@ async function mvApplyHistoryToCustomer(){
  if(!recs.length)return alert('Tidak ada CR/PR yang siap diterapkan.');
  if(!confirm('Terapkan '+recs.length+' perubahan CR/PR ke Data Customer? Penugasan aktif akan diperbarui sesuai DA, Rute, dan Pekan Tobe.'))return;
  const cols=new Set(rows('PRAGMA table_info(assignments)').map(x=>x.name));
- const salesCols=new Set(rows('PRAGMA table_info(sales)').map(x=>x.name));
  let applied=0,failed=[];
  db.run('BEGIN');
  try{
@@ -4519,12 +4518,14 @@ async function mvApplyHistoryToCustomer(){
    let assignmentId=Number(d.asis_assignment_id)||0;
    if(!assignmentId){const old=rows('SELECT assignment_id FROM assignments WHERE trim(customer_code)=trim(?) ORDER BY assignment_id DESC LIMIT 1',[d.code])[0];assignmentId=Number(old?.assignment_id)||0}
    if(!assignmentId){failed.push(d.code+': penugasan asal tidak ditemukan');continue}
+   db.run('SAVEPOINT mv_apply_one');
    const set={da_code:d.target_da,hp:String(d.target_route),minggu:String(d.target_week)};
    for(const [key,val] of [['nama_da',sales.nama_da],['depo',sales.depo],['divisi',sales.divisi],['team',sales.team],['area',sales.area]])if(cols.has(key))set[key]=val??'';
    const keys=Object.keys(set).filter(k=>cols.has(k));
    db.run('UPDATE assignments SET '+keys.map(k=>'"'+k+'"=?').join(',')+' WHERE assignment_id=?',[...keys.map(k=>set[k]),assignmentId]);
    const check=rows('SELECT customer_code,da_code,hp,minggu FROM assignments WHERE assignment_id=?',[assignmentId])[0];
-   if(!check||String(check.da_code).toUpperCase()!==String(d.target_da).toUpperCase()||String(check.hp)!==String(d.target_route)||String(check.minggu)!==String(d.target_week)){failed.push(d.code+': verifikasi hasil update gagal');continue}
+   if(!check||String(check.da_code).toUpperCase()!==String(d.target_da).toUpperCase()||String(check.hp)!==String(d.target_route)||String(check.minggu)!==String(d.target_week)){db.run('ROLLBACK TO mv_apply_one');db.run('RELEASE mv_apply_one');failed.push(d.code+': verifikasi hasil update gagal');continue}
+   db.run('RELEASE mv_apply_one');
    d.applied=true;d.applied_at=new Date().toISOString();d.processed=true;d.processed_at=d.applied_at;x.detail=d;mvSaveHistoryRecord(x);applied++;
   }
   db.run('COMMIT');
