@@ -1159,6 +1159,14 @@ function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
     }
   }
 
+  window.v95PurgeCustomerDataCloud = async function(){
+    const result=await request("/v1/data/customer-data/purge","POST",{});
+    if(result.error)throw new Error(result.error.message||"Penghapusan database cloud gagal.");
+    const data=result.data?.data;
+    if(!data?.verified||Number(data.remaining)!==0)throw new Error("Cloud belum mengonfirmasi seluruh data Customer dan Penugasan terhapus.");
+    return data;
+  };
+
   window.v95PersistCustomerSortToCloud = async function(){
     return request("/v1/data/assignments/reorder-customer-list","POST",{algorithm:"customer-order-v1"});
   };
