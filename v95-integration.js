@@ -15,100 +15,7 @@ const v95DriveBlobCache = new Map();
 let v95GoogleIdentityLoadPromise = null;
 let v95GoogleTokenRequestPromise = null;
 const V95_TABLES = {"area_cover":{"pk":"id","order":["id"]},"assignments":{"pk":"assignment_id","order":["assignment_id"]},"customers":{"pk":"customer_code","order":["customer_code"]},"lpd_records":{"pk":"id","order":["id"]},"master_kecamatan":{"pk":"id","order":["province","county","district"]},"move_route_history":{"pk":"id","order":["id"]},"pw_area_adjustment_approval":{"pk":"id","order":["id"]},"pw_area_history":{"pk":"id","order":["id"]},"pw_area_map":{"pk":"id","order":["id"]},"pw_exclusions":{"pk":"id","order":["id"]},"pw_pw_review":{"pk":"id","order":["id"]},"pw_range_settings":{"pk":"setting_key","order":["setting_key"]},"pw_records":{"pk":"id","order":["id"]},"pw_runs":{"pk":"id","order":["id"]},"pw_uploads":{"pk":"id","order":["id"]},"sales":{"pk":"da_code","order":["display_order","da_code"]},"sales_name_update_log":{"pk":"id","order":["id"]},"traffic_asp":{"pk":"id","order":["depo","display_order","asp_code"]},"traffic_asp_area":{"pk":"id","order":["depo","source_order","district_label"]},"traffic_asp_area_tobe":{"pk":"id","order":["depo","source_order","district_label"]},"traffic_asp_tobe":{"pk":"id","order":["depo","display_order","asp_code"]},"traffic_da_cover":{"pk":"id","order":["depo","divisi","da_code","source_order"]},"traffic_dbll_sample":{"pk":"id","order":["depo","route_asis","week_asis","customer_code"]},"traffic_plan_dbll_source":{"pk":"plan_id","order":["plan_id"]},"traffic_plan_items":{"pk":"id","order":["plan_id","scenario","week_code","route_no","sort_no"]},"traffic_plans":{"pk":"id","order":["depo","updated_at","created_at"]}};
-const V95_SQLITE_SCHEMA = "CREATE TABLE area_cover(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kecamatan1 TEXT,kecamatan2 TEXT,kode_kec TEXT,podes TEXT,cover_ab2 TEXT,cover_ab3 TEXT,team_ot_ab2 TEXT,team_ot_ab3 TEXT,pilot_ab4 TEXT);
-CREATE TABLE assignments(assignment_id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,customer_label TEXT NOT NULL,da_code TEXT NOT NULL,hp TEXT,hb TEXT,minggu TEXT,depo TEXT,area TEXT,team TEXT,divisi TEXT,nama_da TEXT,urut TEXT,status_customer TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL,customer_sort_order INTEGER NOT NULL DEFAULT 2147483647);
-CREATE TABLE customers(customer_code TEXT PRIMARY KEY,customer_label TEXT NOT NULL,status_customer TEXT,no_identitas TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);
-CREATE TABLE lpd_records(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  divkd_customer TEXT,kd_customer TEXT,nama_customer TEXT,tgl_faktur TEXT,
-  nomor_faktur TEXT,nama_da TEXT,kd_da TEXT,divisi TEXT,da_asal TEXT,
-  nama_employee TEXT,tgl_jt TEXT,nilai_faktur TEXT,tgl_bayar TEXT,
-  nilai_pembayaran TEXT,saldo TEXT,intagih TEXT,incancelbayar TEXT,
-  source_file TEXT,imported_at TEXT
- , source_site TEXT, source_depot TEXT, report_date TEXT);
-CREATE TABLE move_route_history(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, process_date TEXT NOT NULL, created_at TEXT NOT NULL,
-  customer_code TEXT NOT NULL, target_da TEXT NOT NULL, target_route TEXT NOT NULL, target_week TEXT NOT NULL,
-  result_json TEXT NOT NULL
- );
-CREATE TABLE pw_area_adjustment_approval(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  assignment_id INTEGER NOT NULL,
-  map_id INTEGER NOT NULL,
-  customer_code TEXT NOT NULL,
-  divisi TEXT NOT NULL,
-  depo TEXT,
-  team TEXT,
-  kecamatan TEXT,
-  da_asis TEXT,
-  da_tobe TEXT,
-  approval_status TEXT NOT NULL DEFAULT 'PENDING',
-  approval_ref TEXT,
-  updated_at TEXT
- );
-CREATE TABLE pw_area_history(id INTEGER PRIMARY KEY AUTOINCREMENT,applied_at TEXT,action TEXT,map_id INTEGER,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe_before TEXT,da_tobe TEXT,bp TEXT);
-CREATE TABLE pw_area_map(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe TEXT,applied_da_tobe TEXT,bp TEXT,ll_value TEXT,active INTEGER DEFAULT 1,source_order INTEGER,updated_at TEXT, kemendagri TEXT);
-CREATE TABLE pw_exclusions(id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,divisi TEXT NOT NULL,active INTEGER DEFAULT 1,note TEXT,created_at TEXT,updated_at TEXT);
-CREATE TABLE pw_pw_review(id INTEGER PRIMARY KEY AUTOINCREMENT,run_id INTEGER,map_id INTEGER,customer_code TEXT,customer_label TEXT,divisi TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,route_asis TEXT,week_asis TEXT,decision TEXT DEFAULT 'PW',exception_scope TEXT DEFAULT 'SEMENTARA',note TEXT,created_at TEXT,updated_at TEXT);
-CREATE TABLE pw_range_settings(setting_key TEXT PRIMARY KEY,b1 INTEGER,b2 INTEGER,b3 INTEGER,updated_at TEXT);
-CREATE TABLE pw_records(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,upload_id INTEGER,source_row INTEGER,customer_code TEXT,customer_label TEXT,customer_tobe_code TEXT,customer_tobe_label TEXT,divisi TEXT,depo TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,rute_tobe TEXT,pekan_tobe TEXT,reason TEXT,status TEXT,raw_json TEXT);
-CREATE TABLE pw_runs(id INTEGER PRIMARY KEY AUTOINCREMENT,created_at TEXT,run_type TEXT,total_candidates INTEGER DEFAULT 0,summary TEXT);
-CREATE TABLE pw_uploads(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,source_name TEXT,sheet_name TEXT,imported_at TEXT,row_count INTEGER DEFAULT 0);
-CREATE TABLE sales(da_code TEXT PRIMARY KEY,depo TEXT,area TEXT,team TEXT,urut TEXT,divisi TEXT,nama_da TEXT,display_order INTEGER, status_da TEXT DEFAULT '');
-CREATE TABLE sales_name_update_log(
-   id INTEGER PRIMARY KEY AUTOINCREMENT,da_code TEXT,old_name TEXT,new_name TEXT,
-   employee_code TEXT,source_file TEXT,report_date TEXT,updated_at TEXT
-  );
-CREATE TABLE master_kecamatan(id TEXT PRIMARY KEY,province TEXT,county TEXT,district TEXT,kemendagri TEXT,podes TEXT,depo_cover TEXT,village_count INTEGER,village_list TEXT,source_file TEXT,source_rows INTEGER,updated_at TEXT);
-CREATE TABLE traffic_asp(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT);
-CREATE TABLE traffic_asp_area(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT);
-CREATE TABLE traffic_asp_tobe(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT);
-CREATE TABLE traffic_asp_area_tobe(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT,kemendagri TEXT);
-CREATE TABLE traffic_da_cover(id TEXT PRIMARY KEY,depo TEXT,divisi TEXT,da_label TEXT,da_code TEXT,district_label TEXT,district_key TEXT,source_order INTEGER,updated_at TEXT);
-CREATE TABLE traffic_dbll_sample(id TEXT PRIMARY KEY,owner_id TEXT,depo TEXT,customer_code TEXT,customer_label TEXT,district_label TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe TEXT,route_asis TEXT,route_tobe TEXT,week_asis TEXT,week_tobe TEXT);
-CREATE TABLE traffic_plan_dbll_source(plan_id TEXT PRIMARY KEY,owner_id TEXT,source_file TEXT,rows_json TEXT NOT NULL,row_count INTEGER DEFAULT 0,imported_at TEXT);
-CREATE TABLE traffic_plans(id TEXT PRIMARY KEY,depo TEXT,plan_name TEXT,period_label TEXT,source_mode TEXT DEFAULT 'DUAL',target_min_da INTEGER DEFAULT 3,target_max_da INTEGER DEFAULT 4,km_same_district REAL DEFAULT 5,km_different_district REAL DEFAULT 10,status TEXT DEFAULT 'DRAFT',created_at TEXT,updated_at TEXT,reference_signature TEXT);
-CREATE TABLE traffic_plan_items(id TEXT PRIMARY KEY,plan_id TEXT NOT NULL,scenario TEXT NOT NULL,week_code TEXT NOT NULL,route_no INTEGER NOT NULL,asp_code TEXT,da_code TEXT NOT NULL,da_name TEXT,district_list TEXT,customer_count INTEGER DEFAULT 0,division_list TEXT,team_list TEXT,asp_candidates TEXT,asis_da TEXT,asis_route TEXT,asis_week TEXT,tobe_da TEXT,tobe_route TEXT,tobe_week TEXT,tobe_asp_code TEXT,locked INTEGER DEFAULT 0,sort_no INTEGER DEFAULT 0,notes TEXT,updated_at TEXT);
-CREATE INDEX idx_master_kecamatan_district ON master_kecamatan(district,county);
-CREATE INDEX idx_master_kecamatan_depo ON master_kecamatan(depo_cover,county,district);
-CREATE UNIQUE INDEX idx_master_kecamatan_kemendagri ON master_kecamatan(kemendagri) WHERE COALESCE(TRIM(kemendagri),'')<>'';
-CREATE INDEX idx_traffic_asp_depo ON traffic_asp(depo,active,display_order);
-CREATE INDEX idx_traffic_area_lookup ON traffic_asp_area(depo,district_key,asp_code);
-CREATE INDEX idx_traffic_asp_tobe_depo ON traffic_asp_tobe(depo,active,display_order);
-CREATE INDEX idx_traffic_area_tobe_lookup ON traffic_asp_area_tobe(depo,district_key,asp_code);
-CREATE INDEX idx_traffic_da_cover_lookup ON traffic_da_cover(depo,divisi,da_code,district_key);
-CREATE INDEX idx_traffic_plan_depo ON traffic_plans(depo,updated_at);
-CREATE INDEX idx_traffic_items_plan ON traffic_plan_items(plan_id,scenario,week_code,route_no,asp_code,sort_no);
-CREATE INDEX idx_traffic_items_da ON traffic_plan_items(plan_id,da_code,week_code,route_no);
-CREATE INDEX idx_traffic_dbll_sample_lookup ON traffic_dbll_sample(depo,route_asis,week_asis,customer_code);
-CREATE INDEX idx_traffic_dbll_source_plan ON traffic_plan_dbll_source(plan_id);
-CREATE INDEX idx_assign_customer ON assignments(customer_code);
-CREATE INDEX idx_assign_da ON assignments(da_code);
-CREATE INDEX idx_assign_depo_div ON assignments(depo,divisi);
-CREATE INDEX idx_assignments_pw_customer_div ON assignments(customer_code,divisi);
-CREATE INDEX idx_assignments_pw_route_summary ON assignments(depo,divisi,team,da_code,hp,minggu,kecamatan,customer_code);
-CREATE INDEX idx_assignments_pw_scope ON assignments(depo,divisi,team,hp,da_code,kecamatan,minggu);
-CREATE INDEX idx_customer_kec ON customers(kecamatan);
-CREATE INDEX idx_lpd_customer ON lpd_records(kd_customer);
-CREATE INDEX idx_lpd_customer_div_invoice ON lpd_records(kd_customer,divisi,tgl_faktur,nomor_faktur);
-CREATE INDEX idx_lpd_da ON lpd_records(kd_da);
-CREATE INDEX idx_lpd_da_asal ON lpd_records(da_asal);
-CREATE INDEX idx_lpd_depo_date ON lpd_records(source_depot,tgl_faktur);
-CREATE INDEX idx_lpd_division ON lpd_records(divisi);
-CREATE INDEX idx_lpd_invoice ON lpd_records(nomor_faktur);
-CREATE INDEX idx_lpd_site_invoice ON lpd_records(source_site,nomor_faktur);
-CREATE INDEX idx_pw_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id,customer_code,divisi,da_tobe,approval_status);
-CREATE INDEX idx_pw_area_active_scope ON pw_area_map(active,depo,divisi,team,kec2,id);
-CREATE UNIQUE INDEX idx_pw_area_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id);
-CREATE INDEX idx_pw_area_approval_status ON pw_area_adjustment_approval(approval_status,customer_code,divisi);
-CREATE INDEX idx_pw_area_key ON pw_area_map(divisi,team,kec2);
-CREATE UNIQUE INDEX idx_pw_exclusions_key ON pw_exclusions(customer_code,divisi);
-CREATE INDEX idx_pw_records_customer ON pw_records(customer_code,divisi);
-CREATE INDEX idx_pw_records_lookup_customer_latest ON pw_records(module,customer_code,id DESC);
-CREATE INDEX idx_pw_records_lookup_latest ON pw_records(module,customer_code,divisi,id DESC);
-CREATE INDEX idx_pw_records_module ON pw_records(module);
-CREATE INDEX idx_pw_review_run ON pw_pw_review(run_id,decision);
-CREATE INDEX idx_sales_pw_da_order ON sales(da_code,display_order);";
+const V95_SQLITE_SCHEMA = "CREATE TABLE area_cover(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kecamatan1 TEXT,kecamatan2 TEXT,kode_kec TEXT,podes TEXT,cover_ab2 TEXT,cover_ab3 TEXT,team_ot_ab2 TEXT,team_ot_ab3 TEXT,pilot_ab4 TEXT);\nCREATE TABLE assignments(assignment_id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,customer_label TEXT NOT NULL,da_code TEXT NOT NULL,hp TEXT,hb TEXT,minggu TEXT,depo TEXT,area TEXT,team TEXT,divisi TEXT,nama_da TEXT,urut TEXT,status_customer TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL,customer_sort_order INTEGER NOT NULL DEFAULT 2147483647);\nCREATE TABLE customers(customer_code TEXT PRIMARY KEY,customer_label TEXT NOT NULL,status_customer TEXT,no_identitas TEXT,alamat TEXT,kecamatan TEXT,kelurahan TEXT,lk TEXT,tipe_rute TEXT,nuk TEXT,gps TEXT,gps_lat REAL,gps_lon REAL);\nCREATE TABLE lpd_records(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  divkd_customer TEXT,kd_customer TEXT,nama_customer TEXT,tgl_faktur TEXT,\n  nomor_faktur TEXT,nama_da TEXT,kd_da TEXT,divisi TEXT,da_asal TEXT,\n  nama_employee TEXT,tgl_jt TEXT,nilai_faktur TEXT,tgl_bayar TEXT,\n  nilai_pembayaran TEXT,saldo TEXT,intagih TEXT,incancelbayar TEXT,\n  source_file TEXT,imported_at TEXT\n , source_site TEXT, source_depot TEXT, report_date TEXT);\nCREATE TABLE move_route_history(\n  id INTEGER PRIMARY KEY AUTOINCREMENT, process_date TEXT NOT NULL, created_at TEXT NOT NULL,\n  customer_code TEXT NOT NULL, target_da TEXT NOT NULL, target_route TEXT NOT NULL, target_week TEXT NOT NULL,\n  result_json TEXT NOT NULL\n );\nCREATE TABLE pw_area_adjustment_approval(\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  assignment_id INTEGER NOT NULL,\n  map_id INTEGER NOT NULL,\n  customer_code TEXT NOT NULL,\n  divisi TEXT NOT NULL,\n  depo TEXT,\n  team TEXT,\n  kecamatan TEXT,\n  da_asis TEXT,\n  da_tobe TEXT,\n  approval_status TEXT NOT NULL DEFAULT 'PENDING',\n  approval_ref TEXT,\n  updated_at TEXT\n );\nCREATE TABLE pw_area_history(id INTEGER PRIMARY KEY AUTOINCREMENT,applied_at TEXT,action TEXT,map_id INTEGER,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe_before TEXT,da_tobe TEXT,bp TEXT);\nCREATE TABLE pw_area_map(id INTEGER PRIMARY KEY AUTOINCREMENT,wil TEXT,depo TEXT,kec1 TEXT,kec2 TEXT,podes TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe TEXT,applied_da_tobe TEXT,bp TEXT,ll_value TEXT,active INTEGER DEFAULT 1,source_order INTEGER,updated_at TEXT, kemendagri TEXT);\nCREATE TABLE pw_exclusions(id INTEGER PRIMARY KEY AUTOINCREMENT,customer_code TEXT NOT NULL,divisi TEXT NOT NULL,active INTEGER DEFAULT 1,note TEXT,created_at TEXT,updated_at TEXT);\nCREATE TABLE pw_pw_review(id INTEGER PRIMARY KEY AUTOINCREMENT,run_id INTEGER,map_id INTEGER,customer_code TEXT,customer_label TEXT,divisi TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,route_asis TEXT,week_asis TEXT,decision TEXT DEFAULT 'PW',exception_scope TEXT DEFAULT 'SEMENTARA',note TEXT,created_at TEXT,updated_at TEXT);\nCREATE TABLE pw_range_settings(setting_key TEXT PRIMARY KEY,b1 INTEGER,b2 INTEGER,b3 INTEGER,updated_at TEXT);\nCREATE TABLE pw_records(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,upload_id INTEGER,source_row INTEGER,customer_code TEXT,customer_label TEXT,customer_tobe_code TEXT,customer_tobe_label TEXT,divisi TEXT,depo TEXT,team TEXT,kecamatan TEXT,da_asis TEXT,da_tobe TEXT,rute_tobe TEXT,pekan_tobe TEXT,reason TEXT,status TEXT,raw_json TEXT);\nCREATE TABLE pw_runs(id INTEGER PRIMARY KEY AUTOINCREMENT,created_at TEXT,run_type TEXT,total_candidates INTEGER DEFAULT 0,summary TEXT);\nCREATE TABLE pw_uploads(id INTEGER PRIMARY KEY AUTOINCREMENT,module TEXT NOT NULL,source_name TEXT,sheet_name TEXT,imported_at TEXT,row_count INTEGER DEFAULT 0);\nCREATE TABLE sales(da_code TEXT PRIMARY KEY,depo TEXT,area TEXT,team TEXT,urut TEXT,divisi TEXT,nama_da TEXT,display_order INTEGER, status_da TEXT DEFAULT '');\nCREATE TABLE sales_name_update_log(\n   id INTEGER PRIMARY KEY AUTOINCREMENT,da_code TEXT,old_name TEXT,new_name TEXT,\n   employee_code TEXT,source_file TEXT,report_date TEXT,updated_at TEXT\n  );\nCREATE TABLE master_kecamatan(id TEXT PRIMARY KEY,province TEXT,county TEXT,district TEXT,kemendagri TEXT,podes TEXT,depo_cover TEXT,village_count INTEGER,village_list TEXT,source_file TEXT,source_rows INTEGER,updated_at TEXT);\nCREATE TABLE traffic_asp(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT);\nCREATE TABLE traffic_asp_area(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT);\nCREATE TABLE traffic_asp_tobe(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,asp_name TEXT,nopol TEXT,vehicle_type TEXT,depo TEXT,active INTEGER DEFAULT 1,display_order INTEGER DEFAULT 0,updated_at TEXT);\nCREATE TABLE traffic_asp_area_tobe(id TEXT PRIMARY KEY,asp_code TEXT NOT NULL,depo TEXT,district_label TEXT,district_key TEXT,podes TEXT,kine TEXT,distance_km REAL,source_order INTEGER,updated_at TEXT,kemendagri TEXT);\nCREATE TABLE traffic_da_cover(id TEXT PRIMARY KEY,depo TEXT,divisi TEXT,da_label TEXT,da_code TEXT,district_label TEXT,district_key TEXT,source_order INTEGER,updated_at TEXT);\nCREATE TABLE traffic_dbll_sample(id TEXT PRIMARY KEY,owner_id TEXT,depo TEXT,customer_code TEXT,customer_label TEXT,district_label TEXT,divisi TEXT,team TEXT,da_asis TEXT,da_tobe TEXT,route_asis TEXT,route_tobe TEXT,week_asis TEXT,week_tobe TEXT);\nCREATE TABLE traffic_plan_dbll_source(plan_id TEXT PRIMARY KEY,owner_id TEXT,source_file TEXT,rows_json TEXT NOT NULL,row_count INTEGER DEFAULT 0,imported_at TEXT);\nCREATE TABLE traffic_plans(id TEXT PRIMARY KEY,depo TEXT,plan_name TEXT,period_label TEXT,source_mode TEXT DEFAULT 'DUAL',target_min_da INTEGER DEFAULT 3,target_max_da INTEGER DEFAULT 4,km_same_district REAL DEFAULT 5,km_different_district REAL DEFAULT 10,status TEXT DEFAULT 'DRAFT',created_at TEXT,updated_at TEXT,reference_signature TEXT);\nCREATE TABLE traffic_plan_items(id TEXT PRIMARY KEY,plan_id TEXT NOT NULL,scenario TEXT NOT NULL,week_code TEXT NOT NULL,route_no INTEGER NOT NULL,asp_code TEXT,da_code TEXT NOT NULL,da_name TEXT,district_list TEXT,customer_count INTEGER DEFAULT 0,division_list TEXT,team_list TEXT,asp_candidates TEXT,asis_da TEXT,asis_route TEXT,asis_week TEXT,tobe_da TEXT,tobe_route TEXT,tobe_week TEXT,tobe_asp_code TEXT,locked INTEGER DEFAULT 0,sort_no INTEGER DEFAULT 0,notes TEXT,updated_at TEXT);\nCREATE INDEX idx_master_kecamatan_district ON master_kecamatan(district,county);\nCREATE INDEX idx_master_kecamatan_depo ON master_kecamatan(depo_cover,county,district);\nCREATE UNIQUE INDEX idx_master_kecamatan_kemendagri ON master_kecamatan(kemendagri) WHERE COALESCE(TRIM(kemendagri),'')<>'';\nCREATE INDEX idx_traffic_asp_depo ON traffic_asp(depo,active,display_order);\nCREATE INDEX idx_traffic_area_lookup ON traffic_asp_area(depo,district_key,asp_code);\nCREATE INDEX idx_traffic_asp_tobe_depo ON traffic_asp_tobe(depo,active,display_order);\nCREATE INDEX idx_traffic_area_tobe_lookup ON traffic_asp_area_tobe(depo,district_key,asp_code);\nCREATE INDEX idx_traffic_da_cover_lookup ON traffic_da_cover(depo,divisi,da_code,district_key);\nCREATE INDEX idx_traffic_plan_depo ON traffic_plans(depo,updated_at);\nCREATE INDEX idx_traffic_items_plan ON traffic_plan_items(plan_id,scenario,week_code,route_no,asp_code,sort_no);\nCREATE INDEX idx_traffic_items_da ON traffic_plan_items(plan_id,da_code,week_code,route_no);\nCREATE INDEX idx_traffic_dbll_sample_lookup ON traffic_dbll_sample(depo,route_asis,week_asis,customer_code);\nCREATE INDEX idx_traffic_dbll_source_plan ON traffic_plan_dbll_source(plan_id);\nCREATE INDEX idx_assign_customer ON assignments(customer_code);\nCREATE INDEX idx_assign_da ON assignments(da_code);\nCREATE INDEX idx_assign_depo_div ON assignments(depo,divisi);\nCREATE INDEX idx_assignments_pw_customer_div ON assignments(customer_code,divisi);\nCREATE INDEX idx_assignments_pw_route_summary ON assignments(depo,divisi,team,da_code,hp,minggu,kecamatan,customer_code);\nCREATE INDEX idx_assignments_pw_scope ON assignments(depo,divisi,team,hp,da_code,kecamatan,minggu);\nCREATE INDEX idx_customer_kec ON customers(kecamatan);\nCREATE INDEX idx_lpd_customer ON lpd_records(kd_customer);\nCREATE INDEX idx_lpd_customer_div_invoice ON lpd_records(kd_customer,divisi,tgl_faktur,nomor_faktur);\nCREATE INDEX idx_lpd_da ON lpd_records(kd_da);\nCREATE INDEX idx_lpd_da_asal ON lpd_records(da_asal);\nCREATE INDEX idx_lpd_depo_date ON lpd_records(source_depot,tgl_faktur);\nCREATE INDEX idx_lpd_division ON lpd_records(divisi);\nCREATE INDEX idx_lpd_invoice ON lpd_records(nomor_faktur);\nCREATE INDEX idx_lpd_site_invoice ON lpd_records(source_site,nomor_faktur);\nCREATE INDEX idx_pw_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id,customer_code,divisi,da_tobe,approval_status);\nCREATE INDEX idx_pw_area_active_scope ON pw_area_map(active,depo,divisi,team,kec2,id);\nCREATE UNIQUE INDEX idx_pw_area_approval_assignment_map ON pw_area_adjustment_approval(assignment_id,map_id);\nCREATE INDEX idx_pw_area_approval_status ON pw_area_adjustment_approval(approval_status,customer_code,divisi);\nCREATE INDEX idx_pw_area_key ON pw_area_map(divisi,team,kec2);\nCREATE UNIQUE INDEX idx_pw_exclusions_key ON pw_exclusions(customer_code,divisi);\nCREATE INDEX idx_pw_records_customer ON pw_records(customer_code,divisi);\nCREATE INDEX idx_pw_records_lookup_customer_latest ON pw_records(module,customer_code,id DESC);\nCREATE INDEX idx_pw_records_lookup_latest ON pw_records(module,customer_code,divisi,id DESC);\nCREATE INDEX idx_pw_records_module ON pw_records(module);\nCREATE INDEX idx_pw_review_run ON pw_pw_review(run_id,decision);\nCREATE INDEX idx_sales_pw_da_order ON sales(da_code,display_order);";
 let v95Client = null;
 let v95Session = null;
 let v95CloudReady = false;
@@ -1347,8 +1254,7 @@ async function v95BootSession(session){
     try{db?.close()}catch(_){}db=null;
     document.getElementById('v95LoginForm').style.display='block';
     document.getElementById('v95LoadProgress').style.display='none';
-    v95SetAuthStatus('Gagal menyiapkan database: '+(e.message||String(e))+'\
-Cache lokal lama tetap dipertahankan jika tersedia.',true);
+    v95SetAuthStatus('Gagal menyiapkan database: '+(e.message||String(e))+'\\nCache lokal lama tetap dipertahankan jika tersedia.',true);
     console.error('V95 Turso boot failed:',e);
     throw e;
   }
@@ -1384,6 +1290,7 @@ window.v95GetLocalMonitoringSnapshot = function(){
   }catch(_){}
   return snapshot;
 };
+
 function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
   const base = String(workerUrl || "").replace(/\/+$/, "");
   if (!base) return authClient;
@@ -1888,16 +1795,7 @@ async function v95DriveUpload(token,folderId,fileName,blob){
   const boundary='v95_drive_'+Math.random().toString(16).slice(2);
   const metadata={name:fileName,mimeType:'image/jpeg',parents:[folderId],appProperties:{customerstudio:'V95'}};
   const base64=await v95BlobToBase64(blob);
-  const body=`--${boundary}\r
-Content-Type: application/json; charset=UTF-8\r
-\r
-${JSON.stringify(metadata)}\r
---${boundary}\r
-Content-Type: image/jpeg\r
-Content-Transfer-Encoding: base64\r
-\r
-${base64}\r
---${boundary}--`;
+  const body=`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: image/jpeg\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64}\r\n--${boundary}--`;
   const response=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,createdTime',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'multipart/related; boundary='+boundary},body});
   const result=await response.json();if(!response.ok)throw new Error(result.error?.message||`Drive upload HTTP ${response.status}`);return result;
 }
@@ -2709,9 +2607,7 @@ async function v95SurveySaveEntryFromModal(event){
 }
 async function v95SurveyDeleteRow(index){
   const row=v95SurveyPreviewRows[Number(index)];if(!row)return;
-  const message=`Hapus ${row.display} dari rekap tanggal ${row.date}?
-
-Hasil Input Survey dan catatan tanggal survey untuk baris ini akan dihapus. Foto toko di Google Drive dan data customer TIDAK dihapus.`;
+  const message=`Hapus ${row.display} dari rekap tanggal ${row.date}?\n\nHasil Input Survey dan catatan tanggal survey untuk baris ini akan dihapus. Foto toko di Google Drive dan data customer TIDAK dihapus.`;
   if(!confirm(message))return;
   if(!v95CloudReady||!v95Client||!v95Session)throw new Error('Login Supabase terlebih dahulu.');
   try{
@@ -2748,15 +2644,12 @@ async function v95SurveyExportZip(){
     for(const cat of V95_STORE_CATEGORIES){const p=itemMap.get(cat);if(p)jobs.push({code,display,cat,p});}
   }
   await runLimited(jobs,3,async job=>{try{const blob=await v95DriveDownload(job.p.drive_file_id);const name=job.p.file_name||`${job.display}#${job.cat}.jpg`;folder.file(name,blob);downloaded++;}catch(e){failed++;missingLines.push(`${job.display}: gagal mengunduh ${job.cat} (${e.message})`);}});
-  zip.file(`List_Customer_${date}.txt`,listLines.join('\r
-'));
+  zip.file(`List_Customer_${date}.txt`,listLines.join('\r\n'));
   const surveyWb=v95SurveyRowsToSheet(surveySheetRows);const surveyBytes=XLSX.write(surveyWb,{bookType:'xlsx',type:'array',compression:true});
   zip.file(`Rekap_Hasil_Survey_${date}.xlsx`,surveyBytes);
-  const surveyText=[['Customer','Kategori Toko','Tipe Jalan','Lokasi','Input Angka (6 digit)'],...surveySheetRows.map(x=>[x.display,v95SurveyEntryValue(x.entry,'store_category'),v95SurveyEntryValue(x.entry,'road_type'),v95SurveyEntryValue(x.entry,'location_type'),v95SurveyEntryValue(x.entry,'number_code')])].map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\r
-');
+  const surveyText=[['Customer','Kategori Toko','Tipe Jalan','Lokasi','Input Angka (6 digit)'],...surveySheetRows.map(x=>[x.display,v95SurveyEntryValue(x.entry,'store_category'),v95SurveyEntryValue(x.entry,'road_type'),v95SurveyEntryValue(x.entry,'location_type'),v95SurveyEntryValue(x.entry,'number_code')])].map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\r\n');
   zip.file(`Rekap_Hasil_Survey_${date}.csv`,surveyText);
-  zip.file(`Rekap_Export_${date}.txt`,[`Tanggal survey: ${date}`,`Jumlah customer: ${codes.length}`,`Jumlah hasil Input Survey: ${surveySheetRows.filter(x=>x.entry).length}`,`Jumlah foto berhasil diunduh: ${downloaded}`,`Jumlah foto gagal: ${failed}`,'','Rekap survey tersedia dalam XLSX dan CSV.','Foto kategori belum tersedia / gagal:',...(missingLines.length?missingLines:['Semua foto kategori tersedia.'])].join('\r
-'));
+  zip.file(`Rekap_Export_${date}.txt`,[`Tanggal survey: ${date}`,`Jumlah customer: ${codes.length}`,`Jumlah hasil Input Survey: ${surveySheetRows.filter(x=>x.entry).length}`,`Jumlah foto berhasil diunduh: ${downloaded}`,`Jumlah foto gagal: ${failed}`,'','Rekap survey tersedia dalam XLSX dan CSV.','Foto kategori belum tersedia / gagal:',...(missingLines.length?missingLines:['Semua foto kategori tersedia.'])].join('\r\n'));
   const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:5}});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`Survey_Langganan_${date}.zip`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);toast(`ZIP selesai: ${v95FormatNumber(codes.length)} customer, ${v95FormatNumber(surveySheetRows.filter(x=>x.entry).length)} hasil survey, ${v95FormatNumber(downloaded)} foto.`);
 }
 function v95SurveyDownloadTemplate(){const data=[['Kode Customer','Tanggal Survey','Keterangan'],['22112233','2026-12-03','Survey dari web pusat']];const ws=XLSX.utils.aoa_to_sheet(data);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Tanggal Survey');XLSX.writeFile(wb,'Template_Import_Tanggal_Survey.xlsx');}
@@ -3542,8 +3435,7 @@ v95Init();
       db=candidate;candidate=null;await persist();afterOpen();
       toast('Backup berhasil dipulihkan ke IndexedDB.');
       paintOffline(Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue")[0]?.n||0));
-    }catch(error){alert('Pemulihan gagal: '+(error.message||error)+'
-Database aktif tidak diganti bila validasi gagal.')}
+    }catch(error){alert('Pemulihan gagal: '+(error.message||error)+'\nDatabase aktif tidak diganti bila validasi gagal.')}
     finally{try{candidate?.close()}catch(_){}e.target.value=''}
   };
   const card=backupButton?.closest('.card');
