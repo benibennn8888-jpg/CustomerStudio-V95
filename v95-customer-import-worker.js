@@ -104,8 +104,7 @@ async function runImport({baseBuffer,files}){
    }
    db.run('COMMIT');
   }catch(e){try{db.run('ROLLBACK');}catch(_){}throw e;}
-  db.exec('DROP TABLE _v95_import_assignments; DROP TABLE _v95_import_customers;');
-  postProgress(94,'Worker menyimpan hasil database…');await yieldToWorker();
+  postProgress(94,'Memverifikasi hasil snapshot sebelum disimpan…');await yieldToWorker();
   // Final integrity check: every unique customer and every parsed assignment must exist in the live tables before export.
   const finalCustomerCount=Number(rows(db,'SELECT COUNT(*) n FROM customers')[0]?.n||0);
   const finalAssignmentCount=Number(rows(db,'SELECT COUNT(*) n FROM assignments')[0]?.n||0);
@@ -114,6 +113,7 @@ async function runImport({baseBuffer,files}){
   const missingCustomers=Number(rows(db,'SELECT COUNT(*) n FROM _v95_import_customers s LEFT JOIN customers c ON c.customer_code=s.customer_code WHERE c.customer_code IS NULL')[0]?.n||0);
   const missingAssignments=Number(rows(db,'SELECT COUNT(*) n FROM _v95_import_assignments s LEFT JOIN assignments a ON a.customer_code=s.customer_code AND a.da_code=s.da_code AND a.hp IS s.hp AND a.minggu IS s.minggu AND a.depo IS s.depo WHERE a.assignment_id IS NULL')[0]?.n||0);
   if(missingCustomers||missingAssignments)throw Error('Verifikasi hasil import gagal: '+missingCustomers+' customer dan '+missingAssignments+' assignment belum ditemukan di database hasil. Snapshot tidak disimpan.');
+  db.exec('DROP TABLE _v95_import_assignments; DROP TABLE _v95_import_customers;');
   const queue=Number(rows(db,'SELECT COUNT(*) n FROM _v95_change_queue')[0]?.n||0);
   if(queue)db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('sync_hold_after_snapshot_import','1')");
   const out=db.export(),buffer=out.buffer.slice(out.byteOffset,out.byteOffset+out.byteLength);
