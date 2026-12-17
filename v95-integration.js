@@ -157,14 +157,32 @@ function v95ShowAuthWall(show){
 // buttons call these globals; without them the optional-chained handlers fail
 // silently and the credential form remains hidden.
 window.v95AuthReady = false;
+window.v95PendingStartupSession = null;
 window.v95ChooseStartupMode = function(mode){
   const chooser=document.getElementById('v95StartupModeChooser');
   const offlineOptions=document.getElementById('v95OfflineManualOptions');
   const loginForm=document.getElementById('v95LoginForm');
   const loginButton=document.getElementById('v95LoginButton');
   if(mode==='normal'){
-    if(chooser)chooser.style.display='none';
     if(offlineOptions)offlineOptions.style.display='none';
+    if(loginForm)loginForm.style.display='none';
+    // Reuse an existing authenticated session only after the user explicitly
+    // chooses Online. Never auto-enter cloud mode during application startup.
+    if(window.v95PendingStartupSession){
+      if(chooser)chooser.style.display='none';
+      v95ShowAuthWall(true);
+      v95SetAuthStatus('Membuka mode online menggunakan sesi login tersimpan…');
+      const session=window.v95PendingStartupSession;
+      Promise.resolve().then(()=>v95BootSession(session)).then(()=>{
+        window.v95PendingStartupSession=null;
+      }).catch(error=>{
+        if(chooser)chooser.style.display='block';
+        v95ShowAuthWall(true);
+        v95SetAuthStatus('Mode online gagal dibuka: '+(error.message||error)+'. Anda dapat memilih kembali atau mencoba login.',true);
+      });
+      return;
+    }
+    if(chooser)chooser.style.display='none';
     if(loginForm)loginForm.style.display='block';
     if(loginButton)loginButton.disabled=!window.v95AuthReady;
     v95SetAuthStatus(window.v95AuthReady
@@ -1563,8 +1581,19 @@ async function v95Init(){
     if(refreshButton)refreshButton.onclick=()=>v95RefreshCloudDatabase().catch(e=>alert('Pembaruan database gagal: '+(e.message||e)));
     document.getElementById('v95SignOut').onclick=async()=>{if(!confirm('Keluar dari CustomerStudio V95? Perubahan yang belum tersinkron akan tetap berada di cache browser ini.'))return;if(v95RealtimeChannel){try{await v95Client.removeChannel(v95RealtimeChannel)}catch(_){}v95RealtimeChannel=null;}await v95Client.auth.signOut();v95CloudReady=false;v95Session=null;v95AccessProfile=null;v95StandaloneRoutePlannerOnly=false;window.v95RoutePlannerStandaloneOnly=false;window.v95RoutePlannerSetStandaloneMode?.(false);window.v95ApplyUserAccessUi?.(null);v95ShowAuthWall(true);document.getElementById('v95LoginForm').style.display='block';document.getElementById('v95LoadProgress').style.display='none';v95SetAuthStatus('Kamu sudah keluar. Masuk kembali untuk membuka cache lokal.');};
     const {data,error}=await v95Client.auth.getSession();if(error)throw error;
-    if(data.session)await v95BootSession(data.session);
-    else{v95ShowAuthWall(true);v95SetAuthStatus('Masuk menggunakan akun pemilik yang sudah dibuat di Supabase Authentication.');}
+    // Always show the startup-mode chooser first, even when Supabase has a
+    // persisted session. The session is retained for the user's Online choice.
+    window.v95PendingStartupSession=data.session||null;
+    const chooser=document.getElementById('v95StartupModeChooser');
+    const offlineOptions=document.getElementById('v95OfflineManualOptions');
+    const loginForm=document.getElementById('v95LoginForm');
+    if(chooser)chooser.style.display='block';
+    if(offlineOptions)offlineOptions.style.display='none';
+    if(loginForm)loginForm.style.display='none';
+    v95ShowAuthWall(true);
+    v95SetAuthStatus(data.session
+      ?'Sesi login tersimpan ditemukan. Pilih Login Normal untuk masuk online, atau Mode Offline / Manual untuk memakai database lokal.'
+      :'Silakan pilih Login Normal atau Mode Offline / Manual.');
   }catch(e){v95ShowAuthWall(true);v95SetAuthStatus('Inisialisasi V95 gagal: '+(e.message||e),true);console.error(e);}
 }
 
