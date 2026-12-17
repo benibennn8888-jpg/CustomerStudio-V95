@@ -2774,16 +2774,37 @@ async function importSourceFiles(){
    if(!customerImported)throw Error('Tidak ada assignment valid di seluruh file TXT. Snapshot lama tetap dipertahankan.');
    progressImport(79,'Pembacaan TXT selesai. Memeriksa duplikasi dan menghitung perubahan snapshot…');
    await new Promise(resolve=>setTimeout(resolve,0));
-   // Build an expression index once on the cloned DB. Without it, every
-   // NOT EXISTS/UPDATE comparison below recomputes normalized natural keys
-   // across the full assignments table (quadratic behavior on large datasets).
-   progressImport(79,'Menyiapkan indeks pembanding snapshot pada salinan database…');
+   // Build old-assignment lookup incrementally. A single CREATE INDEX
+   // over 260k+ rows is synchronous in SQL.js and freezes the browser tab.
+   // Chunked stepping/inserts keep the UI responsive and avoid a large sort.
+   progressImport(79,'Menyusun kunci pembanding Assignment secara bertahap…');
    await new Promise(resolve=>setTimeout(resolve,0));
-   const oldKey="upper(trim(COALESCE(assignments.customer_code,''))) || char(31) || upper(trim(COALESCE(assignments.depo,''))) || char(31) || upper(trim(COALESCE(assignments.da_code,''))) || char(31) || upper(trim(COALESCE(assignments.hp,''))) || char(31) || upper(trim(COALESCE(assignments.minggu,'')))";
-   const indexKey=oldKey.split('assignments.').join('');
-   next.run("CREATE INDEX IF NOT EXISTS idx_v95_assignments_snapshot_key ON assignments("+indexKey+")");
+   next.run('DROP TABLE IF EXISTS _v95_old_assignment_keys');
+   next.run('CREATE TEMP TABLE _v95_old_assignment_keys(assignment_id INTEGER PRIMARY KEY,snapshot_key TEXT NOT NULL UNIQUE)');
+   const oldRows=next.prepare('SELECT assignment_id,customer_code,depo,da_code,hp,minggu FROM assignments ORDER BY assignment_id');
+   const putOldKey=next.prepare('INSERT INTO _v95_old_assignment_keys(assignment_id,snapshot_key) VALUES(?,?)');
+   const normKeyPart=value=>String(value??'').trim().toUpperCase();
+   let oldScanned=0;
+   try{
+    next.run('BEGIN');
+    while(oldRows.step()){
+     const row=oldRows.getAsObject();
+     const key=[row.customer_code,row.depo,row.da_code,row.hp,row.minggu].map(normKeyPart).join(String.fromCharCode(31));
+     putOldKey.run([Number(row.assignment_id),key]);putOldKey.reset();
+     oldScanned++;
+     if(oldScanned%1000===0){
+      progressImport(79,`Menyusun kunci Assignment lama… ${oldScanned.toLocaleString('id-ID')} baris`);
+      await new Promise(resolve=>setTimeout(resolve,0));
+     }
+    }
+    next.run('COMMIT');
+   }catch(e){
+    try{next.run('ROLLBACK')}catch(_){}
+    throw e;
+   }finally{oldRows.free();putOldKey.free()}
+   const oldKey="(SELECT snapshot_key FROM _v95_old_assignment_keys WHERE assignment_id=assignments.assignment_id)";
    const duplicateOld=Number(rowsFromDb(next,`SELECT COUNT(*) AS n FROM (
-    SELECT 1 FROM assignments GROUP BY ${oldKey} HAVING COUNT(*)>1
+    SELECT 1 FROM _v95_old_assignment_keys GROUP BY snapshot_key HAVING COUNT(*)>1
    )`)[0]?.n||0);
    if(duplicateOld)throw Error(`Data lama memiliki ${duplicateOld.toLocaleString('id-ID')} kelompok assignment dengan identitas ganda. Import dibatalkan agar tidak salah memasangkan ID/riwayat.`);
    const fields=['customer_code','customer_label','da_code','hp','hb','minggu','depo','area','team','divisi','nama_da','urut','status_customer','alamat','kecamatan','kelurahan','lk','tipe_rute','nuk','gps','gps_lat','gps_lon'];
