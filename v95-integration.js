@@ -431,56 +431,65 @@ async function v95SyncChanges(){
     const snapshot=rows('SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue ORDER BY id');
     if(!snapshot.length){v95SetCloudStatus('Turso Online · semua perubahan lokal sudah tersinkron',true);return;}
     v95SetCloudStatus(`Mengirim ${snapshot.length.toLocaleString('id-ID')} perubahan…`,false);
+    const pkOf=item=>String(JSON.parse(item.pk_json));
+    // Remove only queue revisions whose corresponding remote operation returned success.
+    // Local customer/assignment rows are never deleted by this acknowledgement.
+    const acknowledge=async(items)=>{
+      if(!items.length)return;
+      db.run('BEGIN');
+      try{
+        for(const item of items)db.run('DELETE FROM _v95_change_queue WHERE id=? AND revision=?',[item.id,item.revision]);
+        db.run('COMMIT');
+      }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
+      await v95OriginalPersist();
+      const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+      v95SetCloudStatus(`Tersinkron · ${(snapshot.length-remaining).toLocaleString('id-ID')} dari ${snapshot.length.toLocaleString('id-ID')} perubahan · sisa ${remaining.toLocaleString('id-ID')}`,remaining===0);
+    };
     try{
       const groups=new Map();
       for(const item of snapshot){if(!groups.has(item.table_name))groups.set(item.table_name,[]);groups.get(item.table_name).push(item);}
       for(const [table,items] of groups){
         const meta=V95_TABLES[table];
         if(!meta)throw new Error(`Tabel perubahan tidak dikenal: ${table}`);
-        const deletes=items.filter(x=>x.op==='D').map(x=>JSON.parse(x.pk_json));
-        const updates=items.filter(x=>x.op!=='D').map(x=>JSON.parse(x.pk_json));
-        for(const group of v95Chunks([...new Set(deletes)],100)){
-          if(group.length){const {error}=await v95Client.from(table).delete().in(meta.pk,group);if(error)throw new Error(`${table} delete: ${error.message}`);}
+        const deleteItems=items.filter(x=>x.op==='D');
+        const deleteKeys=[...new Set(deleteItems.map(pkOf))];
+        for(const keyBatch of v95Chunks(deleteKeys,100)){
+          if(!keyBatch.length)continue;
+          const {error}=await v95Client.from(table).delete().in(meta.pk,keyBatch);
+          if(error)throw new Error(`${table} delete: ${error.message}`);
+          await acknowledge(deleteItems.filter(x=>keyBatch.includes(pkOf(x))));
         }
-        for(const group of v95Chunks([...new Set(updates)],120)){
-          if(!group.length)continue;
-          const records=rows(`SELECT * FROM "${table}" WHERE "${meta.pk}" IN (${group.map(()=>'?').join(',')})`,group);
+        const updateItems=items.filter(x=>x.op!=='D');
+        const updateKeys=[...new Set(updateItems.map(pkOf))];
+        for(const keyBatch of v95Chunks(updateKeys,120)){
+          if(!keyBatch.length)continue;
+          const records=rows(`SELECT * FROM "${table}" WHERE "${meta.pk}" IN (${keyBatch.map(()=>'?').join(',')})`,keyBatch);
           const found=new Set(records.map(r=>String(r[meta.pk])));
-          const vanished=group.filter(k=>!found.has(String(k)));
-          if(vanished.length){const {error}=await v95Client.from(table).delete().in(meta.pk,vanished);if(error)throw new Error(`${table} cleanup: ${error.message}`);}
+          const vanished=keyBatch.filter(k=>!found.has(String(k)));
+          if(vanished.length){
+            const {error}=await v95Client.from(table).delete().in(meta.pk,vanished);
+            if(error)throw new Error(`${table} cleanup: ${error.message}`);
+            await acknowledge(updateItems.filter(x=>vanished.includes(pkOf(x))));
+          }
           const payload=records.map(r=>({...r,owner_id:(v95AccessProfile?.owner_id||v95Session.user.id)}));
-          // Customer rows are the heaviest baseline payload and each Worker upsert
-          // writes a row plus sync metadata. Keep their HTTP requests smaller to
-          // reduce timeout/connection-reset risk during large first-time syncs.
-          // Small idempotent customer batches keep Worker/Hyperdrive requests
-          // short. A lost response can be retried safely because customer_code is
-          // the upsert key and the local queue is acknowledged only after success.
-          const uploadBatchSize = table === 'customers' ? 5 : 100;
+          const uploadBatchSize=table==='customers'?5:100;
           for(const batch of v95Chunks(payload,uploadBatchSize)){
-            if(table==='customers'){
-              await v95UploadCustomerBatchWithRetry(batch,3);
-            }else{
+            if(table==='customers')await v95UploadCustomerBatchWithRetry(batch,3);
+            else{
               const {error}=await v95Client.from(table).upsert(batch,{onConflict:meta.pk});
               if(error)throw new Error(`${table} upsert: ${error.message}`);
             }
+            const successfulKeys=new Set(batch.map(r=>String(r[meta.pk])));
+            await acknowledge(updateItems.filter(x=>successfulKeys.has(pkOf(x))));
           }
         }
       }
-      // Acknowledge only the exact queue revisions included in this successful push.
-      // If the same row was edited again while the request was in flight, its revision
-      // has increased and its queue record remains for the next pass.
-      db.run('BEGIN');
-      try{
-        for(const batch of v95Chunks(snapshot,300)){
-          for(const item of batch)db.run('DELETE FROM _v95_change_queue WHERE id=? AND revision=?',[item.id,item.revision]);
-        }
-        db.run('COMMIT');
-      }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
-      await v95OriginalPersist();
+      const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+      if(remaining)throw new Error(remaining.toLocaleString('id-ID')+' perubahan masih menunggu sinkronisasi.');
       pushCompleted=true;
       v95SetCloudStatus('Turso Online · semua perubahan lokal sudah tersinkron',true);
     }catch(e){
-      // Queue has deliberately not been cleared on failure. Retrying is idempotent.
+      // Successful batches stay acknowledged; failed and not-yet-sent revisions remain queued.
       v95SetCloudStatus('Belum tersinkron · '+(e.message||String(e)),false);
       console.error('V95 cloud sync failed:',e);
       throw e;
@@ -488,8 +497,6 @@ async function v95SyncChanges(){
   })();
   try{return await v95SyncPromise;}finally{
     v95SyncPromise=null;
-    // If another local edit arrived while the previous snapshot was uploading,
-    // immediately schedule a second pass for the still-pending revisions.
     if(pushCompleted&&v95CloudReady&&db){
       const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
       if(remaining)v95ScheduleBackgroundSync(350,'new-local-edits-after-push');
