@@ -10,6 +10,7 @@ SUPABASE_PUBLISHABLE_KEY = "sb_publishable_fjahdW5F-5c0H013OkArPg_xWVnpn4K"
 # Production web origin only. The staging Worker keeps its separately deployed config.
 # Browser calls use a Bearer token and do not rely on cookies; allow any Pages/custom preview origin.
 CORS_ORIGINS = "*"
+HYPERDRIVE_CONFIG_ID = "f23ed0a2245c4ca0bbd3b076b5c8d290"
 
 [[hyperdrive]]
 binding = "HYPERDRIVE"
