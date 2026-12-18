@@ -117,8 +117,10 @@ export function buildBulkUpsertSql(table, keys, conflictCols, rowCount) {
       !Number.isInteger(rowCount) || rowCount < 1 || rowCount > MAX_ROWS) {
     throw new Error("Parameter bulk upsert tidak valid.");
   }
-  if (keys.some(column => !TABLES[table] && column !== "owner_id")) {
-    throw new Error("Tabel bulk upsert tidak valid.");
+  if (keys.some(column => typeof column !== "string" || !column) ||
+      new Set(keys).size !== keys.length ||
+      conflictCols.some(column => !keys.includes(column))) {
+    throw new Error("Kolom bulk upsert tidak valid.");
   }
   const placeholders = "(" + keys.map(() => "?").join(",") + ")";
   const values = Array.from({length:rowCount},() => placeholders).join(",");
