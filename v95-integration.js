@@ -2141,7 +2141,7 @@ async function v95UploadPhoto(code,type,categoryOverride=null,fileOverride=null)
   if(!isStore&&document.getElementById('v95VisitNotes'))document.getElementById('v95VisitNotes').value='';
   if(type==='VISIT'){
     try{await v95UpsertSurveyRecord(code,photoDate.toISOString().slice(0,10),'Foto Kunjungan','Tanggal kunjungan otomatis dari unggahan foto kunjungan.','');}
-    catch(e){mirrorWarning=(mirrorWarning?mirrorWarning+' · ':'')+'Foto kunjungan tersimpan, tetapi tanggal survey gagal dicatat: '+e.message;}
+    catch(e){mirrorWarning=(mirrorWarning?mirrorWarning+' · ':'')+'Foto kunjungan tersimpan, tetapi tanggal kunjungan gagal dicatat: '+e.message;}
   }
   await v95RenderCustomerPhotos(code);if(type==='VISIT')await v95RenderSurveyForCustomer(code);
   v95DashboardCache.at=0;if(v95CloudReady&&isStore)dashboard();
@@ -2364,7 +2364,7 @@ function v95BindCustomerPhotos(code){
     });
   }
   document.getElementById('v95ClosePhotoPreview').onclick=()=>{document.getElementById('v95PhotoPreview').classList.remove('show');if(v95PreviewUrl)URL.revokeObjectURL(v95PreviewUrl);v95PreviewUrl='';};
-  panel.addEventListener('click',e=>{const b=e.target.closest('[data-v95-view]');if(b)v95PreviewDrivePhoto(b.dataset.v95View,b.dataset.v95Name||'Foto customer');});
+  panel.addEventListener('click',e=>{const b=e.target.closest('[data-v95-view]');if(!b)return;const fileId=b.dataset.v95View,fileName=b.dataset.v95Name||'Foto customer';if(v95GoogleTokenIsValid()){v95PreviewDrivePhoto(fileId,fileName);return;}v95RequestGoogleTokenFromGesture().then(()=>v95PreviewDrivePhoto(fileId,fileName)).catch(err=>alert('Izin baca Google Drive gagal: '+(err.message||err)));});
 }
 
 // Keep the existing V94 SQLite SQL engine and modules. Supabase is the authoritative store;
@@ -2678,7 +2678,7 @@ async function v95UpdateSurveyRecord(recordId,code,newDate){
     const {error}=await v95Client.from('customer_survey_history').update({survey_date:date,updated_at:new Date().toISOString()}).eq('id',recordId).eq('customer_code',String(code));
     if(error){alert('Gagal mengubah tanggal survey: '+error.message);return;}
   }
-  await v95RenderSurveyForCustomer(code);v95DashboardCache.at=0;dashboard();toast('Tanggal survey berhasil diperbarui.');
+  await v95RenderSurveyForCustomer(code);v95DashboardCache.at=0;dashboard();toast('Tanggal kunjungan berhasil diperbarui.');
 }
 async function v95SaveManualSurveyDate(code){
   const input=document.getElementById('v95ManualSurveyDate');const date=v95SurveyParseDate(input?.value);
@@ -2687,8 +2687,8 @@ async function v95SaveManualSurveyDate(code){
     const history=await v95GetSurveyHistory(code);
     if(history.length){await v95UpdateSurveyRecord(history[0].id,code,date);}
     else{await v95UpsertSurveyRecord(code,date,'Kunjungan manual','Tanggal kunjungan diisi dari detail customer.');}
-    await v95RenderSurveyForCustomer(code);v95DashboardCache.at=0;dashboard();toast('Tanggal terakhir survey tersimpan di Supabase.');
-  }catch(e){alert('Gagal menyimpan tanggal survey: '+e.message);}
+    await v95RenderSurveyForCustomer(code);v95DashboardCache.at=0;dashboard();toast('Tanggal terakhir kunjungan berhasil disimpan.');
+  }catch(e){alert('Gagal menyimpan tanggal kunjungan: '+e.message);}
 }
 window.v95SaveManualSurveyDate=v95SaveManualSurveyDate;
 window.v95UpdateSurveyRecord=v95UpdateSurveyRecord;
@@ -2699,8 +2699,8 @@ async function v95RenderSurveyForCustomer(code){
     const records=await v95GetSurveyHistory(code);const latest=records[0];
     if(dateInput)dateInput.value=latest?.survey_date||'';
     if(lastLabel)lastLabel.textContent=latest?`Terakhir dikunjungi: ${latest.survey_date} · ${latest.survey_source||'Kunjungan'}`:'Belum ada tanggal kunjungan.';
-    if(historyHost)historyHost.innerHTML=records.length?records.map(r=>`<div class="v95-survey-history-row"><input type="date" value="${v95Esc(r.survey_date)}" aria-label="Tanggal survey ${v95Esc(r.survey_date)}"><span class="small muted">${v95Esc(r.survey_source||'Survey')}${r.notes?' · '+v95Esc(r.notes):''}</span><button type="button" class="tiny" onclick="v95UpdateSurveyRecord(${Number(r.id)},'${v95Esc(code)}',this.parentElement.querySelector('input').value)">Simpan</button></div>`).join(''):'<span class="muted small">Belum ada riwayat tanggal survey.</span>';
-  }catch(e){if(lastLabel)lastLabel.textContent='Gagal memuat tanggal survey: '+e.message;if(historyHost)historyHost.textContent='Riwayat survey belum dapat dimuat: '+e.message;}
+    if(historyHost)historyHost.innerHTML=records.length?records.map(r=>`<div class="v95-survey-history-row"><input type="date" value="${v95Esc(r.survey_date)}" aria-label="Tanggal kunjungan ${v95Esc(r.survey_date)}"><span class="small muted">${v95Esc(r.survey_source||'Kunjungan')}${r.notes?' · '+v95Esc(r.notes):''}</span><button type="button" class="tiny" onclick="v95UpdateSurveyRecord(${Number(r.id)},'${v95Esc(code)}',this.parentElement.querySelector('input').value)">Simpan</button></div>`).join(''):'<span class="muted small">Belum ada riwayat tanggal survey.</span>';
+  }catch(e){if(lastLabel)lastLabel.textContent='Gagal memuat tanggal kunjungan: '+e.message;if(historyHost)historyHost.textContent='Riwayat kunjungan belum dapat dimuat: '+e.message;}
 }
 
 function v95EnsureCustomerSurveyIdentityUI(code){
@@ -2709,9 +2709,9 @@ function v95EnsureCustomerSurveyIdentityUI(code){
   let surveyPanel=document.getElementById('v95SurveyIdentityPanel');
   if(!surveyPanel){
     photoPanel.insertAdjacentHTML('afterend',`<section class="v95-identity-panel" id="v95SurveyIdentityPanel">
-      <div class="sectiontitle"><h3>Tanggal Terakhir Kunjungan</h3><span class="pill">Supabase</span></div>
-      <div class="v95-manual-survey-row"><input type="date" class="v95-survey-date-field" id="v95ManualSurveyDate"><button type="button" class="primary" id="v95SaveManualSurveyDate">Simpan Tanggal Survey</button><span class="hint" id="v95ManualSurveyStatus">Memuat tanggal survey…</span></div>
-      <details class="v95-photo-history" open style="margin-top:10px"><summary>Riwayat Tanggal Survey</summary><div id="v95CustomerSurveyHistory" class="v95-photo-history-list"></div></details>
+      <div class="sectiontitle"><h3>Tanggal Terakhir Kunjungan</h3><span class="pill">Database cloud</span></div>
+      <div class="v95-manual-survey-row"><input type="date" class="v95-survey-date-field" id="v95ManualSurveyDate"><button type="button" class="primary" id="v95SaveManualSurveyDate">Simpan Tanggal Kunjungan</button><span class="hint" id="v95ManualSurveyStatus">Memuat tanggal kunjungan…</span></div>
+      <details class="v95-photo-history" open style="margin-top:10px"><summary>Riwayat Tanggal Kunjungan</summary><div id="v95CustomerSurveyHistory" class="v95-photo-history-list"></div></details>
     </section>`);
     surveyPanel=document.getElementById('v95SurveyIdentityPanel');
   }
