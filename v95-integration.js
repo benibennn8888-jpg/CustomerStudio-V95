@@ -2778,17 +2778,34 @@ async function v95SurveyOnFile(file){
 async function v95SurveyImport(){
   if(!v95CloudReady)throw new Error('Login ke Turso terlebih dahulu.');
   const ci=Number(document.getElementById('v95SurveyCodeCol').value),di=Number(document.getElementById('v95SurveyDateCol').value);if(!(ci>=0&&di>=0&&ci!==di))throw new Error('Pilih kolom kode customer dan tanggal survey.');
-  const known=new Set(rows('SELECT customer_code FROM customers').map(x=>String(x.customer_code)));
-  const out=new Map();let invalid=0,notFound=0,empty=0;
-  for(const row of v95SurveyMatrix.slice(v95SurveyHeaderIndex+1)){
-    const code=v95SurveyExtractCode(row[ci]);if(!code){empty++;continue;}const date=v95SurveyParseDate(row[di]);if(!date){invalid++;continue;}if(!known.has(code)){notFound++;continue;}
-    const key=code+'|'+date;out.set(key,{owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:code,survey_date:date,survey_source:'Import web pusat',notes:'Diimpor dari hasil tarikan web pusat',source_file:v95SurveyImportName,updated_at:new Date().toISOString()});
+  const button=document.getElementById('v95SurveyImportBtn'),status=document.getElementById('v95SurveyImportResult');
+  if(button?.dataset.importing==='1')return;
+  if(button){button.dataset.importing='1';button.disabled=true;button.textContent='Menyimpan…';}
+  try{
+    const known=new Set(rows('SELECT customer_code FROM customers').map(x=>String(x.customer_code)));
+    const out=new Map();let invalid=0,notFound=0,empty=0;
+    for(const row of v95SurveyMatrix.slice(v95SurveyHeaderIndex+1)){
+      const code=v95SurveyExtractCode(row[ci]);if(!code){empty++;continue;}const date=v95SurveyParseDate(row[di]);if(!date){invalid++;continue;}if(!known.has(code)){notFound++;continue;}
+      const key=code+'|'+date;out.set(key,{owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:code,survey_date:date,survey_source:'Import web pusat',notes:'Diimpor dari hasil tarikan web pusat',source_file:v95SurveyImportName,updated_at:new Date().toISOString()});
+    }
+    const records=[...out.values()];if(!records.length)throw new Error(`Tidak ada baris valid. Kosong: ${empty}; tanggal invalid: ${invalid}; kode tidak ditemukan: ${notFound}.`);
+    // Larger REST upsert batches reduce round trips (2,716 rows: 28 calls at 100 vs 6 at 500).
+    // Keep batches moderate to avoid oversized request bodies and preserve resumable progress.
+    const batchSize=500;let saved=0;
+    for(let i=0;i<records.length;i+=batchSize){
+      const batch=records.slice(i,i+batchSize);
+      const {error}=await v95Client.from('customer_survey_history').upsert(batch,{onConflict:'owner_id,customer_code,survey_date'});
+      if(error)throw new Error(`Import berhenti setelah ${saved.toLocaleString('id-ID')} dari ${records.length.toLocaleString('id-ID')} record tersimpan (batch ${Math.floor(i/batchSize)+1}): ${error.message}`);
+      saved+=batch.length;
+      if(status)status.textContent=`Menyimpan ${saved.toLocaleString('id-ID')} / ${records.length.toLocaleString('id-ID')} tanggal survey…`;
+    }
+    if(status)status.textContent=`Selesai: ${saved.toLocaleString('id-ID')} tanggal survey. Kosong: ${empty}; tanggal invalid: ${invalid}; kode tidak ditemukan: ${notFound}.`;
+    toast(`Import tanggal survey selesai: ${saved.toLocaleString('id-ID')} record.`);
+    // Refresh derived views once, after the final successful batch—not after each batch.
+    await v95SurveyRefreshDates();v95DashboardCache.at=0;dashboard();
+  }finally{
+    if(button){delete button.dataset.importing;button.disabled=false;button.textContent='Import / Isi Tanggal Survey';}
   }
-  const records=[...out.values()];if(!records.length)throw new Error(`Tidak ada baris valid. Kosong: ${empty}; tanggal invalid: ${invalid}; kode tidak ditemukan: ${notFound}.`);
-  let saved=0;
-  for(let i=0;i<records.length;i+=100){const {error}=await v95Client.from('customer_survey_history').upsert(records.slice(i,i+100),{onConflict:'owner_id,customer_code,survey_date'});if(error)throw new Error(`Import berhenti pada batch ${Math.floor(i/100)+1}: ${error.message}`);saved+=Math.min(100,records.length-i);document.getElementById('v95SurveyImportResult').textContent=`Menyimpan ${saved.toLocaleString('id-ID')} / ${records.length.toLocaleString('id-ID')} tanggal survey…`;}
-  document.getElementById('v95SurveyImportResult').textContent=`Selesai: ${saved.toLocaleString('id-ID')} tanggal survey. Kosong: ${empty}; tanggal invalid: ${invalid}; kode tidak ditemukan: ${notFound}.`;
-  toast(`Import tanggal survey selesai: ${saved.toLocaleString('id-ID')} record.`);await v95SurveyRefreshDates();v95DashboardCache.at=0;dashboard();
 }
 async function v95SurveyRefreshDates(){
   const select=document.getElementById('v95SurveyExportDate');if(!select)return;
