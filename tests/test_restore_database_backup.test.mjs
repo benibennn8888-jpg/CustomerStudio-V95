@@ -18,7 +18,9 @@ test("Restore flow validates SQLite format and required CustomerStudio tables be
   const end=html.indexOf("\nfunction rrFillFilters()",start);
   const restore=html.slice(start,end);
   assert.ok(start>=0&&end>start);
-  assert.ok(restore.includes("const signature='SQLite format 3\\\\u0000';"));
+  assert.ok(restore.includes("const signature="));
+  assert.ok(restore.includes("SQLite format 3"));
+  assert.ok(restore.includes("if(header!==signature)"));
   assert.ok(restore.includes("const required=['customers','assignments','sales','area_cover']"));
   assert.ok(restore.includes("v95ValidateCachedDatabase(nextDb)"));
   assert.ok(restore.indexOf("v95ValidateCachedDatabase(nextDb)")<restore.indexOf("db=nextDb;switched=true"));
