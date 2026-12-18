@@ -108,7 +108,7 @@
     try{
      let blob=v95DriveBlobCache.get(item.drive_file_id)||null;
      if(!blob){
-      if(!window.v95GoogleTokenIsValid?.()||!window.v95GoogleDriveReadScopeInSession?.()){
+      if(!window.v95GoogleTokenIsValid?.()){
        if(loading){loading.style.display='flex';loading.textContent='Foto tersimpan. Aktifkan izin baca Google Drive untuk memuat ulang pratinjau.';}
        return;
       }
