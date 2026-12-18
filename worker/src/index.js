@@ -111,6 +111,23 @@ export function buildUpsertConflictClause(table, mutable) {
     "=excluded." + quote("owner_id") + " AND " + identityGuard + "(" + changed + ")";
 };
 
+export function buildBulkUpsertSql(table, keys, conflictCols, rowCount) {
+  if (!TABLES[table] || !Array.isArray(keys) || !keys.length ||
+      !Array.isArray(conflictCols) || !conflictCols.length ||
+      !Number.isInteger(rowCount) || rowCount < 1 || rowCount > MAX_ROWS) {
+    throw new Error("Parameter bulk upsert tidak valid.");
+  }
+  if (keys.some(column => !TABLES[table] && column !== "owner_id")) {
+    throw new Error("Tabel bulk upsert tidak valid.");
+  }
+  const placeholders = "(" + keys.map(() => "?").join(",") + ")";
+  const values = Array.from({length:rowCount},() => placeholders).join(",");
+  const mutable = keys.filter(column => !conflictCols.includes(column) && column !== "owner_id");
+  return "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES " + values +
+    " ON CONFLICT(" + conflictCols.map(quote).join(",") + ")" +
+    buildUpsertConflictClause(table,mutable) + " RETURNING *";
+}
+
 export function buildMoveRouteHistoryDatesQuery(ownerId) {
   const tenantId = String(ownerId || "");
   if (!tenantId) throw new Error("owner_id diperlukan untuk membaca daftar tanggal riwayat.");
@@ -568,6 +585,87 @@ async function upsertRows(ctx, table, rows, options = {}) {
       }
     }
   }
+  // Master Customer and Assignment changes dominate offline sync volume.
+  // The previous loop issued one INSERT/UPDATE round trip per row. For a
+  // homogeneous multi-row upsert, send one parameterized SQL statement instead.
+  // Keep the legacy row-by-row path for partial/mixed-column payloads or duplicate
+  // keys, where per-row semantics are required.
+  if (mode === "upsert" && (table === "customers" || table === "assignments") &&
+      conflictCols.length === 1 && rows.length > 1) {
+    const normalizedRows = [];
+    let sharedColumnSet = null;
+    let canBulk = true;
+    const seenPrimaryKeys = new Set();
+    for (const input of rows) {
+      if (!input || typeof input !== "object" || Array.isArray(input)) {
+        throw new Error("Setiap row harus berupa object.");
+      }
+      if (input.owner_id && String(input.owner_id) !== ctx.profile.owner_id) {
+        throw Object.assign(new Error("owner_id tidak cocok dengan sesi login."), {status:403});
+      }
+      const row = Object.assign({},input,{owner_id:ctx.profile.owner_id});
+      const keys = Object.keys(row);
+      if (keys.some(column => !columns.includes(column))) {
+        throw new Error("Row memiliki kolom yang tidak dikenal.");
+      }
+      if (conflictCols.some(column => row[column] === undefined || row[column] === null)) {
+        throw new Error("Nilai kunci konflik upsert wajib disertakan.");
+      }
+      const columnSet = keys.slice().sort().join("|");
+      if (sharedColumnSet === null) sharedColumnSet = columnSet;
+      else if (sharedColumnSet !== columnSet) {canBulk=false;break;}
+      const primaryKey = String(row[pk]);
+      if (seenPrimaryKeys.has(primaryKey)) {canBulk=false;break;}
+      seenPrimaryKeys.add(primaryKey);
+      normalizedRows.push(row);
+    }
+    if (canBulk && normalizedRows.length === rows.length) {
+      const keys = Object.keys(normalizedRows[0]);
+      const sql = buildBulkUpsertSql(table,keys,conflictCols,normalizedRows.length);
+      const args = normalizedRows.flatMap(row => keys.map(column => {
+        const value = row[column];
+        return typeof value === "boolean" ? (value ? 1 : 0) :
+          (Array.isArray(value) || (value && typeof value === "object") ? JSON.stringify(value) : value);
+      }));
+      const result = await ctx.db.execute({sql,args});
+      const returnedKeys = new Set((result.rows || []).map(row => String(row[pk])));
+      out.push(...(result.rows || []));
+      changedKeys.push(...(result.rows || []).map(row => ({pkValue:row[pk],operation:"U"})));
+
+      // A row omitted by RETURNING is normally an unchanged same-tenant row
+      // (the no-op WHERE guard prevented a needless write). Verify ownership
+      // for every omitted key so a cross-tenant primary-key collision can
+      // never be silently acknowledged.
+      const omittedKeys = normalizedRows
+        .map(row => row[pk])
+        .filter(key => !returnedKeys.has(String(key)));
+      for (let offset = 0; offset < omittedKeys.length; offset += 100) {
+        const checkBatch = omittedKeys.slice(offset,offset+100);
+        if (!checkBatch.length) continue;
+        const unknownKeys = checkBatch.filter(key => !existingOwners.has(String(key)));
+        if (unknownKeys.length) {
+          const collisions = await ctx.db.execute({
+            sql:"SELECT " + quote(pk) + " AS conflict_key, owner_id FROM " + quote(table) +
+              " WHERE " + quote(pk) + " IN (" + unknownKeys.map(() => "?").join(",") + ")",
+            args:unknownKeys
+          });
+          for (const row of collisions.rows || []) existingOwners.set(String(row.conflict_key),String(row.owner_id));
+        }
+        for (const key of checkBatch) {
+          const existingOwner = existingOwners.get(String(key));
+          if (existingOwner && existingOwner !== ctx.profile.owner_id) {
+            throw Object.assign(new Error("Primary key sudah dipakai oleh tenant lain. Perubahan tidak diterapkan."),{status:409});
+          }
+          if (!existingOwner) {
+            throw Object.assign(new Error("Hasil upsert " + table + " untuk primary key " + key + " tidak dapat dikonfirmasi. Perubahan tetap menunggu sinkronisasi."),{status:409});
+          }
+        }
+      }
+      await recordChanges(ctx,table,changedKeys);
+      return out;
+    }
+  }
+
   for (const input of rows) {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Setiap row harus berupa object.");
     if (table === "assignments" && mode === "insert" && input.customer_code && input.da_code) {
