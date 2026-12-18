@@ -1429,14 +1429,14 @@ function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
       return this;
     }
     limit(value) {
-      this.limitValue = Math.max(1, Math.min(1000, Number(value) || 100));
+      this.limitValue = Math.max(1, Math.min(5000, Number(value) || 100));
       return this;
     }
     range(from, to) {
       const start = Math.max(0, Number(from) || 0);
       const end = Math.max(start, Number(to) || start);
       this.offsetValue = start;
-      this.limitValue = Math.max(1, Math.min(1000, end - start + 1));
+      this.limitValue = Math.max(1, Math.min(5000, end - start + 1));
       return this;
     }
     maybeSingle() { this.singleMode = "maybe"; return this; }
