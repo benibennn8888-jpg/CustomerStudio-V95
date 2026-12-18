@@ -264,6 +264,7 @@ let v95AutoPersistTimer = null;
 let v95LocalTransactionOpen = false;
 let v95PendingWrite = false;
 function v95ScheduleAutoPersist(statement){
+  if(window.__v95RestoringBackup)return;
   const text = String(statement || '').trim();
   if (!/^(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(text)) return;
   if (/_v95_change_queue/i.test(text)) return;
@@ -369,6 +370,115 @@ function v95InstallChangeQueue(targetDb){
   v95InstallAutoPersistHooks(targetDb);
   return changed;
 }
+
+window.v95BeginDatabaseRestore=function(){
+  if(v95SyncPromise||v95DeltaSyncPromise||v95LocalTransactionOpen){
+    throw new Error('Ada proses sinkronisasi/transaksi database yang masih berjalan. Tunggu selesai, lalu ulangi pemulihan.');
+  }
+  if(v95AutoPersistTimer){clearTimeout(v95AutoPersistTimer);v95AutoPersistTimer=null;}
+  if(v95BackgroundSyncTimer){clearTimeout(v95BackgroundSyncTimer);v95BackgroundSyncTimer=null;}
+  window.__v95RestoringBackup=true;
+  return true;
+};
+window.v95EndDatabaseRestore=function(){
+  window.__v95RestoringBackup=false;
+};
+
+window.v95MergePendingChangesIntoDatabase=function(targetDb,sourceDb){
+  if(!targetDb)throw new Error('Database tujuan pemulihan tidak tersedia.');
+  const hasQueue=database=>rowsFromDb(database,"SELECT 1 AS yes FROM sqlite_master WHERE type='table' AND name='_v95_change_queue'").length>0;
+  const readQueue=database=>hasQueue(database)
+    ?rowsFromDb(database,"SELECT table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue")
+    :[];
+  const backupPending=readQueue(targetDb);
+  const currentPending=sourceDb?readQueue(sourceDb):[];
+  const combined=new Map();
+  const keyOf=item=>String(item.table_name)+'\\u0000'+String(item.pk_json);
+  const addQueueItem=(item,source)=>{
+    const table=String(item.table_name||'');
+    const meta=V95_TABLES[table];
+    if(!meta)throw new Error('Antrean backup memuat tabel yang tidak dikenal: '+(table||'(kosong)')+'. Gunakan backup dari versi CustomerStudio yang kompatibel.');
+    if(!['U','D'].includes(String(item.op)))throw new Error('Operasi antrean backup tidak valid pada tabel '+table+'.');
+    let pkValue;
+    try{pkValue=JSON.parse(String(item.pk_json));}catch(_){throw new Error('Primary key antrean backup tidak valid pada tabel '+table+'.');}
+    if(pkValue===null||pkValue===undefined)throw new Error('Primary key antrean backup kosong pada tabel '+table+'.');
+    const normalized={table_name:table,pk_json:String(item.pk_json),op:String(item.op),revision:Math.max(1,Number(item.revision)||1),pkValue};
+    const key=keyOf(normalized);
+    const existing=combined.get(key);
+    // The active browser's pending revision is newer than the revision in an
+    // older backup. It wins for the same table/primary key.
+    if(!existing||source==='current')combined.set(key,normalized);
+  };
+  for(const item of backupPending)addQueueItem(item,'backup');
+  for(const item of currentPending)addQueueItem(item,'current');
+
+  const currentByTable=new Map();
+  for(const item of currentPending){
+    if(!currentByTable.has(item.table_name))currentByTable.set(item.table_name,[]);
+    currentByTable.get(item.table_name).push(item);
+  }
+  const quoteName=name=>'"'+String(name).replace(/"/g,'""')+'"';
+  let copiedUpserts=0,appliedDeletes=0,missingCurrentRows=0;
+  targetDb.run('BEGIN');
+  try{
+    for(const [table,items] of currentByTable){
+      const meta=V95_TABLES[table],pk=meta.pk;
+      const targetTables=new Set(rowsFromDb(targetDb,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>String(x.name)));
+      if(!targetTables.has(table))throw new Error('Tabel '+table+' tidak tersedia pada backup setelah migrasi skema.');
+      const sourceTables=new Set(rowsFromDb(sourceDb,"SELECT name FROM sqlite_master WHERE type='table'").map(x=>String(x.name)));
+      if(!sourceTables.has(table))throw new Error('Tabel '+table+' tidak tersedia pada database aktif.');
+      const deleteKeys=items.filter(x=>String(x.op)==='D').map(x=>JSON.parse(String(x.pk_json)));
+      for(let offset=0;offset<deleteKeys.length;offset+=400){
+        const batch=deleteKeys.slice(offset,offset+400);
+        if(!batch.length)continue;
+        targetDb.run('DELETE FROM '+quoteName(table)+' WHERE '+quoteName(pk)+' IN ('+batch.map(()=>'?').join(',')+')',batch);
+        appliedDeletes+=batch.length;
+      }
+      const updateItems=items.filter(x=>String(x.op)!=='D');
+      const updateKeys=updateItems.map(x=>JSON.parse(String(x.pk_json)));
+      const sourceColumns=new Set(rowsFromDb(sourceDb,'PRAGMA table_info('+quoteName(table)+')').map(x=>String(x.name)));
+      const targetColumns=rowsFromDb(targetDb,'PRAGMA table_info('+quoteName(table)+')').map(x=>String(x.name)).filter(name=>sourceColumns.has(name));
+      if(!targetColumns.includes(pk))throw new Error('Primary key '+pk+' tidak tersedia pada tabel '+table+' di backup.');
+      const write=targetColumns.length
+        ?targetDb.prepare('INSERT OR REPLACE INTO '+quoteName(table)+' ('+targetColumns.map(quoteName).join(',')+') VALUES ('+targetColumns.map(()=>'?').join(',')+')')
+        :null;
+      try{
+        for(let offset=0;offset<updateKeys.length;offset+=300){
+          const batch=updateKeys.slice(offset,offset+300);
+          if(!batch.length)continue;
+          const records=rowsFromDb(sourceDb,'SELECT * FROM '+quoteName(table)+' WHERE '+quoteName(pk)+' IN ('+batch.map(()=>'?').join(',')+')',batch);
+          const found=new Set(records.map(row=>String(row[pk])));
+          const missing=batch.filter(key=>!found.has(String(key)));
+          for(const key of missing){
+            targetDb.run('DELETE FROM '+quoteName(table)+' WHERE '+quoteName(pk)+'=?',[key]);
+            const queueKey=keyOf({table_name:table,pk_json:JSON.stringify(key)});
+            const queued=combined.get(queueKey);
+            if(queued)queued.op='D';
+            missingCurrentRows++;
+          }
+          for(const row of records){
+            write.run(targetColumns.map(column=>row[column]===undefined?null:row[column]));
+            copiedUpserts++;
+          }
+        }
+      }finally{write?.free();}
+    }
+    // Replace the backup's queue with the union of backup-pending and current
+    // pending changes. Keep the backup cursor/meta, and prefer current revisions
+    // for duplicate keys. This avoids losing unsent work from either database.
+    targetDb.run('DELETE FROM _v95_change_queue');
+    const queueInsert=targetDb.prepare('INSERT INTO _v95_change_queue(table_name,pk_json,op,revision) VALUES(?,?,?,?)');
+    try{
+      for(const item of combined.values())queueInsert.run([item.table_name,item.pk_json,item.op,item.revision]);
+    }finally{queueInsert.free();}
+    targetDb.run('COMMIT');
+  }catch(error){
+    try{targetDb.run('ROLLBACK');}catch(_){}
+    throw error;
+  }
+  return {backup_pending:backupPending.length,current_pending:currentPending.length,combined_pending:combined.size,copied_upserts:copiedUpserts,applied_deletes:appliedDeletes,missing_current_rows:missingCurrentRows};
+};
+
 function v95Chunks(arr,size){const out=[];for(let i=0;i<arr.length;i+=size)out.push(arr.slice(i,i+size));return out;}
 async function v95UploadCustomerBatchWithRetry(batch,attempts=3){
   let lastError=null;
@@ -422,6 +532,7 @@ async function v95UploadSyncBatchWithRetry(table,batch,meta,attempts=3,maxSplitD
   await send(batch,0);
 }
 async function v95RunManualSync(){
+  if(window.__v95RestoringBackup){alert('Pemulihan backup sedang berlangsung. Sinkronisasi dapat dilanjutkan setelah pemulihan selesai.');return;}
   const button=document.getElementById('v95SyncNow');
   if(!db){alert('Database lokal belum siap. Tunggu sampai CustomerStudio selesai memuat data.');return;}
   if(!v95Client||!v95Session){alert('Sesi login belum siap. Silakan login kembali.');return;}
@@ -458,6 +569,7 @@ async function v95RunManualSync(){
 window.v95RunManualSync=v95RunManualSync;
 
 async function v95SyncChanges(){
+  if(window.__v95RestoringBackup)throw new Error('Sinkronisasi dijeda sementara selama pemulihan backup.');
   if(!db||!v95Client||!v95Session||!v95CloudReady)return;
   if(v95SyncPromise)return v95SyncPromise;
   let pushCompleted=false;
@@ -565,7 +677,7 @@ persist=async function(){
   if(!db)return;
   if(v95AutoPersistTimer){clearTimeout(v95AutoPersistTimer);v95AutoPersistTimer=null;}
   await v95OriginalPersist();
-  if(v95CloudReady&&!v95Hydrating){
+  if(v95CloudReady&&!v95Hydrating&&!window.__v95RestoringBackup){
     try{await v95SyncChanges();}catch(e){console.warn('Perubahan tetap tersimpan lokal dan masuk antrean cloud:',e.message||e);}
   }
 };
@@ -591,7 +703,7 @@ function v95SetOnlineReady(session, assignmentCount, fromCache){
     :'Data awal diambil dari Turso dan disimpan ke IndexedDB untuk pembukaan berikutnya.';
   v95StartRealtimeSync();
   const open=document.getElementById('openDbBtn');if(open)open.disabled=true;
-  const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=true;
+  const restore=document.getElementById('restoreBtn');if(restore)restore.disabled=!db;
   const about=document.getElementById('dbDetails');
   if(about){
     const tag='<p><b>Sumber utama:</b> Turso Cloud</p><p><b>Cache browser:</b> SQLite WASM / IndexedDB</p>';
@@ -954,6 +1066,7 @@ async function v95BackfillNewModuleTables(){
   return {tables,downloaded,queued,skipped,localOnlyKept};
 }
 async function v95RunBackgroundSync(reason='startup'){
+  if(window.__v95RestoringBackup)return {available:false,applied:0,restore_in_progress:true};
   if(!v95CloudReady||!v95Session||!v95Client||!db)return {available:false,applied:0};
   if(v95DeltaSyncPromise)return v95DeltaSyncPromise;
   v95DeltaSyncPromise=(async()=>{
@@ -1032,6 +1145,7 @@ async function v95RunBackgroundSync(reason='startup'){
   try{return await v95DeltaSyncPromise;}finally{v95DeltaSyncPromise=null;}
 }
 function v95ScheduleBackgroundSync(delay=900,reason='scheduled'){
+  if(window.__v95RestoringBackup)return;
   if(v95BackgroundSyncTimer)clearTimeout(v95BackgroundSyncTimer);
   v95BackgroundSyncTimer=setTimeout(()=>{
     v95BackgroundSyncTimer=null;
