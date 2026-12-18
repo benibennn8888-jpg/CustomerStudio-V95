@@ -2789,13 +2789,27 @@ async function v95SurveyImport(){
       const key=code+'|'+date;out.set(key,{owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:code,survey_date:date,survey_source:'Import web pusat',notes:'Diimpor dari hasil tarikan web pusat',source_file:v95SurveyImportName,updated_at:new Date().toISOString()});
     }
     const records=[...out.values()];if(!records.length)throw new Error(`Tidak ada baris valid. Kosong: ${empty}; tanggal invalid: ${invalid}; kode tidak ditemukan: ${notFound}.`);
-    // Endpoint database gateway accepts at most 100 row objects per request.
-    // Keep each upsert payload within that hard limit; update progress after every batch.
+    // Worker/database gateway accepts at most 100 row objects per request.
+    // Retry transient network/Worker failures; an upsert retry is safe even when
+    // the previous response was lost after the database committed the batch.
     const batchSize=100;let saved=0;
     for(let i=0;i<records.length;i+=batchSize){
       const batch=records.slice(i,i+batchSize);
-      const {error}=await v95Client.from('customer_survey_history').upsert(batch,{onConflict:'owner_id,customer_code,survey_date'});
-      if(error)throw new Error(`Import berhenti setelah ${saved.toLocaleString('id-ID')} dari ${records.length.toLocaleString('id-ID')} record tersimpan (batch ${Math.floor(i/batchSize)+1}): ${error.message}`);
+      const batchNo=Math.floor(i/batchSize)+1;
+      let batchError=null;
+      for(let attempt=0;attempt<=4;attempt++){
+        const result=await v95Client.from('customer_survey_history').upsert(batch,{onConflict:'owner_id,customer_code,survey_date'});
+        batchError=result.error||null;
+        if(!batchError)break;
+        const statusCode=Number(batchError.status||0);
+        const retryable=statusCode===0||statusCode===408||statusCode===425||statusCode===429||statusCode>=500
+          ||/failed to fetch|load failed|networkerror|timeout|temporar/i.test(String(batchError.message||''));
+        if(!retryable||attempt===4)break;
+        const waitMs=Math.min(12000,1000*Math.pow(2,attempt));
+        if(status)status.textContent=`Koneksi batch ${batchNo} terputus. Mencoba ulang ${attempt+1}/4 dalam ${Math.ceil(waitMs/1000)} detik… (tersimpan ${saved.toLocaleString('id-ID')} / ${records.length.toLocaleString('id-ID')})`;
+        await new Promise(resolve=>setTimeout(resolve,waitMs));
+      }
+      if(batchError)throw new Error(`Import berhenti setelah ${saved.toLocaleString('id-ID')} dari ${records.length.toLocaleString('id-ID')} record tersimpan (batch ${batchNo}, setelah percobaan ulang): ${batchError.message}`);
       saved+=batch.length;
       if(status)status.textContent=`Menyimpan ${saved.toLocaleString('id-ID')} / ${records.length.toLocaleString('id-ID')} tanggal survey…`;
     }
