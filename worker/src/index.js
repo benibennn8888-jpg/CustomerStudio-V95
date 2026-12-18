@@ -966,6 +966,141 @@ async function listUsers(ctx) {
     is_active:row.is_active === 1 || row.is_active === true
   }));
 }
+export function buildHyperdriveAnalyticsQuery(accountId, configId, start, end) {
+  const account = String(accountId || "").trim();
+  const config = String(configId || "").trim();
+  const from = String(start || "").trim();
+  const to = String(end || "").trim();
+  if (!account || !config || !from || !to) throw new Error("Account ID, Hyperdrive Config ID, dan rentang waktu wajib diisi.");
+  const gql = value => JSON.stringify(value);
+  const filter = `configId: ${gql(config)}, datetime_geq: ${gql(from)}, datetime_leq: ${gql(to)}`;
+  return `query CustomerStudioHyperdriveMetrics {
+    viewer {
+      accounts(filter: { accountTag: ${gql(account)} }) {
+        queryEvents: hyperdriveQueriesAdaptiveGroups(limit: 10000, filter: { ${filter} }) {
+          count
+          dimensions { cacheStatus eventStatus }
+        }
+        queryLatencies: hyperdriveQueriesAdaptiveGroups(limit: 10000, filter: { ${filter}, eventStatus: "complete" }) {
+          count
+          avg { queryLatency connectionLatency }
+        }
+        poolMetrics: hyperdrivePoolSizesAdaptiveGroups(limit: 10000, filter: { ${filter} }) {
+          avg { currentPoolSize availablePoolSlots waitingClients }
+          max { maxPoolSize currentPoolSize waitingClients }
+          dimensions { coloCode }
+        }
+      }
+    }
+  }`;
+}
+
+export function summarizeHyperdriveAnalytics(accountData) {
+  const queryEvents = Array.isArray(accountData?.queryEvents) ? accountData.queryEvents : [];
+  const latencyGroups = Array.isArray(accountData?.queryLatencies) ? accountData.queryLatencies : [];
+  const poolGroups = Array.isArray(accountData?.poolMetrics) ? accountData.poolMetrics : [];
+  const byCache = {};
+  const byStatus = {};
+  let totalQueries = 0;
+  for (const group of queryEvents) {
+    const count = Math.max(0,Number(group?.count || 0));
+    totalQueries += count;
+    const cache = String(group?.dimensions?.cacheStatus || "unknown").toLowerCase();
+    const status = String(group?.dimensions?.eventStatus || "unknown").toLowerCase();
+    byCache[cache] = (byCache[cache] || 0) + count;
+    byStatus[status] = (byStatus[status] || 0) + count;
+  }
+  const weightedAverage = field => {
+    let weight = 0, total = 0;
+    for (const group of latencyGroups) {
+      const value = Number(group?.avg?.[field]);
+      const count = Math.max(0,Number(group?.count || 0));
+      if (Number.isFinite(value) && count > 0) {total += value * count;weight += count;}
+    }
+    return weight ? total / weight : null;
+  };
+  const averagePool = field => {
+    const values = poolGroups.map(group=>Number(group?.avg?.[field])).filter(Number.isFinite);
+    return values.length ? values.reduce((sum,value)=>sum+value,0)/values.length : null;
+  };
+  const maximumPool = field => {
+    const values = poolGroups.map(group=>Number(group?.max?.[field])).filter(Number.isFinite);
+    return values.length ? Math.max(...values) : null;
+  };
+  return {
+    daily_query_count:totalQueries,
+    cache_hit:byCache.hit||0,
+    cache_miss:byCache.miss||0,
+    cache_by_status:byCache,
+    events_by_status:byStatus,
+    avg_query_latency_ms:weightedAverage("queryLatency"),
+    avg_connection_latency_ms:weightedAverage("connectionLatency"),
+    pool:{
+      avg_current_connections:averagePool("currentPoolSize"),
+      avg_available_slots:averagePool("availablePoolSlots"),
+      avg_waiting_clients:averagePool("waitingClients"),
+      max_pool_size:maximumPool("maxPoolSize"),
+      peak_current_connections:maximumPool("currentPoolSize"),
+      peak_waiting_clients:maximumPool("waitingClients"),
+      locations:poolGroups.length
+    }
+  };
+}
+
+async function getHyperdriveAnalytics(env) {
+  const token = String(env.CLOUDFLARE_ANALYTICS_API_TOKEN || "").trim();
+  const accountId = String(env.CLOUDFLARE_ACCOUNT_ID || "").trim();
+  const configId = String(env.HYPERDRIVE_CONFIG_ID || "").trim();
+  if (!token) return {available:false,reason:"Secret CLOUDFLARE_ANALYTICS_API_TOKEN belum dipasang pada Worker."};
+  if (!accountId) return {available:false,reason:"Account ID belum dipasang. Simpan sebagai secret CLOUDFLARE_ACCOUNT_ID."};
+  if (!configId) return {available:false,reason:"HYPERDRIVE_CONFIG_ID belum dikonfigurasi pada Worker."};
+  const now = new Date();
+  const start = new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate())).toISOString();
+  const end = now.toISOString();
+  const query = buildHyperdriveAnalyticsQuery(accountId,configId,start,end);
+  let response;
+  try {
+    response = await fetch("https://api.cloudflare.com/client/v4/graphql",{
+      method:"POST",
+      headers:{
+        Authorization:"Bearer "+token,
+        "Content-Type":"application/json"
+      },
+      body:JSON.stringify({query}),
+      signal:AbortSignal.timeout(12000)
+    });
+  } catch(error) {
+    return {available:false,reason:"Tidak dapat menghubungi Cloudflare Analytics API: "+String(error?.message||error).slice(0,180)};
+  }
+  let payload = {};
+  try {payload = await response.json();} catch(_) {}
+  if (!response.ok) {
+    const message=payload?.errors?.[0]?.message||payload?.messages?.[0]?.message||("HTTP "+response.status);
+    return {available:false,reason:"Cloudflare Analytics API menolak permintaan: "+String(message).slice(0,220),http_status:response.status};
+  }
+  if (Array.isArray(payload.errors) && payload.errors.length) {
+    return {available:false,reason:"GraphQL Analytics: "+String(payload.errors[0]?.message||"Query tidak berhasil.").slice(0,220)};
+  }
+  const accounts=payload?.data?.viewer?.accounts;
+  if (!Array.isArray(accounts) || !accounts.length) {
+    return {available:false,reason:"Cloudflare tidak mengembalikan data untuk Account ID tersebut. Periksa Account ID dan permission Account Analytics:Read."};
+  }
+  const metrics=summarizeHyperdriveAnalytics(accounts[0]);
+  return {
+    available:true,
+    source:"Cloudflare GraphQL Analytics API",
+    sampled_at:now.toISOString(),
+    window_start:start,
+    window_end:end,
+    timezone:"UTC",
+    period:"today_utc",
+    is_estimated:true,
+    daily_reference_limit:100000,
+    daily_reference_label:"Patokan Workers Free; bukan angka billing",
+    ...metrics
+  };
+}
+
 export default {
   async fetch(request, env) {
     const headers = cors(request,env);
@@ -1100,7 +1235,8 @@ export default {
           data_bytes:sum.data_bytes+row.data_bytes,
           index_bytes:sum.index_bytes+row.index_bytes
         }),{estimated_rows:0,data_bytes:0,index_bytes:0});
-        return send({database:"TiDB",connection:"Hyperdrive",sampled_at:new Date().toISOString(),tables,...total,storage_available:statisticsAvailable,storage_estimate:"information_schema statistics; row counts and byte sizes are estimates and may lag TiDB statistics",hyperdrive_usage:{available:false,reason:"Exact daily Hyperdrive query quota is not exposed by the Worker database connection. Connect Cloudflare Analytics API to show account-level usage."}});
+        const hyperdriveUsage=await getHyperdriveAnalytics(env);
+        return send({database:"TiDB",connection:"Hyperdrive",sampled_at:new Date().toISOString(),tables,...total,storage_available:statisticsAvailable,storage_estimate:"information_schema statistics; row counts and byte sizes are estimates and may lag TiDB statistics",hyperdrive_usage:hyperdriveUsage});
       }
       if (path === "/v1/data/customer-data/purge" && request.method === "POST") {
         const result=await purgeCustomerData(ctx);

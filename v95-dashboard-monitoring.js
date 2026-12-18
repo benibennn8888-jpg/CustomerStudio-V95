@@ -28,6 +28,9 @@ function addStyles(){
  #v95Monitoring th,#v95Monitoring td{padding:8px;border-bottom:1px solid var(--line,#e7ebf2);text-align:right;white-space:nowrap}
  #v95Monitoring th:first-child,#v95Monitoring td:first-child{text-align:left}
  #v95Monitoring .vm-muted{color:var(--muted,#718096);font-size:12px}
+ #v95Monitoring .vm-meter{height:7px;border-radius:99px;background:var(--line,#e7ebf2);overflow:hidden;margin:7px 0}
+ #v95Monitoring .vm-meter-fill{height:100%;width:0%;background:#3b82f6;border-radius:99px;transition:width .2s ease}
+ #v95Monitoring .vm-hyperdrive-detail{font-size:11px;color:var(--muted,#718096);line-height:1.5;margin-top:5px;overflow-wrap:anywhere}
  @media(max-width:900px){#v95Monitoring .vm-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
  @media(max-width:480px){#v95Monitoring .vm-grid{grid-template-columns:1fr 1fr}#v95Monitoring .vm-value{font-size:18px}}
  `;
@@ -44,7 +47,7 @@ function mount(){
   <div class="vm-head"><div><h2 style="margin:0">Monitoring Infrastruktur</h2><div class="vm-muted">Ringkasan lokal dan TiDB. Pengambilan statistik cloud hanya saat diminta.</div></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span id="vmUpdated" class="vm-muted">Belum diperbarui</span><button id="vmDrainQueue" type="button" class="secondary">↥ Proses & bersihkan antrean aman</button><button id="vmRefresh" type="button" class="secondary">↻ Refresh monitoring</button></div></div>
   <div class="vm-grid">
    <div class="vm-card"><div class="vm-label">Ukuran TiDB (perkiraan)</div><div class="vm-value" id="vmTidbSize">—</div><div class="vm-note" id="vmTidbRows">Menunggu data TiDB</div></div>
-   <div class="vm-card"><div class="vm-label">Hyperdrive quota</div><div class="vm-value" id="vmHyperdrive">—</div><div class="vm-note" id="vmHyperdriveNote">Pemakaian resmi perlu Cloudflare Analytics API.</div></div>
+   <div class="vm-card"><div class="vm-label">Hyperdrive usage hari ini</div><div class="vm-value" id="vmHyperdrive">Belum tersedia</div><div class="vm-note" id="vmHyperdriveNote">Menunggu konfigurasi Cloudflare Analytics API.</div><div class="vm-meter"><div class="vm-meter-fill" id="vmHyperdriveBar"></div></div><div class="vm-hyperdrive-detail" id="vmHyperdriveMetrics">Query, cache, latency, dan connection pool akan tampil setelah Analytics API tersambung.</div></div>
    <div class="vm-card"><div class="vm-label">Memori JavaScript</div><div class="vm-value" id="vmMemory">—</div><div class="vm-note" id="vmMemoryNote">Tidak semua browser menyediakan pengukuran heap.</div></div>
    <div class="vm-card"><div class="vm-label">Penyimpanan browser</div><div class="vm-value" id="vmStorage">—</div><div class="vm-note" id="vmStorageNote">Estimasi seluruh origin, bukan hanya database.</div></div>
    <div class="vm-card"><div class="vm-label">Antrean sinkronisasi</div><div class="vm-value" id="vmQueue">—</div><div class="vm-note" id="vmQueueNote">Perubahan lokal yang belum terkirim.</div></div>
@@ -54,7 +57,7 @@ function mount(){
   </div>
   <div class="vm-card" style="margin-bottom:10px"><div class="vm-head"><b>Rincian tabel TiDB</b><span class="vm-muted" id="vmTableNote">Statistik ukuran bersifat perkiraan</span></div><div class="vm-tablewrap" id="vmTables"><div class="vm-muted">Klik Refresh monitoring untuk mengambil statistik.</div></div></div>
   <div class="vm-card" style="margin-bottom:10px"><div class="vm-head"><b>Daftar antrean lokal</b><span class="vm-muted">Maksimal 30 kelompok teratas</span></div><div class="vm-tablewrap" id="vmQueueList"><div class="vm-muted">Antrean belum dibaca.</div></div></div>
-  <div class="vm-muted" id="vmFootnote">Catatan: ukuran TiDB memakai statistik metadata jika didukung. Hyperdrive quota harian dan batas kapasitas cluster memerlukan integrasi Cloudflare/TiDB metrics. Monitoring tidak mengunduh isi customer.</div>
+  <div class="vm-muted" id="vmFootnote">Catatan: Hyperdrive Analytics adalah metrik observabilitas/adaptive sampling, bukan angka billing persis. Patokan 100.000 query/hari hanya untuk Workers Free; reset 00.00 UTC (07.00 WIB). Monitoring tidak mengunduh isi customer.</div>
  `;
  metrics.insertAdjacentElement('afterend',panel);
  panel.querySelector('#vmRefresh').addEventListener('click',()=>refresh(true));
@@ -77,8 +80,10 @@ function renderLocal(){
  if(queueList)queueList.innerHTML=local.queue_by_table?.length?'<table><thead><tr><th>Tabel lokal</th><th>Operasi</th><th>Antrean</th></tr></thead><tbody>'+local.queue_by_table.map(row=>'<tr><td>'+esc(row.table_name)+'</td><td>'+(row.operation==='D'?'Hapus':'Tambah/Ubah')+'</td><td>'+fmt(row.total)+'</td></tr>').join('')+'</tbody></table>':'<div class="vm-muted">Tidak ada antrean lokal atau database belum siap.</div>';
  if(document.getElementById('vmLocalDb'))document.getElementById('vmLocalDb').textContent=bytes(local.local_db_bytes);
  if(document.getElementById('vmMode'))document.getElementById('vmMode').textContent='Mode '+(local.mode||'belum siap')+' · '+(local.ready?'SQLite siap':'database lokal belum siap');
- if(document.getElementById('vmHyperdrive'))document.getElementById('vmHyperdrive').textContent='Tidak tersedia';
- if(document.getElementById('vmHyperdriveNote'))document.getElementById('vmHyperdriveNote').textContent='Butuh Cloudflare Analytics API; tidak menebak angka kuota.';
+ if(document.getElementById('vmHyperdrive'))document.getElementById('vmHyperdrive').textContent='Belum diperbarui';
+ if(document.getElementById('vmHyperdriveNote'))document.getElementById('vmHyperdriveNote').textContent='Klik Refresh monitoring untuk mengambil statistik Cloudflare.';
+ if(document.getElementById('vmHyperdriveBar'))document.getElementById('vmHyperdriveBar').style.width='0%';
+ if(document.getElementById('vmHyperdriveMetrics'))document.getElementById('vmHyperdriveMetrics').textContent='Menunggu data query, cache, latency, dan connection pool.';
  if(navigator.storage?.estimate){
   navigator.storage.estimate().then(est=>{
    const el=document.getElementById('vmStorage'),n=document.getElementById('vmStorageNote');
@@ -87,12 +92,45 @@ function renderLocal(){
   }).catch(()=>{});
  }else if(document.getElementById('vmStorage'))document.getElementById('vmStorage').textContent='Tidak tersedia';
 }
+function renderHyperdriveUsage(usage){
+ const value=document.getElementById('vmHyperdrive');
+ const note=document.getElementById('vmHyperdriveNote');
+ const bar=document.getElementById('vmHyperdriveBar');
+ const detail=document.getElementById('vmHyperdriveMetrics');
+ if(!usage?.available){
+  if(value)value.textContent='Tidak tersedia';
+  if(note)note.textContent=usage?.reason||'Cloudflare Analytics API belum terhubung.';
+  if(bar)bar.style.width='0%';
+  if(detail)detail.textContent='Periksa token API, Account ID, dan izin Account Analytics:Read pada Worker.';
+  return;
+ }
+ const count=Math.max(0,Number(usage.daily_query_count||0));
+ const limit=Math.max(1,Number(usage.daily_reference_limit||100000));
+ const percent=Math.min(100,count/limit*100);
+ const hit=Math.max(0,Number(usage.cache_hit||0));
+ const miss=Math.max(0,Number(usage.cache_miss||0));
+ const totalCache=hit+miss;
+ const hitRate=totalCache?hit/totalCache*100:null;
+ const ms=n=>n===null||n===undefined||!Number.isFinite(Number(n))?'—':Number(n).toLocaleString('id-ID',{maximumFractionDigits:1})+' ms';
+ const pool=usage.pool||{};
+ const poolAvg=n=>n===null||n===undefined||!Number.isFinite(Number(n))?'—':Number(n).toLocaleString('id-ID',{maximumFractionDigits:1});
+ if(value)value.textContent=fmt(count)+' / '+fmt(limit);
+ if(note)note.textContent=percent.toLocaleString('id-ID',{maximumFractionDigits:1})+'% dari patokan Workers Free · estimasi query hari ini (UTC), reset 07.00 WIB';
+ if(bar)bar.style.width=percent+'%';
+ if(bar)bar.style.background=percent>=85?'#dc2626':percent>=70?'#d97706':'#3b82f6';
+ if(detail)detail.textContent=
+  'Cache hit '+fmt(hit)+' · miss '+fmt(miss)+(hitRate===null?'':' · hit rate '+hitRate.toLocaleString('id-ID',{maximumFractionDigits:1})+'%')+
+  ' | Query '+ms(usage.avg_query_latency_ms)+' · koneksi '+ms(usage.avg_connection_latency_ms)+
+  ' | Pool avg '+poolAvg(pool.avg_current_connections)+' / '+poolAvg(pool.max_pool_size)+
+  ' · menunggu '+poolAvg(pool.avg_waiting_clients)+' · '+fmt(pool.locations||0)+' lokasi';
+}
 async function refresh(manual){
  const button=document.getElementById('vmRefresh');if(button){button.disabled=true;button.textContent='Memuat…';}
  renderLocal();
  try{
   if(typeof window.v95RequestMonitoringSummary!=='function')throw new Error('Worker monitoring belum tersedia. Perlu deploy Worker dan aplikasi.');
   const data=await window.v95RequestMonitoringSummary();
+  renderHyperdriveUsage(data.hyperdrive_usage);
   const total=Number(data.data_bytes||0)+Number(data.index_bytes||0);
   document.getElementById('vmTidbSize').textContent=data.storage_available?bytes(total):'Tidak tersedia';
   document.getElementById('vmTidbRows').textContent=data.storage_available?fmt(data.estimated_rows)+' estimasi baris · data '+bytes(data.data_bytes)+' · index '+bytes(data.index_bytes):'Metadata tabel terbaca, tetapi ukuran/row estimate tidak didukung oleh endpoint TiDB ini.';
