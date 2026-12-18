@@ -353,10 +353,23 @@ async function readRows(ctx, table, body) {
   // The initial Assignments snapshot must not trigger a distributed ORDER BY
   // sort in TiDB. It is paged by assignment_id using the primary-key index.
   // Other tables retain their requested ordering behavior.
-  const order = table === "assignments" ? [] : (Array.isArray(body.order) ? body.order : []).map(item => {
-    if (!columns.includes(String(item.column))) throw new Error("Kolom pengurutan tidak valid.");
-    return quote(item.column) + (String(item.direction).toLowerCase() === "desc" ? " DESC" : " ASC");
-  });
+  const pk = TABLES[table]?.[0] || (isAccessTable ? "created_at" : "id");
+  const requestedOrder = Array.isArray(body.order) ? body.order : [];
+  // Assignment snapshots use a keyset cursor on assignment_id. Honor only the
+  // exact ascending primary-key order for this table; it is an index range scan,
+  // not an arbitrary business-field sort. Keep no-sort behavior for other queries.
+  let order = [];
+  if (table === "assignments") {
+    const isPrimaryKeyCursor = requestedOrder.length === 1 &&
+      String(requestedOrder[0].column) === pk &&
+      String(requestedOrder[0].direction).toLowerCase() !== "desc";
+    if (isPrimaryKeyCursor) order = [quote(pk) + " ASC"];
+  } else {
+    order = requestedOrder.map(item => {
+      if (!columns.includes(String(item.column))) throw new Error("Kolom pengurutan tidak valid.");
+      return quote(item.column) + (String(item.direction).toLowerCase() === "desc" ? " DESC" : " ASC");
+    });
+  }
   const limit = Math.max(1, Math.min(MAX_LIMIT, Number(body.limit || 100)));
   const offset = Math.max(0, Math.min(1000000, Number(body.offset || 0)));
   let count = null;
@@ -368,14 +381,8 @@ async function readRows(ctx, table, body) {
     count = Number(countResult.rows[0]?.n || 0);
   }
   if (body.head === true) return {data:[], count};
-  const pk = TABLES[table]?.[0] || (isAccessTable ? "created_at" : "id");
-  // Assignments snapshot intentionally omits ORDER BY to avoid TiDB's
-  // distributed sort memory quota. The caller advances with a primary-key
-  // range filter (assignment_id > lastKey), allowing the optimizer to use
-  // the key range without an explicit sort or dialect-specific index hint.
-  const assignmentSnapshot = table === "assignments";
-  const effectiveOrder = order.length ? " ORDER BY " + order.join(",") :
-    (assignmentSnapshot ? "" : " ORDER BY " + quote(pk));
+  // Only an assignments query that did not request the PK cursor order remains unordered.
+  const assignmentSnapshot = table === "assignments" && order.length === 0;
   const sql = "SELECT " + selected.map(quote).join(",") + " FROM " + quote(table) +
     " WHERE " + filter.where + effectiveOrder + " LIMIT ? OFFSET ?";
   const result = await ctx.db.execute({sql:sql,args:[...filter.args,limit,offset]});
