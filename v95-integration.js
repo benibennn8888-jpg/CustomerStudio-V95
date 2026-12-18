@@ -1395,7 +1395,12 @@ async function v95RefreshCloudDatabase(){
       'Assignment '+master.final.assignments.toLocaleString('id-ID')
     ];
     const repaired=master.repaired.filter(x=>x.changed);
-    const suffix=repaired.length?' · snapshot dilengkapi: '+repaired.map(x=>x.table+' '+x.loaded.toLocaleString('id-ID')+' baris').join(', '):' · jumlah master sudah sesuai';
+    const localAhead=master.repaired.filter(x=>x.localAhead);
+    const suffix=repaired.length
+      ?' · snapshot dilengkapi: '+repaired.map(x=>x.table+' '+x.loaded.toLocaleString('id-ID')+' baris').join(', ')
+      :localAhead.length
+        ?' · '+localAhead.map(x=>x.table+' lokal lebih banyak daripada TiDB; baris lokal tidak dihapus otomatis').join(', ')
+        :' · jumlah master sudah sesuai';
     if(master.repaired.some(x=>x.preserved>0))details.push('Perubahan lokal tertunda '+master.repaired.reduce((sum,x)=>sum+x.preserved,0).toLocaleString('id-ID')+' baris dipertahankan');
     const deltaNote=delta.applied?' · '+delta.applied.toLocaleString('id-ID')+' perubahan delta diterapkan':'';
     toast('Pemeriksaan selesai: '+details.join(' · ')+suffix+deltaNote);
