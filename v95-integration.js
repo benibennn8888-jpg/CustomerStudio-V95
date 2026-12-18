@@ -2789,9 +2789,9 @@ async function v95SurveyImport(){
       const key=code+'|'+date;out.set(key,{owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:code,survey_date:date,survey_source:'Import web pusat',notes:'Diimpor dari hasil tarikan web pusat',source_file:v95SurveyImportName,updated_at:new Date().toISOString()});
     }
     const records=[...out.values()];if(!records.length)throw new Error(`Tidak ada baris valid. Kosong: ${empty}; tanggal invalid: ${invalid}; kode tidak ditemukan: ${notFound}.`);
-    // Larger REST upsert batches reduce round trips (2,716 rows: 28 calls at 100 vs 6 at 500).
-    // Keep batches moderate to avoid oversized request bodies and preserve resumable progress.
-    const batchSize=500;let saved=0;
+    // Endpoint database gateway accepts at most 100 row objects per request.
+    // Keep each upsert payload within that hard limit; update progress after every batch.
+    const batchSize=100;let saved=0;
     for(let i=0;i<records.length;i+=batchSize){
       const batch=records.slice(i,i+batchSize);
       const {error}=await v95Client.from('customer_survey_history').upsert(batch,{onConflict:'owner_id,customer_code,survey_date'});
