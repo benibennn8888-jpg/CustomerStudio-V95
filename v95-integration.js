@@ -387,6 +387,40 @@ async function v95UploadCustomerBatchWithRetry(batch,attempts=3){
   }
   throw new Error('customers upsert gagal setelah '+attempts+' percobaan: '+(lastError?.message||String(lastError||'unknown error')));
 }
+
+function v95IsTransientSyncUploadError(error){
+  const status=Number(error?.status||0);
+  const message=String(error?.message||error||'');
+  return status===0||status===408||status===425||status===429||status===500||status===502||status===503||status===504||
+    /failed to fetch|load failed|networkerror|timeout|timed out|connection reset|connection terminated|server closed the connection|temporarily unavailable|upstream.*(error|timeout)|worker.*(error|timeout)/i.test(message);
+}
+async function v95UploadSyncBatchWithRetry(table,batch,meta,attempts=3,maxSplitDepth=2){
+  const send=async(rowsToSend,depth)=>{
+    let lastError=null;
+    for(let attempt=1;attempt<=attempts;attempt++){
+      const result=await v95Client.from(table).upsert(rowsToSend,{onConflict:meta.pk});
+      if(!result.error)return;
+      lastError=result.error;
+      if(!v95IsTransientSyncUploadError(lastError)||attempt===attempts)break;
+      const waitMs=400*Math.pow(2,attempt-1);
+      console.warn('CustomerStudio: retry upsert',table,'batch',rowsToSend.length,attempt,'/',attempts,'status',lastError.status||0,'after',waitMs,'ms');
+      await new Promise(resolve=>setTimeout(resolve,waitMs));
+    }
+    // A lost response or oversized/slow request can leave the remote outcome
+    // uncertain. Upsert by the stable primary key is idempotent, so split the
+    // exact same rows and retry smaller requests; do not acknowledge the parent
+    // batch until every child request has returned success.
+    if(v95IsTransientSyncUploadError(lastError)&&rowsToSend.length>1&&depth<maxSplitDepth){
+      const middle=Math.ceil(rowsToSend.length/2);
+      console.warn('CustomerStudio: split failed sync batch',table,rowsToSend.length,'into',middle,'and',rowsToSend.length-middle);
+      await send(rowsToSend.slice(0,middle),depth+1);
+      await send(rowsToSend.slice(middle),depth+1);
+      return;
+    }
+    throw new Error(table+' upsert gagal setelah '+attempts+' percobaan pada batch '+rowsToSend.length+' baris'+(depth?' (pecahan '+depth+')':'')+': '+(lastError?.message||String(lastError||'unknown error')));
+  };
+  await send(batch,0);
+}
 async function v95RunManualSync(){
   const button=document.getElementById('v95SyncNow');
   if(!db){alert('Database lokal belum siap. Tunggu sampai CustomerStudio selesai memuat data.');return;}
@@ -480,13 +514,15 @@ async function v95SyncChanges(){
             await acknowledge(updateItems.filter(x=>vanished.includes(pkOf(x))));
           }
           const payload=records.map(r=>({...r,owner_id:(v95AccessProfile?.owner_id||v95Session.user.id)}));
-          const uploadBatchSize=table==='customers'?50:100;
+          // Assignment payloads contain many columns and the Worker performs
+          // tenant checks plus row writes before acknowledging the request.
+          // Keep each request bounded; fall back to smaller idempotent pieces
+          // after transient fetch/Worker failures. Customers retain their tuned
+          // batch of 50; other tables keep the existing 100-row limit.
+          const uploadBatchSize=table==='customers'?50:table==='assignments'?25:100;
           for(const batch of v95Chunks(payload,uploadBatchSize)){
             if(table==='customers')await v95UploadCustomerBatchWithRetry(batch,3);
-            else{
-              const {error}=await v95Client.from(table).upsert(batch,{onConflict:meta.pk});
-              if(error)throw new Error(`${table} upsert: ${error.message}`);
-            }
+            else await v95UploadSyncBatchWithRetry(table,batch,meta,3,2);
             const successfulKeys=new Set(batch.map(r=>String(r[meta.pk])));
             await acknowledge(updateItems.filter(x=>successfulKeys.has(pkOf(x))));
           }
