@@ -383,6 +383,8 @@ async function readRows(ctx, table, body) {
   if (body.head === true) return {data:[], count};
   // Only an assignments query that did not request the PK cursor order remains unordered.
   const assignmentSnapshot = table === "assignments" && order.length === 0;
+  const effectiveOrder = order.length ? " ORDER BY " + order.join(",") :
+    (assignmentSnapshot ? "" : " ORDER BY " + quote(pk));
   const sql = "SELECT " + selected.map(quote).join(",") + " FROM " + quote(table) +
     " WHERE " + filter.where + effectiveOrder + " LIMIT ? OFFSET ?";
   const result = await ctx.db.execute({sql:sql,args:[...filter.args,limit,offset]});
