@@ -230,10 +230,10 @@ async function v95LoadRemoteTable(nextDb, table, index, total){
       // Use the primary key as a stable cursor. OFFSET pagination makes SQLite
       // revisit all preceding rows on every page and can multiply Rows Read.
       if(lastKey!==null)query=query.gt(meta.pk,lastKey);
-      // Assignments are read through the Worker primary-key index scan without
-      // ORDER BY to avoid TiDB distributed sort memory-limit failures.
-      // Other tables retain explicit primary-key ordering for deterministic pages.
-      if(table!=='assignments')query=query.order(meta.pk,{ascending:true});
+      // Keyset pagination is only complete when every page has a stable order.
+      // assignment_id is the table primary key, so ascending order can use its
+      // primary-key range scan instead of sorting by a non-indexed business field.
+      query=query.order(meta.pk,{ascending:true});
       const {data,error}=await query.range(0,4999);
       if(error){
         // The Worker deliberately denies tables outside this user's module grants.
@@ -432,8 +432,16 @@ async function v95SyncChanges(){
     if(!snapshot.length){v95SetCloudStatus('Turso Online · semua perubahan lokal sudah tersinkron',true);return;}
     v95SetCloudStatus(`Mengirim ${snapshot.length.toLocaleString('id-ID')} perubahan…`,false);
     const pkOf=item=>String(JSON.parse(item.pk_json));
-    // Remove only queue revisions whose corresponding remote operation returned success.
-    // Local customer/assignment rows are never deleted by this acknowledgement.
+    let queueProgressDirty=false,acknowledgedItems=0;
+    // Queue revisions are acknowledged in SQLite after each successful cloud
+    // batch, but the full WASM database is exported to IndexedDB only once at
+    // the end (or on failure). Exporting a 100+ MB database for every tiny
+    // customer batch made large queues effectively stall.
+    const persistQueueProgress=async()=>{
+      if(!queueProgressDirty)return;
+      await v95OriginalPersist();
+      queueProgressDirty=false;
+    };
     const acknowledge=async(items)=>{
       if(!items.length)return;
       db.run('BEGIN');
@@ -441,9 +449,9 @@ async function v95SyncChanges(){
         for(const item of items)db.run('DELETE FROM _v95_change_queue WHERE id=? AND revision=?',[item.id,item.revision]);
         db.run('COMMIT');
       }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
-      await v95OriginalPersist();
-      const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
-      v95SetCloudStatus(`Tersinkron · ${(snapshot.length-remaining).toLocaleString('id-ID')} dari ${snapshot.length.toLocaleString('id-ID')} perubahan · sisa ${remaining.toLocaleString('id-ID')}`,remaining===0);
+      queueProgressDirty=true;
+      acknowledgedItems+=items.length;
+      v95SetCloudStatus(`Batch tersinkron · ${acknowledgedItems.toLocaleString('id-ID')} revisi diproses dari ${snapshot.length.toLocaleString('id-ID')} · antrean tersimpan aman`,false);
     };
     try{
       const groups=new Map();
@@ -472,7 +480,7 @@ async function v95SyncChanges(){
             await acknowledge(updateItems.filter(x=>vanished.includes(pkOf(x))));
           }
           const payload=records.map(r=>({...r,owner_id:(v95AccessProfile?.owner_id||v95Session.user.id)}));
-          const uploadBatchSize=table==='customers'?5:100;
+          const uploadBatchSize=table==='customers'?50:100;
           for(const batch of v95Chunks(payload,uploadBatchSize)){
             if(table==='customers')await v95UploadCustomerBatchWithRetry(batch,3);
             else{
@@ -484,11 +492,16 @@ async function v95SyncChanges(){
           }
         }
       }
+      await persistQueueProgress();
       const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
       if(remaining)throw new Error(remaining.toLocaleString('id-ID')+' perubahan masih menunggu sinkronisasi.');
       pushCompleted=true;
       v95SetCloudStatus('Turso Online · semua perubahan lokal sudah tersinkron',true);
     }catch(e){
+      // Save acknowledged progress once if a later batch fails. If persistence
+      // itself fails, cloud upserts/deletes are idempotent and the old queue
+      // snapshot remains available for a safe retry on the next run.
+      try{await persistQueueProgress();}catch(persistError){console.error('Simpan progres antrean:',persistError.message||persistError);}
       // Successful batches stay acknowledged; failed and not-yet-sent revisions remain queued.
       v95SetCloudStatus('Belum tersinkron · '+(e.message||String(e)),false);
       console.error('V95 cloud sync failed:',e);
@@ -909,9 +922,10 @@ async function v95RunBackgroundSync(reason='startup'){
   if(v95DeltaSyncPromise)return v95DeltaSyncPromise;
   v95DeltaSyncPromise=(async()=>{
     try{
-      // Push offline/local edits first. The server changelog records the upserts;
-      // the pull that follows advances the local cursor without a full download.
-      await v95SyncChanges();
+      // A manual "Periksa update" is a pull/check operation. Do not let a
+      // large outbound local queue block it; the separate Sinkronkan button owns
+      // uploads. Automatic/background cycles still push before pulling.
+      if(reason!=='manual')await v95SyncChanges();
       let cursor=v95GetLocalCloudCursor();
       if(cursor===null){
         cursor=await v95ReadCloudHighWater();
@@ -1266,15 +1280,120 @@ async function v95BootSession(session){
     throw e;
   }
 }
+async function v95CountRemoteRows(table){
+  const meta=V95_TABLES[table];
+  const {count,error}=await v95Client.from(table).select(meta.pk,{count:'exact',head:true});
+  if(error)throw new Error('Menghitung '+table+' di TiDB: '+error.message);
+  if(count===null||count===undefined)throw new Error('TiDB tidak mengembalikan jumlah baris '+table+'.');
+  return Number(count)||0;
+}
+async function v95ReconcileMasterTable(table,remoteCount){
+  const meta=V95_TABLES[table];
+  const localBefore=Number(rows('SELECT COUNT(*) AS n FROM "'+table+'"')[0]?.n||0);
+  if(localBefore===remoteCount)return {table,remote:remoteCount,before:localBefore,after:localBefore,loaded:0,preserved:0,changed:false};
+  const columns=rows('PRAGMA table_info("'+table+'")').map(x=>String(x.name));
+  const statement=db.prepare('INSERT OR REPLACE INTO "'+table+'" ('+columns.map(c=>'"'+c.replace(/"/g,'""')+'"').join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')');
+  let lastKey=null,loaded=0,merged=0,preserved=0;
+  try{
+    for(;;){
+      let query=v95Client.from(table).select(columns.join(','));
+      if(lastKey!==null)query=query.gt(meta.pk,lastKey);
+      // Both master tables use a primary-key cursor and explicit ascending order.
+      query=query.order(meta.pk,{ascending:true});
+      const {data,error}=await query.range(0,4999);
+      if(error)throw new Error('Mengunduh '+table+' dari TiDB: '+error.message);
+      if(!data||!data.length)break;
+      // Never replace a row with a cloud copy while this device has a pending
+      // local upsert/delete for that same primary key.
+      const pending=new Set(rows('SELECT pk_json FROM _v95_change_queue WHERE table_name=?',[table]).map(x=>String(x.pk_json)));
+      const appliedKeys=[];
+      db.run('BEGIN');
+      try{
+        for(const row of data){
+          const key=row[meta.pk];
+          if(key===null||key===undefined)throw new Error(table+': primary key kosong dalam snapshot TiDB.');
+          const keyJson=JSON.stringify(key);
+          if(pending.has(keyJson)){preserved++;continue;}
+          statement.run(columns.map(c=>row[c]===undefined?null:row[c]));
+          appliedKeys.push(keyJson);
+          merged++;
+        }
+        // INSERT OR REPLACE fires the local change-queue triggers. Remove only
+        // the synthetic revision=1 entries created by this cloud snapshot.
+        // Existing pending revisions were skipped and are never acknowledged.
+        for(const keyBatch of v95Chunks(appliedKeys,100)){
+          db.run("DELETE FROM _v95_change_queue WHERE table_name=? AND revision=1 AND pk_json IN ("+keyBatch.map(()=>'?').join(',')+")",[table,...keyBatch]);
+        }
+        db.run('COMMIT');
+      }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
+      loaded+=data.length;
+      lastKey=data[data.length-1]?.[meta.pk];
+      if(lastKey===null||lastKey===undefined)throw new Error(table+': cursor primary key tidak tersedia.');
+      const runtime=document.getElementById('runtimeStatus');
+      if(runtime)runtime.textContent='Melengkapi '+table+' dari TiDB: '+loaded.toLocaleString('id-ID')+' / '+remoteCount.toLocaleString('id-ID')+' baris…';
+      await new Promise(resolve=>setTimeout(resolve,0));
+      if(data.length<5000)break;
+    }
+  }finally{statement.free();}
+  if(loaded!==remoteCount){
+    throw new Error('Snapshot '+table+' belum konsisten: TiDB melaporkan '+remoteCount.toLocaleString('id-ID')+' baris, tetapi terbaca '+loaded.toLocaleString('id-ID')+'. Data yang sudah diterima dipertahankan; periksa update dapat diulang.');
+  }
+  const remoteAfter=await v95CountRemoteRows(table);
+  if(remoteAfter!==loaded){
+    throw new Error('Data '+table+' berubah saat snapshot berjalan. Terbaca '+loaded.toLocaleString('id-ID')+' baris; jumlah terbaru TiDB '+remoteAfter.toLocaleString('id-ID')+'. Ulangi Periksa update.');
+  }
+  const localAfter=Number(rows('SELECT COUNT(*) AS n FROM "'+table+'"')[0]?.n||0);
+  return {table,remote:remoteCount,before:localBefore,after:localAfter,loaded,preserved,changed:true};
+}
+async function v95ReconcileMasterSnapshots(){
+  // Capture the cloud change-log high-water mark before reading the full
+  // snapshot. Changes made while pages are downloading are pulled afterward.
+  let snapshotCursor=null;
+  try{snapshotCursor=await v95ReadCloudHighWater();}catch(error){console.warn('High-water snapshot master tidak tersedia:',error.message||error);}
+  const tables=['customers','assignments'];
+  const counts={};
+  for(const table of tables){
+    counts[table]={remote:await v95CountRemoteRows(table),local:Number(rows('SELECT COUNT(*) AS n FROM "'+table+'"')[0]?.n||0)};
+  }
+  const repaired=[];
+  for(const table of tables){
+    if(counts[table].remote!==counts[table].local){
+      repaired.push(await v95ReconcileMasterTable(table,counts[table].remote));
+    }
+  }
+  // Apply changes that landed during the paged snapshot without replacing
+  // rows that were edited locally while the reconciliation was running.
+  if(snapshotCursor!==null){
+    try{
+      const delta=await v95PullCloudChanges(snapshotCursor);
+      if(delta.applied)await v95OriginalPersist();
+    }catch(error){console.warn('Delta setelah snapshot master tertunda:',error.message||error); }
+  }
+  await v95OriginalPersist();
+  const final={};
+  for(const table of tables){
+    final[table]=Number(rows('SELECT COUNT(*) AS n FROM "'+table+'"')[0]?.n||0);
+  }
+  return {checked:true,initial:counts,final,repaired};
+}
 async function v95RefreshCloudDatabase(){
   if(!v95CloudReady||!v95Session||!v95Client||!db)throw new Error('Database belum siap. Login kembali.');
   const button=document.getElementById('v95RefreshData');
-  if(button){button.disabled=true;button.textContent='Menghubungi Turso…';}
-  v95SetCloudStatus('Menghubungi Turso untuk memeriksa perubahan…',false);
+  if(button){button.disabled=true;button.textContent='Menghubungi TiDB…';}
+  v95SetCloudStatus('Memeriksa perubahan dan kelengkapan master Customer/Assignment di TiDB…',false);
   try{
-    const result=await v95RunBackgroundSync('manual');
-    if(!result.available)throw new Error('Log perubahan Turso belum tersedia atau tidak dapat dibaca oleh Worker.');
-    toast(result.applied?`${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan.`:'Data sudah terbaru. Tidak perlu mengunduh ulang assignments.');
+    const delta=await v95RunBackgroundSync('manual');
+    const master=await v95ReconcileMasterSnapshots();
+    const details=[
+      'Customer '+master.final.customers.toLocaleString('id-ID'),
+      'Assignment '+master.final.assignments.toLocaleString('id-ID')
+    ];
+    const repaired=master.repaired.filter(x=>x.changed);
+    const suffix=repaired.length?' · snapshot dilengkapi: '+repaired.map(x=>x.table+' '+x.loaded.toLocaleString('id-ID')+' baris').join(', '):' · jumlah master sudah sesuai';
+    if(master.repaired.some(x=>x.preserved>0))details.push('Perubahan lokal tertunda '+master.repaired.reduce((sum,x)=>sum+x.preserved,0).toLocaleString('id-ID')+' baris dipertahankan');
+    const deltaNote=delta.applied?' · '+delta.applied.toLocaleString('id-ID')+' perubahan delta diterapkan':'';
+    toast('Pemeriksaan selesai: '+details.join(' · ')+suffix+deltaNote);
+    v95SetCloudStatus('TiDB diperiksa · Customer '+master.final.customers.toLocaleString('id-ID')+' · Assignment '+master.final.assignments.toLocaleString('id-ID'),true);
   }finally{
     if(button){button.disabled=!v95CloudReady;button.textContent='↻ Periksa update';}
   }
