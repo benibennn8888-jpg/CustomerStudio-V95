@@ -15,7 +15,7 @@ test("Pulihkan backup is visible and enabled after local database initialization
 
 test("Restore flow validates SQLite format and required CustomerStudio tables before replacing active DB",()=>{
   const start=html.indexOf("async function restoreDatabaseBackup(file)");
-  const end=html.indexOf("\\nfunction rrFillFilters()",start);
+  const end=html.indexOf("\nfunction rrFillFilters()",start);
   const restore=html.slice(start,end);
   assert.ok(start>=0&&end>start);
   assert.ok(restore.includes("const signature='SQLite format 3\\\\u0000';"));
