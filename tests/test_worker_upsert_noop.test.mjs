@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildMoveRouteHistoryDatesQuery, buildSurveyHistoryDatesQuery, buildUpsertConflictClause, nextCustomerPhotoId, isCustomerPhotoPrimaryKeyCollision } from "../worker/src/index.js";
+import { buildMoveRouteHistoryDatesQuery, buildSurveyHistoryDatesQuery, buildUpsertConflictClause, buildBulkUpsertSql, nextCustomerPhotoId, isCustomerPhotoPrimaryKeyCollision } from "../worker/src/index.js";
 import fs from "node:fs";
 
 test("upsert with no mutable fields remains DO NOTHING", () => {
@@ -140,4 +140,35 @@ test("Customer photo transaction takes the Drive-file idempotency check under th
   assert.ok(block.indexOf('pg_advisory_xact_lock') < block.indexOf('SELECT * FROM customer_photos WHERE drive_file_id=?'));
   assert.ok(block.indexOf('SELECT * FROM customer_photos WHERE drive_file_id=?') < block.indexOf('reserveNextCustomerPhotoId(ctx)'));
   assert.ok(block.indexOf('SAVEPOINT customer_photo_insert_attempt') < block.indexOf('ctx.db.execute({sql:sql,args:values})'));
+});
+
+
+test("bulk master upsert builds one parameterized multi-row SQL statement", () => {
+  const sql = buildBulkUpsertSql(
+    "assignments",
+    ["assignment_id","customer_code","hp","owner_id"],
+    ["assignment_id"],
+    3
+  );
+  assert.match(sql,/INSERT INTO "assignments" \("assignment_id","customer_code","hp","owner_id"\) VALUES \(\?,\?,\?,\?\),\(\?,\?,\?,\?\),\(\?,\?,\?,\?\)/);
+  assert.match(sql,/ON CONFLICT\("assignment_id"\) DO UPDATE SET/);
+  assert.match(sql,/"assignments"\."owner_id"=excluded\."owner_id"/);
+  assert.match(sql,/"hp" IS DISTINCT FROM excluded\."hp"/);
+  assert.match(sql,/RETURNING \*$/);
+  assert.equal((sql.match(/\?/g)||[]).length,12);
+});
+
+test("bulk master upsert preserves no-op behavior and rejects invalid batch shape", () => {
+  const sql = buildBulkUpsertSql("customers",["customer_code","owner_id"],["customer_code"],2);
+  assert.match(sql,/ON CONFLICT\("customer_code"\) DO NOTHING RETURNING \*$/);
+  assert.throws(() => buildBulkUpsertSql("assignments",["assignment_id","owner_id"],["wrong_key"],2),/Kolom bulk upsert tidak valid/);
+  assert.throws(() => buildBulkUpsertSql("assignments",["assignment_id","owner_id"],["assignment_id"],101),/Parameter bulk upsert tidak valid/);
+});
+
+test("Worker takes the bulk SQL path only for homogeneous multi-row master upserts", () => {
+  const worker = fs.readFileSync("worker/src/index.js","utf8");
+  assert.match(worker,/table === "customers" \|\| table === "assignments"/);
+  assert.match(worker,/const sql = buildBulkUpsertSql\(table,keys,conflictCols,normalizedRows\.length\)/);
+  assert.match(worker,/const returnedKeys = new Set\(\(result\.rows \|\| \[\]\)\.map\(row => String\(row\[pk\]\)\)\)/);
+  assert.match(worker,/await recordChanges\(ctx,table,changedKeys\);\s+return out;/);
 });
