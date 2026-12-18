@@ -41,7 +41,7 @@ function mount(){
  addStyles();
  const panel=document.createElement('section');panel.id='v95Monitoring';panel.className='card';
  panel.innerHTML=`
-  <div class="vm-head"><div><h2 style="margin:0">Monitoring Infrastruktur</h2><div class="vm-muted">Ringkasan lokal dan TiDB. Pengambilan statistik cloud hanya saat diminta.</div></div><div style="display:flex;gap:8px;align-items:center"><span id="vmUpdated" class="vm-muted">Belum diperbarui</span><button id="vmRefresh" type="button" class="secondary">↻ Refresh monitoring</button></div></div>
+  <div class="vm-head"><div><h2 style="margin:0">Monitoring Infrastruktur</h2><div class="vm-muted">Ringkasan lokal dan TiDB. Pengambilan statistik cloud hanya saat diminta.</div></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span id="vmUpdated" class="vm-muted">Belum diperbarui</span><button id="vmDrainQueue" type="button" class="secondary">↥ Proses & bersihkan antrean aman</button><button id="vmRefresh" type="button" class="secondary">↻ Refresh monitoring</button></div></div>
   <div class="vm-grid">
    <div class="vm-card"><div class="vm-label">Ukuran TiDB (perkiraan)</div><div class="vm-value" id="vmTidbSize">—</div><div class="vm-note" id="vmTidbRows">Menunggu data TiDB</div></div>
    <div class="vm-card"><div class="vm-label">Hyperdrive quota</div><div class="vm-value" id="vmHyperdrive">—</div><div class="vm-note" id="vmHyperdriveNote">Pemakaian resmi perlu Cloudflare Analytics API.</div></div>
@@ -58,6 +58,10 @@ function mount(){
  `;
  metrics.insertAdjacentElement('afterend',panel);
  panel.querySelector('#vmRefresh').addEventListener('click',()=>refresh(true));
+ panel.querySelector('#vmDrainQueue').addEventListener('click',()=>{
+  if(typeof window.v95RunManualSync!=='function'){alert('Fungsi sinkronisasi belum siap. Muat ulang aplikasi setelah versi terbaru terpasang.');return;}
+  window.v95RunManualSync();
+ });
  renderLocal();
 }
 function renderLocal(){
