@@ -1291,6 +1291,9 @@ async function v95ReconcileMasterTable(table,remoteCount){
   const meta=V95_TABLES[table];
   const localBefore=Number(rows('SELECT COUNT(*) AS n FROM "'+table+'"')[0]?.n||0);
   if(localBefore===remoteCount)return {table,remote:remoteCount,before:localBefore,after:localBefore,loaded:0,preserved:0,changed:false};
+  // Never delete local-only rows automatically. If local count is already
+  // higher than TiDB, preserve it and report the discrepancy for investigation.
+  if(localBefore>remoteCount)return {table,remote:remoteCount,before:localBefore,after:localBefore,loaded:0,preserved:0,changed:false,localAhead:true};
   const columns=rows('PRAGMA table_info("'+table+'")').map(x=>String(x.name));
   const statement=db.prepare('INSERT OR REPLACE INTO "'+table+'" ('+columns.map(c=>'"'+c.replace(/"/g,'""')+'"').join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')');
   let lastKey=null,loaded=0,merged=0,preserved=0;
@@ -1356,20 +1359,23 @@ async function v95ReconcileMasterSnapshots(){
     counts[table]={remote:await v95CountRemoteRows(table),local:Number(rows('SELECT COUNT(*) AS n FROM "'+table+'"')[0]?.n||0)};
   }
   const repaired=[];
+  let masterChanged=false;
   for(const table of tables){
     if(counts[table].remote!==counts[table].local){
-      repaired.push(await v95ReconcileMasterTable(table,counts[table].remote));
+      const result=await v95ReconcileMasterTable(table,counts[table].remote);
+      repaired.push(result);
+      masterChanged=masterChanged||!!result.changed;
     }
   }
   // Apply changes that landed during the paged snapshot without replacing
   // rows that were edited locally while the reconciliation was running.
+  // v95PullCloudChanges persists its own applied delta; persist the master
+  // snapshot only when it actually added/updated rows.
   if(snapshotCursor!==null){
-    try{
-      const delta=await v95PullCloudChanges(snapshotCursor);
-      if(delta.applied)await v95OriginalPersist();
-    }catch(error){console.warn('Delta setelah snapshot master tertunda:',error.message||error); }
+    try{await v95PullCloudChanges(snapshotCursor);}
+    catch(error){console.warn('Delta setelah snapshot master tertunda:',error.message||error); }
   }
-  await v95OriginalPersist();
+  if(masterChanged)await v95OriginalPersist();
   const final={};
   for(const table of tables){
     final[table]=Number(rows('SELECT COUNT(*) AS n FROM "'+table+'"')[0]?.n||0);
