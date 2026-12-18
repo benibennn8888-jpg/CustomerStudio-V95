@@ -4661,18 +4661,80 @@ function mvPrepareCsvRow(historyRecord){
  for(let i=0;i<4;i++)row[11+i]=flags[i];
  return row;
 }
-function mvExportSelected(){
+// Folder export CR/PR disimpan di IndexedDB agar lokasi terakhir tetap digunakan.
+const MV_EXPORT_HANDLE_DB='customerstudio_export_folder_v1';
+function mvOpenExportHandleDB(){
+ return new Promise((resolve,reject)=>{
+  const req=indexedDB.open(MV_EXPORT_HANDLE_DB,1);
+  req.onupgradeneeded=()=>{const idb=req.result;if(!idb.objectStoreNames.contains('handles'))idb.createObjectStore('handles');};
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error||new Error('Tidak dapat membuka penyimpanan folder export.'));
+ });
+}
+async function mvGetSavedExportDirectory(){
+ const idb=await mvOpenExportHandleDB();
+ try{return await new Promise((resolve,reject)=>{const tx=idb.transaction('handles','readonly'),req=tx.objectStore('handles').get('crpr');req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error);});}
+ finally{idb.close();}
+}
+async function mvSaveExportDirectory(handle){
+ const idb=await mvOpenExportHandleDB();
+ try{await new Promise((resolve,reject)=>{const tx=idb.transaction('handles','readwrite');tx.objectStore('handles').put(handle,'crpr');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('Gagal menyimpan lokasi folder export.'));});}
+ finally{idb.close();}
+}
+async function mvChooseExportDirectory(){
+ if(!window.showDirectoryPicker)throw new Error('Browser belum mendukung pemilihan folder langsung. Gunakan Chrome/Edge terbaru agar file dapat disimpan tanpa menimpa file lama.');
+ let handle=await mvGetSavedExportDirectory();
+ if(handle){
+  let permission=await handle.queryPermission({mode:'readwrite'});
+  if(permission!=='granted')permission=await handle.requestPermission({mode:'readwrite'});
+  if(permission==='granted')return handle;
+ }
+ handle=await window.showDirectoryPicker({id:'customerstudio-crpr-export',mode:'readwrite'});
+ const permission=await handle.requestPermission({mode:'readwrite'});
+ if(permission!=='granted')throw new Error('Izin menulis ke folder tidak diberikan.');
+ await mvSaveExportDirectory(handle);
+ return handle;
+}
+async function mvUniqueExportName(directory,baseName){
+ let suffix=0;
+ while(true){
+  const name=suffix===0?`${baseName}.csv`:`${baseName} ${suffix}.csv`;
+  try{await directory.getFileHandle(name,{create:false});suffix=suffix===0?1:suffix+1;}
+  catch(error){if(error?.name==='NotFoundError')return name;throw error;}
+ }
+}
+async function mvWriteExportFile(directory,baseName,rowsData){
+ const filename=await mvUniqueExportName(directory,baseName);
+ const handle=await directory.getFileHandle(filename,{create:true});
+ const writable=await handle.createWritable();
+ try{await writable.write(new Blob([mvCsv(rowsData)],{type:'text/csv;charset=utf-8;'}));await writable.close();}
+ catch(error){try{await writable.abort();}catch(_){}throw error;}
+ return filename;
+}
+async function mvExportSelected(){
  const date=$('mvHistoryDate').value;if(!date)return;
  const recs=mvGetFilteredHistory().filter(x=>['CR','PR'].includes(x.detail?.proses)&&!x.detail?.processed);
  if(!recs.length){alert('Tidak ada CR/PR yang belum ditandai Sudah Proses.');return}
- const dateLabel=new Date(date+'T00:00:00').toLocaleDateString('id-ID',{day:'2-digit',month:'short'}).replace(/\./g,'').toUpperCase();
+ const dateObj=new Date(date+'T00:00:00');
+ const dateLabel=[String(dateObj.getDate()).padStart(2,'0'),String(dateObj.getMonth()+1).padStart(2,'0'),String(dateObj.getFullYear()).slice(-2)].join('');
  const groups=new Map();
  for(const x of recs){const site=mvSiteFromTargetDA(x.detail?.target_da)||String(x.row?.[15]||'');const depot=site==='222612'?'CLC':site==='222613'?'PWK':'';if(!depot)continue;const key=x.detail.proses+'|'+depot;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(x)}
  if(!groups.size){alert('Tidak ada DA Tobe dengan prefix 2212 (CLC) atau 2213 (PWK).');return}
- let delay=0;
- for(const [key,items] of groups){const [kind,depot]=key.split('|');const filename=`${kind} ${depot} ${dateLabel}.csv`;setTimeout(()=>mvDownloadCsv(items.map(mvPrepareCsvRow),filename),delay);delay+=700;}
- $('mvStatus').textContent='Ekspor '+[...groups.keys()].join(', ')+' · '+dateLabel;
+ const button=$('mvExportHistory');if(button)button.disabled=true;
+ try{
+  const directory=await mvChooseExportDirectory(),saved=[];
+  for(const [key,items] of groups){
+   const [kind,depot]=key.split('|'),baseName=`${kind}_${depot}_${dateLabel}`;
+   saved.push(await mvWriteExportFile(directory,baseName,items.map(mvPrepareCsvRow)));
+  }
+  $('mvStatus').textContent='Export berhasil: '+saved.join(', ');
+  toast('Export CR/PR berhasil · '+saved.length+' file disimpan tanpa menimpa file sebelumnya.');
+ }catch(error){
+  if(error?.name==='AbortError'){$('mvStatus').textContent='Export dibatalkan.';return;}
+  $('mvStatus').textContent='Export gagal: '+(error.message||error);
+  alert('Export CR/PR gagal: '+(error.message||error));
+ }finally{if(button)button.disabled=false;}
 }
+
 async function mvApplyHistoryToCustomer(){
  const recs=mvGetFilteredHistory().filter(x=>['CR','PR'].includes(x.detail?.proses)&&!x.detail?.processed&&!x.detail?.applied);
  if(!recs.length)return alert('Tidak ada CR/PR yang siap diterapkan.');
