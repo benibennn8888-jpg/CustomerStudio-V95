@@ -56,6 +56,8 @@ jobs:
 
       - name: Test safe history recovery guards
         run: node --test tests/test_history_recovery.test.js
+      - name: Test safe SQLite backup restore
+        run: node --test tests/test_restore_database_backup.test.mjs
 
       - name: Check inline JavaScript in index.html
         run: |
