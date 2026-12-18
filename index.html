@@ -3858,7 +3858,7 @@ async function restoreDatabaseBackup(file){
  try{
   if(!file.size||file.size<100)throw new Error('File backup kosong atau terlalu kecil.');
   const bytes=new Uint8Array(await file.arrayBuffer());
-  const signature='SQLite format 3\\u0000';
+  const signature='SQLite format 3\u0000';
   const header=String.fromCharCode(...bytes.subarray(0,16));
   if(header!==signature)throw new Error('File bukan database SQLite yang valid. Pilih file .sqlite hasil Backup CustomerStudio.');
   nextDb=new SQL.Database(bytes);
@@ -3877,12 +3877,12 @@ async function restoreDatabaseBackup(file){
   const assignmentCount=Number(rowsFromDb(nextDb,'SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
   const salesCount=Number(rowsFromDb(nextDb,'SELECT COUNT(*) AS n FROM sales')[0]?.n||0);
   const confirmed=confirm(
-   'Pulihkan file backup ini ke database lokal browser?\\n\\n'+
-   'Customer: '+customerCount.toLocaleString('id-ID')+'\\n'+
-   'Assignment: '+assignmentCount.toLocaleString('id-ID')+'\\n'+
-   'Master DA: '+salesCount.toLocaleString('id-ID')+'\\n'+
-   'Antrean dalam backup: '+backupQueue.toLocaleString('id-ID')+'\\n'+
-   'Antrean perangkat ini: '+currentQueue.toLocaleString('id-ID')+'\\n\\n'+
+   'Pulihkan file backup ini ke database lokal browser?\n\n'+
+   'Customer: '+customerCount.toLocaleString('id-ID')+'\n'+
+   'Assignment: '+assignmentCount.toLocaleString('id-ID')+'\n'+
+   'Master DA: '+salesCount.toLocaleString('id-ID')+'\n'+
+   'Antrean dalam backup: '+backupQueue.toLocaleString('id-ID')+'\n'+
+   'Antrean perangkat ini: '+currentQueue.toLocaleString('id-ID')+'\n\n'+
    'Antrean dari kedua database akan digabung dan perubahan perangkat aktif akan diprioritaskan jika primary key sama. Pemulihan ini TIDAK mengganti data TiDB secara langsung.'
   );
   if(!confirmed)return;
