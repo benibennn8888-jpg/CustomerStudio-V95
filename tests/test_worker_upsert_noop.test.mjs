@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildMoveRouteHistoryDatesQuery, buildSurveyHistoryDatesQuery, buildUpsertConflictClause, buildBulkUpsertSql, nextCustomerPhotoId, isCustomerPhotoPrimaryKeyCollision } from "../worker/src/index.js";
+import { buildMoveRouteHistoryDatesQuery, buildSurveyHistoryDatesQuery, buildUpsertConflictClause, buildBulkUpsertSql, buildHyperdriveAnalyticsQuery, summarizeHyperdriveAnalytics, nextCustomerPhotoId, isCustomerPhotoPrimaryKeyCollision } from "../worker/src/index.js";
 import fs from "node:fs";
 
 test("upsert with no mutable fields remains DO NOTHING", () => {
@@ -171,4 +171,65 @@ test("Worker takes the bulk SQL path only for homogeneous multi-row master upser
   assert.match(worker,/const sql = buildBulkUpsertSql\(table,keys,conflictCols,normalizedRows\.length\)/);
   assert.match(worker,/const returnedKeys = new Set\(\(result\.rows \|\| \[\]\)\.map\(row => String\(row\[pk\]\)\)\)/);
   assert.match(worker,/await recordChanges\(ctx,table,changedKeys\);\s+return out;/);
+});
+
+
+test("Hyperdrive analytics GraphQL query is scoped to account, config, and UTC window", () => {
+  const query = buildHyperdriveAnalyticsQuery(
+    "0123456789abcdef0123456789abcdef",
+    "f23ed0a2245c4ca0bbd3b076b5c8d290",
+    "2026-12-18T00:00:00.000Z",
+    "2026-12-18T05:30:00.000Z"
+  );
+  assert.match(query,/accounts\(filter: \{ accountTag: "0123456789abcdef0123456789abcdef" \}\)/);
+  assert.match(query,/configId: "f23ed0a2245c4ca0bbd3b076b5c8d290"/);
+  assert.match(query,/datetime_geq: "2026-12-18T00:00:00\.000Z"/);
+  assert.match(query,/hyperdriveQueriesAdaptiveGroups/);
+  assert.match(query,/hyperdrivePoolSizesAdaptiveGroups/);
+  assert.match(query,/avg \{ queryLatency connectionLatency \}/);
+  assert.match(query,/avg \{ currentPoolSize availablePoolSlots waitingClients \}/);
+  assert.match(query,/max \{ maxPoolSize currentPoolSize waitingClients \}/);
+  assert.throws(() => buildHyperdriveAnalyticsQuery("", "config", "start", "end"),/wajib diisi/);
+});
+
+test("Hyperdrive analytics summary aggregates query counts, cache statuses, latencies, and pool stats", () => {
+  const summary = summarizeHyperdriveAnalytics({
+    queryEvents:[
+      {count:40,dimensions:{cacheStatus:"hit",eventStatus:"complete"}},
+      {count:50,dimensions:{cacheStatus:"miss",eventStatus:"complete"}},
+      {count:5,dimensions:{cacheStatus:"disabled",eventStatus:"error"}}
+    ],
+    queryLatencies:[
+      {count:40,avg:{queryLatency:10,connectionLatency:2}},
+      {count:60,avg:{queryLatency:20,connectionLatency:4}}
+    ],
+    poolMetrics:[
+      {avg:{currentPoolSize:5,availablePoolSlots:10,waitingClients:0},max:{maxPoolSize:20,currentPoolSize:8,waitingClients:1},dimensions:{coloCode:"CGK"}},
+      {avg:{currentPoolSize:9,availablePoolSlots:4,waitingClients:2},max:{maxPoolSize:10,currentPoolSize:11,waitingClients:4},dimensions:{coloCode:"SIN"}}
+    ]
+  });
+  assert.equal(summary.daily_query_count,95);
+  assert.equal(summary.cache_hit,40);
+  assert.equal(summary.cache_miss,50);
+  assert.equal(summary.events_by_status.complete,90);
+  assert.equal(summary.events_by_status.error,5);
+  assert.equal(summary.avg_query_latency_ms,16);
+  assert.equal(summary.avg_connection_latency_ms,3.2);
+  assert.equal(summary.pool.avg_current_connections,7);
+  assert.equal(summary.pool.avg_available_slots,7);
+  assert.equal(summary.pool.avg_waiting_clients,1);
+  assert.equal(summary.pool.max_pool_size,20);
+  assert.equal(summary.pool.peak_current_connections,11);
+  assert.equal(summary.pool.peak_waiting_clients,4);
+  assert.equal(summary.pool.locations,2);
+});
+
+test("Monitoring endpoint calls Hyperdrive analytics and returns metrics without exposing API token", () => {
+  const worker = fs.readFileSync("worker/src/index.js","utf8");
+  assert.match(worker,/env\.CLOUDFLARE_ANALYTICS_API_TOKEN/);
+  assert.match(worker,/env\.CLOUDFLARE_ACCOUNT_ID/);
+  assert.match(worker,/env\.HYPERDRIVE_CONFIG_ID/);
+  assert.match(worker,/Authorization:"Bearer "\+token/);
+  assert.match(worker,/const hyperdriveUsage=await getHyperdriveAnalytics\(env\)/);
+  assert.doesNotMatch(worker,/return send\(\{[^}]*CLOUDFLARE_ANALYTICS_API_TOKEN/);
 });
