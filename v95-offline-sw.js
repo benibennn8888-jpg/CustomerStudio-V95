@@ -1,7 +1,7 @@
 /* CustomerStudio V95 app-shell cache for browsers that have previously opened the app. */
 const V95_CACHE = 'customerstudio-v95-shell-v17';
 const V95_APP_FILES = [
-  './','./index.html','./v95-config.js','./v95-integration.js?v=20261217-sync-network-resilience-1','./v95-customer-import-worker.js?v=20261217-worker-2',
+  './','./index.html','./v95-config.js','./v95-integration.js?v=20261219-audit-shell-v17','./v95-customer-import-worker.js?v=20261217-worker-2',
   './v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261216-input-survey-offline-drive-1',
   './v95-integration-dwk-report-20261205.js?v=20261214-dwk-point2-auto-notes-1',
   './v95-integration-photo-editor-moveroute-20261207.js?v=20261217-crpr-folder-memory-1',
@@ -16,7 +16,7 @@ const V95_APP_FILES = [
   './v95-integration-user-access-20261211.js?v=20261211-v95-dwk-access-module-2',
   './v95-integration-instant-ready-20261214.js?v=20261214-customer-filter-auto-warm-sort-persist-1',
   './v95-integration-android-performance-20261214.js?v=20261214-android-nav-survey-2',
-  './v95-integration-history-recovery-20261216.js?v=20261216-safe-history-recovery-1'
+  './v95-integration-history-recovery-20261216.js?v=20261216-safe-history-recovery-1',
   './v95-integration-audit-langganan.js?v=20261219-audit-langganan-pages-refresh-v17',
 ];
 const V95_CDN_FILES = [
@@ -63,7 +63,7 @@ self.addEventListener('fetch', event => {
     event.respondWith((async () => {
       const cache = await caches.open(V95_CACHE);
       try {
-        const response = await fetch(request);
+        const response = await fetch(request,{cache:'no-store'});
         if (response && response.ok) await cache.put(request,response.clone());
         return response;
       } catch (_) {
