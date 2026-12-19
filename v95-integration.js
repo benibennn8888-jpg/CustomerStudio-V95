@@ -3328,7 +3328,7 @@ function v95FieldSetPhotoCardsEnabled(enabled){
  const note=document.getElementById('v95FieldSurveyPhotoStatus');
  if(note)note.textContent=enabled?'Data survey sudah tersimpan. Foto dapat diunggah satu per satu.':'Simpan data survey terlebih dahulu sebelum mengunggah foto.';
 }
-async function v95FieldSurveyCarryStorageKey(){
+function v95FieldSurveyCarryStorageKey(){
  const owner=String(v95AccessProfile?.owner_id||v95Session?.user?.id||'').trim();
  return owner?'v95-field-survey-carry-v1:'+owner:null;
 }
@@ -3357,7 +3357,7 @@ function v95FieldSaveSurveyCarry(data){
   }));
  }catch(e){console.warn('Acuan survey sebelumnya tidak dapat disimpan:',e);}
 }
-function v95FieldChooseCustomer(code){
+async function v95FieldChooseCustomer(code){
  const selected=v95FieldActiveCustomers.find(x=>x.customer_code===String(code));
  if(!selected)return;
  v95FieldSelectedCustomer=selected;
