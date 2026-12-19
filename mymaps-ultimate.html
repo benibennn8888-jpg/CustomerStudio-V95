@@ -3508,7 +3508,7 @@
       function adminAreaCompareKey(value) {
         let text = String(value == null ? '' : value).trim();
         // Remove only a leading numeric code followed by an explicit separator.
-        text = text.replace(/^\\s*\\d{1,8}\\s*[-–—:.)/]\\s*/u, '');
+        text = text.replace(/^\s*\d{1,8}\s*[-–—:.)\/]\s*/u, '');
         return adminNormKey(text);
       }
       function adminSameArea(a, b) {
