@@ -3328,6 +3328,35 @@ function v95FieldSetPhotoCardsEnabled(enabled){
  const note=document.getElementById('v95FieldSurveyPhotoStatus');
  if(note)note.textContent=enabled?'Data survey sudah tersimpan. Foto dapat diunggah satu per satu.':'Simpan data survey terlebih dahulu sebelum mengunggah foto.';
 }
+function v95FieldSurveyCarryStorageKey(){
+ const owner=String(v95AccessProfile?.owner_id||v95Session?.user?.id||'').trim();
+ return owner?'v95-field-survey-carry-v1:'+owner:null;
+}
+function v95FieldReadSurveyCarry(){
+ const key=v95FieldSurveyCarryStorageKey();if(!key)return null;
+ try{
+  const value=JSON.parse(localStorage.getItem(key)||'null');
+  if(!value||typeof value!=='object')return null;
+  return {
+   store_category:V95_FIELD_SURVEY_CATEGORY_OPTIONS.includes(value.store_category)?value.store_category:'',
+   road_type:V95_FIELD_SURVEY_ROAD_OPTIONS.includes(value.road_type)?value.road_type:'',
+   location_type:V95_FIELD_SURVEY_LOCATION_OPTIONS.includes(value.location_type)?value.location_type:'',
+   number_code:/^[0-9]{6}$/.test(String(value.number_code||''))?String(value.number_code):''
+  };
+ }catch(e){console.warn('Acuan survey sebelumnya tidak dapat dibaca:',e);return null;}
+}
+function v95FieldSaveSurveyCarry(data){
+ const key=v95FieldSurveyCarryStorageKey();if(!key||!data)return;
+ try{
+  localStorage.setItem(key,JSON.stringify({
+   store_category:data.store_category||'',
+   road_type:data.road_type||'',
+   location_type:data.location_type||'',
+   number_code:String(data.number_code||''),
+   saved_at:new Date().toISOString()
+  }));
+ }catch(e){console.warn('Acuan survey sebelumnya tidak dapat disimpan:',e);}
+}
 async function v95FieldChooseCustomer(code){
  const selected=v95FieldActiveCustomers.find(x=>x.customer_code===String(code));
  if(!selected)return;
@@ -3343,12 +3372,15 @@ async function v95FieldChooseCustomer(code){
  if(badge){badge.hidden=false;badge.innerHTML=`<b>${v95Esc(selected.customer_code)} · ${v95Esc(selected.customer_label)}</b><span>${v95Esc(selected.depo||'-')} · ${v95Esc(selected.divisi||'-')}</span><span>${v95Esc(selected.kecamatan||'-')} · ${v95Esc(selected.kelurahan||'-')}</span>${selected.lat!==null&&selected.lon!==null?`<span>GPS toko: ${selected.lat.toFixed(6)}, ${selected.lon.toFixed(6)}</span>`:'<span>Koordinat toko belum tersedia pada database.</span>'}`;}
  const form=document.getElementById('v95FieldSurveyFormPanel'),photos=document.getElementById('v95FieldSurveyPhotosPanel');
  if(form)form.hidden=false;if(photos)photos.hidden=false;
- document.getElementById('v95FieldStoreCategory').value='';
- document.getElementById('v95FieldRoadType').value='';
- document.getElementById('v95FieldLocation').value='';
- document.getElementById('v95FieldNumberCode').value='';
+ // Isi nilai awal dari survey terakhir yang berhasil disimpan pada perangkat/akun ini.
+ // Survey customer dan tanggal yang sudah ada tetap dimuat setelah ini dan akan menimpa nilai acuan.
+ const carry=v95FieldReadSurveyCarry();
+ document.getElementById('v95FieldStoreCategory').value=carry?.store_category||'';
+ document.getElementById('v95FieldRoadType').value=carry?.road_type||'';
+ document.getElementById('v95FieldLocation').value=carry?.location_type||'';
+ document.getElementById('v95FieldNumberCode').value=carry?.number_code||'';
  document.getElementById('v95FieldSurveyDate').value=v95FieldLocalToday();
- v95FieldSetStatus('Isi data survey, lalu simpan sebelum mengunggah foto.');
+ v95FieldSetStatus(carry?'Nilai awal menggunakan hasil survey terakhir sebagai acuan. Periksa dan sesuaikan untuk toko ini.':'Isi data survey, lalu simpan sebelum mengunggah foto.');
  v95FieldSetPhotoCardsEnabled(false);
  v95FieldRenderPhotoCardShell();
  v95FieldClearPhotoUrls();
@@ -3417,6 +3449,8 @@ async function v95FieldSaveSurvey(){
   const record={owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),...data,updated_at:new Date().toISOString()};
   const {error}=await v95Client.from('customer_survey_entries').upsert(record,{onConflict:'owner_id,customer_code,survey_date'});
   if(error)throw new Error('Penyimpanan data survey gagal: '+error.message);
+  // Simpan acuan hanya setelah data utama berhasil tersimpan; GPS dan tanggal tidak dibawa ke toko berikutnya.
+  v95FieldSaveSurveyCarry(data);
   const gpsNote=data.survey_lat!==null?`; GPS: ${data.survey_lat},${data.survey_lon}`:'';
   const note=`Kategori toko: ${data.store_category}; Tipe jalan: ${data.road_type}; Lokasi: ${data.location_type}; Angka: ${data.number_code}${gpsNote}`;
   await v95UpsertSurveyRecord(data.customer_code,data.survey_date,'Input Survey Android',note,'');
