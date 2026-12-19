@@ -5,7 +5,7 @@
  'use strict';
  if(window.__v95SurveyProgressiveSearchV1)return;
  window.__v95SurveyProgressiveSearchV1=true;
- const $=id=>document.getElementById(id),PAGE_SIZE=350,PAINT_EVERY=5;
+ const $=id=>document.getElementById(id),PAGE_SIZE=350;
  let task=null,activeRun=0,debounce=0,lastDb=null,lastRevision=-1,renderTimer=0;
  const norm=v=>String(v??'').trim().replace(/\s+/g,' ').toLocaleUpperCase('id-ID');
  const currentDb=()=>typeof db!=='undefined'?db:null,revision=()=>Number(window.__v95PerfRevision||0);
@@ -90,7 +90,7 @@
      if(run!==activeRun||currentDb()!==database||revision()!==rev)return false;
      const batch=rows(sqlPage(),[state.lastId,PAGE_SIZE]);if(!batch.length)break;
      addRows(state,batch);
-     if(Math.floor(state.raw/PAGE_SIZE)%PAINT_EVERY===0||batch.length<PAGE_SIZE)setPartial(state,false);
+     setPartial(state,false);
      await nextFrame();if(batch.length<PAGE_SIZE)break;
     }
     if(run!==activeRun||currentDb()!==database||revision()!==rev)return false;
@@ -135,7 +135,10 @@
  window.v95FieldRefreshCustomers=function(force=false){return loadProgressively(!!force);};
  document.addEventListener('input',event=>{
   if(event.target?.id!=='v95FieldSurveySearch')return;clearTimeout(debounce);
-  debounce=setTimeout(()=>{if(pageActive()&&(!lastDb||lastDb!==currentDb()||lastRevision!==revision()))loadProgressively(false);else if(typeof window.v95FieldRenderCustomerResults==='function')window.v95FieldRenderCustomerResults(event.target.value);},90);
+  debounce=setTimeout(()=>{
+   if(typeof window.v95FieldRenderCustomerResults==='function')window.v95FieldRenderCustomerResults(event.target.value);
+   if(pageActive()&&(!lastDb||lastDb!==currentDb()||lastRevision!==revision()))loadProgressively(false);
+  },70);
  });
  document.addEventListener('change',event=>{
   if(['v95FieldFilterDepo','v95FieldFilterKecamatan','v95FieldFilterKelurahan'].includes(event.target?.id)&&(!lastDb||lastDb!==currentDb()||lastRevision!==revision()))loadProgressively(false);
