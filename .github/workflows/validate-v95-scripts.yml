@@ -31,6 +31,7 @@ jobs:
         run: |
           node --check v95-integration.js
           node --check worker/src/index.js
+          node --check v95-integration-audit-langganan.js
 
       - name: Test snapshot reconciliation and depot identity
         run: python -m unittest discover -s tests -p "test_*.py" -v
@@ -63,17 +64,18 @@ jobs:
         run: |
           python - <<'PY'
           import pathlib, re, subprocess, tempfile
-          source = pathlib.Path('index.html').read_text(encoding='utf-8')
-          matches = re.finditer(r'<script\b([^>]*)>([\s\S]*?)</script\s*>', source, re.IGNORECASE)
           checked = 0
           with tempfile.TemporaryDirectory() as temp:
-              for index, match in enumerate(matches):
-                  attrs, body = match.group(1), match.group(2)
-                  if not body.strip() or 'src=' in attrs.lower() or 'application/json' in attrs.lower():
-                      continue
-                  js_path = pathlib.Path(temp) / ('inline-' + str(index) + '.js')
-                  js_path.write_text(body, encoding='utf-8')
-                  subprocess.run(['node', '--check', str(js_path)], check=True)
-                  checked += 1
-          print('Checked', checked, 'inline JavaScript blocks.')
+              for html_name in ('index.html', 'mymaps-ultimate-audit.html'):
+                  source = pathlib.Path(html_name).read_text(encoding='utf-8')
+                  matches = re.finditer(r'<script\b([^>]*)>([\s\S]*?)</script\s*>', source, re.IGNORECASE)
+                  for index, match in enumerate(matches):
+                      attrs, body = match.group(1), match.group(2)
+                      if not body.strip() or 'src=' in attrs.lower() or 'application/json' in attrs.lower():
+                          continue
+                      js_path = pathlib.Path(temp) / (html_name.replace('/', '_') + '-inline-' + str(index) + '.js')
+                      js_path.write_text(body, encoding='utf-8')
+                      subprocess.run(['node', '--check', str(js_path)], check=True)
+                      checked += 1
+          print('Checked', checked, 'inline JavaScript blocks across HTML files.')
           PY
