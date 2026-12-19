@@ -3405,8 +3405,10 @@
         const result = [];
         for (const point of points) {
           const props = point.props || {};
-          const code = adminGetProp(props, ['Kode Customer','Kode Customer Aktif','Kode Pelanggan','Kode','Customer Code','Kode Toko']) || '';
-          const name = adminGetProp(props, ['Nama Customer','Nama Toko','Customer Name','Nama','Customer']) || point.title || '';
+          const titleText = String(point.title || '').trim();
+          const titleParts = titleText.match(/^([0-9]{6,12})\\s*[-–|:]\\s*(.+)$/);
+          const code = adminGetProp(props, ['Kode Customer','Kode Customer Aktif','Kode Pelanggan','Kode','Customer Code','Kode Toko','Customer ID']) || (titleParts ? titleParts[1] : '');
+          const name = adminGetProp(props, ['Nama Customer','Nama Toko','Customer Name','Nama','Customer']) || (titleParts ? titleParts[2].trim() : titleText);
           const originalKec = adminGetProp(props, ['Kecamatan Asis','Kecamatan','Nama Kecamatan','District']);
           const originalKel = adminGetProp(props, ['Kelurahan Asis','Kelurahan','Desa','Nama Kelurahan','Village']);
           const lat = Number(point.lat), lng = Number(point.lng);
