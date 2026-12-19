@@ -3517,12 +3517,14 @@
       }
       function adminDescribeMismatch(originalKec, originalKel, mapped) {
         if (!mapped.kecamatan && !mapped.kelurahan) return 'Tidak ditemukan dalam GeoJSON';
-        const kecDiff = !!mapped.kecamatan && !adminSameArea(originalKec, mapped.kecamatan);
-        const kelDiff = !!mapped.kelurahan && !adminSameArea(originalKel, mapped.kelurahan);
+        // Compare only attributes actually supplied by the uploaded GeoJSON.
+        // Many administrative files contain kecamatan polygons only; an absent
+        // kelurahan field is not evidence that the customer's area is wrong.
+        const kecDiff = !!mapped.kecamatan && !!adminAreaCompareKey(originalKec) && !adminSameArea(originalKec, mapped.kecamatan);
+        const kelDiff = !!mapped.kelurahan && !!adminAreaCompareKey(originalKel) && !adminSameArea(originalKel, mapped.kelurahan);
         if (kecDiff && kelDiff) return 'Kecamatan dan kelurahan berbeda';
         if (kecDiff) return 'Kecamatan berbeda';
         if (kelDiff) return 'Kelurahan berbeda';
-        if (!mapped.kecamatan || !mapped.kelurahan) return 'Atribut batas administrasi tidak lengkap';
         return '';
       }
       function adminBuildMismatchRows(points, features) {
