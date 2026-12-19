@@ -3463,9 +3463,19 @@
           const kecamatan = adminFindProperty(props,
             ['WADMKC','kecamatan','KECAMATAN','nama_kecamatan','NAMKEC','district','district_name','name_3','NAME_3'],
             /^(wadmkc|kecamatan|namakecamatan|districtname|name3)$/);
-          const kelurahan = adminFindProperty(props,
+          let kelurahan = adminFindProperty(props,
             ['WADMKD','kelurahan','desa','KELURAHAN','DESA','nama_desa','nama_kelurahan','village','village_name','name_4','NAME_4'],
             /^(wadmkd|kelurahan|desa|namadesa|namakelurahan|villagename|name4)$/);
+          // Some GeoJSON administrative datasets store the village/kelurahan
+          // label in NAMOBJ while WADMKC carries its parent kecamatan.
+          // Use NAMOBJ as kelurahan only when a separate kecamatan attribute
+          // exists and the object name is not itself the kecamatan name.
+          if (!kelurahan && kecamatan && adminFindProperty(props,
+            ['WADMKC','kecamatan','KECAMATAN','nama_kecamatan','NAMKEC','district','district_name','name_3','NAME_3'],
+            /^(wadmkc|kecamatan|namakecamatan|districtname|name3)$/)) {
+            const objectName = adminFindProperty(props, ['NAMOBJ','nama_objek','nama wilayah','namwil']);
+            if (objectName && !adminSameArea(objectName, kecamatan)) kelurahan = objectName;
+          }
           if (!kecamatan && !kelurahan) continue;
           for (const polygon of adminFeaturePolygons(feature)) {
             const outer = polygon && polygon[0];
