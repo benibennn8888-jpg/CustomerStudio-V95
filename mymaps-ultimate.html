@@ -842,7 +842,13 @@
             <tbody id="adminCheckTableBody"><tr><td colspan="7" style="padding:14px;text-align:center;color:var(--text-sec);">Belum ada hasil pemeriksaan.</td></tr></tbody>
           </table>
         </div>
-        <div id="adminCheckPaging" style="font-size:11px;color:var(--text-sec);margin-top:8px;"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;">
+          <div id="adminCheckPaging" style="font-size:11px;color:var(--text-sec);"></div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn" id="btnAdminPrevPage" disabled>‹ Sebelumnya</button>
+            <button class="btn" id="btnAdminNextPage" disabled>Berikutnya ›</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -3429,6 +3435,8 @@
         document.getElementById('adminCheckPaging').textContent = total
           ? 'Menampilkan ' + (start + 1).toLocaleString('id-ID') + '–' + Math.min(start + slice.length, total).toLocaleString('id-ID') + ' dari ' + total.toLocaleString('id-ID') + ' customer. Halaman ' + (current + 1) + '/' + pages + '.'
           : '0 customer perlu diperbaiki.';
+        document.getElementById('btnAdminPrevPage').disabled = current <= 0;
+        document.getElementById('btnAdminNextPage').disabled = current >= pages - 1;
       }
       async function checkAdminAreas() {
         if (!geoJsonData) return showToast('Upload GeoJSON batas administrasi terlebih dahulu.');
@@ -3468,6 +3476,8 @@
       document.getElementById('btnCheckAdminArea').addEventListener('click', checkAdminAreas);
       document.getElementById('btnExportAdminMismatch').addEventListener('click', exportAdminMismatch);
       document.getElementById('btnRecheckAdminArea').addEventListener('click', checkAdminAreas);
+      document.getElementById('btnAdminPrevPage').addEventListener('click', () => renderAdminMismatchPage(adminCheckLastPage - 1));
+      document.getElementById('btnAdminNextPage').addEventListener('click', () => renderAdminMismatchPage(adminCheckLastPage + 1));
 
 
       document.getElementById('btnExpXlsx').addEventListener('click', () => {
