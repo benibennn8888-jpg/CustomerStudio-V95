@@ -2944,17 +2944,33 @@
         state.localTileUrl = e.target.value.trim() || './tiles/{z}/{x}/{y}.png';
         setBasemap(state.basemap);
       });
+      function geoJsonGetDepoValue(point) {
+        const props = point && point.props || {};
+        const aliases = ['Depo','Kode Depo','Nama Depo','Depo Aktif','Kode Depo Aktif','Cabang','Branch','Warehouse'];
+        for (const alias of aliases) {
+          const key = adminNormKey(alias);
+          const hit = Object.entries(props).find(([name, value]) => adminNormKey(name) === key && value != null && String(value).trim());
+          if (hit) return String(hit[1]).trim();
+        }
+        return '';
+      }
       function refreshGeoJsonLayerChoices() {
         const select = document.getElementById('geoJsonLayerFilter');
         if (!select) return;
         const value = select.value || '__active__';
+        const depots = Array.from(new Set(state.points.map(geoJsonGetDepoValue).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'id'));
         select.innerHTML = '<option value="__active__">Layer aktif</option><option value="__all__">Semua layer customer</option>' +
-          state.layers.map(layer => '<option value="' + esc(layer.id) + '">' + esc(layer.name) + '</option>').join('');
+          state.layers.map(layer => '<option value="' + esc(layer.id) + '">Layer: ' + esc(layer.name) + '</option>').join('') +
+          depots.map(depo => '<option value="__depo__:' + encodeURIComponent(depo) + '">Depo: ' + esc(depo) + '</option>').join('');
         select.value = Array.from(select.options).some(option => option.value === value) ? value : '__active__';
       }
       function geoJsonGetFilterPoints() {
         const choice = document.getElementById('geoJsonLayerFilter').value;
         if (choice === '__all__') return state.points;
+        if (choice.startsWith('__depo__:')) {
+          const depo = decodeURIComponent(choice.slice(8));
+          return state.points.filter(point => geoJsonGetDepoValue(point) === depo);
+        }
         const layerId = choice === '__active__' ? state.activeLayerId : choice;
         return layerId ? state.points.filter(point => point.layerId === layerId) : [];
       }
@@ -3021,7 +3037,7 @@
           if (bounds.isValid()) map.fitBounds(bounds, { padding: [25, 25], maxZoom: 13 });
         }
         const choice = document.getElementById('geoJsonLayerFilter').value;
-        const layerLabel = choice === '__all__' ? 'Semua layer' : (choice === '__active__' ? 'Layer aktif' : (state.layers.find(layer => layer.id === choice)?.name || 'Layer terpilih'));
+        const layerLabel = choice === '__all__' ? 'Semua layer' : (choice === '__active__' ? 'Layer aktif' : (choice.startsWith('__depo__:') ? 'Depo ' + decodeURIComponent(choice.slice(8)) : (state.layers.find(layer => layer.id === choice)?.name || 'Layer terpilih')));
         status.textContent = 'Layer: ' + layerLabel + ' · GPS valid: ' + points.length.toLocaleString('id-ID') + ' · Polygon ditampilkan: ' + filtered.length.toLocaleString('id-ID') + ' dari ' + features.length.toLocaleString('id-ID') + '.';
         showToast('GeoJSON difilter: ' + filtered.length.toLocaleString('id-ID') + ' polygon sesuai titik GPS customer.');
       }
