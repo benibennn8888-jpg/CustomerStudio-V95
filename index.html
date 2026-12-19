@@ -4687,12 +4687,13 @@ async function mvChooseExportDirectory(){
  if(!window.showDirectoryPicker)throw new Error('Browser belum mendukung pemilihan folder langsung. Gunakan Chrome/Edge terbaru agar file dapat disimpan tanpa menimpa file lama.');
  let handle=window.__mvExportDirectoryHandle;
  if(handle){
-  let permission=await handle.queryPermission({mode:'readwrite'});
-  if(permission!=='granted')permission=await handle.requestPermission({mode:'readwrite'});
+  // Request permission synchronously from the Export click before awaiting.
+  const permission=await handle.requestPermission({mode:'readwrite'});
   if(permission==='granted')return handle;
+  throw new Error('Izin folder terakhir ditolak. Klik Export lagi lalu pilih folder penyimpanan.');
  }
- // If no remembered, usable handle exists, invoke the picker immediately
- // while the Export button still carries the browser's user activation.
+ // If no remembered handle exists, invoke the picker immediately while
+ // the Export button still carries the browser's user activation.
  handle=await window.showDirectoryPicker({id:'customerstudio-crpr-export',mode:'readwrite'});
  const permission=await handle.requestPermission({mode:'readwrite'});
  if(permission!=='granted')throw new Error('Izin menulis ke folder tidak diberikan.');
