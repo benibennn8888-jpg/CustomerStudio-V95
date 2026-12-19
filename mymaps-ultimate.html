@@ -3504,7 +3504,17 @@
         }
         return '';
       }
-      function adminSameArea(a, b) { return adminNormKey(a) === adminNormKey(b); }
+      // ASIS stores administrative names with numeric area codes (e.g. 14-AJIBARANG, 2002-TIPAR KIDUL), while GeoJSON usually stores plain names. Compare the name portion only; keep original ASIS values unchanged for the report.
+      function adminAreaCompareKey(value) {
+        let text = String(value == null ? '' : value).trim();
+        // Remove only a leading numeric code followed by an explicit separator.
+        text = text.replace(/^\\s*\\d{1,8}\\s*[-–—:.)/]\\s*/u, '');
+        return adminNormKey(text);
+      }
+      function adminSameArea(a, b) {
+        const left = adminAreaCompareKey(a), right = adminAreaCompareKey(b);
+        return !!left && !!right && left === right;
+      }
       function adminDescribeMismatch(originalKec, originalKel, mapped) {
         if (!mapped.kecamatan && !mapped.kelurahan) return 'Tidak ditemukan dalam GeoJSON';
         const kecDiff = !!mapped.kecamatan && !adminSameArea(originalKec, mapped.kecamatan);
