@@ -1235,6 +1235,7 @@
           arr.push(i);
         }
 
+        const customerCodes = state.points.map(auditMapCustomerCode);
         for (let i = 0; i < n; i++) {
           if (!state.ptVis[i]) continue;
           const lat1 = state.lats[i], lng1 = state.lngs[i];
@@ -1249,8 +1250,8 @@
               for (let k = 0; k < neighbors.length; k++) {
                 const j = neighbors[k];
                 if (i === j) continue;
-                const codeI = auditMapCustomerCode(state.points[i]);
-                const codeJ = auditMapCustomerCode(state.points[j]);
+                const codeI = customerCodes[i];
+                const codeJ = customerCodes[j];
                 if (!codeI || !codeJ || codeI === codeJ) continue;
                 if (haversineMeters(lat1, lng1, state.lats[j], state.lngs[j]) <= auditDoubleRadiusMeters) {
                   nearAny = true;
