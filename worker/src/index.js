@@ -51,6 +51,58 @@ export function isCustomerPhotoPrimaryKeyCollision(error) {
   return constraint === "customer_photos_pkey" || message.includes("customer_photos_pkey");
 }
 
+const CUSTOMER_SURVEY_ENTRY_ID_LOCK_KEY = 2026121901;
+
+export function nextCustomerSurveyEntryId(maxId) {
+  const value = String(maxId ?? "0");
+  if (!/^\d+$/.test(value)) throw new Error("Nilai maksimum ID survey tidak valid.");
+  return (BigInt(value) + 1n).toString();
+}
+
+export function isCustomerSurveyEntryPrimaryKeyCollision(error) {
+  const constraint = String(error?.constraint || "").toLowerCase();
+  const message = String(error?.message || error || "").toLowerCase();
+  return constraint === "customer_survey_entries_pkey" || message.includes("customer_survey_entries_pkey");
+}
+
+export async function reserveNextCustomerSurveyEntryId(ctx) {
+  const maxResult = await ctx.db.execute({
+    sql:"SELECT COALESCE(MAX(id),0) AS max_id FROM customer_survey_entries",
+    args:[]
+  });
+  const maxId = String(maxResult.rows?.[0]?.max_id ?? "0");
+  nextCustomerSurveyEntryId(maxId);
+
+  const sequenceResult = await ctx.db.execute({
+    sql:"SELECT pg_get_serial_sequence('customer_survey_entries','id') AS sequence_name",
+    args:[]
+  });
+  const sequenceName = String(sequenceResult.rows?.[0]?.sequence_name || "").trim();
+  if (!sequenceName) return nextCustomerSurveyEntryId(maxId);
+
+  const maxValue = BigInt(maxId);
+  if (maxValue > 0n) {
+    await ctx.db.execute({
+      sql:"SELECT setval(?::regclass, ?::bigint, true) AS aligned",
+      args:[sequenceName,maxValue.toString()]
+    });
+  } else {
+    await ctx.db.execute({
+      sql:"SELECT setval(?::regclass, 1, false) AS aligned",
+      args:[sequenceName]
+    });
+  }
+  const nextResult = await ctx.db.execute({
+    sql:"SELECT nextval(?::regclass) AS next_id",
+    args:[sequenceName]
+  });
+  const nextId = nextResult.rows?.[0]?.next_id;
+  if (nextId === undefined || nextId === null) {
+    throw new Error("Sequence ID customer_survey_entries tidak menghasilkan ID baru.");
+  }
+  return String(nextId);
+}
+
 const CUSTOMER_PHOTO_ID_LOCK_KEY = 2026121601;
 
 export async function reserveNextCustomerPhotoId(ctx) {
@@ -684,11 +736,15 @@ async function upsertRows(ctx, table, rows, options = {}) {
     }
     const row = Object.assign({},input,{owner_id:ctx.profile.owner_id});
     const allocateCustomerPhotoId = table === "customer_photos" && mode === "insert" && (row.id === undefined || row.id === null);
+    const allocateCustomerSurveyEntryId = table === "customer_survey_entries" && mode === "upsert" &&
+      conflictCols.join(",") === "owner_id,customer_code,survey_date" && (row.id === undefined || row.id === null);
     if (allocateCustomerPhotoId) {
       if (!columns.includes("id")) throw new Error("Kolom primary key customer_photos.id tidak ditemukan.");
       if (!String(row.drive_file_id || "").trim()) throw new Error("drive_file_id wajib disertakan untuk metadata foto.");
-      // The ID is reserved inside a transaction immediately before INSERT.
-      // Hyperdrive keeps the transaction pinned to one backend connection.
+      row.id = null;
+    }
+    if (allocateCustomerSurveyEntryId) {
+      if (!columns.includes("id")) throw new Error("Kolom primary key customer_survey_entries.id tidak ditemukan.");
       row.id = null;
     }
     const keys = Object.keys(row);
@@ -722,7 +778,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
     let values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
     let sql = "INSERT INTO " + quote(table) + " (" + keys.map(quote).join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")";
     if (mode === "upsert") {
-      const mutable = keys.filter(k => !conflictCols.includes(k) && k !== "owner_id");
+      const mutable = keys.filter(k => !conflictCols.includes(k) && k !== "owner_id" && k !== pk);
       sql += " ON CONFLICT(" + conflictCols.map(quote).join(",") + ")" +
         buildUpsertConflictClause(table,mutable);
     }
@@ -784,6 +840,54 @@ async function upsertRows(ctx, table, rows, options = {}) {
             console.error("Gagal rollback transaksi foto:",rollbackError.message||rollbackError);
           }
           photoTransactionOpen = false;
+        }
+        throw error;
+      }
+    } else if (allocateCustomerSurveyEntryId) {
+      let attempt = 0;
+      let surveyTransactionOpen = false;
+      try {
+        await ctx.db.execute("BEGIN");
+        surveyTransactionOpen = true;
+        await ctx.db.execute({
+          sql:"SELECT pg_advisory_xact_lock(?::bigint) AS locked",
+          args:[CUSTOMER_SURVEY_ENTRY_ID_LOCK_KEY]
+        });
+
+        const existingSurvey = await ctx.db.execute({
+          sql:"SELECT id FROM customer_survey_entries WHERE owner_id=? AND customer_code=? AND survey_date=? LIMIT 1",
+          args:[ctx.profile.owner_id,row.customer_code,row.survey_date]
+        });
+        if (existingSurvey.rows?.[0]?.id !== undefined && existingSurvey.rows?.[0]?.id !== null) {
+          row.id = existingSurvey.rows[0].id;
+        } else {
+          row.id = await reserveNextCustomerSurveyEntryId(ctx);
+        }
+        values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
+
+        for (;;) {
+          await ctx.db.execute("SAVEPOINT customer_survey_insert_attempt");
+          try {
+            result = await ctx.db.execute({sql:sql,args:values});
+            await ctx.db.execute("RELEASE SAVEPOINT customer_survey_insert_attempt");
+            break;
+          } catch (error) {
+            await ctx.db.execute("ROLLBACK TO SAVEPOINT customer_survey_insert_attempt");
+            await ctx.db.execute("RELEASE SAVEPOINT customer_survey_insert_attempt");
+            if (!isCustomerSurveyEntryPrimaryKeyCollision(error) || attempt >= 4) throw error;
+            attempt++;
+            row.id = await reserveNextCustomerSurveyEntryId(ctx);
+            values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
+          }
+        }
+        await ctx.db.execute("COMMIT");
+        surveyTransactionOpen = false;
+      } catch (error) {
+        if (surveyTransactionOpen) {
+          try { await ctx.db.execute("ROLLBACK"); } catch (rollbackError) {
+            console.error("Gagal rollback transaksi survey:",rollbackError.message);
+          }
+          surveyTransactionOpen = false;
         }
         throw error;
       }

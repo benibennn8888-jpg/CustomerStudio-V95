@@ -1,7 +1,46 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildMoveRouteHistoryDatesQuery, buildSurveyHistoryDatesQuery, buildUpsertConflictClause, buildBulkUpsertSql, buildHyperdriveAnalyticsQuery, summarizeHyperdriveAnalytics, nextCustomerPhotoId, isCustomerPhotoPrimaryKeyCollision } from "../worker/src/index.js";
+import { buildMoveRouteHistoryDatesQuery, buildSurveyHistoryDatesQuery, buildUpsertConflictClause, buildBulkUpsertSql, buildHyperdriveAnalyticsQuery, summarizeHyperdriveAnalytics, nextCustomerPhotoId, isCustomerPhotoPrimaryKeyCollision, nextCustomerSurveyEntryId, isCustomerSurveyEntryPrimaryKeyCollision, reserveNextCustomerSurveyEntryId } from "../worker/src/index.js";
 import fs from "node:fs";
+
+test("survey ID allocator advances beyond imported maximum IDs without numeric precision loss", () => {
+  assert.equal(nextCustomerSurveyEntryId("0"), "1");
+  assert.equal(nextCustomerSurveyEntryId("9007199254740993"), "9007199254740994");
+  assert.throws(() => nextCustomerSurveyEntryId("not-a-number"), /ID survey tidak valid/);
+});
+
+test("survey primary-key collision detector only matches the survey table primary key", () => {
+  assert.equal(isCustomerSurveyEntryPrimaryKeyCollision({ constraint: "customer_survey_entries_pkey" }), true);
+  assert.equal(isCustomerSurveyEntryPrimaryKeyCollision(new Error('duplicate key violates "customer_survey_entries_pkey"')), true);
+  assert.equal(isCustomerSurveyEntryPrimaryKeyCollision(new Error("other_unique_key")), false);
+});
+
+test("survey ID reservation uses MAX(id)+1 when the table has no attached serial sequence", async () => {
+  const calls = [];
+  const ctx = { db: { execute: async query => {
+    calls.push(query);
+    if (query.sql.includes("MAX(id)")) return { rows: [{ max_id: "170000" }] };
+    if (query.sql.includes("pg_get_serial_sequence")) return { rows: [{ sequence_name: null }] };
+    throw new Error("Unexpected SQL: " + query.sql);
+  }}};
+  assert.equal(await reserveNextCustomerSurveyEntryId(ctx), "170001");
+  assert.equal(calls.length, 2);
+});
+
+test("survey ID reservation realigns a stale serial sequence before requesting nextval", async () => {
+  const calls = [];
+  const ctx = { db: { execute: async query => {
+    calls.push(query);
+    if (query.sql.includes("MAX(id)")) return { rows: [{ max_id: "170000" }] };
+    if (query.sql.includes("pg_get_serial_sequence")) return { rows: [{ sequence_name: "public.customer_survey_entries_id_seq" }] };
+    if (query.sql.includes("setval")) return { rows: [{ aligned: true }] };
+    if (query.sql.includes("nextval")) return { rows: [{ next_id: "170001" }] };
+    throw new Error("Unexpected SQL: " + query.sql);
+  }}};
+  assert.equal(await reserveNextCustomerSurveyEntryId(ctx), "170001");
+  assert.ok(calls.some(query => query.sql.includes("setval")));
+  assert.ok(calls.some(query => query.sql.includes("nextval")));
+});
 
 test("upsert with no mutable fields remains DO NOTHING", () => {
   assert.equal(buildUpsertConflictClause("assignments", []), " DO NOTHING");
