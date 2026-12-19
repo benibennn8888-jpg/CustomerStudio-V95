@@ -467,6 +467,14 @@
           <input type="file" id="geoJsonInput" accept=".geojson,.json" hidden />
         </div>
       </div>
+      <div style="display:flex;flex-direction:column;gap:5px;margin-top:6px;">
+        <label class="sb-foot-lbl" for="geoJsonLayerFilter">Filter wilayah sesuai Area Cover depo &amp; GPS customer</label>
+        <select id="geoJsonLayerFilter" style="width:100%;font-size:11px;">
+          <option value="__active__">Layer aktif</option>
+          <option value="__all__">Semua layer customer</option>
+        </select>
+        <div id="geoJsonFilterStatus" style="font-size:10px;color:var(--text-muted);">GeoJSON akan dibatasi hanya pada wilayah yang memiliki titik GPS customer.</div>
+      </div>
     </div>
   </aside>
 
@@ -2936,6 +2944,103 @@
         state.localTileUrl = e.target.value.trim() || './tiles/{z}/{x}/{y}.png';
         setBasemap(state.basemap);
       });
+      function geoJsonGetDepoValue(point) {
+        const props = point && point.props || {};
+        const aliases = ['Depo','Kode Depo','Nama Depo','Depo Aktif','Kode Depo Aktif','Cabang','Branch','Warehouse'];
+        for (const alias of aliases) {
+          const key = adminNormKey(alias);
+          const hit = Object.entries(props).find(([name, value]) => adminNormKey(name) === key && value != null && String(value).trim());
+          if (hit) return String(hit[1]).trim();
+        }
+        return '';
+      }
+      function refreshGeoJsonLayerChoices() {
+        const select = document.getElementById('geoJsonLayerFilter');
+        if (!select) return;
+        const value = select.value || '__active__';
+        const depots = Array.from(new Set(state.points.map(geoJsonGetDepoValue).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'id'));
+        select.innerHTML = '<option value="__active__">Layer aktif</option><option value="__all__">Semua layer customer</option>' +
+          state.layers.map(layer => '<option value="' + esc(layer.id) + '">Layer: ' + esc(layer.name) + '</option>').join('') +
+          depots.map(depo => '<option value="__depo__:' + encodeURIComponent(depo) + '">Depo: ' + esc(depo) + '</option>').join('');
+        select.value = Array.from(select.options).some(option => option.value === value) ? value : '__active__';
+      }
+      function geoJsonGetFilterPoints() {
+        const choice = document.getElementById('geoJsonLayerFilter').value;
+        if (choice === '__all__') return state.points;
+        if (choice.startsWith('__depo__:')) {
+          const depo = decodeURIComponent(choice.slice(8));
+          return state.points.filter(point => geoJsonGetDepoValue(point) === depo);
+        }
+        const layerId = choice === '__active__' ? state.activeLayerId : choice;
+        return layerId ? state.points.filter(point => point.layerId === layerId) : [];
+      }
+      async function geoJsonFilterByCustomerGps() {
+        if (!geoJsonData) return showToast('Upload GeoJSON batas administrasi terlebih dahulu.');
+        refreshGeoJsonLayerChoices();
+        const points = geoJsonGetFilterPoints().filter(point => Number.isFinite(Number(point.lat)) && Number.isFinite(Number(point.lng)) && !(Number(point.lat) === 0 && Number(point.lng) === 0));
+        const status = document.getElementById('geoJsonFilterStatus');
+        if (!points.length) {
+          if (geoJsonLayer) map.removeLayer(geoJsonLayer);
+          geoJsonLayer = null;
+          status.textContent = 'Tidak ada titik GPS valid pada layer yang dipilih.';
+          return showToast('Layer terpilih tidak memiliki titik GPS customer yang valid.');
+        }
+        const features = geoJsonData.features || [];
+        const cellSize = 0.05, grid = new Map(), featurePolygons = [];
+        const cellKey = (x, y) => x + ':' + y;
+        for (let fi = 0; fi < features.length; fi++) {
+          const polygons = adminFeaturePolygons(features[fi]);
+          if (!polygons.length) continue;
+          const bounds = [];
+          for (const polygon of polygons) {
+            const ring = polygon && polygon[0];
+            if (ring && ring.length >= 4) bounds.push(adminRingBounds(ring));
+          }
+          if (!bounds.length) continue;
+          const featureBounds = {
+            minX: Math.min(...bounds.map(item => item.minX)), maxX: Math.max(...bounds.map(item => item.maxX)),
+            minY: Math.min(...bounds.map(item => item.minY)), maxY: Math.max(...bounds.map(item => item.maxY))
+          };
+          featurePolygons.push({ index: fi, bounds: featureBounds, polygons });
+          const minGX = Math.floor(featureBounds.minX / cellSize), maxGX = Math.floor(featureBounds.maxX / cellSize);
+          const minGY = Math.floor(featureBounds.minY / cellSize), maxGY = Math.floor(featureBounds.maxY / cellSize);
+          for (let gx = minGX; gx <= maxGX; gx++) for (let gy = minGY; gy <= maxGY; gy++) {
+            const key = cellKey(gx, gy);
+            if (!grid.has(key)) grid.set(key, []);
+            grid.get(key).push(featurePolygons.length - 1);
+          }
+        }
+        const matched = new Set();
+        for (let start = 0; start < points.length; start += 300) {
+          const end = Math.min(points.length, start + 300);
+          for (let pi = start; pi < end; pi++) {
+            const point = points[pi], lng = Number(point.lng), lat = Number(point.lat);
+            const candidates = grid.get(cellKey(Math.floor(lng / cellSize), Math.floor(lat / cellSize))) || [];
+            for (const ci of candidates) {
+              const item = featurePolygons[ci], b = item.bounds;
+              if (lng < b.minX || lng > b.maxX || lat < b.minY || lat > b.maxY) continue;
+              let inside = false;
+              for (const polygon of item.polygons) if (adminPointInPolygon(lng, lat, polygon)) { inside = true; break; }
+              if (inside) matched.add(item.index);
+            }
+          }
+          status.textContent = 'Mencocokkan GPS customer ' + end.toLocaleString('id-ID') + ' / ' + points.length.toLocaleString('id-ID') + '...';
+          await new Promise(resolve => setTimeout(resolve, 0));
+        }
+        const filtered = features.filter((feature, index) => matched.has(index));
+        if (geoJsonLayer) map.removeLayer(geoJsonLayer);
+        geoJsonLayer = filtered.length ? L.geoJSON({ type: 'FeatureCollection', features: filtered }, {
+          style: { color: '#4f46e5', weight: 1.5, fillOpacity: 0.12 }
+        }).addTo(map) : null;
+        if (geoJsonLayer) {
+          const bounds = geoJsonLayer.getBounds();
+          if (bounds.isValid()) map.fitBounds(bounds, { padding: [25, 25], maxZoom: 13 });
+        }
+        const choice = document.getElementById('geoJsonLayerFilter').value;
+        const layerLabel = choice === '__all__' ? 'Semua layer' : (choice === '__active__' ? 'Layer aktif' : (choice.startsWith('__depo__:') ? 'Depo ' + decodeURIComponent(choice.slice(8)) : (state.layers.find(layer => layer.id === choice)?.name || 'Layer terpilih')));
+        status.textContent = 'Layer: ' + layerLabel + ' · GPS valid: ' + points.length.toLocaleString('id-ID') + ' · Polygon ditampilkan: ' + filtered.length.toLocaleString('id-ID') + ' dari ' + features.length.toLocaleString('id-ID') + '.';
+        showToast('GeoJSON difilter: ' + filtered.length.toLocaleString('id-ID') + ' polygon sesuai titik GPS customer.');
+      }
       document.getElementById('btnUploadGeoJson').addEventListener('click', () => document.getElementById('geoJsonInput').click());
       document.getElementById('geoJsonInput').addEventListener('change', async (e) => {
         const f = e.target.files[0]; if (!f) return;
@@ -2943,16 +3048,17 @@
           const json = JSON.parse(await f.text());
           if (!json || !Array.isArray(json.features)) throw new Error('GeoJSON harus berupa FeatureCollection.');
           geoJsonData = json;
-          if (geoJsonLayer) map.removeLayer(geoJsonLayer);
-          geoJsonLayer = L.geoJSON(json, { style: { color: '#4f46e5', weight: 1.5, fillOpacity: 0.12 } }).addTo(map);
-          map.fitBounds(geoJsonLayer.getBounds());
+          refreshGeoJsonLayerChoices();
+          await geoJsonFilterByCustomerGps();
           document.getElementById('btnClearGeoJson').style.display = 'inline-flex';
-          showToast('Overlay batas wilayah GeoJSON dimuat.');
         } catch (err) { showToast('File GeoJSON tidak valid: ' + err.message); }
+        finally { e.target.value = ''; }
       });
+      document.getElementById('geoJsonLayerFilter').addEventListener('change', geoJsonFilterByCustomerGps);
       document.getElementById('btnClearGeoJson').addEventListener('click', () => {
         if (geoJsonLayer) { map.removeLayer(geoJsonLayer); geoJsonLayer = null; }
         geoJsonData = null;
+        document.getElementById('geoJsonFilterStatus').textContent = 'GeoJSON akan dibatasi hanya pada wilayah yang memiliki titik GPS customer.';
         document.getElementById('btnClearGeoJson').style.display = 'none';
       });
 
