@@ -3329,14 +3329,16 @@
         return output;
       }
       function adminLocatePoint(lng, lat, features) {
+        const area = { kecamatan: '', kelurahan: '' };
         for (const feature of features) {
           const b = feature.bounds;
           if (lng < b.minX || lng > b.maxX || lat < b.minY || lat > b.maxY) continue;
-          if (adminPointInPolygon(lng, lat, feature.rings)) {
-            return { kecamatan: feature.kecamatan || '', kelurahan: feature.kelurahan || '' };
-          }
+          if (!adminPointInPolygon(lng, lat, feature.rings)) continue;
+          if (!area.kecamatan && feature.kecamatan) area.kecamatan = feature.kecamatan;
+          if (!area.kelurahan && feature.kelurahan) area.kelurahan = feature.kelurahan;
+          if (area.kecamatan && area.kelurahan) break;
         }
-        return { kecamatan: '', kelurahan: '' };
+        return area;
       }
       function adminGetLayerPoints() {
         const layerId = document.getElementById('expLayerSel').value;
