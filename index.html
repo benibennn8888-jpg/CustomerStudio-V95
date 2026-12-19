@@ -4680,25 +4680,32 @@ async function mvSaveExportDirectory(handle){
  try{await new Promise((resolve,reject)=>{const tx=idb.transaction('handles','readwrite');tx.objectStore('handles').put(handle,'crpr');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('Gagal menyimpan lokasi folder export.'));});}
  finally{idb.close();}
 }
+// Warm the remembered handle while the app is idle, before the user clicks Export.
+window.__mvExportDirectoryHandle=null;
+mvGetSavedExportDirectory().then(handle=>{if(handle)window.__mvExportDirectoryHandle=handle;}).catch(error=>console.warn('Folder export tersimpan tidak dapat dibaca:',error));
 async function mvChooseExportDirectory(){
  if(!window.showDirectoryPicker)throw new Error('Browser belum mendukung pemilihan folder langsung. Gunakan Chrome/Edge terbaru agar file dapat disimpan tanpa menimpa file lama.');
- let handle=await mvGetSavedExportDirectory();
+ let handle=window.__mvExportDirectoryHandle;
  if(handle){
   let permission=await handle.queryPermission({mode:'readwrite'});
   if(permission!=='granted')permission=await handle.requestPermission({mode:'readwrite'});
   if(permission==='granted')return handle;
  }
+ // If no remembered, usable handle exists, invoke the picker immediately
+ // while the Export button still carries the browser's user activation.
  handle=await window.showDirectoryPicker({id:'customerstudio-crpr-export',mode:'readwrite'});
  const permission=await handle.requestPermission({mode:'readwrite'});
  if(permission!=='granted')throw new Error('Izin menulis ke folder tidak diberikan.');
+ window.__mvExportDirectoryHandle=handle;
  await mvSaveExportDirectory(handle);
  return handle;
 }
 async function mvUniqueExportName(directory,baseName){
- let suffix=0;
+ // Number every export from 1. If "... 1.csv" exists, continue at "... 2.csv".
+ let suffix=1;
  while(true){
-  const name=suffix===0?`${baseName}.csv`:`${baseName} ${suffix}.csv`;
-  try{await directory.getFileHandle(name,{create:false});suffix=suffix===0?1:suffix+1;}
+  const name=`${baseName} ${suffix}.csv`;
+  try{await directory.getFileHandle(name,{create:false});suffix++;}
   catch(error){if(error?.name==='NotFoundError')return name;throw error;}
  }
 }
