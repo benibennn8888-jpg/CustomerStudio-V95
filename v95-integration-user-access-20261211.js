@@ -22,6 +22,7 @@
     ['dwkPage','Laporan DWK'],
     ['inputSurveyPage','Input Survey'],
     ['surveyLangganan','Survey Langganan'],
+    ['auditLangganan','Audit Langganan'],
     ['about','Status & Bantuan']
   ];
   const MODULE_MAP = new Map(MODULES);
