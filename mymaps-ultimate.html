@@ -423,6 +423,7 @@
       <button class="btn btn-soft btn-sm" id="btnAddLayer">+ Tambah Layer</button>
       <button class="btn btn-sm" id="btnOpenDbModal">🗄 Database</button>
       <button class="btn btn-sm" id="btnOpenExportModal">📤 Ekspor</button>
+      <button class="btn btn-primary btn-sm" id="btnOpenAdminCheckShortcut" style="grid-column:1 / -1;">🧭 Cek Wilayah Administrasi &amp; Export</button>
     </div>
 
     <div class="sb-body" id="layerList"></div>
@@ -3280,6 +3281,11 @@
         rebuildTypedArrays();
         document.getElementById('dbModal').classList.remove('open');
         showToast('Seluruh database telah dibersihkan.');
+      });
+
+      // Shortcut pemeriksaan wilayah administrasi dari panel utama
+      document.getElementById('btnOpenAdminCheckShortcut').addEventListener('click', () => {
+        document.getElementById('btnOpenExportModal').click();
       });
 
       // Export Modal
