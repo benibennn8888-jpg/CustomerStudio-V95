@@ -19,7 +19,6 @@ $('auditReadCsv').onclick=async()=>{try{const f=$('auditFile').files[0];if(!f)th
 $('auditReadActive').onclick=()=>{const x=$('auditReadActive');x.disabled=true;x.textContent='Mengambil data…';setTimeout(()=>{try{data=active();groups=[];$('auditRun').disabled=!data.length;$('auditExport').disabled=true;$('auditHint').textContent=data.length.toLocaleString('id-ID')+' kode customer unik dimuat.';render();say('Data customer aktif berhasil dimuat.');}catch(e){say('Gagal mengambil data aktif: '+e.message);}finally{x.disabled=false;x.textContent='Ambil Data Customer Aktif';}},20);};
 $('auditRun').onclick=()=>{groups=detect(Math.max(1,Math.min(100,+$('auditRadius').value||10)));render();$('auditExport').disabled=!groups.length;say('Audit selesai. '+groups.length+' lokasi berpotensi double listing.');};
 $('auditExport').onclick=exportCsv;}
-const old=window.setPage;
-if(typeof old==='function'&&!old.__auditLangganan){const wrapped=function(p,...a){if(p===PAGE){install();document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===PAGE));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===PAGE));const t=document.querySelector('.top .title');if(t)t.textContent='Audit Langganan';const st=$('v95ModuleStatus');if(st){st.dataset.state='ready';st.textContent='Modul: Audit Langganan · Siap digunakan';}return;}return old.apply(this,[p,...a]);};wrapped.__auditLangganan=true;window.setPage=wrapped;}
+window.v95AuditLanggananInstall=install;
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install);else install();
 })();
