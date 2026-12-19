@@ -3880,6 +3880,6 @@ v95Init();
   });
 
   if('serviceWorker'in navigator&&location.protocol==='https:'){
-    navigator.serviceWorker.register('./v95-offline-sw.js?v=20261219-audit-shell-v17',{scope:'./'}).catch(e=>console.warn('V95 offline app shell:',e));
+    navigator.serviceWorker.register('./v95-offline-sw.js?v=20261219-mymaps-ultimate-shell-v19',{scope:'./'}).catch(e=>console.warn('V95 offline app shell:',e));
   }
 })();
