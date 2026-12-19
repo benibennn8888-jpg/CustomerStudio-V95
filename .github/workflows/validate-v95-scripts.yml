@@ -11,6 +11,9 @@ on:
       - "v95-integration-photo-editor-moveroute-20261207.js"
       - "v95-integration-history-recovery-20261216.js"
       - "index.html"
+      - "mymaps-ultimate.html"
+      - "v95-integration-mymaps-ultimate.js"
+      - "v95-integration-user-access-20261211.js"
       - "worker/src/**"
       - "worker/sql/**"
       - "tests/**"
@@ -31,7 +34,7 @@ jobs:
         run: |
           node --check v95-integration.js
           node --check worker/src/index.js
-          node --check v95-integration-audit-langganan.js
+          node --check v95-integration-mymaps-ultimate.js
 
       - name: Test snapshot reconciliation and depot identity
         run: python -m unittest discover -s tests -p "test_*.py" -v
@@ -66,7 +69,7 @@ jobs:
           import pathlib, re, subprocess, tempfile
           checked = 0
           with tempfile.TemporaryDirectory() as temp:
-              for html_name in ('index.html', 'mymaps-ultimate-audit.html'):
+              for html_name in ('index.html', 'mymaps-ultimate.html'):
                   source = pathlib.Path(html_name).read_text(encoding='utf-8')
                   matches = re.finditer(r'<script\b([^>]*)>([\s\S]*?)</script\s*>', source, re.IGNORECASE)
                   for index, match in enumerate(matches):

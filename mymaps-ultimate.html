@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>My Maps Ultimate · Audit Langganan</title>
+  <title>My Maps Ultimate by Latif STE Jateng</title>
 
   <!-- Leaflet 1.9.4 CSS -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
@@ -500,7 +500,7 @@
 
     <div class="tool-group" id="modeBtns">
       <button class="tbtn active" data-mode="regular" title="Mode Reguler">🗺 <span>Reguler</span></button>
-      <button class="tbtn" data-mode="double" title="Deteksi Double Listing: kode berbeda, radius ≤ 10 meter">🚨 <span>Kode berbeda ≤10m</span></button>
+      <button class="tbtn" data-mode="double" title="Deteksi Double Customer (Radius ≤ 10 Meter)">🚨 <span>Double ≤10m</span></button>
     </div>
 
     <div class="tool-group" id="historyBtns">
@@ -904,7 +904,7 @@
       /* ======================================================================
          1. DATABASE INDEXEDDB PERMANEN (100.000+ TITIK)
          ====================================================================== */
-      const DB_NAME = 'MyMapsAuditLangganan_DB_v1';
+      const DB_NAME = 'MyMapsPro100K_DB_v1';
       let db = null;
 
       function openDB() {
@@ -1195,21 +1195,6 @@
         return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
       }
 
-      function auditMapCustomerCode(point) {
-        const props = point && point.props ? point.props : {};
-        const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-        const accepted = new Set(['kodecustomer','customercode','kodepelanggan','customerid','kode']);
-        for (const [key, value] of Object.entries(props)) {
-          const normalized = normalize(key);
-          if ((accepted.has(normalized) || normalized.includes('kodecustomer') || normalized.includes('customercode')) && String(value || '').trim()) {
-            return String(value).trim().toUpperCase();
-          }
-        }
-        return String(point && (point.customerCode || point.customer_code) || '').trim().toUpperCase();
-      }
-
-      let auditDoubleRadiusMeters = 10;
-
       function recomputeDoubleCustomerRisk() {
         const n = state.points.length;
         const risk = new Uint8Array(n);
@@ -1235,7 +1220,6 @@
           arr.push(i);
         }
 
-        const customerCodes = state.points.map(auditMapCustomerCode);
         for (let i = 0; i < n; i++) {
           if (!state.ptVis[i]) continue;
           const lat1 = state.lats[i], lng1 = state.lngs[i];
@@ -1250,10 +1234,7 @@
               for (let k = 0; k < neighbors.length; k++) {
                 const j = neighbors[k];
                 if (i === j) continue;
-                const codeI = customerCodes[i];
-                const codeJ = customerCodes[j];
-                if (!codeI || !codeJ || codeI === codeJ) continue;
-                if (haversineMeters(lat1, lng1, state.lats[j], state.lngs[j]) <= auditDoubleRadiusMeters) {
+                if (haversineMeters(lat1, lng1, state.lats[j], state.lngs[j]) <= 10) {
                   nearAny = true;
                   break;
                 }
@@ -3376,111 +3357,6 @@
         }
       });
 
-      let auditParentImport = null;
-      let auditParentImportBusy = false;
-      function postAuditParent(message) {
-        try {
-          if (window.parent && window.parent !== window) window.parent.postMessage(message, location.origin);
-        } catch (_) {}
-      }
-
-      async function commitAuditParentImport(task) {
-        if (!db) throw new Error('Database peta belum siap.');
-        const source = task.source === 'active' ? 'active' : 'csv';
-        const layerId = source === 'active' ? 'audit_active_customers' : 'audit_csv_source';
-        const layerName = source === 'active' ? 'Data Customer Aktif' : 'Import CSV Audit';
-        let layer = state.layers.find(item => item.id === layerId);
-        if (!layer) {
-          layer = {
-            id: layerId, name: layerName, visible: true, color: source === 'active' ? '#1a73e8' : '#188038',
-            shape: 'pin', size: task.rows.length > 20000 ? 3 : 5,
-            styleMode: 'column', styleCol: 'Divisi', labelCol: '__title__', hiddenCats: []
-          };
-          state.layers.push(layer);
-        } else {
-          await dbDeletePointsByLayer(layerId);
-          state.points = state.points.filter(point => point.layerId !== layerId);
-          layer.name = layerName;
-          layer.visible = true;
-        }
-        layer.size = task.rows.length > 20000 ? 3 : 5;
-        state.activeLayerId = layerId;
-        await dbPut('layers', stripLayer(layer));
-
-        const unique = new Map();
-        for (const row of task.rows) {
-          const code = String(row.code || row.customer_code || row.kode_customer || '').trim().toUpperCase();
-          const lat = Number(row.lat), lng = Number(row.lng);
-          if (!code || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) continue;
-          if (!unique.has(code)) unique.set(code, row);
-        }
-        const points = [];
-        for (const [code, row] of unique) {
-          const props = {
-            'Kode Customer': code,
-            'Divisi': String(row.division || row.divisi || ''),
-            'HP / Rute': String(row.route || row.hp || ''),
-            'DA': String(row.da || row.da_code || ''),
-            'Alamat': String(row.address || row.alamat || ''),
-            'Kecamatan': String(row.district || row.kecamatan || ''),
-            'Sumber Data': source === 'active' ? 'Data Customer Aktif' : 'Import CSV'
-          };
-          points.push({
-            layerId, lat: Number(row.lat), lng: Number(row.lng),
-            title: String(row.name || row.customer_label || row.nama || code),
-            props
-          });
-        }
-        if (!points.length) throw new Error('Tidak ada titik berkoordinat valid dengan kode customer.');
-        setDbStatus('Mengimpor data Audit Langganan…', true);
-        await dbBulkAddPoints(points, (done, total) => {
-          postAuditParent({type:'CDS_AUDIT_MAP_PROGRESS',jobId:task.jobId,done,total});
-        });
-        for (const point of points) state.points.push(point);
-        auditDoubleRadiusMeters = Math.max(1, Math.min(100, Number(task.radius) || 10));
-        state.viewMode = 'double';
-        document.querySelectorAll('#modeBtns .tbtn').forEach(button => {
-          button.classList.remove('active', 'alert-active');
-          if (button.dataset.mode === 'double') button.classList.add('alert-active');
-        });
-        rebuildTypedArrays();
-        fitBoundsAll(layerId);
-        postAuditParent({
-          type:'CDS_AUDIT_MAP_DONE',jobId:task.jobId,count:points.length,
-          radius:auditDoubleRadiusMeters,flagged:state.doubleRiskCount
-        });
-        showToast('Audit Langganan dimuat ke My Maps Ultimate: ' + points.length.toLocaleString('id-ID') + ' kode unik.');
-      }
-
-      window.addEventListener('message', event => {
-        if (event.source !== window.parent || event.origin !== location.origin) return;
-        const message = event.data || {};
-        if (message.type === 'CDS_AUDIT_IMPORT_BEGIN') {
-          auditParentImport = {jobId:message.jobId,source:message.source,total:Number(message.total)||0,radius:message.radius,rows:[]};
-          postAuditParent({type:'CDS_AUDIT_MAP_STATUS',jobId:message.jobId,text:'Menerima data dari CustomerStudio…'});
-          return;
-        }
-        if (!auditParentImport || message.jobId !== auditParentImport.jobId) return;
-        if (message.type === 'CDS_AUDIT_IMPORT_BATCH' && Array.isArray(message.rows)) {
-          auditParentImport.rows.push(...message.rows);
-          if (auditParentImport.rows.length % 10000 < message.rows.length) {
-            postAuditParent({type:'CDS_AUDIT_MAP_STATUS',jobId:message.jobId,text:'Menerima '+auditParentImport.rows.length.toLocaleString('id-ID')+' / '+auditParentImport.total.toLocaleString('id-ID')+' baris…'});
-          }
-        } else if (message.type === 'CDS_AUDIT_IMPORT_END') {
-          const task = auditParentImport;
-          auditParentImport = null;
-          if (auditParentImportBusy) {
-            postAuditParent({type:'CDS_AUDIT_MAP_ERROR',jobId:task.jobId,message:'Peta sedang memproses transfer sebelumnya.'});
-            return;
-          }
-          auditParentImportBusy = true;
-          commitAuditParentImport(task).catch(error => {
-            postAuditParent({type:'CDS_AUDIT_MAP_ERROR',jobId:task.jobId,message:error.message||String(error)});
-            showToast('Import Audit Langganan gagal: '+(error.message||error));
-          }).finally(() => { auditParentImportBusy = false; });
-        }
-      });
-
       /* ======================================================================
          12. INISIALISASI SAAT WINDOW LOAD
          ====================================================================== */
@@ -3512,11 +3388,9 @@
           rebuildTypedArrays();
           if (state.points.length > 0) fitBoundsAll();
           else setDbStatus('IndexedDB Siap (Kosong)', false);
-          postAuditParent({type:'CDS_AUDIT_MAP_READY',layers:state.layers.length,points:state.points.length});
         } catch (err) {
           setBasemap(state.basemap);
           showToast('Error IndexedDB: ' + err.message);
-          postAuditParent({type:'CDS_AUDIT_MAP_ERROR',message:'Gagal membuka penyimpanan peta: '+(err.message||err)});
         }
       };
     })();

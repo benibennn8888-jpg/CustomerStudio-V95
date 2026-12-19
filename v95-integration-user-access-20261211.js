@@ -22,7 +22,7 @@
     ['dwkPage','Laporan DWK'],
     ['inputSurveyPage','Input Survey'],
     ['surveyLangganan','Survey Langganan'],
-    ['auditLangganan','Audit Langganan'],
+    ['auditLangganan','My Maps Ultimate'],
     ['about','Status & Bantuan']
   ];
   const MODULE_MAP = new Map(MODULES);
