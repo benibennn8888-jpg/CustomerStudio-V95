@@ -808,8 +808,45 @@
         <div style="border-top:1px solid var(--border-light);padding-top:10px;">
           <button class="btn btn-soft" id="btnExpPng" style="width:100%;">📷 Simpan Gambar Peta (.png)</button>
           <div style="border-top:1px solid var(--border-light);padding-top:10px;display:flex;flex-direction:column;gap:5px;">
-            <button class="btn btn-primary" id="btnExpAdminCorrection" style="width:100%;">🧭 Export Perbaikan Kecamatan &amp; Kelurahan (.xlsx)</button>
-            <div id="expAdminCorrectionInfo" style="font-size:11px;color:var(--text-muted);line-height:1.4;">Gunakan GeoJSON batas administrasi yang sudah di-upload. Data asli dipertahankan, hasil pemetaan ditambahkan pada kolom baru.</div>
+            <button class="btn btn-primary" id="btnCheckAdminArea" style="width:100%;">🧭 Cek Wilayah Administrasi</button>
+            <div id="expAdminCorrectionInfo" style="font-size:11px;color:var(--text-muted);line-height:1.4;">Periksa kecamatan dan kelurahan customer berdasarkan GPS dan GeoJSON yang aktif.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: HASIL CEK WILAYAH ADMINISTRASI
+       ======================================================================== -->
+  <div class="modal-bg" id="adminCheckModal">
+    <div class="modal" style="max-width:1100px;width:96vw;">
+      <div class="modal-head">
+        <h2>Hasil Cek Wilayah Administrasi</h2>
+        <button class="btn-icon" data-close="adminCheckModal">✕</button>
+      </div>
+      <div class="modal-body" style="max-height:72vh;overflow:auto;">
+        <div id="adminCheckSummary" style="font-size:12px;color:var(--text-sec);margin-bottom:10px;">Belum ada pemeriksaan.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <button class="btn btn-primary" id="btnExportAdminMismatch" disabled>📊 Export Hasil Pemeriksaan (.xlsx)</button>
+          <button class="btn" id="btnRecheckAdminArea">↻ Cek Ulang</button>
+        </div>
+        <div style="overflow:auto;border:1px solid var(--border-light);border-radius:8px;">
+          <table style="width:100%;border-collapse:collapse;font-size:12px;min-width:850px;">
+            <thead><tr style="background:var(--bg-soft);text-align:left;">
+              <th style="padding:9px;">Kode customer</th><th style="padding:9px;">Nama Customer</th>
+              <th style="padding:9px;">Kecamatan Asis</th><th style="padding:9px;">Kelurahan Asis</th>
+              <th style="padding:9px;">Kecamatan Tobe</th><th style="padding:9px;">Kelurahan Tobe</th>
+              <th style="padding:9px;">Keterangan</th>
+            </tr></thead>
+            <tbody id="adminCheckTableBody"><tr><td colspan="7" style="padding:14px;text-align:center;color:var(--text-sec);">Belum ada hasil pemeriksaan.</td></tr></tbody>
+          </table>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;">
+          <div id="adminCheckPaging" style="font-size:11px;color:var(--text-sec);"></div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn" id="btnAdminPrevPage" disabled>‹ Sebelumnya</button>
+            <button class="btn" id="btnAdminNextPage" disabled>Berikutnya ›</button>
           </div>
         </div>
       </div>
@@ -3344,53 +3381,104 @@
         const layerId = document.getElementById('expLayerSel').value;
         return layerId === '__all__' ? state.points : state.points.filter(point => point.layerId === layerId);
       }
-      async function exportAdminAreaCorrection() {
+      let adminMismatchRows = [];
+      const ADMIN_CHECK_PAGE_SIZE = 200;
+      function adminGetProp(props, aliases) {
+        const entries = Object.entries(props || {});
+        for (const alias of aliases) {
+          const key = adminNormKey(alias);
+          const found = entries.find(([name, value]) => adminNormKey(name) === key && value != null && String(value).trim() !== '');
+          if (found) return String(found[1]).trim();
+        }
+        return '';
+      }
+      function adminSameArea(a, b) { return adminNormKey(a) === adminNormKey(b); }
+      function adminDescribeMismatch(originalKec, originalKel, mapped) {
+        if (!mapped.kecamatan && !mapped.kelurahan) return 'Tidak ditemukan dalam GeoJSON';
+        const kecDiff = !!mapped.kecamatan && !adminSameArea(originalKec, mapped.kecamatan);
+        const kelDiff = !!mapped.kelurahan && !adminSameArea(originalKel, mapped.kelurahan);
+        if (kecDiff && kelDiff) return 'Kecamatan dan kelurahan berbeda';
+        if (kecDiff) return 'Kecamatan berbeda';
+        if (kelDiff) return 'Kelurahan berbeda';
+        if (!mapped.kecamatan || !mapped.kelurahan) return 'Atribut batas administrasi tidak lengkap';
+        return '';
+      }
+      function adminBuildMismatchRows(points, features) {
+        const result = [];
+        for (const point of points) {
+          const props = point.props || {};
+          const titleText = String(point.title || '').trim();
+          const titleParts = titleText.match(/^([0-9]{6,12})\s*[-–|:]\s*(.+)$/);
+          const code = adminGetProp(props, ['Kode Customer','Kode Customer Aktif','Kode Pelanggan','Kode','Customer Code','Kode Toko','Customer ID']) || (titleParts ? titleParts[1] : '');
+          const name = adminGetProp(props, ['Nama Customer','Nama Toko','Customer Name','Nama','Customer']) || (titleParts ? titleParts[2].trim() : titleText);
+          const originalKec = adminGetProp(props, ['Kecamatan Asis','Kecamatan','Nama Kecamatan','District']);
+          const originalKel = adminGetProp(props, ['Kelurahan Asis','Kelurahan','Desa','Nama Kelurahan','Village']);
+          const lat = Number(point.lat), lng = Number(point.lng);
+          let mapped = { kecamatan: '', kelurahan: '' }, reason = '';
+          if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) reason = 'GPS kosong / tidak valid';
+          else { mapped = adminLocatePoint(lng, lat, features); reason = adminDescribeMismatch(originalKec, originalKel, mapped); }
+          if (reason) result.push({ code, name, originalKec, originalKel, newKec: mapped.kecamatan, newKel: mapped.kelurahan, reason });
+        }
+        return result;
+      }
+      function renderAdminMismatchPage(page) {
+        const body = document.getElementById('adminCheckTableBody'), total = adminMismatchRows.length;
+        const pages = Math.max(1, Math.ceil(total / ADMIN_CHECK_PAGE_SIZE));
+        const current = Math.min(Math.max(0, page), pages - 1), start = current * ADMIN_CHECK_PAGE_SIZE;
+        const slice = adminMismatchRows.slice(start, start + ADMIN_CHECK_PAGE_SIZE);
+        if (!slice.length) body.innerHTML = '<tr><td colspan="7" style="padding:14px;text-align:center;color:var(--text-sec);">Tidak ada customer yang berbeda. Semua wilayah yang dapat dipetakan sudah sesuai.</td></tr>';
+        else body.innerHTML = slice.map(row => '<tr style="border-top:1px solid var(--border-light);">' +
+          '<td style="padding:8px;">' + esc(row.code) + '</td><td style="padding:8px;">' + esc(row.name) + '</td>' +
+          '<td style="padding:8px;">' + esc(row.originalKec) + '</td><td style="padding:8px;">' + esc(row.originalKel) + '</td>' +
+          '<td style="padding:8px;">' + esc(row.newKec) + '</td><td style="padding:8px;">' + esc(row.newKel) + '</td>' +
+          '<td style="padding:8px;">' + esc(row.reason) + '</td></tr>').join('');
+        document.getElementById('adminCheckPaging').textContent = total
+          ? 'Menampilkan ' + (start + 1).toLocaleString('id-ID') + '–' + Math.min(start + slice.length, total).toLocaleString('id-ID') + ' dari ' + total.toLocaleString('id-ID') + ' customer. Halaman ' + (current + 1) + '/' + pages + '.'
+          : '0 customer perlu diperbaiki.';
+        document.getElementById('btnAdminPrevPage').disabled = current <= 0;
+        document.getElementById('btnAdminNextPage').disabled = current >= pages - 1;
+      }
+      async function checkAdminAreas() {
         if (!geoJsonData) return showToast('Upload GeoJSON batas administrasi terlebih dahulu.');
         const points = adminGetLayerPoints();
         if (!points.length) return showToast('Tidak ada data pada sumber yang dipilih.');
         const features = adminBuildFeatures(geoJsonData);
-        if (!features.length) return showToast('GeoJSON tidak memiliki properti nama Kecamatan/Kelurahan yang dikenali. Periksa atribut GeoJSON.');
-        const info = document.getElementById('expAdminCorrectionInfo');
-        const button = document.getElementById('btnExpAdminCorrection');
-        button.disabled = true;
+        if (!features.length) return showToast('GeoJSON tidak memiliki atribut nama Kecamatan/Kelurahan yang dikenali.');
+        const button = document.getElementById('btnCheckAdminArea'), info = document.getElementById('expAdminCorrectionInfo');
         const oldText = button.textContent;
-        let matched = 0, noGps = 0, noBoundary = 0;
+        button.disabled = true; button.textContent = 'Memeriksa...'; adminMismatchRows = [];
         try {
-          const columns = new Set();
-          for (const point of points) Object.keys(point.props || {}).forEach(key => columns.add(key));
-          const originalColumns = Array.from(columns);
-          const headers = ['Judul', 'Koordinat', 'Latitude', 'Longitude'].concat(originalColumns, ['Kecamatan Tobe', 'Kelurahan Tobe']);
-          const rows = [headers];
           for (let start = 0; start < points.length; start += 250) {
-            const end = Math.min(points.length, start + 250);
-            for (let i = start; i < end; i++) {
-              const point = points[i], lat = Number(point.lat), lng = Number(point.lng);
-              let area = { kecamatan: '', kelurahan: '' };
-              if (Number.isFinite(lat) && Number.isFinite(lng)) {
-                area = adminLocatePoint(lng, lat, features);
-                if (area.kecamatan || area.kelurahan) matched++;
-                else noBoundary++;
-              } else noGps++;
-              rows.push([point.title || '', String(point.lat) + ', ' + String(point.lng), Number.isFinite(lat) ? lat : '', Number.isFinite(lng) ? lng : '']
-                .concat(originalColumns.map(key => point.props && point.props[key] != null ? point.props[key] : ''), [area.kecamatan, area.kelurahan]));
-            }
-            if (info) info.textContent = 'Memetakan ' + end.toLocaleString('id-ID') + ' / ' + points.length.toLocaleString('id-ID') + ' customer · cocok ' + matched.toLocaleString('id-ID') + ' · di luar batas ' + noBoundary.toLocaleString('id-ID') + '.';
+            adminMismatchRows.push(...adminBuildMismatchRows(points.slice(start, start + 250), features));
+            const processed = Math.min(points.length, start + 250);
+            info.textContent = 'Memeriksa ' + processed.toLocaleString('id-ID') + ' / ' + points.length.toLocaleString('id-ID') + ' customer...';
             await new Promise(resolve => setTimeout(resolve, 0));
           }
-          const safeName = (document.getElementById('expLayerSel').selectedOptions[0]?.textContent || 'SemuaLayer').replace(/[^a-z0-9_-]+/gi, '_');
-          exportXlsxRows(rows, 'Perbaikan_Mapping_Admin_' + safeName + '_' + new Date().toISOString().slice(0,10) + '.xlsx');
-          if (info) info.textContent = 'Selesai: ' + points.length.toLocaleString('id-ID') + ' baris · cocok ' + matched.toLocaleString('id-ID') + ' · di luar batas ' + noBoundary.toLocaleString('id-ID') + ' · GPS kosong ' + noGps.toLocaleString('id-ID') + '. Kolom asli tetap dipertahankan.';
-          showToast('Ekspor selesai: ' + matched.toLocaleString('id-ID') + ' masuk batas GeoJSON, ' + noBoundary.toLocaleString('id-ID') + ' di luar batas, ' + noGps.toLocaleString('id-ID') + ' tanpa GPS.');
+          document.getElementById('adminCheckSummary').textContent = 'Sumber: ' + points.length.toLocaleString('id-ID') + ' customer · Perlu diperiksa: ' + adminMismatchRows.length.toLocaleString('id-ID') + ' · Sesuai: ' + (points.length - adminMismatchRows.length).toLocaleString('id-ID') + '. Data tidak diubah.';
+          document.getElementById('btnExportAdminMismatch').disabled = adminMismatchRows.length === 0;
+          renderAdminMismatchPage(0);
+          document.getElementById('adminCheckModal').classList.add('open');
+          info.textContent = 'Pemeriksaan selesai. Ditemukan ' + adminMismatchRows.length.toLocaleString('id-ID') + ' customer yang perlu diperiksa.';
         } catch (error) {
-          console.error('Export perbaikan mapping administrasi:', error);
-          if (info) info.textContent = 'Ekspor gagal: ' + (error && error.message ? error.message : error);
-          showToast('Ekspor perbaikan mapping gagal: ' + (error && error.message ? error.message : error));
-        } finally {
-          button.disabled = false;
-          button.textContent = oldText;
-        }
+          console.error('Cek wilayah administrasi:', error);
+          showToast('Pemeriksaan gagal: ' + (error && error.message ? error.message : error));
+          info.textContent = 'Pemeriksaan gagal.';
+        } finally { button.disabled = false; button.textContent = oldText; }
       }
-      document.getElementById('btnExpAdminCorrection').addEventListener('click', exportAdminAreaCorrection);
+      function exportAdminMismatch() {
+        if (!adminMismatchRows.length) return showToast('Tidak ada hasil pemeriksaan untuk diekspor.');
+        const rows = [['Kode customer','Nama Customer','Kecamatan Asis','Kelurahan Asis','Kecamatan Tobe','Kelurahan Tobe','Keterangan']];
+        for (const row of adminMismatchRows) rows.push([row.code,row.name,row.originalKec,row.originalKel,row.newKec,row.newKel,row.reason]);
+        const safeName = (document.getElementById('expLayerSel').selectedOptions[0]?.textContent || 'SemuaLayer').replace(/[^a-z0-9_-]+/gi, '_');
+        exportXlsxRows(rows, 'Cek_Wilayah_Administrasi_' + safeName + '_' + new Date().toISOString().slice(0,10) + '.xlsx');
+        showToast('Berhasil export ' + adminMismatchRows.length.toLocaleString('id-ID') + ' customer yang perlu diperiksa.');
+      }
+      document.getElementById('btnCheckAdminArea').addEventListener('click', checkAdminAreas);
+      document.getElementById('btnExportAdminMismatch').addEventListener('click', exportAdminMismatch);
+      document.getElementById('btnRecheckAdminArea').addEventListener('click', checkAdminAreas);
+      document.getElementById('btnAdminPrevPage').addEventListener('click', () => renderAdminMismatchPage(adminCheckLastPage - 1));
+      document.getElementById('btnAdminNextPage').addEventListener('click', () => renderAdminMismatchPage(adminCheckLastPage + 1));
+
 
       document.getElementById('btnExpXlsx').addEventListener('click', () => {
         const pts = getExportPoints(); if (!pts.length) return showToast('Tidak ada data untuk diekspor.');
