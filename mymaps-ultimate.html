@@ -807,6 +807,10 @@
         </div>
         <div style="border-top:1px solid var(--border-light);padding-top:10px;">
           <button class="btn btn-soft" id="btnExpPng" style="width:100%;">📷 Simpan Gambar Peta (.png)</button>
+          <div style="border-top:1px solid var(--border-light);padding-top:10px;display:flex;flex-direction:column;gap:5px;">
+            <button class="btn btn-primary" id="btnExpAdminCorrection" style="width:100%;">🧭 Export Perbaikan Kecamatan &amp; Kelurahan (.xlsx)</button>
+            <div id="expAdminCorrectionInfo" style="font-size:11px;color:var(--text-muted);line-height:1.4;">Gunakan GeoJSON batas administrasi yang sudah di-upload. Data asli dipertahankan, hasil pemetaan ditambahkan pada kolom baru.</div>
+          </div>
         </div>
       </div>
     </div>
@@ -1284,6 +1288,7 @@
       const shapesLayerGroup = L.layerGroup().addTo(map);
       let activeDrawLayer = null;
       let geoJsonLayer = null;
+      let geoJsonData = null;
       let tileWarned = false;
 
       function addTile(url, opts = {}) {
@@ -2898,6 +2903,8 @@
         const f = e.target.files[0]; if (!f) return;
         try {
           const json = JSON.parse(await f.text());
+          if (!json || !Array.isArray(json.features)) throw new Error('GeoJSON harus berupa FeatureCollection.');
+          geoJsonData = json;
           if (geoJsonLayer) map.removeLayer(geoJsonLayer);
           geoJsonLayer = L.geoJSON(json, { style: { color: '#4f46e5', weight: 1.5, fillOpacity: 0.12 } }).addTo(map);
           map.fitBounds(geoJsonLayer.getBounds());
@@ -2907,6 +2914,7 @@
       });
       document.getElementById('btnClearGeoJson').addEventListener('click', () => {
         if (geoJsonLayer) { map.removeLayer(geoJsonLayer); geoJsonLayer = null; }
+        geoJsonData = null;
         document.getElementById('btnClearGeoJson').style.display = 'none';
       });
 
@@ -3248,6 +3256,142 @@
         const v = document.getElementById('expLayerSel').value;
         return v === '__all__' ? state.points : state.points.filter(p => p.layerId === v);
       }
+
+      /* GeoJSON-based admin area correction export. Original customer fields are not modified. */
+      function adminNormKey(value) {
+        return String(value == null ? '' : value).toLocaleLowerCase('id-ID').replace(/[^a-z0-9]/g, '');
+      }
+      function adminFindProperty(props, aliases, pattern) {
+        const entries = Object.entries(props || {});
+        for (const alias of aliases) {
+          const key = adminNormKey(alias);
+          const hit = entries.find(([name, value]) => adminNormKey(name) === key && value != null && String(value).trim());
+          if (hit) return String(hit[1]).trim();
+        }
+        if (pattern) {
+          const hit = entries.find(([name, value]) => pattern.test(adminNormKey(name)) && value != null && String(value).trim());
+          if (hit) return String(hit[1]).trim();
+        }
+        return '';
+      }
+      function adminRingBounds(ring) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const coord of ring || []) {
+          const x = Number(coord[0]), y = Number(coord[1]);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+          minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+          minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+        }
+        return { minX, minY, maxX, maxY };
+      }
+      function adminPointInRing(x, y, ring) {
+        let inside = false;
+        for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+          const xi = Number(ring[i][0]), yi = Number(ring[i][1]);
+          const xj = Number(ring[j][0]), yj = Number(ring[j][1]);
+          const cross = (x - xi) * (yj - yi) - (y - yi) * (xj - xi);
+          if (Math.abs(cross) < 1e-10 && x >= Math.min(xi, xj) - 1e-10 && x <= Math.max(xi, xj) + 1e-10 && y >= Math.min(yi, yj) - 1e-10 && y <= Math.max(yi, yj) + 1e-10) return true;
+          if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-30) + xi) inside = !inside;
+        }
+        return inside;
+      }
+      function adminPointInPolygon(x, y, rings) {
+        if (!rings || !rings.length || !adminPointInRing(x, y, rings[0])) return false;
+        for (let i = 1; i < rings.length; i++) if (adminPointInRing(x, y, rings[i])) return false;
+        return true;
+      }
+      function adminFeaturePolygons(feature) {
+        const g = feature && feature.geometry;
+        if (!g) return [];
+        if (g.type === 'Polygon') return [g.coordinates || []];
+        if (g.type === 'MultiPolygon') return g.coordinates || [];
+        return [];
+      }
+      function adminBuildFeatures(collection) {
+        const output = [];
+        for (const feature of collection.features || []) {
+          const props = feature.properties || {};
+          const kecamatan = adminFindProperty(props,
+            ['WADMKC','kecamatan','KECAMATAN','nama_kecamatan','NAMKEC','district','district_name','name_3','NAME_3'],
+            /^(wadmkc|kecamatan|namakecamatan|districtname|name3)$/);
+          const kelurahan = adminFindProperty(props,
+            ['WADMKD','kelurahan','desa','KELURAHAN','DESA','nama_desa','nama_kelurahan','village','village_name','name_4','NAME_4'],
+            /^(wadmkd|kelurahan|desa|namadesa|namakelurahan|villagename|name4)$/);
+          if (!kecamatan && !kelurahan) continue;
+          for (const polygon of adminFeaturePolygons(feature)) {
+            const outer = polygon && polygon[0];
+            if (!outer || outer.length < 4) continue;
+            const bounds = adminRingBounds(outer);
+            if (!Number.isFinite(bounds.minX) || !Number.isFinite(bounds.minY)) continue;
+            output.push({ bounds: bounds, rings: polygon, kecamatan: kecamatan, kelurahan: kelurahan });
+          }
+        }
+        return output;
+      }
+      function adminLocatePoint(lng, lat, features) {
+        const area = { kecamatan: '', kelurahan: '' };
+        for (const feature of features) {
+          const b = feature.bounds;
+          if (lng < b.minX || lng > b.maxX || lat < b.minY || lat > b.maxY) continue;
+          if (!adminPointInPolygon(lng, lat, feature.rings)) continue;
+          if (!area.kecamatan && feature.kecamatan) area.kecamatan = feature.kecamatan;
+          if (!area.kelurahan && feature.kelurahan) area.kelurahan = feature.kelurahan;
+          if (area.kecamatan && area.kelurahan) break;
+        }
+        return area;
+      }
+      function adminGetLayerPoints() {
+        const layerId = document.getElementById('expLayerSel').value;
+        return layerId === '__all__' ? state.points : state.points.filter(point => point.layerId === layerId);
+      }
+      async function exportAdminAreaCorrection() {
+        if (!geoJsonData) return showToast('Upload GeoJSON batas administrasi terlebih dahulu.');
+        const points = adminGetLayerPoints();
+        if (!points.length) return showToast('Tidak ada data pada sumber yang dipilih.');
+        const features = adminBuildFeatures(geoJsonData);
+        if (!features.length) return showToast('GeoJSON tidak memiliki properti nama Kecamatan/Kelurahan yang dikenali. Periksa atribut GeoJSON.');
+        const info = document.getElementById('expAdminCorrectionInfo');
+        const button = document.getElementById('btnExpAdminCorrection');
+        button.disabled = true;
+        const oldText = button.textContent;
+        let matched = 0, noGps = 0, noBoundary = 0;
+        try {
+          const columns = new Set();
+          for (const point of points) Object.keys(point.props || {}).forEach(key => columns.add(key));
+          const originalColumns = Array.from(columns);
+          const headers = ['Judul', 'Koordinat', 'Latitude', 'Longitude'].concat(originalColumns, ['Kecamatan Tobe', 'Kelurahan Tobe']);
+          const rows = [headers];
+          for (let start = 0; start < points.length; start += 250) {
+            const end = Math.min(points.length, start + 250);
+            for (let i = start; i < end; i++) {
+              const point = points[i], lat = Number(point.lat), lng = Number(point.lng);
+              let area = { kecamatan: '', kelurahan: '' };
+              if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                area = adminLocatePoint(lng, lat, features);
+                if (area.kecamatan || area.kelurahan) matched++;
+                else noBoundary++;
+              } else noGps++;
+              rows.push([point.title || '', String(point.lat) + ', ' + String(point.lng), Number.isFinite(lat) ? lat : '', Number.isFinite(lng) ? lng : '']
+                .concat(originalColumns.map(key => point.props && point.props[key] != null ? point.props[key] : ''), [area.kecamatan, area.kelurahan]));
+            }
+            if (info) info.textContent = 'Memetakan ' + end.toLocaleString('id-ID') + ' / ' + points.length.toLocaleString('id-ID') + ' customer · cocok ' + matched.toLocaleString('id-ID') + ' · di luar batas ' + noBoundary.toLocaleString('id-ID') + '.';
+            await new Promise(resolve => setTimeout(resolve, 0));
+          }
+          const safeName = (document.getElementById('expLayerSel').selectedOptions[0]?.textContent || 'SemuaLayer').replace(/[^a-z0-9_-]+/gi, '_');
+          exportXlsxRows(rows, 'Perbaikan_Mapping_Admin_' + safeName + '_' + new Date().toISOString().slice(0,10) + '.xlsx');
+          if (info) info.textContent = 'Selesai: ' + points.length.toLocaleString('id-ID') + ' baris · cocok ' + matched.toLocaleString('id-ID') + ' · di luar batas ' + noBoundary.toLocaleString('id-ID') + ' · GPS kosong ' + noGps.toLocaleString('id-ID') + '. Kolom asli tetap dipertahankan.';
+          showToast('Ekspor selesai: ' + matched.toLocaleString('id-ID') + ' masuk batas GeoJSON, ' + noBoundary.toLocaleString('id-ID') + ' di luar batas, ' + noGps.toLocaleString('id-ID') + ' tanpa GPS.');
+        } catch (error) {
+          console.error('Export perbaikan mapping administrasi:', error);
+          if (info) info.textContent = 'Ekspor gagal: ' + (error && error.message ? error.message : error);
+          showToast('Ekspor perbaikan mapping gagal: ' + (error && error.message ? error.message : error));
+        } finally {
+          button.disabled = false;
+          button.textContent = oldText;
+        }
+      }
+      document.getElementById('btnExpAdminCorrection').addEventListener('click', exportAdminAreaCorrection);
+
       document.getElementById('btnExpXlsx').addEventListener('click', () => {
         const pts = getExportPoints(); if (!pts.length) return showToast('Tidak ada data untuk diekspor.');
         const keys = new Set();
