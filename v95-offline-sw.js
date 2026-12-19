@@ -1,7 +1,7 @@
 /* CustomerStudio V95 app-shell cache for browsers that have previously opened the app. */
-const V95_CACHE = 'customerstudio-v95-shell-v18';
+const V95_CACHE = 'customerstudio-v95-shell-v19';
 const V95_APP_FILES = [
-  './','./index.html','./v95-config.js','./v95-integration.js?v=20261219-audit-shell-v17','./v95-customer-import-worker.js?v=20261217-worker-2',
+  './','./index.html','./v95-config.js','./v95-integration.js?v=20261219-mymaps-ultimate-shell-v19','./v95-customer-import-worker.js?v=20261217-worker-2',
   './v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261216-input-survey-offline-drive-1',
   './v95-integration-dwk-report-20261205.js?v=20261214-dwk-point2-auto-notes-1',
   './v95-integration-photo-editor-moveroute-20261207.js?v=20261217-crpr-folder-memory-1',
@@ -17,7 +17,8 @@ const V95_APP_FILES = [
   './v95-integration-instant-ready-20261214.js?v=20261214-customer-filter-auto-warm-sort-persist-1',
   './v95-integration-android-performance-20261214.js?v=20261214-android-nav-survey-2',
   './v95-integration-history-recovery-20261216.js?v=20261216-safe-history-recovery-1',
-  './v95-integration-audit-langganan.js?v=20261219-audit-langganan-pages-refresh-v17',
+  './v95-integration-audit-langganan.js?v=20261219-mymaps-ultimate-1',
+  './mymaps-ultimate-audit.html?v=20261219-mymaps-ultimate-1',
 ];
 const V95_CDN_FILES = [
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',
