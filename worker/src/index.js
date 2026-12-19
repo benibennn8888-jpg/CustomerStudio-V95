@@ -55,7 +55,7 @@ const CUSTOMER_SURVEY_ENTRY_ID_LOCK_KEY = 2026121901;
 
 export function nextCustomerSurveyEntryId(maxId) {
   const value = String(maxId ?? "0");
-  if (!/^\\d+$/.test(value)) throw new Error("Nilai maksimum ID survey tidak valid.");
+  if (!/^\d+$/.test(value)) throw new Error("Nilai maksimum ID survey tidak valid.");
   return (BigInt(value) + 1n).toString();
 }
 
