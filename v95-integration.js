@@ -3469,8 +3469,12 @@ function v95FieldRenderPhotoCardShell(){
    <div class="v95-field-photo-thumb" id="v95FieldThumbWrap_${cat}"><span id="v95FieldThumbText_${cat}">Pilih customer untuk memuat foto</span><img id="v95FieldThumb_${cat}" alt="${label}" style="display:none"></div>
    <b>${label} · #${cat}</b>
    <small id="v95FieldPhotoName_${cat}">Belum diunggah</small>
-   <input type="file" accept="image/*" capture="environment" id="v95FieldFile_${cat}" data-v95-field-file="${cat}" data-v95-field-type="${type}">
-   <button type="button" class="primary v95-field-upload" data-v95-field-photo-trigger="${cat}" disabled>＋ ${type==='IDENTITY'?'Upload '+cat:'Upload / Kamera'}</button>
+   <input type="file" accept="image/*" capture="environment" id="v95FieldCamera_${cat}" data-v95-field-file="${cat}" data-v95-field-source="camera" data-v95-field-type="${type}">
+   <input type="file" accept="image/*" id="v95FieldGallery_${cat}" data-v95-field-file="${cat}" data-v95-field-source="gallery" data-v95-field-type="${type}">
+   <div class="v95-field-photo-actions">
+    <button type="button" class="primary v95-field-upload" data-v95-field-photo-trigger="${cat}" data-v95-field-photo-source="gallery" disabled>▣ Galeri</button>
+    <button type="button" class="v95-field-upload" data-v95-field-photo-trigger="${cat}" data-v95-field-photo-source="camera" disabled>📷 Kamera</button>
+   </div>
    <span class="v95-field-photo-state" id="v95FieldPhotoState_${cat}"></span>
   </article>`).join('');
 }
@@ -3535,7 +3539,8 @@ function v95FieldBind(){
   const b=e.target.closest('[data-v95-field-photo-trigger]');if(!b)return;
   if(!v95FieldSelectedCustomer)return;
   if(v95FieldSavedSignature!==v95FieldSurveySignature())return alert('Simpan data survey terlebih dahulu.');
-  const cat=b.dataset.v95FieldPhotoTrigger,input=el('v95FieldFile_'+cat),state=el('v95FieldPhotoState_'+cat);
+  const cat=b.dataset.v95FieldPhotoTrigger,source=b.dataset.v95FieldPhotoSource||'gallery';
+  const input=el('v95Field'+(source==='camera'?'Camera':'Gallery')+'_'+cat),state=el('v95FieldPhotoState_'+cat);
   if(!input)return;
   if(v95GoogleTokenIsValid()){input.click();return;}
   if(state)state.textContent='Meminta izin Google Drive…';
@@ -3550,7 +3555,7 @@ function v95FieldBind(){
  cards.addEventListener('change',async e=>{
   const input=e.target.closest('[data-v95-field-file]');if(!input||!input.files?.[0])return;
   const cat=input.dataset.v95FieldFile,type=input.dataset.v95FieldType;
-  const b=cards.querySelector(`[data-v95-field-photo-trigger="${cat}"]`),state=el('v95FieldPhotoState_'+cat);
+  const b=cards.querySelector(`[data-v95-field-photo-trigger="${cat}"][data-v95-field-photo-source="${input.dataset.v95FieldSource||'gallery'}"]`),state=el('v95FieldPhotoState_'+cat);
   if(b)b.disabled=true;if(state)state.textContent='Mengunggah…';
   try{
    if(type==='STORE')await v95UploadPhoto(v95FieldSelectedCustomer.customer_code,'STORE',cat,input.files[0]);
