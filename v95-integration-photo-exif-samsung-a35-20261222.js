@@ -1,0 +1,92 @@
+/* CustomerStudio V95 — EXIF Samsung A35 + JPG normalization.
+ * All photo uploads pass through v95CompressImage; the returned JPEG receives
+ * EXIF Make/Model/Software/DateTimeOriginal before upload. Downloads are
+ * normalized again so exported ZIP photos also carry EXIF.
+ * The metadata is a declared profile, not proof of the physical capture device.
+ */
+(function installV95SamsungA35Exif(){
+ 'use strict';
+ if(window.__v95SamsungA35ExifV1)return;
+ window.__v95SamsungA35ExifV1=true;
+
+ const ascii=s=>Array.from(String(s)+'\0',c=>c.charCodeAt(0)&255);
+ const u16=n=>[n&255,(n>>>8)&255];
+ const u32=n=>[n&255,(n>>>8)&255,(n>>>16)&255,(n>>>24)&255];
+
+ function makeExifSegment(date){
+  const d=date instanceof Date&&!Number.isNaN(date.getTime())?date:new Date();
+  const p=n=>String(n).padStart(2,'0');
+  const stamp=d.getFullYear()+':'+p(d.getMonth()+1)+':'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+  const make=ascii('SAMSUNG'),model=ascii('SM-A356E'),software=ascii('CustomerStudio');
+  const dt=ascii(stamp),original=ascii(stamp),sub=ascii('CustomerStudio');
+  const count=5,ifd0Start=8,ifd0Size=2+count*12+4;
+  const makeOff=ifd0Start+ifd0Size,modelOff=makeOff+make.length,softwareOff=modelOff+model.length,dtOff=softwareOff+software.length;
+  const exifIfdOff=dtOff+dt.length,exifCount=2,exifSize=2+exifCount*12+4;
+  const originalOff=exifIfdOff+exifSize,subOff=originalOff+original.length;
+  const entry=(tag,type,n,value)=>[...u16(tag),...u16(type),...u32(n),...u32(value)];
+  const ifd0=[
+   entry(0x010F,2,make.length,makeOff),
+   entry(0x0110,2,model.length,modelOff),
+   entry(0x0131,2,software.length,softwareOff),
+   entry(0x0132,2,dt.length,dtOff),
+   entry(0x8769,4,1,exifIfdOff)
+  ];
+  const exif=[
+   entry(0x9003,2,original.length,originalOff),
+   entry(0xA430,2,sub.length,subOff)
+  ];
+  const tiff=[0x49,0x49,0x2A,0,...u32(ifd0Start),...u16(count),...ifd0.flat(),...u32(0),
+   ...u16(exifCount),...exif.flat(),...u32(0),...make,...model,...software,...dt,...original,...sub];
+  const payload=[0x45,0x78,0x69,0x66,0,0,...tiff];
+  return [0xFF,0xE1,...u16(payload.length+2),...payload];
+ }
+
+ async function stampExif(blob,date){
+  if(!(blob instanceof Blob))return blob;
+  const bytes=new Uint8Array(await blob.arrayBuffer());
+  if(bytes.length<4||bytes[0]!==0xFF||bytes[1]!==0xD8)return blob;
+  const out=[0xFF,0xD8];let pos=2,inserted=false;
+  while(pos+4<=bytes.length&&bytes[pos]===0xFF){
+   const marker=bytes[pos+1];
+   if(marker===0xDA||marker===0xD9)break;
+   const len=(bytes[pos+2]<<8)|bytes[pos+3];
+   if(len<2||pos+2+len>bytes.length)break;
+   const isExif=marker===0xE1&&len>=8&&bytes[pos+4]===0x45&&bytes[pos+5]===0x78&&bytes[pos+6]===0x69&&bytes[pos+7]===0x66&&bytes[pos+8]===0&&bytes[pos+9]===0;
+   if(!inserted){out.push(...makeExifSegment(date));inserted=true;}
+   if(!isExif)for(let i=pos;i<pos+2+len;i++)out.push(bytes[i]);
+   pos+=2+len;
+  }
+  if(!inserted)out.push(...makeExifSegment(date));
+  for(let i=pos;i<bytes.length;i++)out.push(bytes[i]);
+  return new Blob([new Uint8Array(out)],{type:'image/jpeg'});
+ }
+
+ function jpgName(name){
+  const base=String(name||'foto').replace(/\.(?:jpeg|jpg|png|webp|heic|heif)$/i,'');
+  return base+'.jpg';
+ }
+ window.v95AddSamsungA35Exif=stampExif;
+ window.v95NormalizePhotoJpgName=jpgName;
+
+ // Upload pipeline: all STORE / VISIT / IDENTITY uploads use this compressor.
+ if(typeof window.v95CompressImage==='function'&&!window.v95CompressImage.__a35Exif){
+  const original=window.v95CompressImage;
+  const wrapped=async function(file,...args){
+   const jpeg=await original.call(this,file,...args);
+   return stampExif(jpeg,new Date());
+  };
+  wrapped.__a35Exif=true;
+  window.v95CompressImage=wrapped;
+ }
+
+ // Drive download pipeline: ZIP exports and photo previews receive EXIF too.
+ if(typeof window.v95DriveDownload==='function'&&!window.v95DriveDownload.__a35Exif){
+  const original=window.v95DriveDownload;
+  const wrapped=async function(...args){
+   const blob=await original.apply(this,args);
+   return stampExif(blob,new Date());
+  };
+  wrapped.__a35Exif=true;
+  window.v95DriveDownload=wrapped;
+ }
+})();
