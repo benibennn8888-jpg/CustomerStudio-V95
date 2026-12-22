@@ -2867,7 +2867,7 @@ async function v95SurveyPreviewExport(){
   ]);
   const byCode=new Map();photos.forEach(p=>{if(!byCode.has(p.customer_code))byCode.set(p.customer_code,new Set());byCode.get(p.customer_code).add(p.category)});
   const labelMap=new Map();for(let i=0;i<codes.length;i+=700){const batch=codes.slice(i,i+700);const names=rows(`SELECT customer_code,customer_label FROM customers WHERE customer_code IN (${batch.map(()=>'?').join(',')})`,batch);names.forEach(x=>labelMap.set(x.customer_code,x.customer_label));}
-  const rowsPreview=codes.slice().sort().map(code=>{const label=String(labelMap.get(code)||code);const display=label.startsWith(code)?label:`${code}-${label}`;const cats=byCode.get(code)||new Set();const entry=surveyEntryMap.get(code)||null;const history=historyByCode.get(code)||null;const inputTimestamp=v95SurveyFormatTimestamp(entry?.created_at||history?.created_at||history?.updated_at);return {code,display,date,entry,history,inputTimestamp,available:[...cats],missing:V95_STORE_CATEGORIES.filter(c=>!cats.has(c))};});
+  const rowsPreview=codes.map(code=>{const label=String(labelMap.get(code)||code);const display=label.startsWith(code)?label:`${code}-${label}`;const cats=byCode.get(code)||new Set();const entry=surveyEntryMap.get(code)||null;const history=historyByCode.get(code)||null;const inputAt=entry?.created_at||history?.created_at||history?.updated_at||'';const inputTimestamp=v95SurveyFormatTimestamp(inputAt);return {code,display,date,entry,history,inputAt,inputTimestamp,available:[...cats],missing:V95_STORE_CATEGORIES.filter(c=>!cats.has(c))};}).sort((a,b)=>{const ta=Date.parse(a.inputAt)||0,tb=Date.parse(b.inputAt)||0;return tb-ta||String(a.code).localeCompare(String(b.code),'id');});
   v95SurveyPreviewRows=rowsPreview;
   const inputCount=rowsPreview.filter(x=>x.entry).length;
   summary.innerHTML=`Tanggal <b>${v95Esc(date)}</b> · <b>${v95FormatNumber(codes.length)}</b> customer · <b>${v95FormatNumber(inputCount)}</b> memiliki hasil Input Survey · ${v95FormatNumber(rowsPreview.filter(x=>!x.missing.length).length)} customer memiliki empat kategori foto lengkap.`;
@@ -3487,31 +3487,58 @@ async function v95FieldRenderPhotos(){
  if(!v95FieldSelectedCustomer)return;
  const code=v95FieldSelectedCustomer.customer_code;
  v95FieldClearPhotoUrls();
+ const cats=[['LRR','STORE'],['DLM','STORE'],['CHL','STORE'],['PJG','STORE'],['KTP','IDENTITY'],['NPWP','IDENTITY']];
  try{
-  const {data,error}=await v95Client.from('customer_photos').select('*').eq('customer_code',code).order('captured_at',{ascending:false});
-  if(error)throw error;
+  let data=null,lastError=null;
+  // Supabase insert can become visible a moment after the upload returns.
+  for(let attempt=0;attempt<4;attempt++){
+   const result=await v95Client.from('customer_photos').select('*').eq('customer_code',code).order('captured_at',{ascending:false});
+   if(result.error){lastError=result.error;break;}
+   data=result.data||[];
+   const hasAllExpected=cats.every(([cat,type])=>data.some(x=>x.photo_type===type&&x.category===cat));
+   if(hasAllExpected||attempt===3)break;
+   await new Promise(resolve=>setTimeout(resolve,250*(attempt+1)));
+  }
+  if(lastError)throw lastError;
   v95FieldPhotoMetadata=data||[];
-  const cats=[['LRR','STORE'],['DLM','STORE'],['CHL','STORE'],['PJG','STORE'],['KTP','IDENTITY'],['NPWP','IDENTITY']];
   await Promise.all(cats.map(async([cat,type])=>{
    const latest=v95FieldPhotoMetadata.find(x=>x.photo_type===type&&x.category===cat&&x.is_latest)
-     ||v95FieldPhotoMetadata.find(x=>x.photo_type===type&&x.category===cat);
-   const img=document.getElementById(`v95FieldThumb_${cat}`),text=document.getElementById(`v95FieldThumbText_${cat}`),name=document.getElementById(`v95FieldPhotoName_${cat}`);
+    ||v95FieldPhotoMetadata.find(x=>x.photo_type===type&&x.category===cat);
+   const img=document.getElementById('v95FieldThumb_'+cat);
+   const text=document.getElementById('v95FieldThumbText_'+cat);
+   const name=document.getElementById('v95FieldPhotoName_'+cat);
    if(!img||!text||!name)return;
-   if(!latest){img.style.display='none';text.style.display='flex';text.textContent='Belum ada foto';name.textContent='Belum diunggah';return;}
+   img.onload=null;img.onerror=null;
+   if(!latest){
+    img.removeAttribute('src');img.style.display='none';
+    text.style.display='flex';text.textContent='Belum ada foto';
+    name.textContent='Belum diunggah';return;
+   }
    name.textContent=latest.file_name||'Foto tersimpan';
-   if(!v95GoogleTokenIsValid()){text.style.display='flex';text.textContent='Izin Google Drive diperlukan untuk menampilkan foto';return;}
+   if(!v95GoogleTokenIsValid()){
+    img.removeAttribute('src');img.style.display='none';
+    text.style.display='flex';text.textContent='Izin Google Drive diperlukan untuk menampilkan foto';return;
+   }
    try{
     const blob=v95DriveBlobCache.get(latest.drive_file_id)||await v95DriveDownload(latest.drive_file_id);
+    if(!(blob instanceof Blob)||!blob.size)throw new Error('File foto kosong.');
     v95DriveBlobCache.set(latest.drive_file_id,blob);
     const url=URL.createObjectURL(blob);v95FieldPhotoObjectUrls.push(url);
-    img.onload=()=>{img.style.display='block';text.style.display='none';};
-    img.onerror=()=>{img.style.display='none';text.style.display='flex';text.textContent='Preview gagal ditampilkan';};
-    img.src=url;
-   }catch(e){text.style.display='flex';text.textContent='Gagal memuat foto';}
+    text.style.display='flex';text.textContent='Memuat pratinjau…';
+    await new Promise((resolve,reject)=>{
+     img.onload=()=>{img.style.display='block';text.style.display='none';resolve();};
+     img.onerror=()=>reject(new Error('Browser tidak dapat membaca file foto.'));
+     img.src=url;
+     if(img.complete&&img.naturalWidth>0){img.style.display='block';text.style.display='none';resolve();}
+    });
+   }catch(e){
+    img.style.display='none';text.style.display='flex';
+    text.textContent='Preview gagal: '+(e.message||'format foto tidak terbaca');
+   }
   }));
  }catch(e){
   const host=document.getElementById('v95FieldSurveyPhotoCards');
-  if(host)host.insertAdjacentHTML('afterbegin',`<div class="notice" style="grid-column:1/-1">Gagal membaca metadata foto: ${v95Esc(e.message||e)}</div>`);
+  if(host)host.insertAdjacentHTML('afterbegin','<div class="notice" style="grid-column:1/-1">Gagal membaca metadata foto: '+v95Esc(e.message||e)+'</div>');
  }
 }
 function v95FieldUpdateFormDirty(){
