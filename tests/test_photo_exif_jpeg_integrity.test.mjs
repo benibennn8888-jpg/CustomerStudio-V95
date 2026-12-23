@@ -95,6 +95,31 @@ test('Survey JPG export repairs legacy EXIF when swapped length still fits insid
   assert.ok(output.length>50000);
 });
 
+test('Survey JPG export recovers legacy APP1 when its TIFF layout is unknown and swapped length is plausible', async () => {
+  const prefix = jpegFixture.slice(0, 2 + 20); // SOI + JFIF APP0
+  const payloadLength = 8192;
+  const payload = Buffer.alloc(payloadLength - 2, 0x00);
+  payload.set(Buffer.from('Exif\\0\\0II*\\0'), 0);
+  // Historical/unknown TIFF layout: not enough structure for the TIFF parser.
+  const app1 = Buffer.concat([Buffer.from([0xFF,0xE1,0x00,0x20]), payload]);
+  const tail = Buffer.from([
+    0xFF,0xDB,0x00,0x04,0x00,0x00,
+    0xFF,0xC0,0x00,0x08,0x08,0x00,0x02,0x00,0x03,0x01,
+    0xFF,0xDA,0x00,0x08,0x01,0x01,0x00,0x00,0x3F,0x00,
+    0x11,0x22,0x33,0xFF,0xD9
+  ]);
+  // APP1 length is intentionally little-endian (8192 bytes), which reads as
+  // 32 bytes in big-endian and points into the APP1 payload.
+  app1[2] = (payloadLength - 2) & 0xFF;
+  app1[3] = ((payloadLength - 2) >>> 8) & 0xFF;
+  const source = new Blob([prefix, app1, tail], { type: 'image/jpeg' });
+  const repaired = await windowMock.v95PreparePhotoForJpgExport(source);
+  const output = new Uint8Array(await repaired.arrayBuffer());
+  const parsed = scanJpeg(output);
+  assert.equal(parsed.exifSegments.length, 1);
+  assert.equal(exifText(output, parsed.exifSegments[0].tiffOffset, 0x0110), 'SM-A356E');
+});
+
 test('Survey JPG export repairs the previous little-endian APP1 length bug', async () => {
   const first = await windowMock.v95PreparePhotoForJpgExport(new Blob([jpegFixture], { type: 'image/jpeg' }));
   const broken = new Uint8Array(await first.arrayBuffer());
