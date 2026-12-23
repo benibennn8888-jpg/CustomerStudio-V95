@@ -820,8 +820,9 @@
   function reasonKey(date, depo, daCode) { return `${date}|${depo}|${daCode}`; }
   function ensureReasonValue(date, depo, daCode, suggestion) {
     const key = reasonKey(date, depo, daCode);
-    if (!Object.prototype.hasOwnProperty.call(state.reasons, key)) state.reasons[key] = { value: '', manual: false };
-    else if (!state.reasons[key].manual) state.reasons[key].value = '';
+    const automaticCaption = suggestionCaption(suggestion);
+    if (!Object.prototype.hasOwnProperty.call(state.reasons, key)) state.reasons[key] = { value: automaticCaption, manual: false };
+    else if (!state.reasons[key].manual) state.reasons[key].value = automaticCaption;
     return state.reasons[key];
   }
   function suggestionCaption(suggestion) {
@@ -830,13 +831,7 @@
     const configured = String(state.suggestionCaptions?.[key] ?? key).trim();
     return configured || key;
   }
-  function getManualReasonNote(manualReason, suggestion) {
-    const note = String(manualReason || '').trim();
-    if (!note) return '';
-    const oldAutoLabels = [...Object.keys(DEFAULT_SUGGESTION_CAPTIONS), ...Object.values(state.suggestionCaptions || {})];
-    if (note === String(suggestion || '').trim() || oldAutoLabels.includes(note)) return '';
-    return note;
-  }
+
   function loadSuggestionCaptions() {
     try {
       const saved = JSON.parse(localStorage.getItem(SUGGESTION_CAPTIONS_STORAGE_KEY) || '{}') || {};
@@ -858,8 +853,18 @@
     try { localStorage.setItem(SUGGESTION_CAPTIONS_STORAGE_KEY, JSON.stringify(state.suggestionCaptions)); }
     catch (error) { notify('Pengaturan teks keterangan gagal disimpan di browser.', 'error'); return; }
     for (const report of Object.values(state.reports)) {
-      for (const row of report.rows) row.keterangan = finalKeterangan(row.metric,row.manualReason,row.suggestion);
+      for (const row of report.rows) {
+        const key=reasonKey(state.date,row.depo,row.code);
+        const saved=state.reasons[key];
+        if(!saved||!saved.manual){
+          const caption=suggestionCaption(row.suggestion);
+          state.reasons[key]={value:caption,manual:false};
+          row.manualReason=caption;
+        }else row.manualReason=String(saved.value||'');
+        row.keterangan=finalKeterangan(row.metric,row.manualReason);
+      }
     }
+    storageSave();
     renderReasonTable();
     renderOutputs();
     notify('Pengaturan teks Keterangan otomatis berhasil disimpan.', 'success');
@@ -872,10 +877,8 @@
     saveSuggestionCaptions();
   }
 
-  function finalKeterangan(metric, manualReason, suggestion) {
-    const autoCaption = suggestionCaption(suggestion);
-    const manualNote = getManualReasonNote(manualReason,suggestion);
-    if (metric.calls === 0) return ['DA Tidak Masuk',autoCaption,manualNote].filter(Boolean).join(', ');
+  function finalKeterangan(metric, manualReason) {
+    if (metric.calls === 0) return ['DA Tidak Masuk',String(manualReason || '').trim()].filter(Boolean).join(', ');
     const parts = [];
     const ratio = metric.ll > 0 ? metric.calls / metric.ll : null;
     if (ratio !== null && ratio < 1) parts.push(`Call ${formatPercent(ratio)} Jam Terakhir ${formatClock(metric.lastCall, '—')}`);
@@ -884,7 +887,8 @@
     const dep = timeToSeconds(metric.departure), first = timeToSeconds(metric.firstCall);
     if (dep !== null && dep > depStd) parts.push(`Jam Berangkat ${metric.departure.slice(0, 5)}`);
     if (first !== null && first > firstStd) parts.push(`Call Pertama ${metric.firstCall.slice(0, 5)}`);
-    return [...parts,autoCaption,manualNote].filter(Boolean).join(', ');
+    const prefix = parts.join(' ');
+    return [prefix,String(manualReason || '').trim()].filter(Boolean).join(prefix && manualReason ? ', ' : '');
   }
 
   function buildState(combined) {
@@ -915,11 +919,11 @@
         }
         const suggestion = suggestionFor(metric);
         const saved = ensureReasonValue(combined.date, depo, code, suggestion);
-        const manualReason = saved.manual ? String(saved.value || '') : '';
+        const manualReason = String(saved.value || '');
         const div = upper(sale.divisi);
         const name = parsed.fullName || [code, sale.nama_da].filter(Boolean).join('-');
         const row = { depo, code, name, team: sale.team || '', divisi: div, displayOrder: Number(sale.display_order || sale.rowid || 999999), metric, suggestion, manualReason, keterangan: '' };
-        row.keterangan = finalKeterangan(metric,row.manualReason,row.suggestion);
+        row.keterangan = finalKeterangan(metric,row.manualReason);
         const group = div === 'AB4' ? 'ab4' : 'ot';
         const key = `${group}_${depo === '2612-CLC' ? 'clp' : 'pwk'}`;
         if (!reports[key]) reports[key] = { key, group, depo, rows: [], label: group === 'ab4' ? 'AB4' : 'AB2 AB3' };
@@ -1505,7 +1509,7 @@
       for (const row of report.rows) {
         if (reasonKey(state.date, row.depo, row.code) !== key) continue;
         row.manualReason = value;
-        row.keterangan = finalKeterangan(row.metric,row.manualReason,row.suggestion);
+        row.keterangan = finalKeterangan(row.metric,row.manualReason);
       }
     }
     clearTimeout(state._reasonTimer);
@@ -1517,15 +1521,10 @@
     for (const report of Object.values(state.reports)) {
       for (const row of report.rows) {
         const key = reasonKey(state.date, row.depo, row.code);
-        const saved = state.reasons[key];
         row.suggestion = suggestionFor(row.metric);
-        if (!saved || !saved.manual) {
-          state.reasons[key] = { value: '', manual: false };
-          row.manualReason = '';
-        } else {
-          row.manualReason = String(saved.value || '');
-        }
-        row.keterangan = finalKeterangan(row.metric,row.manualReason,row.suggestion);
+        const saved = ensureReasonValue(state.date,row.depo,row.code,row.suggestion);
+        row.manualReason = String(saved.value || '');
+        row.keterangan = finalKeterangan(row.metric,row.manualReason);
       }
     }
     storageSave(); renderReasonTable(); renderOutputs();
