@@ -7,6 +7,12 @@
 
   const MODULE_ID = 'v95-dwk-module';
   const STORAGE_KEY = 'v95_dwk_reason_overrides_v1';
+  const SUGGESTION_CAPTIONS_STORAGE_KEY = 'v95_dwk_suggestion_captions_v1';
+  const DEFAULT_SUGGESTION_CAPTIONS = {
+    'Rute jauh': 'Rute jauh',
+    'Menunggu aprove atasan': 'Menunggu aprove atasan',
+    'Kendala sinkron ulang tablet': 'Kendala sinkron ulang tablet'
+  };
   const LL_STORAGE_KEY = 'v95_dwk_ll_overrides_v1';
   const ARCHIVE_STORAGE_KEY = 'v95_dwk_nonstandard_da_archive_v1';
   const ARCHIVE_RUNS_STORAGE_KEY = 'v95_dwk_archive_runs_v1';
@@ -27,6 +33,7 @@
     reports: {},
     canvases: {},
     reasons: {},
+    suggestionCaptions: {...DEFAULT_SUGGESTION_CAPTIONS},
     llOverrides: {},
     archive: [],
     archiveRuns: [],
@@ -74,6 +81,11 @@
         #dwkPage .dwk-thresholds{display:grid;grid-template-columns:repeat(3,minmax(110px,160px));gap:10px;align-items:end}
         #dwkPage .dwk-thresholds label{font-size:11px;color:var(--muted);font-weight:650}
         #dwkPage .dwk-thresholds input{width:100%;margin-top:5px;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink)}
+        #dwkPage .dwk-suggestion-settings{display:grid;grid-template-columns:repeat(3,minmax(180px,1fr));gap:10px;margin-top:10px}
+        #dwkPage .dwk-suggestion-settings label{display:flex;flex-direction:column;gap:5px;font-size:11px;font-weight:650;color:var(--muted)}
+        #dwkPage .dwk-suggestion-settings input{width:100%;padding:8px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink);font:inherit;font-weight:400}
+        #dwkPage .dwk-suggestion-settings-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+        @media(max-width:700px){#dwkPage .dwk-suggestion-settings{grid-template-columns:1fr}}
         #dwkPage .dwk-table-wrap{overflow:auto;max-width:100%;border:1px solid var(--line);border-radius:9px}
         #dwkPage table.dwk-table{border-collapse:collapse;width:100%;min-width:1120px;font-size:11px;white-space:nowrap}
         #dwkPage table.dwk-table th{background:var(--soft,#f2f5fa);font-weight:700;color:var(--muted);text-align:left;padding:8px 9px;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:1}
@@ -160,12 +172,26 @@
           </div>
 
           <div class="card dwk-card" id="dwkReasonCard">
-            <div class="dwk-section-title"><div><h3>3. RKP Alasan — cek standar SOP dan ubah alasan manual</h3><div class="hint" style="margin-top:4px">Kolom Saran Otomatis dan Keterangan sama-sama dapat diedit; perubahan pada salah satunya otomatis tersalin ke kolom lainnya dan gambar laporan. Koreksi LL dilakukan pada tabel Crosscheck LL di atas.</div></div><span id="dwkReasonCount" class="hint">Belum ada data.</span></div>
+            <div class="dwk-section-title"><div><h3>3. RKP Alasan — cek standar SOP dan ubah alasan manual</h3><div class="hint" style="margin-top:4px">Kolom Saran Otomatis bersifat baku sesuai hasil pemeriksaan SOP. Atur teks turunannya pada Pengaturan teks Keterangan otomatis; Keterangan per DA tetap dapat ditambah manual.</div></div><span id="dwkReasonCount" class="hint">Belum ada data.</span></div>
             <details style="margin-bottom:10px"><summary class="small" style="cursor:pointer;font-weight:650">Pengaturan batas waktu standar</summary>
               <div class="dwk-thresholds" style="margin-top:10px">
                 <label>Jam berangkat standar<input id="dwkThresholdDeparture" type="time" value="08:00"></label>
                 <label>Call pertama standar<input id="dwkThresholdFirstCall" type="time" value="09:15"></label>
                 <label>Batas alasan menunggu approve<input id="dwkThresholdLate" type="time" value="08:20"></label>
+              </div>
+            </details>
+            <details id="dwkSuggestionSettings" style="margin-bottom:10px">
+              <summary class="small" style="cursor:pointer;font-weight:650">Pengaturan teks Keterangan otomatis</summary>
+              <p class="dwk-muted" style="margin:9px 0 0">Saran Otomatis di tabel tetap baku. Ubah frasa yang akan dimasukkan ke Keterangan dan gambar laporan untuk masing-masing hasil aturan.</p>
+              <div class="dwk-suggestion-settings">
+                <label>Jika Saran Otomatis: Rute jauh<input id="dwkCaptionRouteFar" type="text" value="${esc(state.suggestionCaptions['Rute jauh'])}"></label>
+                <label>Jika Saran Otomatis: Menunggu aprove atasan<input id="dwkCaptionApproval" type="text" value="${esc(state.suggestionCaptions['Menunggu aprove atasan'])}"></label>
+                <label>Jika Saran Otomatis: Kendala sinkron ulang tablet<input id="dwkCaptionSyncTablet" type="text" value="${esc(state.suggestionCaptions['Kendala sinkron ulang tablet'])}"></label>
+              </div>
+              <div class="dwk-suggestion-settings-actions">
+                <button type="button" class="primary" id="dwkSaveSuggestionCaptions">Simpan pengaturan keterangan</button>
+                <button type="button" id="dwkResetSuggestionCaptions">Kembalikan default</button>
+                <span class="dwk-muted">Tersimpan pada browser/perangkat ini.</span>
               </div>
             </details>
             <div class="dwk-table-wrap"><table class="dwk-table"><thead><tr><th>Depo</th><th>Kode DA</th><th>Nama DA</th><th>Divisi</th><th>Jam Berangkat</th><th>Call Pertama</th><th>Not STD</th><th>Saran Otomatis (RKP M)</th><th>Keterangan (bisa diedit)</th></tr></thead><tbody id="dwkReasonRows"><tr><td colspan="9" class="dwk-muted">Belum ada rekap DWK.</td></tr></tbody></table></div>
@@ -794,13 +820,65 @@
   function reasonKey(date, depo, daCode) { return `${date}|${depo}|${daCode}`; }
   function ensureReasonValue(date, depo, daCode, suggestion) {
     const key = reasonKey(date, depo, daCode);
-    if (!Object.prototype.hasOwnProperty.call(state.reasons, key)) state.reasons[key] = { value: suggestion || '', manual: false };
-    else if (!state.reasons[key].manual) state.reasons[key].value = suggestion || '';
+    const automaticCaption = suggestionCaption(suggestion);
+    if (!Object.prototype.hasOwnProperty.call(state.reasons, key)) state.reasons[key] = { value: automaticCaption, manual: false };
+    else if (!state.reasons[key].manual) state.reasons[key].value = automaticCaption;
     return state.reasons[key];
+  }
+  function suggestionCaption(suggestion) {
+    const key = String(suggestion || '').trim();
+    if (!key) return '';
+    const configured = String(state.suggestionCaptions?.[key] ?? key).trim();
+    return configured || key;
+  }
+
+  function loadSuggestionCaptions() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SUGGESTION_CAPTIONS_STORAGE_KEY) || '{}') || {};
+      state.suggestionCaptions = {...DEFAULT_SUGGESTION_CAPTIONS};
+      for (const key of Object.keys(DEFAULT_SUGGESTION_CAPTIONS)) {
+        if (typeof saved[key] === 'string') state.suggestionCaptions[key] = saved[key];
+      }
+    } catch (_) {
+      state.suggestionCaptions = {...DEFAULT_SUGGESTION_CAPTIONS};
+    }
+  }
+  function saveSuggestionCaptions() {
+    const inputs = {
+      'Rute jauh': $('dwkCaptionRouteFar')?.value ?? DEFAULT_SUGGESTION_CAPTIONS['Rute jauh'],
+      'Menunggu aprove atasan': $('dwkCaptionApproval')?.value ?? DEFAULT_SUGGESTION_CAPTIONS['Menunggu aprove atasan'],
+      'Kendala sinkron ulang tablet': $('dwkCaptionSyncTablet')?.value ?? DEFAULT_SUGGESTION_CAPTIONS['Kendala sinkron ulang tablet']
+    };
+    state.suggestionCaptions = {...DEFAULT_SUGGESTION_CAPTIONS,...Object.fromEntries(Object.entries(inputs).map(([key,value])=>[key,String(value).trim()||DEFAULT_SUGGESTION_CAPTIONS[key]]))};
+    try { localStorage.setItem(SUGGESTION_CAPTIONS_STORAGE_KEY, JSON.stringify(state.suggestionCaptions)); }
+    catch (error) { notify('Pengaturan teks keterangan gagal disimpan di browser.', 'error'); return; }
+    for (const report of Object.values(state.reports)) {
+      for (const row of report.rows) {
+        const key=reasonKey(state.date,row.depo,row.code);
+        const saved=state.reasons[key];
+        if(!saved||!saved.manual){
+          const caption=suggestionCaption(row.suggestion);
+          state.reasons[key]={value:caption,manual:false};
+          row.manualReason=caption;
+        }else row.manualReason=String(saved.value||'');
+        row.keterangan=finalKeterangan(row.metric,row.manualReason);
+      }
+    }
+    storageSave();
+    renderReasonTable();
+    renderOutputs();
+    notify('Pengaturan teks Keterangan otomatis berhasil disimpan.', 'success');
+  }
+  function resetSuggestionCaptions() {
+    state.suggestionCaptions = {...DEFAULT_SUGGESTION_CAPTIONS};
+    if ($('dwkCaptionRouteFar')) $('dwkCaptionRouteFar').value = state.suggestionCaptions['Rute jauh'];
+    if ($('dwkCaptionApproval')) $('dwkCaptionApproval').value = state.suggestionCaptions['Menunggu aprove atasan'];
+    if ($('dwkCaptionSyncTablet')) $('dwkCaptionSyncTablet').value = state.suggestionCaptions['Kendala sinkron ulang tablet'];
+    saveSuggestionCaptions();
   }
 
   function finalKeterangan(metric, manualReason) {
-    if (metric.calls === 0) return ['DA Tidak Masuk', String(manualReason || '').trim()].filter(Boolean).join(', ');
+    if (metric.calls === 0) return ['DA Tidak Masuk',String(manualReason || '').trim()].filter(Boolean).join(', ');
     const parts = [];
     const ratio = metric.ll > 0 ? metric.calls / metric.ll : null;
     if (ratio !== null && ratio < 1) parts.push(`Call ${formatPercent(ratio)} Jam Terakhir ${formatClock(metric.lastCall, '—')}`);
@@ -810,7 +888,7 @@
     if (dep !== null && dep > depStd) parts.push(`Jam Berangkat ${metric.departure.slice(0, 5)}`);
     if (first !== null && first > firstStd) parts.push(`Call Pertama ${metric.firstCall.slice(0, 5)}`);
     const prefix = parts.join(' ');
-    return [prefix, String(manualReason || '').trim()].filter(Boolean).join(prefix && manualReason ? ', ' : '');
+    return [prefix,String(manualReason || '').trim()].filter(Boolean).join(prefix && manualReason ? ', ' : '');
   }
 
   function buildState(combined) {
@@ -839,13 +917,13 @@
         } else {
           setMetricLL(metric, databaseLL, false);
         }
-        const computedSuggestion = suggestionFor(metric);
-        const saved = ensureReasonValue(combined.date, depo, code, computedSuggestion);
-        const suggestion = saved.manual ? String(saved.value || '') : computedSuggestion;
+        const suggestion = suggestionFor(metric);
+        const saved = ensureReasonValue(combined.date, depo, code, suggestion);
+        const manualReason = String(saved.value || '');
         const div = upper(sale.divisi);
         const name = parsed.fullName || [code, sale.nama_da].filter(Boolean).join('-');
-        const row = { depo, code, name, team: sale.team || '', divisi: div, displayOrder: Number(sale.display_order || sale.rowid || 999999), metric, suggestion, manualReason: saved.value || '', keterangan: '' };
-        row.keterangan = finalKeterangan(metric, row.manualReason);
+        const row = { depo, code, name, team: sale.team || '', divisi: div, displayOrder: Number(sale.display_order || sale.rowid || 999999), metric, suggestion, manualReason, keterangan: '' };
+        row.keterangan = finalKeterangan(metric,row.manualReason);
         const group = div === 'AB4' ? 'ab4' : 'ot';
         const key = `${group}_${depo === '2612-CLC' ? 'clp' : 'pwk'}`;
         if (!reports[key]) reports[key] = { key, group, depo, rows: [], label: group === 'ab4' ? 'AB4' : 'AB2 AB3' };
@@ -943,7 +1021,7 @@
       const firstLate = timeToSeconds(m.firstCall) !== null && timeToSeconds(m.firstCall) > thresholdSeconds('dwkThresholdFirstCall', '09:15');
       const notStd = (depLate ? 1 : 0) + (firstLate ? 1 : 0);
       const key = reasonKey(state.date, r.depo, r.code);
-      return `<tr><td>${esc(r.depo)}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.name)}</td><td>${esc(r.divisi)}</td><td>${esc(formatClock(m.departure))}</td><td>${esc(formatClock(m.firstCall))}</td><td>${notStd}</td><td><input class="dwk-reason-input" data-dwk-suggestion="${esc(key)}" value="${esc(r.suggestion)}" placeholder="Saran otomatis…"></td><td><input class="dwk-reason-input" data-dwk-reason="${esc(key)}" value="${esc(r.manualReason)}" placeholder="Keterangan…"></td></tr>`;
+      return `<tr><td>${esc(r.depo)}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.name)}</td><td>${esc(r.divisi)}</td><td>${esc(formatClock(m.departure))}</td><td>${esc(formatClock(m.firstCall))}</td><td>${notStd}</td><td>${esc(r.suggestion || '—')}</td><td><input class="dwk-reason-input" data-dwk-reason="${esc(key)}" value="${esc(r.manualReason)}" placeholder="Keterangan tambahan…"></td></tr>`;
     }).join('');
   }
 
@@ -1421,24 +1499,17 @@
   }
 
   function onReasonInput(event) {
-    const input = event.target.closest('[data-dwk-reason], [data-dwk-suggestion]');
+    const input = event.target.closest('[data-dwk-reason]');
     if (!input) return;
-    const key = input.dataset.dwkReason || input.dataset.dwkSuggestion;
+    const key = input.dataset.dwkReason;
     const value = input.value;
     state.reasons[key] = { value, manual: true };
     storageSave();
     for (const report of Object.values(state.reports)) {
       for (const row of report.rows) {
         if (reasonKey(state.date, row.depo, row.code) !== key) continue;
-        // Both columns edit the same saved note: changing the suggestion
-        // immediately updates Keterangan, and vice versa.
-        row.suggestion = value;
         row.manualReason = value;
-        row.keterangan = finalKeterangan(row.metric, value);
-        const tr = input.closest('tr');
-        const paired = tr?.querySelector(input.hasAttribute('data-dwk-suggestion')
-          ? '[data-dwk-reason]' : '[data-dwk-suggestion]');
-        if (paired && paired !== input) paired.value = value;
+        row.keterangan = finalKeterangan(row.metric,row.manualReason);
       }
     }
     clearTimeout(state._reasonTimer);
@@ -1450,17 +1521,10 @@
     for (const report of Object.values(state.reports)) {
       for (const row of report.rows) {
         const key = reasonKey(state.date, row.depo, row.code);
-        const saved = state.reasons[key];
-        const computedSuggestion = suggestionFor(row.metric);
-        if (!saved || !saved.manual) {
-          row.suggestion = computedSuggestion;
-          state.reasons[key] = { value: row.suggestion || '', manual: false };
-          row.manualReason = row.suggestion || '';
-        } else {
-          row.suggestion = String(saved.value || '');
-          row.manualReason = String(saved.value || '');
-        }
-        row.keterangan = finalKeterangan(row.metric, row.manualReason);
+        row.suggestion = suggestionFor(row.metric);
+        const saved = ensureReasonValue(state.date,row.depo,row.code,row.suggestion);
+        row.manualReason = String(saved.value || '');
+        row.keterangan = finalKeterangan(row.metric,row.manualReason);
       }
     }
     storageSave(); renderReasonTable(); renderOutputs();
@@ -1492,6 +1556,10 @@
     $('dwkProcess').addEventListener('click', processFiles);
     $('dwkClear').addEventListener('click', clearModule);
     $('dwkReasonRows').addEventListener('input', onReasonInput);
+    $('dwkSaveSuggestionCaptions').addEventListener('click', saveSuggestionCaptions);
+    $('dwkResetSuggestionCaptions').addEventListener('click', () => {
+      if (confirm('Kembalikan semua teks Keterangan otomatis ke default?')) resetSuggestionCaptions();
+    });
     $('dwkLlCheckRows').addEventListener('change', onLLChange);
     $('dwkLlCheckRows').addEventListener('click', onLLChange);
     $('dwkArchiveRows').addEventListener('input', onDWKArchiveNoteInput);
@@ -1520,6 +1588,7 @@
   }
 
   function init() {
+    loadSuggestionCaptions();
     state.archive = archiveStorageLoad();
     state.archiveRuns = archiveRunsStorageLoad();
     styleAndMarkup();
