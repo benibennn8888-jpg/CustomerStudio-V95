@@ -12,6 +12,7 @@
  const ascii=s=>Array.from(String(s)+'\0',c=>c.charCodeAt(0)&255);
  const u16=n=>[n&255,(n>>>8)&255];
  const u32=n=>[n&255,(n>>>8)&255,(n>>>16)&255,(n>>>24)&255];
+ const be16=n=>[(n>>>8)&255,n&255];
 
  function makeExifSegment(date){
   const d=date instanceof Date&&!Number.isNaN(date.getTime())?date:new Date();
@@ -21,8 +22,6 @@
   const dt=ascii(stamp),original=ascii(stamp),sub=ascii('CustomerStudio');
   const count=5,ifd0Start=8,ifd0Size=2+count*12+4;
   const exifIfdOff=ifd0Start+ifd0Size,exifCount=2,exifSize=2+exifCount*12+4;
-  // All offsets are relative to the TIFF header. Store the value data only
-  // after both IFD structures so none of the offsets point into IFD entries.
   const dataStart=exifIfdOff+exifSize;
   const makeOff=dataStart,modelOff=makeOff+make.length,softwareOff=modelOff+model.length,dtOff=softwareOff+software.length;
   const originalOff=dtOff+dt.length,subOff=originalOff+original.length;
@@ -41,30 +40,86 @@
   const tiff=[0x49,0x49,0x2A,0,...u32(ifd0Start),...u16(count),...ifd0.flat(),...u32(0),
    ...u16(exifCount),...exif.flat(),...u32(0),...make,...model,...software,...dt,...original,...sub];
   const payload=[0x45,0x78,0x69,0x66,0,0,...tiff];
-  return [0xFF,0xE1,...u16(payload.length+2),...payload];
+  // JPEG APP1 length is big-endian; TIFF entries remain little-endian.
+  return [0xFF,0xE1,...be16(payload.length+2),...payload];
+ }
+
+ function isJpegBytes(bytes){
+  return bytes instanceof Uint8Array && bytes.length>=4 &&
+   bytes[0]===0xFF && bytes[1]===0xD8;
  }
 
  async function stampExif(blob,date){
-  if(!(blob instanceof Blob))return blob;
+  if(!(blob instanceof Blob))throw new Error('Data foto bukan Blob.');
   const bytes=new Uint8Array(await blob.arrayBuffer());
-  if(bytes.length<4||bytes[0]!==0xFF||bytes[1]!==0xD8)return blob;
+  if(!isJpegBytes(bytes))throw new Error('Sumber foto bukan JPEG. Konversi ke JPG diperlukan sebelum menanam EXIF.');
   const out=[0xFF,0xD8];let pos=2,inserted=false;
-  while(pos+4<=bytes.length&&bytes[pos]===0xFF){
-   const marker=bytes[pos+1];
-   if(marker===0xDA||marker===0xD9)break;
-   const len=(bytes[pos+2]<<8)|bytes[pos+3];
-   if(len<2||pos+2+len>bytes.length)break;
-   const isExif=marker===0xE1&&len>=8&&bytes[pos+4]===0x45&&bytes[pos+5]===0x78&&bytes[pos+6]===0x69&&bytes[pos+7]===0x66&&bytes[pos+8]===0&&bytes[pos+9]===0;
-   // JFIF APP0 stays immediately after SOI. Place EXIF after APP0 for
-   // compatibility with strict JPEG decoders, including Android WebView.
+  while(pos<bytes.length){
+   if(bytes[pos]!==0xFF)throw new Error('Struktur header JPEG tidak valid sebelum data gambar.');
+   const markerStart=pos;
+   while(pos<bytes.length&&bytes[pos]===0xFF)pos++;
+   if(pos>=bytes.length)throw new Error('Header JPEG terpotong.');
+   const marker=bytes[pos++];
+   if(marker===0xDA){
+    if(!inserted){out.push(...makeExifSegment(date));inserted=true;}
+    for(let i=markerStart;i<bytes.length;i++)out.push(bytes[i]);
+    pos=bytes.length;break;
+   }
+   if(marker===0xD9||marker===0x01||(marker>=0xD0&&marker<=0xD7)){
+    for(let i=markerStart;i<pos;i++)out.push(bytes[i]);
+    continue;
+   }
+   if(pos+2>bytes.length)throw new Error('Segmen header JPEG tidak lengkap.');
+   const exifSignature=marker===0xE1 && bytes[pos+2]===0x45&&bytes[pos+3]===0x78&&
+    bytes[pos+4]===0x69&&bytes[pos+5]===0x66&&bytes[pos+6]===0&&bytes[pos+7]===0;
+   let segmentLength=(bytes[pos]<<8)|bytes[pos+1];
+   if(segmentLength<2||pos+segmentLength>bytes.length){
+    // Repair legacy APP1 EXIF produced with the old little-endian length bug.
+    const swapped=(bytes[pos+1]<<8)|bytes[pos];
+    if(exifSignature&&swapped>=8&&pos+swapped<=bytes.length)segmentLength=swapped;
+    else throw new Error('Panjang segmen JPEG tidak valid.');
+   }
+   const segmentEnd=pos+segmentLength;
    if(!inserted&&marker!==0xE0){out.push(...makeExifSegment(date));inserted=true;}
-   if(!isExif)for(let i=pos;i<pos+2+len;i++)out.push(bytes[i]);
-   pos+=2+len;
+   if(!exifSignature)for(let i=markerStart;i<segmentEnd;i++)out.push(bytes[i]);
+   pos=segmentEnd;
    if(!inserted&&marker===0xE0){out.push(...makeExifSegment(date));inserted=true;}
   }
   if(!inserted)out.push(...makeExifSegment(date));
-  for(let i=pos;i<bytes.length;i++)out.push(bytes[i]);
   return new Blob([new Uint8Array(out)],{type:'image/jpeg'});
+ }
+
+ async function normalizePhotoToJpeg(blob){
+  if(!(blob instanceof Blob))throw new Error('File foto tidak valid.');
+  const bytes=new Uint8Array(await blob.arrayBuffer());
+  if(isJpegBytes(bytes))return new Blob([blob],{type:'image/jpeg'});
+  if(typeof createImageBitmap!=='function')throw new Error('Foto bukan JPEG dan browser ini tidak mendukung konversi gambar ke JPG.');
+  let bitmap;
+  try{bitmap=await createImageBitmap(blob);}catch(error){throw new Error('Format foto sumber tidak dapat dikonversi ke JPG: '+(error.message||error));}
+  try{
+   const width=bitmap.width,height=bitmap.height;
+   if(!width||!height)throw new Error('Dimensi foto tidak valid.');
+   const canvas=typeof OffscreenCanvas!=='undefined'
+    ?new OffscreenCanvas(width,height)
+    :Object.assign(document.createElement('canvas'),{width,height});
+   const ctx=canvas.getContext('2d');
+   if(!ctx)throw new Error('Canvas gambar tidak tersedia.');
+   ctx.fillStyle='#FFFFFF';ctx.fillRect(0,0,width,height);ctx.drawImage(bitmap,0,0,width,height);
+   let jpeg;
+   if(typeof canvas.convertToBlob==='function')jpeg=await canvas.convertToBlob({type:'image/jpeg',quality:0.92});
+   else jpeg=await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error('Konversi foto ke JPG gagal.')),'image/jpeg',0.92));
+   const out=new Uint8Array(await jpeg.arrayBuffer());
+   if(!isJpegBytes(out))throw new Error('Hasil konversi tidak menghasilkan JPEG yang valid.');
+   return jpeg;
+  }finally{try{bitmap.close?.()}catch(_){}}
+ }
+
+ async function preparePhotoForJpgExport(blob,date=new Date()){
+  const jpeg=await normalizePhotoToJpeg(blob);
+  const stamped=await stampExif(jpeg,date);
+  const bytes=new Uint8Array(await stamped.slice(0,4).arrayBuffer());
+  if(bytes[0]!==0xFF||bytes[1]!==0xD8)throw new Error('Hasil foto tidak valid sebagai JPG.');
+  return stamped;
  }
  function jpgName(name){
   const base=String(name||'foto').replace(/\.(?:jpeg|jpg|png|webp|heic|heif)$/i,'');
@@ -109,6 +164,7 @@
   });
  }
  window.v95AddSamsungA35Exif=stampExif;
+ window.v95PreparePhotoForJpgExport=preparePhotoForJpgExport;
  window.v95PreparePhotoPreviewBlob=preparePhotoPreviewBlob;
  window.v95PreparePhotoPreviewDataUrl=preparePhotoPreviewDataUrl;
  window.v95NormalizePhotoJpgName=jpgName;
@@ -117,7 +173,8 @@
  if(typeof window.v95CompressImage==='function'&&!window.v95CompressImage.__a35Exif){
   const original=window.v95CompressImage;
   const wrapped=async function(file,...args){
-   const jpeg=await original.call(this,file,...args);
+   const compressed=await original.call(this,file,...args);
+   const jpeg=await normalizePhotoToJpeg(compressed);
    const stamped=await stampExif(jpeg,new Date());
    if(stamped instanceof Blob&&jpeg instanceof Blob)rawPreviewBlobs.set(stamped,jpeg);
    return stamped;
