@@ -66,6 +66,30 @@ test('Survey JPG export creates a valid JPEG with Samsung A35 EXIF', async () =>
   assert.equal(exifText(bytes, tiffOffset, 0x0131), 'CustomerStudio');
 });
 
+test('Survey JPG export repairs legacy EXIF when swapped length still fits inside a large photo', async () => {
+  const first = await windowMock.v95PreparePhotoForJpgExport(new Blob([jpegFixture], { type: 'image/jpeg' }));
+  const bytes = new Uint8Array(await first.arrayBuffer());
+  const parsed = scanJpeg(bytes);
+  const exif = parsed.exifSegments[0];
+  const segmentEnd = exif.markerStart + 2 + exif.length;
+  const prefix = bytes.slice(0, segmentEnd);
+  const suffix = bytes.slice(segmentEnd);
+  const app2Length = 60000;
+  const app2 = new Uint8Array(2 + app2Length);
+  app2.set([0xFF,0xE2,(app2Length>>>8)&255,app2Length&255],0);
+  const large = new Uint8Array(prefix.length + app2.length + suffix.length);
+  large.set(prefix,0); large.set(app2,prefix.length); large.set(suffix,prefix.length+app2.length);
+  const offset = exif.markerStart;
+  const hi=large[offset+2],lo=large[offset+3];
+  large[offset+2]=lo; large[offset+3]=hi;
+  const repaired=await windowMock.v95PreparePhotoForJpgExport(new Blob([large],{type:'image/jpeg'}));
+  const output=new Uint8Array(await repaired.arrayBuffer());
+  const result=scanJpeg(output);
+  assert.equal(result.exifSegments.length,1);
+  assert.equal(exifText(output,result.exifSegments[0].tiffOffset,0x0110),'SM-A356E');
+  assert.ok(output.length>50000);
+});
+
 test('Survey JPG export repairs the previous little-endian APP1 length bug', async () => {
   const first = await windowMock.v95PreparePhotoForJpgExport(new Blob([jpegFixture], { type: 'image/jpeg' }));
   const broken = new Uint8Array(await first.arrayBuffer());
