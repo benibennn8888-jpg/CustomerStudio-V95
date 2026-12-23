@@ -99,7 +99,7 @@ test('Survey JPG export recovers legacy APP1 when its TIFF layout is unknown and
   const prefix = jpegFixture.slice(0, 20); // SOI + complete JFIF APP0
   const payloadLength = 8192;
   const payload = Buffer.alloc(payloadLength - 2, 0x00);
-  payload.set(Buffer.from('Exif\\0\\0II*\\0'), 0);
+  payload.set(Buffer.from('Exif\0\0II*\0'), 0);
   // Historical/unknown TIFF layout: not enough structure for the TIFF parser.
   const app1 = Buffer.concat([Buffer.from([0xFF,0xE1,0x00,0x20]), payload]);
   const tail = Buffer.from([
