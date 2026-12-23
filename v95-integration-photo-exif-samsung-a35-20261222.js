@@ -49,6 +49,66 @@
    bytes[0]===0xFF && bytes[1]===0xD8;
  }
 
+ function readTiffU16(bytes,offset){
+  return bytes[offset] | (bytes[offset+1] << 8);
+ }
+ function readTiffU32(bytes,offset){
+  return (bytes[offset] | (bytes[offset+1] << 8) |
+   (bytes[offset+2] << 16) | (bytes[offset+3] << 24)) >>> 0;
+ }
+
+ // Recover the exact APP1 length from the TIFF offsets written by CustomerStudio.
+ // The previous writer stored the JPEG length field little-endian. For large
+ // photos, the byte-swapped value can still fit inside the file, so a simple
+ // bounds check may skip into compressed image data.
+ function customerStudioExifExpectedLength(bytes,lengthOffset){
+  if(lengthOffset+14>bytes.length||
+   bytes[lengthOffset+2]!==0x45||bytes[lengthOffset+3]!==0x78||
+   bytes[lengthOffset+4]!==0x69||bytes[lengthOffset+5]!==0x66||
+   bytes[lengthOffset+6]!==0||bytes[lengthOffset+7]!==0)return 0;
+  const tiffStart=lengthOffset+8;
+  if(bytes[tiffStart]!==0x49||bytes[tiffStart+1]!==0x49||
+   readTiffU16(bytes,tiffStart+2)!==42)return 0;
+  const rootOffset=readTiffU32(bytes,tiffStart+4);
+  const parseIfd=relativeOffset=>{
+   const absolute=tiffStart+relativeOffset;
+   if(relativeOffset<8||absolute+2>bytes.length)return null;
+   const count=readTiffU16(bytes,absolute);
+   const tableEnd=relativeOffset+2+count*12+4;
+   if(absolute+2+count*12+4>bytes.length)return null;
+   let end=tableEnd,exifOffset=0;
+   const fields=new Map();
+   for(let i=0;i<count;i++){
+    const entry=absolute+2+i*12;
+    const tag=readTiffU16(bytes,entry),type=readTiffU16(bytes,entry+2);
+    const valueCount=readTiffU32(bytes,entry+4),value=readTiffU32(bytes,entry+8);
+    if(tag===0x8769&&type===4&&valueCount===1)exifOffset=value;
+    if(type===2&&valueCount>4){
+     const fieldEnd=value+valueCount;
+     if(value<8||tiffStart+fieldEnd>bytes.length)return null;
+     end=Math.max(end,fieldEnd);
+     fields.set(tag,String.fromCharCode(...bytes.slice(tiffStart+value,tiffStart+fieldEnd-1)));
+    }else if(type===2&&valueCount<=4){
+     fields.set(tag,String.fromCharCode(...bytes.slice(entry+8,entry+8+valueCount-1)));
+    }
+   }
+   return {end,exifOffset,fields};
+  };
+  const root=parseIfd(rootOffset);
+  if(!root||root.fields.get(0x010F)!=='SAMSUNG'||
+   root.fields.get(0x0110)!=='SM-A356E'||
+   root.fields.get(0x0131)!=='CustomerStudio')return 0;
+  let tiffEnd=root.end;
+  if(root.exifOffset){
+   const exif=parseIfd(root.exifOffset);
+   if(!exif)return 0;
+   tiffEnd=Math.max(tiffEnd,exif.end);
+  }
+  const expected=8+tiffEnd; // JPEG length bytes + Exif signature + TIFF payload
+  return Number.isSafeInteger(expected)&&expected>=16&&
+   lengthOffset+expected<=bytes.length?expected:0;
+ }
+
  async function stampExif(blob,date){
   if(!(blob instanceof Blob))throw new Error('Data foto bukan Blob.');
   const bytes=new Uint8Array(await blob.arrayBuffer());
@@ -73,11 +133,14 @@
    const exifSignature=marker===0xE1 && bytes[pos+2]===0x45&&bytes[pos+3]===0x78&&
     bytes[pos+4]===0x69&&bytes[pos+5]===0x66&&bytes[pos+6]===0&&bytes[pos+7]===0;
    let segmentLength=(bytes[pos]<<8)|bytes[pos+1];
+   if(exifSignature){
+    // Repair even when the byte-swapped legacy length looks plausible within
+    // a large source file. The TIFF directory gives its exact real size.
+    const recovered=customerStudioExifExpectedLength(bytes,pos);
+    if(recovered)segmentLength=recovered;
+   }
    if(segmentLength<2||pos+segmentLength>bytes.length){
-    // Repair legacy APP1 EXIF produced with the old little-endian length bug.
-    const swapped=(bytes[pos+1]<<8)|bytes[pos];
-    if(exifSignature&&swapped>=8&&pos+swapped<=bytes.length)segmentLength=swapped;
-    else throw new Error('Panjang segmen JPEG tidak valid.');
+    throw new Error('Panjang segmen JPEG tidak valid.');
    }
    const segmentEnd=pos+segmentLength;
    if(!inserted&&marker!==0xE0){out.push(...makeExifSegment(date));inserted=true;}
