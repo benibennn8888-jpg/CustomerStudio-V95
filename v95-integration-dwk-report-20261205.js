@@ -160,7 +160,7 @@
           </div>
 
           <div class="card dwk-card" id="dwkReasonCard">
-            <div class="dwk-section-title"><div><h3>3. RKP Alasan — cek standar SOP dan ubah alasan manual</h3><div class="hint" style="margin-top:4px">Kolom Keterangan dapat diedit. Koreksi LL dilakukan pada tabel Crosscheck LL di atas dan ikut masuk ke gambar laporan.</div></div><span id="dwkReasonCount" class="hint">Belum ada data.</span></div>
+            <div class="dwk-section-title"><div><h3>3. RKP Alasan — cek standar SOP dan ubah alasan manual</h3><div class="hint" style="margin-top:4px">Kolom Saran Otomatis dan Keterangan sama-sama dapat diedit; perubahan pada salah satunya otomatis tersalin ke kolom lainnya dan gambar laporan. Koreksi LL dilakukan pada tabel Crosscheck LL di atas.</div></div><span id="dwkReasonCount" class="hint">Belum ada data.</span></div>
             <details style="margin-bottom:10px"><summary class="small" style="cursor:pointer;font-weight:650">Pengaturan batas waktu standar</summary>
               <div class="dwk-thresholds" style="margin-top:10px">
                 <label>Jam berangkat standar<input id="dwkThresholdDeparture" type="time" value="08:00"></label>
@@ -800,7 +800,7 @@
   }
 
   function finalKeterangan(metric, manualReason) {
-    if (metric.calls === 0) return 'DA Tidak Masuk';
+    if (metric.calls === 0) return ['DA Tidak Masuk', String(manualReason || '').trim()].filter(Boolean).join(', ');
     const parts = [];
     const ratio = metric.ll > 0 ? metric.calls / metric.ll : null;
     if (ratio !== null && ratio < 1) parts.push(`Call ${formatPercent(ratio)} Jam Terakhir ${formatClock(metric.lastCall, '—')}`);
@@ -839,8 +839,9 @@
         } else {
           setMetricLL(metric, databaseLL, false);
         }
-        const suggestion = suggestionFor(metric);
-        const saved = ensureReasonValue(combined.date, depo, code, suggestion);
+        const computedSuggestion = suggestionFor(metric);
+        const saved = ensureReasonValue(combined.date, depo, code, computedSuggestion);
+        const suggestion = saved.manual ? String(saved.value || '') : computedSuggestion;
         const div = upper(sale.divisi);
         const name = parsed.fullName || [code, sale.nama_da].filter(Boolean).join('-');
         const row = { depo, code, name, team: sale.team || '', divisi: div, displayOrder: Number(sale.display_order || sale.rowid || 999999), metric, suggestion, manualReason: saved.value || '', keterangan: '' };
@@ -942,7 +943,7 @@
       const firstLate = timeToSeconds(m.firstCall) !== null && timeToSeconds(m.firstCall) > thresholdSeconds('dwkThresholdFirstCall', '09:15');
       const notStd = (depLate ? 1 : 0) + (firstLate ? 1 : 0);
       const key = reasonKey(state.date, r.depo, r.code);
-      return `<tr><td>${esc(r.depo)}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.name)}</td><td>${esc(r.divisi)}</td><td>${esc(formatClock(m.departure))}</td><td>${esc(formatClock(m.firstCall))}</td><td>${notStd}</td><td>${esc(r.suggestion || '—')}</td><td><input class="dwk-reason-input" data-dwk-reason="${esc(key)}" value="${esc(r.manualReason)}" placeholder="Alasan manual…"></td></tr>`;
+      return `<tr><td>${esc(r.depo)}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.name)}</td><td>${esc(r.divisi)}</td><td>${esc(formatClock(m.departure))}</td><td>${esc(formatClock(m.firstCall))}</td><td>${notStd}</td><td><input class="dwk-reason-input" data-dwk-suggestion="${esc(key)}" value="${esc(r.suggestion)}" placeholder="Saran otomatis…"></td><td><input class="dwk-reason-input" data-dwk-reason="${esc(key)}" value="${esc(r.manualReason)}" placeholder="Keterangan…"></td></tr>`;
     }).join('');
   }
 
@@ -1420,17 +1421,24 @@
   }
 
   function onReasonInput(event) {
-    const input = event.target.closest('[data-dwk-reason]');
+    const input = event.target.closest('[data-dwk-reason], [data-dwk-suggestion]');
     if (!input) return;
-    const key = input.dataset.dwkReason;
-    state.reasons[key] = { value: input.value, manual: true };
+    const key = input.dataset.dwkReason || input.dataset.dwkSuggestion;
+    const value = input.value;
+    state.reasons[key] = { value, manual: true };
     storageSave();
     for (const report of Object.values(state.reports)) {
       for (const row of report.rows) {
-        if (reasonKey(state.date, row.depo, row.code) === key) {
-          row.manualReason = input.value;
-          row.keterangan = finalKeterangan(row.metric, row.manualReason);
-        }
+        if (reasonKey(state.date, row.depo, row.code) !== key) continue;
+        // Both columns edit the same saved note: changing the suggestion
+        // immediately updates Keterangan, and vice versa.
+        row.suggestion = value;
+        row.manualReason = value;
+        row.keterangan = finalKeterangan(row.metric, value);
+        const tr = input.closest('tr');
+        const paired = tr?.querySelector(input.hasAttribute('data-dwk-suggestion')
+          ? '[data-dwk-reason]' : '[data-dwk-suggestion]');
+        if (paired && paired !== input) paired.value = value;
       }
     }
     clearTimeout(state._reasonTimer);
@@ -1443,10 +1451,14 @@
       for (const row of report.rows) {
         const key = reasonKey(state.date, row.depo, row.code);
         const saved = state.reasons[key];
-        row.suggestion = suggestionFor(row.metric);
+        const computedSuggestion = suggestionFor(row.metric);
         if (!saved || !saved.manual) {
+          row.suggestion = computedSuggestion;
           state.reasons[key] = { value: row.suggestion || '', manual: false };
           row.manualReason = row.suggestion || '';
+        } else {
+          row.suggestion = String(saved.value || '');
+          row.manualReason = String(saved.value || '');
         }
         row.keterangan = finalKeterangan(row.metric, row.manualReason);
       }
