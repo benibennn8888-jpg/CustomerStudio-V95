@@ -68,7 +68,26 @@
   const base=String(name||'foto').replace(/\.(?:jpeg|jpg|png|webp|heic|heif)$/i,'');
   return base+'.jpg';
  }
+ async function preparePhotoPreviewBlob(blob){
+  if(!(blob instanceof Blob))return blob;
+  const bytes=new Uint8Array(await blob.arrayBuffer());
+  if(bytes.length<4||bytes[0]!==0xFF||bytes[1]!==0xD8)return blob;
+  const parts=[blob.slice(0,2)];let pos=2,changed=false;
+  while(pos+4<=bytes.length&&bytes[pos]===0xFF){
+   const marker=bytes[pos+1];
+   if(marker===0xDA||marker===0xD9)break;
+   const len=(bytes[pos+2]<<8)|bytes[pos+3];
+   if(len<2||pos+2+len>bytes.length)break;
+   const isExif=marker===0xE1&&len>=8&&bytes[pos+4]===0x45&&bytes[pos+5]===0x78&&bytes[pos+6]===0x69&&bytes[pos+7]===0x66&&bytes[pos+8]===0&&bytes[pos+9]===0;
+   if(!isExif)parts.push(blob.slice(pos,pos+2+len));else changed=true;
+   pos+=2+len;
+  }
+  if(!changed)return blob;
+  parts.push(blob.slice(pos));
+  return new Blob(parts,{type:'image/jpeg'});
+ }
  window.v95AddSamsungA35Exif=stampExif;
+ window.v95PreparePhotoPreviewBlob=preparePhotoPreviewBlob;
  window.v95NormalizePhotoJpgName=jpgName;
 
  // Upload pipeline: all STORE / VISIT / IDENTITY uploads use this compressor.
