@@ -3528,7 +3528,8 @@ async function v95FieldRenderPhotos(){
     const blob=v95DriveBlobCache.get(latest.drive_file_id)||await v95DriveDownload(latest.drive_file_id);
     if(!(blob instanceof Blob)||!blob.size)throw new Error('File foto kosong.');
     v95DriveBlobCache.set(latest.drive_file_id,blob);
-    const url=URL.createObjectURL(blob);v95FieldPhotoObjectUrls.push(url);
+    const previewBlob=window.v95PreparePhotoPreviewBlob?await window.v95PreparePhotoPreviewBlob(blob):blob;
+    const url=URL.createObjectURL(previewBlob);v95FieldPhotoObjectUrls.push(url);
     text.style.display='flex';text.textContent='Memuat pratinjau…';
     await new Promise((resolve,reject)=>{
      img.onload=()=>{img.style.display='block';text.style.display='none';resolve();};
