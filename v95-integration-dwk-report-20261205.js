@@ -880,7 +880,7 @@
       for (const [code,value] of Object.entries(saved)) {
         const da = String(code || '').trim();
         const district = String(value || '').trim();
-        if (/^\\d{6}$/.test(da) && district) state.farRouteDistricts[da] = district;
+        if (/^\d{6}$/.test(da) && district) state.farRouteDistricts[da] = district;
       }
     } catch (_) { state.farRouteDistricts = {}; }
   }
@@ -926,7 +926,7 @@
   function saveFarRouteDistrictMapping() {
     const code = String($('dwkFarRouteDaCode')?.value || '').trim();
     const district = String($('dwkFarRouteDistrictName')?.value || '').trim();
-    if (!/^\\d{6}$/.test(code)) { notify('Kode DA harus tepat 6 digit.', 'error'); $('dwkFarRouteDaCode')?.focus(); return; }
+    if (!/^\d{6}$/.test(code)) { notify('Kode DA harus tepat 6 digit.', 'error'); $('dwkFarRouteDaCode')?.focus(); return; }
     if (!district) { notify('Isi nama kecamatan tujuan untuk kode DA tersebut.', 'error'); $('dwkFarRouteDistrictName')?.focus(); return; }
     state.farRouteDistricts[code] = district;
     if (!persistFarRouteDistricts()) return;
