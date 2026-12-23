@@ -1,10 +1,10 @@
 /* CustomerStudio V95 app-shell cache for browsers that have previously opened the app. */
-const V95_CACHE = 'customerstudio-v95-shell-v23';
+const V95_CACHE = 'customerstudio-v95-shell-v24';
 const V95_APP_FILES = [
   './','./index.html','./v95-config.js','./v95-integration.js?v=20261223-photo-preview-dataurl-v1','./v95-customer-import-worker.js?v=20261217-worker-2',
   './v95-integration-photo-exif-samsung-a35-20261222.js?v=20261223-photo-preview-dataurl-v1',
   './v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261216-input-survey-offline-drive-1',
-  './v95-integration-dwk-report-20261205.js?v=20261214-dwk-point2-auto-notes-1',
+  './v95-integration-dwk-report-20261205.js?v=20261223-dwk-edit-auto-suggestion-1',
   './v95-integration-photo-editor-moveroute-20261207.js?v=20261217-crpr-folder-memory-1',
   './v95-integration-multifilter-input-20261208.js?v=20261210-v20-11-rkp-depot-performance',
   './v95-integration-open-performance-20261208.js?v=20261210-v20-11-rkp-depot-performance',
