@@ -8,6 +8,7 @@
   const MODULE_ID = 'v95-dwk-module';
   const STORAGE_KEY = 'v95_dwk_reason_overrides_v1';
   const SUGGESTION_CAPTIONS_STORAGE_KEY = 'v95_dwk_suggestion_captions_v1';
+  const FAR_ROUTE_DISTRICTS_STORAGE_KEY = 'v95_dwk_far_route_districts_v1';
   const DEFAULT_SUGGESTION_CAPTIONS = {
     'Rute jauh': 'Rute jauh',
     'Menunggu aprove atasan': 'Menunggu aprove atasan',
@@ -34,6 +35,7 @@
     canvases: {},
     reasons: {},
     suggestionCaptions: {...DEFAULT_SUGGESTION_CAPTIONS},
+    farRouteDistricts: {},
     llOverrides: {},
     archive: [],
     archiveRuns: [],
@@ -85,6 +87,10 @@
         #dwkPage .dwk-suggestion-settings label{display:flex;flex-direction:column;gap:5px;font-size:11px;font-weight:650;color:var(--muted)}
         #dwkPage .dwk-suggestion-settings input{width:100%;padding:8px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink);font:inherit;font-weight:400}
         #dwkPage .dwk-suggestion-settings-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+        #dwkPage .dwk-far-route-map-list{display:flex;flex-direction:column;gap:6px}
+        #dwkPage .dwk-far-route-map-row{display:grid;grid-template-columns:minmax(90px,130px) 1fr auto;gap:8px;align-items:center;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);font-size:11px}
+        #dwkPage .dwk-far-route-map-row button{padding:4px 8px;font-size:10px}
+
         @media(max-width:700px){#dwkPage .dwk-suggestion-settings{grid-template-columns:1fr}}
         #dwkPage .dwk-table-wrap{overflow:auto;max-width:100%;border:1px solid var(--line);border-radius:9px}
         #dwkPage table.dwk-table{border-collapse:collapse;width:100%;min-width:1120px;font-size:11px;white-space:nowrap}
@@ -193,6 +199,17 @@
                 <button type="button" id="dwkResetSuggestionCaptions">Kembalikan default</button>
                 <span class="dwk-muted">Tersimpan pada browser/perangkat ini.</span>
               </div>
+              <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+              <h4 style="font-size:12px;margin:0 0 5px">Pemetaan Kecamatan untuk Rute Jauh</h4>
+              <p class="dwk-muted" style="margin:0 0 9px">Masukkan kode DA dan kecamatan yang dituju. Jika hasil aturan adalah Rute jauh, Keterangan otomatis menjadi, misalnya, <b>Rute jauh (Dayeuhluhur)</b>. Kolom Saran Otomatis tetap Rute jauh.</p>
+              <div class="dwk-suggestion-settings">
+                <label>Kode DA (6 digit)<input id="dwkFarRouteDaCode" type="text" inputmode="numeric" maxlength="6" placeholder="221240"></label>
+                <label>Kecamatan tujuan<input id="dwkFarRouteDistrictName" type="text" placeholder="Dayeuhluhur"></label>
+                <div class="dwk-suggestion-settings-actions" style="margin-top:0;align-items:end">
+                  <button type="button" class="primary" id="dwkFarRouteMappingSave">Simpan pemetaan DA</button>
+                </div>
+              </div>
+              <div id="dwkFarRouteMappingList" style="margin-top:10px"></div>
             </details>
             <div class="dwk-table-wrap"><table class="dwk-table"><thead><tr><th>Depo</th><th>Kode DA</th><th>Nama DA</th><th>Divisi</th><th>Jam Berangkat</th><th>Call Pertama</th><th>Not STD</th><th>Saran Otomatis (RKP M)</th><th>Keterangan (bisa diedit)</th></tr></thead><tbody id="dwkReasonRows"><tr><td colspan="9" class="dwk-muted">Belum ada rekap DWK.</td></tr></tbody></table></div>
           </div>
@@ -820,16 +837,29 @@
   function reasonKey(date, depo, daCode) { return `${date}|${depo}|${daCode}`; }
   function ensureReasonValue(date, depo, daCode, suggestion) {
     const key = reasonKey(date, depo, daCode);
-    const automaticCaption = suggestionCaption(suggestion);
-    if (!Object.prototype.hasOwnProperty.call(state.reasons, key)) state.reasons[key] = { value: automaticCaption, manual: false };
-    else if (!state.reasons[key].manual) state.reasons[key].value = automaticCaption;
+    const automaticCaption = suggestionCaption(suggestion, daCode);
+    const existing = state.reasons[key];
+    if (!existing) state.reasons[key] = { value: automaticCaption, manual: false };
+    else {
+      const oldAutoText = [
+        String(suggestion || '').trim(),
+        String(state.suggestionCaptions?.[String(suggestion || '').trim()] || '').trim(),
+        String(DEFAULT_SUGGESTION_CAPTIONS[String(suggestion || '').trim()] || '').trim()
+      ].filter(Boolean);
+      // Migrate values that were saved as editable suggestions in the previous
+      // DWK UI; they are generated labels, not a per-DA manual note.
+      if (existing.manual && oldAutoText.includes(String(existing.value || '').trim())) existing.manual = false;
+      if (!existing.manual) existing.value = automaticCaption;
+    }
     return state.reasons[key];
   }
-  function suggestionCaption(suggestion) {
+  function suggestionCaption(suggestion, daCode = '') {
     const key = String(suggestion || '').trim();
     if (!key) return '';
-    const configured = String(state.suggestionCaptions?.[key] ?? key).trim();
-    return configured || key;
+    const configured = String(state.suggestionCaptions?.[key] ?? key).trim() || key;
+    if (key !== 'Rute jauh') return configured;
+    const district = String(state.farRouteDistricts?.[String(daCode || '').trim()] || '').trim();
+    return district ? `${configured} (${district})` : configured;
   }
 
   function loadSuggestionCaptions() {
@@ -842,6 +872,78 @@
     } catch (_) {
       state.suggestionCaptions = {...DEFAULT_SUGGESTION_CAPTIONS};
     }
+  }
+  function loadFarRouteDistricts() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(FAR_ROUTE_DISTRICTS_STORAGE_KEY) || '{}') || {};
+      state.farRouteDistricts = {};
+      for (const [code,value] of Object.entries(saved)) {
+        const da = String(code || '').trim();
+        const district = String(value || '').trim();
+        if (/^\\d{6}$/.test(da) && district) state.farRouteDistricts[da] = district;
+      }
+    } catch (_) { state.farRouteDistricts = {}; }
+  }
+  function persistFarRouteDistricts() {
+    try {
+      localStorage.setItem(FAR_ROUTE_DISTRICTS_STORAGE_KEY, JSON.stringify(state.farRouteDistricts));
+      return true;
+    } catch (error) {
+      notify('Pemetaan kecamatan gagal disimpan pada browser ini.', 'error');
+      return false;
+    }
+  }
+  function refreshCurrentFarRouteNotes() {
+    for (const report of Object.values(state.reports)) {
+      for (const row of report.rows) {
+        if (row.suggestion !== 'Rute jauh') continue;
+        const key = reasonKey(state.date,row.depo,row.code);
+        const saved = state.reasons[key];
+        if (!saved || !saved.manual) {
+          const caption = suggestionCaption(row.suggestion,row.code);
+          state.reasons[key] = {value:caption,manual:false};
+          row.manualReason = caption;
+        } else row.manualReason = String(saved.value || '');
+        row.keterangan = finalKeterangan(row.metric,row.manualReason);
+      }
+    }
+    storageSave();
+    renderReasonTable();
+    renderOutputs();
+  }
+  function renderFarRouteMappings() {
+    const host = $('dwkFarRouteMappingList');
+    if (!host) return;
+    const entries = Object.entries(state.farRouteDistricts || {}).sort((a,b)=>a[0].localeCompare(b[0]));
+    if (!entries.length) {
+      host.innerHTML = '<div class="dwk-muted">Belum ada pemetaan kode DA ke kecamatan.</div>';
+      return;
+    }
+    host.innerHTML = '<div class="dwk-far-route-map-list">' + entries.map(([code,district]) =>
+      `<div class="dwk-far-route-map-row"><b>${esc(code)}</b><span>${esc(district)}</span><button type="button" data-dwk-far-route-delete="${esc(code)}">Hapus</button></div>`
+    ).join('') + '</div>';
+  }
+  function saveFarRouteDistrictMapping() {
+    const code = String($('dwkFarRouteDaCode')?.value || '').trim();
+    const district = String($('dwkFarRouteDistrictName')?.value || '').trim();
+    if (!/^\\d{6}$/.test(code)) { notify('Kode DA harus tepat 6 digit.', 'error'); $('dwkFarRouteDaCode')?.focus(); return; }
+    if (!district) { notify('Isi nama kecamatan tujuan untuk kode DA tersebut.', 'error'); $('dwkFarRouteDistrictName')?.focus(); return; }
+    state.farRouteDistricts[code] = district;
+    if (!persistFarRouteDistricts()) return;
+    if ($('dwkFarRouteDaCode')) $('dwkFarRouteDaCode').value = '';
+    if ($('dwkFarRouteDistrictName')) $('dwkFarRouteDistrictName').value = '';
+    renderFarRouteMappings();
+    refreshCurrentFarRouteNotes();
+    notify(`Pemetaan DA ${code} → ${district} berhasil disimpan.`, 'success');
+  }
+  function deleteFarRouteDistrictMapping(code) {
+    const da = String(code || '').trim();
+    if (!Object.prototype.hasOwnProperty.call(state.farRouteDistricts,da)) return;
+    delete state.farRouteDistricts[da];
+    if (!persistFarRouteDistricts()) return;
+    renderFarRouteMappings();
+    refreshCurrentFarRouteNotes();
+    notify(`Pemetaan kecamatan DA ${da} dihapus.`, 'success');
   }
   function saveSuggestionCaptions() {
     const inputs = {
@@ -857,7 +959,7 @@
         const key=reasonKey(state.date,row.depo,row.code);
         const saved=state.reasons[key];
         if(!saved||!saved.manual){
-          const caption=suggestionCaption(row.suggestion);
+          const caption=suggestionCaption(row.suggestion,row.code);
           state.reasons[key]={value:caption,manual:false};
           row.manualReason=caption;
         }else row.manualReason=String(saved.value||'');
@@ -1560,6 +1662,11 @@
     $('dwkResetSuggestionCaptions').addEventListener('click', () => {
       if (confirm('Kembalikan semua teks Keterangan otomatis ke default?')) resetSuggestionCaptions();
     });
+    $('dwkFarRouteMappingSave').addEventListener('click', saveFarRouteDistrictMapping);
+    $('dwkFarRouteMappingList').addEventListener('click', event => {
+      const button=event.target.closest('[data-dwk-far-route-delete]');
+      if(button)deleteFarRouteDistrictMapping(button.dataset.dwkFarRouteDelete);
+    });
     $('dwkLlCheckRows').addEventListener('change', onLLChange);
     $('dwkLlCheckRows').addEventListener('click', onLLChange);
     $('dwkArchiveRows').addEventListener('input', onDWKArchiveNoteInput);
@@ -1589,9 +1696,11 @@
 
   function init() {
     loadSuggestionCaptions();
+    loadFarRouteDistricts();
     state.archive = archiveStorageLoad();
     state.archiveRuns = archiveRunsStorageLoad();
     styleAndMarkup();
+    renderFarRouteMappings();
     applyPoint2AutoNotesToExistingArchive();
     bindUI();
     renderDWKArchive();
