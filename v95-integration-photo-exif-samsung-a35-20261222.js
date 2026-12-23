@@ -92,18 +92,18 @@
      fields.set(tag,String.fromCharCode(...bytes.slice(entry+8,entry+8+valueCount-1)));
     }
    }
-   return {end,exifOffset,fields};
+   return {end,exifOffset,fields,tags:new Set(Array.from({length:count},(_,i)=>readTiffU16(bytes,absolute+2+i*12)))};
   };
   const root=parseIfd(rootOffset);
-  if(!root||root.fields.get(0x010F)!=='SAMSUNG'||
-   root.fields.get(0x0110)!=='SM-A356E'||
-   root.fields.get(0x0131)!=='CustomerStudio')return 0;
+  if(!root)return 0;
+  const requiredRoot=[0x010F,0x0110,0x0131,0x0132,0x8769];
+  if(!requiredRoot.every(tag=>root.tags.has(tag)))return 0;
   let tiffEnd=root.end;
   if(root.exifOffset){
    const exif=parseIfd(root.exifOffset);
-   if(!exif)return 0;
+   if(!exif||!exif.tags.has(0x9003)||!exif.tags.has(0xA430))return 0;
    tiffEnd=Math.max(tiffEnd,exif.end);
-  }
+  }else return 0;
   const expected=8+tiffEnd; // JPEG length bytes + Exif signature + TIFF payload
   return Number.isSafeInteger(expected)&&expected>=16&&
    lengthOffset+expected<=bytes.length?expected:0;
