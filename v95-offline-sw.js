@@ -1,8 +1,8 @@
 /* CustomerStudio V95 app-shell cache for browsers that have previously opened the app. */
-const V95_CACHE = 'customerstudio-v95-shell-v28';
+const V95_CACHE = 'customerstudio-v95-shell-v29';
 const V95_APP_FILES = [
   './','./index.html','./v95-config.js','./v95-integration.js?v=20261223-survey-export-photo-collection-fix-1','./v95-customer-import-worker.js?v=20261217-worker-2',
-  './v95-integration-photo-exif-samsung-a35-20261222.js?v=20261223-survey-export-photo-collection-fix-1',
+  './v95-integration-photo-exif-samsung-a35-20261222.js?v=20261223-legacy-exif-length-recovery-2',
   './v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261216-input-survey-offline-drive-1',
   './v95-integration-dwk-report-20261205.js?v=20261223-dwk-far-route-district-map-1',
   './v95-integration-photo-editor-moveroute-20261207.js?v=20261217-crpr-folder-memory-1',
