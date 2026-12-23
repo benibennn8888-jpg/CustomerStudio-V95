@@ -20,9 +20,12 @@
   const make=ascii('SAMSUNG'),model=ascii('SM-A356E'),software=ascii('CustomerStudio');
   const dt=ascii(stamp),original=ascii(stamp),sub=ascii('CustomerStudio');
   const count=5,ifd0Start=8,ifd0Size=2+count*12+4;
-  const makeOff=ifd0Start+ifd0Size,modelOff=makeOff+make.length,softwareOff=modelOff+model.length,dtOff=softwareOff+software.length;
-  const exifIfdOff=dtOff+dt.length,exifCount=2,exifSize=2+exifCount*12+4;
-  const originalOff=exifIfdOff+exifSize,subOff=originalOff+original.length;
+  const exifIfdOff=ifd0Start+ifd0Size,exifCount=2,exifSize=2+exifCount*12+4;
+  // All offsets are relative to the TIFF header. Store the value data only
+  // after both IFD structures so none of the offsets point into IFD entries.
+  const dataStart=exifIfdOff+exifSize;
+  const makeOff=dataStart,modelOff=makeOff+make.length,softwareOff=modelOff+model.length,dtOff=softwareOff+software.length;
+  const originalOff=dtOff+dt.length,subOff=originalOff+original.length;
   const entry=(tag,type,n,value)=>[...u16(tag),...u16(type),...u32(n),...u32(value)];
   const ifd0=[
    entry(0x010F,2,make.length,makeOff),
