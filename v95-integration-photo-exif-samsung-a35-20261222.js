@@ -55,39 +55,62 @@
    const len=(bytes[pos+2]<<8)|bytes[pos+3];
    if(len<2||pos+2+len>bytes.length)break;
    const isExif=marker===0xE1&&len>=8&&bytes[pos+4]===0x45&&bytes[pos+5]===0x78&&bytes[pos+6]===0x69&&bytes[pos+7]===0x66&&bytes[pos+8]===0&&bytes[pos+9]===0;
-   if(!inserted){out.push(...makeExifSegment(date));inserted=true;}
+   // JFIF APP0 stays immediately after SOI. Place EXIF after APP0 for
+   // compatibility with strict JPEG decoders, including Android WebView.
+   if(!inserted&&marker!==0xE0){out.push(...makeExifSegment(date));inserted=true;}
    if(!isExif)for(let i=pos;i<pos+2+len;i++)out.push(bytes[i]);
    pos+=2+len;
+   if(!inserted&&marker===0xE0){out.push(...makeExifSegment(date));inserted=true;}
   }
   if(!inserted)out.push(...makeExifSegment(date));
   for(let i=pos;i<bytes.length;i++)out.push(bytes[i]);
   return new Blob([new Uint8Array(out)],{type:'image/jpeg'});
  }
-
  function jpgName(name){
   const base=String(name||'foto').replace(/\.(?:jpeg|jpg|png|webp|heic|heif)$/i,'');
   return base+'.jpg';
  }
+ const rawPreviewBlobs=new WeakMap();
  async function preparePhotoPreviewBlob(blob){
   if(!(blob instanceof Blob))return blob;
+  const raw=rawPreviewBlobs.get(blob);
+  if(raw instanceof Blob&&raw.size)return raw;
   const bytes=new Uint8Array(await blob.arrayBuffer());
   if(bytes.length<4||bytes[0]!==0xFF||bytes[1]!==0xD8)return blob;
+  // Remove JPEG APPn and COM metadata segments from the preview copy only.
+  // Keep the compressed image stream, quantization and Huffman tables intact.
   const parts=[blob.slice(0,2)];let pos=2,changed=false;
-  while(pos+4<=bytes.length&&bytes[pos]===0xFF){
-   const marker=bytes[pos+1];
-   if(marker===0xDA||marker===0xD9)break;
-   const len=(bytes[pos+2]<<8)|bytes[pos+3];
-   if(len<2||pos+2+len>bytes.length)break;
-   const isExif=marker===0xE1&&len>=8&&bytes[pos+4]===0x45&&bytes[pos+5]===0x78&&bytes[pos+6]===0x69&&bytes[pos+7]===0x66&&bytes[pos+8]===0&&bytes[pos+9]===0;
-   if(!isExif)parts.push(blob.slice(pos,pos+2+len));else changed=true;
-   pos+=2+len;
+  while(pos<bytes.length){
+   if(bytes[pos]!==0xFF){let next=pos+1;while(next<bytes.length&&bytes[next]!==0xFF)next++;parts.push(blob.slice(pos,next));pos=next;continue;}
+   const markerStart=pos;
+   while(pos<bytes.length&&bytes[pos]===0xFF)pos++;
+   if(pos>=bytes.length)break;
+   const marker=bytes[pos++];
+   if(marker===0xDA){parts.push(blob.slice(markerStart));pos=bytes.length;break;}
+   if(marker===0xD9||marker===0x01||(marker>=0xD0&&marker<=0xD7)){parts.push(blob.slice(markerStart,pos));continue;}
+   if(pos+2>bytes.length)throw new Error('Struktur JPEG tidak lengkap.');
+   const len=(bytes[pos]<<8)|bytes[pos+1];
+   if(len<2||pos+len>bytes.length)throw new Error('Segmen JPEG tidak valid.');
+   const end=pos+len;
+   if((marker>=0xE0&&marker<=0xEF)||marker===0xFE)changed=true;
+   else parts.push(blob.slice(markerStart,end));
+   pos=end;
   }
   if(!changed)return blob;
-  parts.push(blob.slice(pos));
   return new Blob(parts,{type:'image/jpeg'});
+ }
+ async function preparePhotoPreviewDataUrl(blob){
+  const clean=await preparePhotoPreviewBlob(blob);
+  return await new Promise((resolve,reject)=>{
+   const reader=new FileReader();
+   reader.onload=()=>resolve(String(reader.result||''));
+   reader.onerror=()=>reject(reader.error||new Error('Gagal membaca file foto untuk pratinjau.'));
+   reader.readAsDataURL(clean);
+  });
  }
  window.v95AddSamsungA35Exif=stampExif;
  window.v95PreparePhotoPreviewBlob=preparePhotoPreviewBlob;
+ window.v95PreparePhotoPreviewDataUrl=preparePhotoPreviewDataUrl;
  window.v95NormalizePhotoJpgName=jpgName;
 
  // Upload pipeline: all STORE / VISIT / IDENTITY uploads use this compressor.
@@ -95,7 +118,9 @@
   const original=window.v95CompressImage;
   const wrapped=async function(file,...args){
    const jpeg=await original.call(this,file,...args);
-   return stampExif(jpeg,new Date());
+   const stamped=await stampExif(jpeg,new Date());
+   if(stamped instanceof Blob&&jpeg instanceof Blob)rawPreviewBlobs.set(stamped,jpeg);
+   return stamped;
   };
   wrapped.__a35Exif=true;
   window.v95CompressImage=wrapped;
