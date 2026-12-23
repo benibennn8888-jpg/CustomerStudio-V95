@@ -96,7 +96,7 @@ test('Survey JPG export repairs legacy EXIF when swapped length still fits insid
 });
 
 test('Survey JPG export recovers legacy APP1 when its TIFF layout is unknown and swapped length is plausible', async () => {
-  const prefix = jpegFixture.slice(0, 2 + 20); // SOI + JFIF APP0
+  const prefix = jpegFixture.slice(0, 20); // SOI + complete JFIF APP0
   const payloadLength = 8192;
   const payload = Buffer.alloc(payloadLength - 2, 0x00);
   payload.set(Buffer.from('Exif\\0\\0II*\\0'), 0);
@@ -110,8 +110,8 @@ test('Survey JPG export recovers legacy APP1 when its TIFF layout is unknown and
   ]);
   // APP1 length is intentionally little-endian (8192 bytes), which reads as
   // 32 bytes in big-endian and points into the APP1 payload.
-  app1[2] = (payloadLength - 2) & 0xFF;
-  app1[3] = ((payloadLength - 2) >>> 8) & 0xFF;
+  app1[2] = payloadLength & 0xFF;
+  app1[3] = (payloadLength >>> 8) & 0xFF;
   const source = new Blob([prefix, app1, tail], { type: 'image/jpeg' });
   const repaired = await windowMock.v95PreparePhotoForJpgExport(source);
   const output = new Uint8Array(await repaired.arrayBuffer());
