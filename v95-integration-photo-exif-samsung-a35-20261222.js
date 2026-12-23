@@ -79,14 +79,9 @@
   window.v95CompressImage=wrapped;
  }
 
- // Drive download pipeline: ZIP exports and photo previews receive EXIF too.
- if(typeof window.v95DriveDownload==='function'&&!window.v95DriveDownload.__a35Exif){
-  const original=window.v95DriveDownload;
-  const wrapped=async function(...args){
-   const blob=await original.apply(this,args);
-   return stampExif(blob,new Date());
-  };
-  wrapped.__a35Exif=true;
-  window.v95DriveDownload=wrapped;
- }
+ // Do not rewrite v95DriveDownload globally: it is also used by in-app
+ // thumbnail/preview rendering. Re-encoding metadata on every read can make
+ // WebView image decoding fail. Existing uploads already carry EXIF; legacy
+ // files are stamped only at the export call site.
+
 })();
