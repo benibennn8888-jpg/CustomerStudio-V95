@@ -3001,7 +3001,7 @@ async function v95SurveyExportZip(){
     if(missing.length)missingLines.push(`${display}: kurang ${missing.join(', ')}`);
     for(const cat of V95_STORE_CATEGORIES){const p=itemMap.get(cat);if(p)jobs.push({code,display,cat,p});}
   }
-  await runLimited(jobs,3,async job=>{try{const blob=await v95DriveDownload(job.p.drive_file_id);const rawName=job.p.file_name||`${job.display}#${job.cat}.jpg`;const name=window.v95NormalizePhotoJpgName?window.v95NormalizePhotoJpgName(rawName):rawName.replace(/\.(?:jpeg|png|webp|heic|heif)$/i,'.jpg');folder.file(name,blob);downloaded++;}catch(e){failed++;missingLines.push(`${job.display}: gagal mengunduh ${job.cat} (${e.message})`);}});
+  await runLimited(jobs,3,async job=>{try{let blob=await v95DriveDownload(job.p.drive_file_id);if(window.v95AddSamsungA35Exif)blob=await window.v95AddSamsungA35Exif(blob,new Date());const rawName=job.p.file_name||`${job.display}#${job.cat}.jpg`;const name=window.v95NormalizePhotoJpgName?window.v95NormalizePhotoJpgName(rawName):rawName.replace(/\.(?:jpeg|png|webp|heic|heif)$/i,'.jpg');folder.file(name,blob);downloaded++;}catch(e){failed++;missingLines.push(`${job.display}: gagal mengunduh ${job.cat} (${e.message})`);}});
   zip.file(`List_Customer_${date}.txt`,listLines.join('\r\n'));
   const surveyWb=v95SurveyRowsToSheet(surveySheetRows);const surveyBytes=XLSX.write(surveyWb,{bookType:'xlsx',type:'array',compression:true});
   zip.file(`Rekap_Hasil_Survey_${date}.xlsx`,surveyBytes);
