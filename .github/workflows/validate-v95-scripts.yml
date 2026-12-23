@@ -14,6 +14,7 @@ on:
       - "mymaps-ultimate.html"
       - "v95-integration-mymaps-ultimate.js"
       - "v95-integration-user-access-20261211.js"
+      - "v95-integration-photo-exif-samsung-a35-20261222.js"
       - "v95-integration-survey-lazy-open-lb-dropdowns-20261219.js"
       - "v95-integration-survey-progressive-search-20261219.js"
       - "worker/src/**"
@@ -56,6 +57,11 @@ jobs:
 
       - name: Check V95 offline service worker syntax
         run: node --check v95-offline-sw.js
+
+      - name: Check Samsung A35 EXIF and JPEG repair syntax
+        run: node --check v95-integration-photo-exif-samsung-a35-20261222.js
+      - name: Test Samsung A35 EXIF and legacy JPEG repair
+        run: node --test tests/test_photo_exif_jpeg_integrity.test.mjs
 
       - name: Check lazy Input Survey and LB entry module syntax
         run: node --check v95-integration-survey-lazy-open-lb-dropdowns-20261219.js

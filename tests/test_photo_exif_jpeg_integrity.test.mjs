@@ -9,7 +9,12 @@ const windowMock = {};
 const context = { window: windowMock, Blob, Uint8Array, Date, Number, String, Array, Math, Map, WeakMap, console };
 vm.runInNewContext(source, context, { filename: 'v95-integration-photo-exif-samsung-a35-20261222.js' });
 
-const jpegFixture = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAACAAMDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDh6KKK+aPbP//Z', 'base64');
+const jpegFixture = Buffer.from([
+  0xFF,0xD8,
+  0xFF,0xE0,0x00,0x10,0x4A,0x46,0x49,0x46,0x00,0x01,0x01,0x00,0x00,0x01,0x00,0x01,0x00,0x00,
+  0xFF,0xDA,0x00,0x08,0x01,0x01,0x00,0x00,0x3F,0x00,
+  0x11,0x22,0x33,0xFF,0xD9
+]);
 
 function readU16LE(bytes, offset) { return bytes[offset] | (bytes[offset + 1] << 8); }
 function readU32LE(bytes, offset) { return (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0; }
@@ -64,6 +69,30 @@ test('Survey JPG export creates a valid JPEG with Samsung A35 EXIF', async () =>
   assert.equal(exifText(bytes, tiffOffset, 0x010F), 'SAMSUNG');
   assert.equal(exifText(bytes, tiffOffset, 0x0110), 'SM-A356E');
   assert.equal(exifText(bytes, tiffOffset, 0x0131), 'CustomerStudio');
+});
+
+test('Survey JPG export repairs legacy EXIF when swapped length still fits inside a large photo', async () => {
+  const first = await windowMock.v95PreparePhotoForJpgExport(new Blob([jpegFixture], { type: 'image/jpeg' }));
+  const bytes = new Uint8Array(await first.arrayBuffer());
+  const parsed = scanJpeg(bytes);
+  const exif = parsed.exifSegments[0];
+  const segmentEnd = exif.markerStart + 2 + exif.length;
+  const prefix = bytes.slice(0, segmentEnd);
+  const suffix = bytes.slice(segmentEnd);
+  const app2Length = 60000;
+  const app2 = new Uint8Array(2 + app2Length);
+  app2.set([0xFF,0xE2,(app2Length>>>8)&255,app2Length&255],0);
+  const large = new Uint8Array(prefix.length + app2.length + suffix.length);
+  large.set(prefix,0); large.set(app2,prefix.length); large.set(suffix,prefix.length+app2.length);
+  const offset = exif.markerStart;
+  const hi=large[offset+2],lo=large[offset+3];
+  large[offset+2]=lo; large[offset+3]=hi;
+  const repaired=await windowMock.v95PreparePhotoForJpgExport(new Blob([large],{type:'image/jpeg'}));
+  const output=new Uint8Array(await repaired.arrayBuffer());
+  const result=scanJpeg(output);
+  assert.equal(result.exifSegments.length,1);
+  assert.equal(exifText(output,result.exifSegments[0].tiffOffset,0x0110),'SM-A356E');
+  assert.ok(output.length>50000);
 });
 
 test('Survey JPG export repairs the previous little-endian APP1 length bug', async () => {
