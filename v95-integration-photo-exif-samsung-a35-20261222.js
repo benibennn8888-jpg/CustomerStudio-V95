@@ -109,6 +109,46 @@
    lengthOffset+expected<=bytes.length?expected:0;
  }
 
+ // Validate a complete JPEG marker chain from a candidate boundary to SOS.
+ // This is used only to recover malformed legacy APP1 lengths; never scan image
+ // entropy data because recovery is performed before the first SOS marker.
+ function jpegHeaderChainReachesScan(bytes,start){
+  let p=start,steps=0;
+  while(p<bytes.length&&steps++<96){
+   if(bytes[p]!==0xFF)return false;
+   while(p<bytes.length&&bytes[p]===0xFF)p++;
+   if(p>=bytes.length)return false;
+   const marker=bytes[p++];
+   if(marker===0xDA){
+    if(p+2>bytes.length)return false;
+    const n=(bytes[p]<<8)|bytes[p+1];
+    return n>=2&&p+n<=bytes.length;
+   }
+   if(marker===0xD9)return false;
+   if(marker===0x01||(marker>=0xD0&&marker<=0xD7))continue;
+   if(marker<0xC0||(marker>0xFE)||marker===0xD8)return false;
+   if(p+2>bytes.length)return false;
+   const n=(bytes[p]<<8)|bytes[p+1];
+   if(n<2||p+n>bytes.length)return false;
+   p+=n;
+  }
+  return false;
+ }
+ function findLegacyExifBoundary(bytes,from){
+  for(let i=Math.max(2,from);i+4<bytes.length;i++){
+   if(bytes[i]!==0xFF)continue;
+   let markerPos=i+1;
+   while(markerPos<bytes.length&&bytes[markerPos]===0xFF)markerPos++;
+   if(markerPos>=bytes.length)break;
+   const marker=bytes[markerPos];
+   if(marker===0xDA||marker===0xD9||marker===0x01||(marker>=0xD0&&marker<=0xD7)||
+      (marker>=0xC0&&marker<=0xFE&&marker!==0xD8)){
+    if(jpegHeaderChainReachesScan(bytes,i))return i;
+   }
+  }
+  return -1;
+ }
+
  async function stampExif(blob,date){
   if(!(blob instanceof Blob))throw new Error('Data foto bukan Blob.');
   const bytes=new Uint8Array(await blob.arrayBuffer());
@@ -130,14 +170,21 @@
     continue;
    }
    if(pos+2>bytes.length)throw new Error('Segmen header JPEG tidak lengkap.');
-   const exifSignature=marker===0xE1 && bytes[pos+2]===0x45&&bytes[pos+3]===0x78&&
-    bytes[pos+4]===0x69&&bytes[pos+5]===0x66&&bytes[pos+6]===0&&bytes[pos+7]===0;
+   const exifSignature=marker===0xE1 && pos+8<=bytes.length &&
+    bytes[pos+2]===0x45&&bytes[pos+3]===0x78&&bytes[pos+4]===0x69&&
+    bytes[pos+5]===0x66&&bytes[pos+6]===0&&bytes[pos+7]===0;
    let segmentLength=(bytes[pos]<<8)|bytes[pos+1];
    if(exifSignature){
-    // Repair even when the byte-swapped legacy length looks plausible within
-    // a large source file. The TIFF directory gives its exact real size.
+    // Prefer the exact TIFF-derived size. Some historical CustomerStudio EXIF
+    // layouts are not understood by that parser, so also verify that the
+    // declared boundary begins a complete marker chain through JPEG SOS.
     const recovered=customerStudioExifExpectedLength(bytes,pos);
     if(recovered)segmentLength=recovered;
+    const boundary=pos+segmentLength;
+    if(boundary>=bytes.length||!jpegHeaderChainReachesScan(bytes,boundary)){
+     const nextMarker=findLegacyExifBoundary(bytes,pos+8);
+     if(nextMarker>pos+2)segmentLength=nextMarker-pos;
+    }
    }
    if(segmentLength<2||pos+segmentLength>bytes.length){
     throw new Error('Panjang segmen JPEG tidak valid.');
