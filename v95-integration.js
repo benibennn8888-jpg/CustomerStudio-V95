@@ -3014,7 +3014,24 @@ async function v95SurveyExportZip(){
   const date=document.getElementById('v95SurveyExportDate').value;if(!date)return alert('Pilih tanggal survey.');if(!window.JSZip)return alert('Library ZIP belum termuat. Muat ulang halaman dan periksa koneksi internet.');
   const surveys=await v95FetchAllSupabaseRows('customer_survey_history','customer_code,survey_date',q=>q.eq('survey_date',date));const codes=[...new Set(surveys.map(x=>String(x.customer_code)))].sort();if(!codes.length)return alert('Tidak ada customer pada tanggal survey ini.');
   const [allPhotos,surveyEntryMap]=await Promise.all([
-    (async()=>{const all=[];for(let i=0;i<codes.length;i+=300){const batch=codes.slice(i,i+300);const {data,error}=await v95Client.from('customer_photos').select('customer_code,category,file_name,drive_file_id,captured_at,is_latest').eq('photo_type','STORE').in('customer_code',batch).order('captured_at',{ascending:false});if(error)throw new Error(error.message);all.push(...(data||[]));}return all;})(),
+    (async()=>{
+      const all=[],pageSize=500;
+      for(let i=0;i<codes.length;i+=200){
+        const batch=codes.slice(i,i+200);let offset=0;
+        while(true){
+          const {data,error}=await v95Client.from('customer_photos')
+            .select('customer_code,category,file_name,drive_file_id,captured_at,is_latest')
+            .eq('photo_type','STORE').in('customer_code',batch)
+            .order('captured_at',{ascending:false})
+            .range(offset,offset+pageSize-1);
+          if(error)throw new Error(error.message);
+          const rowsPage=data||[];all.push(...rowsPage);
+          if(rowsPage.length<pageSize)break;
+          offset+=pageSize;
+        }
+      }
+      return all;
+    })(),
     v95SurveyGetInputEntries(date,codes)
   ]);
   // Include all STORE photo history, not only rows flagged is_latest=true.
