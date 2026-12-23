@@ -3528,14 +3528,18 @@ async function v95FieldRenderPhotos(){
     const blob=v95DriveBlobCache.get(latest.drive_file_id)||await v95DriveDownload(latest.drive_file_id);
     if(!(blob instanceof Blob)||!blob.size)throw new Error('File foto kosong.');
     v95DriveBlobCache.set(latest.drive_file_id,blob);
-    const previewBlob=window.v95PreparePhotoPreviewBlob?await window.v95PreparePhotoPreviewBlob(blob):blob;
-    const url=URL.createObjectURL(previewBlob);v95FieldPhotoObjectUrls.push(url);
-    text.style.display='flex';text.textContent='Memuat pratinjau…';
+    text.style.display='flex';text.textContent='Menyiapkan pratinjau foto…';
+    const dataUrl=window.v95PreparePhotoPreviewDataUrl
+      ?await window.v95PreparePhotoPreviewDataUrl(blob)
+      :await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=()=>reject(reader.error||new Error('Gagal membaca file foto.'));reader.readAsDataURL(blob);});
+    if(!dataUrl.startsWith('data:image/'))throw new Error('File dari Google Drive bukan gambar yang dapat ditampilkan.');
     await new Promise((resolve,reject)=>{
-     img.onload=()=>{img.style.display='block';text.style.display='none';resolve();};
-     img.onerror=()=>reject(new Error('Browser tidak dapat membaca file foto.'));
-     img.src=url;
-     if(img.complete&&img.naturalWidth>0){img.style.display='block';text.style.display='none';resolve();}
+     let settled=false;
+     const finish=(fn,value)=>{if(settled)return;settled=true;img.onload=null;img.onerror=null;fn(value);};
+     img.onload=()=>{if(img.naturalWidth>0){img.style.display='block';text.style.display='none';finish(resolve);}else finish(reject,new Error('File gambar memiliki ukuran tidak valid.'));};
+     img.onerror=()=>finish(reject,new Error('JPEG tidak dapat didekode oleh browser; file tersimpan tetapi format gambar perlu diperbaiki.'));
+     img.src=dataUrl;
+     if(img.complete&&img.naturalWidth>0){img.style.display='block';text.style.display='none';finish(resolve);}
     });
    }catch(e){
     img.style.display='none';text.style.display='flex';
