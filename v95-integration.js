@@ -1595,19 +1595,46 @@ function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
       if (!token) throw new Error("Sesi login Supabase tidak tersedia.");
 
       phase = "menghubungi Cloudflare Worker";
-      const response = await fetch(endpoint, {
-        method,
-        mode: "cors",
-        credentials: "omit",
-        cache: "no-store",
-        headers: {
-          Authorization: "Bearer " + token,
-          "Content-Type": "application/json"
-        },
-        ...(body === null ? {} : { body: JSON.stringify(body) })
-      });
-      let payload = {};
-      try { payload = await response.json(); } catch (_) {}
+      const sendRequest = async bearerToken => {
+        const response = await fetch(endpoint, {
+          method,
+          mode: "cors",
+          credentials: "omit",
+          cache: "no-store",
+          headers: {
+            Authorization: "Bearer " + bearerToken,
+            "Content-Type": "application/json"
+          },
+          ...(body === null ? {} : { body: JSON.stringify(body) })
+        });
+        let payload = {};
+        try { payload = await response.json(); } catch (_) {}
+        return {response,payload};
+      };
+
+      let result = await sendRequest(token);
+      // A stored Supabase session can outlive its access token while the app is
+      // in the startup chooser / background. The Worker verifies the access
+      // token directly and does not refresh it, so refresh once here and retry
+      // the exact request before declaring the user logged out.
+      if (result.response.status === 401 &&
+          /sesi supabase tidak valid atau sudah kedaluwarsa|token login tidak ditemukan/i.test(String(result.payload?.error || ""))) {
+        phase = "memperbarui sesi Supabase";
+        const {data:refreshData,error:refreshError} = await authClient.auth.refreshSession();
+        const refreshedSession = refreshData?.session;
+        const refreshedToken = refreshedSession?.access_token || "";
+        if (refreshError || !refreshedToken) {
+          const reason = refreshError?.message || "Refresh token tidak tersedia atau sudah kedaluwarsa.";
+          throw new Error("Sesi online kedaluwarsa dan tidak dapat diperbarui otomatis. " + reason + " Silakan login ulang. Database lokal tidak dihapus.");
+        }
+        token = refreshedToken;
+        v95Session = refreshedSession;
+        window.v95PendingStartupSession = refreshedSession;
+        phase = "mengulangi pemeriksaan Cloudflare Worker dengan sesi baru";
+        result = await sendRequest(token);
+      }
+
+      const {response,payload} = result;
       if (!response.ok) {
         if(response.status===401)v95SetTursoConnectionState('auth-required');
         else if(response.status>=500)v95SetTursoConnectionState('offline');
