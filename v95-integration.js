@@ -2125,8 +2125,9 @@ async function v95UploadPhoto(code,type,categoryOverride=null,fileOverride=null)
       const fileName=`${code}-${label}${suffix}.jpg`;
       uploaded=await v95DriveUpload(token,folderId,fileName,compressed);
       const meta={owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:code,photo_type:type,category:isStore?targetCat:null,drive_file_id:uploaded.id,file_name:fileName,mime_type:'image/jpeg',file_size_bytes:compressed.size,captured_at:photoDate.toISOString(),notes:isStore?null:(document.getElementById('v95VisitNotes')?.value||'').trim(),is_latest:isStore};
-      const {error:insertError}=await v95Client.from('customer_photos').insert(meta);
+      const {data:insertedRows,error:insertError}=await v95Client.from('customer_photos').insert(meta).select('*');
       if(insertError)throw insertError;
+      v95FieldRecentPhotoRows.push(...((insertedRows&&insertedRows.length)?insertedRows:[{...meta,drive_file_id:uploaded.id}]));
       v95DriveBlobCache.set(uploaded.id,compressed);
       savedNames.push(fileName);
     }catch(e){
@@ -2739,7 +2740,8 @@ async function v95UploadIdentityPhoto(code,category,fileOverride=null){
   try{
     if(oldRows.length){const {error:updateError}=await v95Client.from('customer_photos').update({is_latest:false}).eq('customer_code',code).eq('photo_type','IDENTITY').eq('category',category).eq('is_latest',true);if(updateError)throw updateError;}
     const meta={owner_id:(v95AccessProfile?.owner_id||v95Session.user.id),customer_code:code,photo_type:'IDENTITY',category,drive_file_id:uploaded.id,file_name:name,mime_type:'image/jpeg',file_size_bytes:blob.size,captured_at:new Date().toISOString(),notes:null,is_latest:true};
-    const {error:insertError}=await v95Client.from('customer_photos').insert(meta);if(insertError)throw insertError;
+    const {data:insertedRows,error:insertError}=await v95Client.from('customer_photos').insert(meta).select('*');if(insertError)throw insertError;
+    v95FieldRecentPhotoRows.push(...((insertedRows&&insertedRows.length)?insertedRows:[{...meta,drive_file_id:uploaded.id}]));
     v95DriveBlobCache.set(uploaded.id,blob);
   }catch(e){
     try{await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(uploaded.id)}`,{method:'DELETE',headers:{Authorization:'Bearer '+token}});}catch(_){}
@@ -3028,6 +3030,7 @@ let v95FieldSelectedCustomer = null;
 let v95FieldSavedSignature = '';
 let v95FieldPhotoObjectUrls = [];
 let v95FieldPhotoMetadata = [];
+let v95FieldRecentPhotoRows = []; // immediate upload fallback until metadata is visible in the read query
 let v95FieldMap = null;
 let v95FieldMapMarkers = null;
 let v95FieldPhoneGps = null;
@@ -3500,7 +3503,9 @@ async function v95FieldRenderPhotos(){
    await new Promise(resolve=>setTimeout(resolve,250*(attempt+1)));
   }
   if(lastError)throw lastError;
-  v95FieldPhotoMetadata=data||[];
+  const merged=new Map();
+  for(const row of [...(data||[]),...v95FieldRecentPhotoRows.filter(x=>String(x.customer_code)===String(code))]){const key=String(row.drive_file_id||row.id||'');if(key)merged.set(key,row);}
+  v95FieldPhotoMetadata=[...merged.values()];
   await Promise.all(cats.map(async([cat,type])=>{
    const latest=v95FieldPhotoMetadata.find(x=>x.photo_type===type&&x.category===cat&&x.is_latest)
     ||v95FieldPhotoMetadata.find(x=>x.photo_type===type&&x.category===cat);
