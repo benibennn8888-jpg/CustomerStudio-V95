@@ -99,3 +99,7 @@ jobs:
                       checked += 1
           print('Checked', checked, 'inline JavaScript blocks across HTML files.')
           PY
+
+
+      - name: Test Move Route PAH export rules
+        run: node --test tests/test_moveroute_pah_export_rules.test.mjs

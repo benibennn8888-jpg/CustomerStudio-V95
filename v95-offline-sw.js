@@ -1,11 +1,12 @@
 /* CustomerStudio V95 app-shell cache for browsers that have previously opened the app. */
-const V95_CACHE = 'customerstudio-v95-shell-v31';
+const V95_CACHE = 'customerstudio-v95-shell-v32';
 const V95_APP_FILES = [
   './','./index.html','./v95-config.js','./v95-integration.js?v=20261223-survey-export-photo-collection-fix-1','./v95-customer-import-worker.js?v=20261217-worker-2',
   './v95-integration-photo-exif-samsung-a35-20261222.js?v=20261223-legacy-exif-boundary-recovery-3',
   './v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261216-input-survey-offline-drive-1',
   './v95-integration-dwk-report-20261205.js?v=20261224-dwk-archive-cloud-sync-standard-1',
-  './v95-integration-photo-editor-moveroute-20261207.js?v=20261217-crpr-folder-memory-1',
+  './v95-moveroute-pah-export-rules.js?v=20261224-pah-route-week-1',
+  './v95-integration-photo-editor-moveroute-20261207.js?v=20261224-pah-export-name-1',
   './v95-integration-multifilter-input-20261208.js?v=20261210-v20-11-rkp-depot-performance',
   './v95-integration-open-performance-20261208.js?v=20261210-v20-11-rkp-depot-performance',
   './v95-integration-traffic-kiriman-20261208.js?v=20261211-v20-12-32-route-planner-dbll-tobe-bridge',
