@@ -230,11 +230,11 @@
           <div class="card dwk-card" id="dwkArchiveCard">
             <div class="dwk-section-title">
               <div><h3>5. Arsip DA Tidak Sesuai Standar</h3>
-                <div class="hint" style="margin-top:4px">Hanya DA yang memiliki minimal satu ketidaksesuaian yang masuk arsip. LL mengikuti nilai <b>LL Dipakai</b> yang sudah dikoreksi pada Crosscheck.</div>
+                <div class="hint" style="margin-top:4px">Hanya DA dengan minimal satu ketidaksesuaian yang masuk arsip: CALL di bawah 100%, berangkat dagang setelah 08:00, atau call pertama setelah 09:00. LL mengikuti nilai <b>LL Dipakai</b> yang sudah dikoreksi pada Crosscheck.</div>
               </div>
               <span id="dwkArchiveCount" class="hint">Belum ada arsip.</span>
             </div>
-            <div class="dwk-ll-check-intro">Terdapat tiga keterangan terpisah. Kolom hanya dapat diisi apabila kategori tersebut tidak standar; kategori yang sudah standar akan terkunci. Tekan <b>Simpan ke Arsip</b> setelah hasil DWK dan koreksi LL selesai. Arsip tersimpan di browser/perangkat ini.</div>
+            <div class="dwk-ll-check-intro">Terdapat tiga keterangan terpisah. Kolom hanya dapat diisi apabila kategori tersebut tidak standar; kategori yang sudah standar akan terkunci. Tekan <b>Simpan ke Arsip</b> setelah hasil DWK dan koreksi LL selesai. Arsip tersimpan lokal dan disinkronkan ke cloud untuk komputer lain dengan akun yang sama.</div>
             <div class="dwk-archive-toolbar">
               <button type="button" class="primary" id="dwkArchiveSave" disabled>▣ Simpan ke Arsip</button>
               <button type="button" id="dwkArchiveSync">↻ Sinkronkan Arsip</button>
