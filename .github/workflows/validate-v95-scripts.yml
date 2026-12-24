@@ -60,6 +60,9 @@ jobs:
 
       - name: Check Samsung A35 EXIF and JPEG repair syntax
         run: node --check v95-integration-photo-exif-samsung-a35-20261222.js
+
+      - name: Test DWK archive standards and cross-device merge
+        run: node --test tests/test_dwk_archive_logic.test.mjs
       - name: Test Samsung A35 EXIF and legacy JPEG repair
         run: node --test tests/test_photo_exif_jpeg_integrity.test.mjs
 

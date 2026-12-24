@@ -1,6 +1,6 @@
 
 const TABLES = {
-  app_settings: ["setting_key", ["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan"]],
+  app_settings: ["setting_key", ["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","routePlannerPage","lpdPage","dwkPage","inputSurveyPage","surveyLangganan"]],
   area_cover: ["id", ["dashboard","cover","pecahWilayah","trafficPage","routePlannerPage"]],
   assignments: ["assignment_id", ["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan"]],
   customer_lb_entries: ["id", ["lpdPage","surveyLangganan"]],
@@ -35,7 +35,7 @@ const TABLES = {
 };
 
 const PRIVATE_TABLES = new Set(["v95_user_access","v95_change_log","v95_sync_changes"]);
-const VALID_MODULES = new Set(["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","masterAspPage","masterKecamatanPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan","about"]);
+const VALID_MODULES = new Set(["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","masterAspPage","masterKecamatanPage","routePlannerPage","lpdPage","dwkPage","inputSurveyPage","surveyLangganan","about"]);
 const MAX_LIMIT = 5000, MAX_ROWS = 100, MAX_KEYS = 500;
 
 const quote = s => '"' + String(s).replaceAll('"','""') + '"';

@@ -17,6 +17,8 @@
   const LL_STORAGE_KEY = 'v95_dwk_ll_overrides_v1';
   const ARCHIVE_STORAGE_KEY = 'v95_dwk_nonstandard_da_archive_v1';
   const ARCHIVE_RUNS_STORAGE_KEY = 'v95_dwk_archive_runs_v1';
+  const ARCHIVE_DELETED_DATES_STORAGE_KEY = 'v95_dwk_archive_deleted_dates_v1';
+  const ARCHIVE_CLOUD_PREFIX = 'v95_dwk_archive_v2';
   const MONTHS = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
   const DIVISIONS_OT = ['AB2', 'AB3'];
   const DIVISION_AB4 = ['AB4'];
@@ -39,6 +41,10 @@
     llOverrides: {},
     archive: [],
     archiveRuns: [],
+    archiveDeletedDates: {},
+    archiveCloudSyncPromise: null,
+    archiveCloudSyncTimer: null,
+    archiveCloudLastSync: '',
     ready: false,
     thresholds: { departure: '08:00', firstCall: '09:15', suggestionLate: '08:20' },
   };
@@ -224,13 +230,15 @@
           <div class="card dwk-card" id="dwkArchiveCard">
             <div class="dwk-section-title">
               <div><h3>5. Arsip DA Tidak Sesuai Standar</h3>
-                <div class="hint" style="margin-top:4px">Hanya DA yang memiliki minimal satu ketidaksesuaian yang masuk arsip. LL mengikuti nilai <b>LL Dipakai</b> yang sudah dikoreksi pada Crosscheck.</div>
+                <div class="hint" style="margin-top:4px">Hanya DA dengan minimal satu ketidaksesuaian yang masuk arsip: CALL di bawah 100%, berangkat dagang setelah 08:00, atau call pertama setelah 09:00. LL mengikuti nilai <b>LL Dipakai</b> yang sudah dikoreksi pada Crosscheck.</div>
               </div>
               <span id="dwkArchiveCount" class="hint">Belum ada arsip.</span>
             </div>
-            <div class="dwk-ll-check-intro">Terdapat tiga keterangan terpisah. Kolom hanya dapat diisi apabila kategori tersebut tidak standar; kategori yang sudah standar akan terkunci. Tekan <b>Simpan ke Arsip</b> setelah hasil DWK dan koreksi LL selesai. Arsip tersimpan di browser/perangkat ini.</div>
+            <div class="dwk-ll-check-intro">Terdapat tiga keterangan terpisah. Kolom hanya dapat diisi apabila kategori tersebut tidak standar; kategori yang sudah standar akan terkunci. Tekan <b>Simpan ke Arsip</b> setelah hasil DWK dan koreksi LL selesai. Arsip tersimpan lokal dan disinkronkan ke cloud untuk komputer lain dengan akun yang sama.</div>
             <div class="dwk-archive-toolbar">
               <button type="button" class="primary" id="dwkArchiveSave" disabled>▣ Simpan ke Arsip</button>
+              <button type="button" id="dwkArchiveSync">↻ Sinkronkan Arsip</button>
+              <span id="dwkArchiveSyncStatus" class="dwk-muted">Arsip perangkat ini</span>
               <label>Filter / Export tanggal<select id="dwkArchiveExportDate"><option value="">Semua tanggal</option></select></label>
               <span id="dwkArchiveCompletion" class="dwk-archive-completion">Keterangan terisi: 0/0 · 100%</span>
               <button type="button" id="dwkArchiveDeleteDate" disabled>Hapus arsip tanggal</button>
@@ -550,6 +558,224 @@
     try { localStorage.setItem(ARCHIVE_RUNS_STORAGE_KEY,JSON.stringify(state.archiveRuns||[])); }
     catch(error){console.warn('DWK archive run storage:',error);notify('Status arsip DWK gagal disimpan.','error');}
   }
+
+  function archiveDeletedDatesStorageLoad() {
+    try {
+      const value=JSON.parse(localStorage.getItem(ARCHIVE_DELETED_DATES_STORAGE_KEY)||'{}');
+      return value&&typeof value==='object'&&!Array.isArray(value)?value:{};
+    } catch (_) { return {}; }
+  }
+  function archiveDeletedDatesStorageSave() {
+    try { localStorage.setItem(ARCHIVE_DELETED_DATES_STORAGE_KEY,JSON.stringify(state.archiveDeletedDates||{})); }
+    catch(error){ console.warn('DWK archive delete markers:',error); }
+  }
+  function archiveTimestamp(value) {
+    const time=Date.parse(value||'');
+    return Number.isFinite(time)?time:0;
+  }
+  function archiveItemAfterTombstone(item,deletedAt) {
+    return archiveTimestamp(item&&item.updatedAt)>archiveTimestamp(deletedAt);
+  }
+  function applyArchiveDeletedDates() {
+    const deleted=state.archiveDeletedDates||{};
+    state.archive=(state.archive||[]).filter(item=>{
+      const marker=deleted[String(item.date||'')];
+      return !marker||archiveItemAfterTombstone(item,marker);
+    });
+    state.archiveRuns=(state.archiveRuns||[]).filter(run=>{
+      const marker=deleted[String(run.date||'')];
+      return !marker||archiveTimestamp(run.processedAt)>archiveTimestamp(marker);
+    });
+  }
+  function archiveCloudContext() {
+    try {
+      if(typeof v95Client==='undefined'||!v95Client||typeof v95Session==='undefined'||!v95Session?.user)return null;
+      if(typeof v95CloudReady!=='undefined'&&!v95CloudReady)return null;
+      const owner=String((typeof v95AccessProfile!=='undefined'&&v95AccessProfile?.owner_id)||v95Session.user.id||'');
+      return owner?{client:v95Client,owner}:null;
+    } catch (_) { return null; }
+  }
+  function archiveCloudPrefix(owner) { return ARCHIVE_CLOUD_PREFIX+'|'+String(owner)+'|'; }
+  function archiveCloudDataKey(owner,date,depo) { return archiveCloudPrefix(owner)+'data|'+String(date)+'|'+String(depo); }
+  function archiveCloudDeletedKey(owner,date) { return archiveCloudPrefix(owner)+'deleted|'+String(date); }
+  function mergeArchiveItems(localItems,remoteItems) {
+    const byKey=new Map();
+    for(const item of [...(localItems||[]),...(remoteItems||[])]) {
+      if(!item||!item.key)continue;
+      const previous=byKey.get(String(item.key));
+      if(!previous||archiveTimestamp(item.updatedAt)>=archiveTimestamp(previous.updatedAt))byKey.set(String(item.key),{...item});
+    }
+    return [...byKey.values()].sort((a,b)=>
+      (Number(a.displayOrder)||999999)-(Number(b.displayOrder)||999999)||String(a.code||'').localeCompare(String(b.code||'')));
+  }
+  function mergeArchiveRun(localRun,remoteRun) {
+    if(!localRun)return remoteRun?{...remoteRun}:null;
+    if(!remoteRun)return {...localRun};
+    return archiveTimestamp(localRun.processedAt)>=archiveTimestamp(remoteRun.processedAt)?{...localRun}:{...remoteRun};
+  }
+  function archiveCloudLocalSnapshots() {
+    const map=new Map();
+    for(const item of state.archive||[]) {
+      const groupKey=String(item.date)+'|'+String(item.depo);
+      if(!map.has(groupKey))map.set(groupKey,{date:String(item.date),depo:String(item.depo),rows:[],run:null});
+      map.get(groupKey).rows.push({...item,key:archiveEntryKey(item.date,item.depo,item.code)});
+    }
+    for(const run of state.archiveRuns||[]) {
+      const groupKey=String(run.date)+'|'+String(run.depo);
+      if(!map.has(groupKey))map.set(groupKey,{date:String(run.date),depo:String(run.depo),rows:[],run:null});
+      map.get(groupKey).run=mergeArchiveRun(map.get(groupKey).run,run);
+    }
+    return map;
+  }
+  function archiveCloudPayload(date,depo,rowsList,run) {
+    const rowsSorted=[...(rowsList||[])].sort((a,b)=>
+      (Number(a.displayOrder)||999999)-(Number(b.displayOrder)||999999)||String(a.code||'').localeCompare(String(b.code||'')));
+    let latest=archiveTimestamp(run?.processedAt);
+    for(const item of rowsSorted)latest=Math.max(latest,archiveTimestamp(item.updatedAt));
+    return {version:2,date:String(date),depo:String(depo),rows:rowsSorted,run:run?{...run}:null,
+      updatedAt:latest?new Date(latest).toISOString():new Date().toISOString()};
+  }
+  function applyArchiveCloudGroup(date,depo,rowsList,run) {
+    state.archive=(state.archive||[]).filter(item=>!(String(item.date)===String(date)&&String(item.depo)===String(depo)));
+    state.archive.push(...(rowsList||[]));
+    state.archiveRuns=(state.archiveRuns||[]).filter(item=>!(String(item.date)===String(date)&&String(item.depo)===String(depo)));
+    if(run)state.archiveRuns.push(run);
+  }
+  function renderArchiveCloudStatus(message,isError=false) {
+    const host=$('dwkArchiveSyncStatus');
+    if(host) {
+      host.textContent=message;
+      host.style.color=isError?'#b91c1c':'';
+      host.title=state.archiveCloudLastSync?'Sinkron terakhir '+new Date(state.archiveCloudLastSync).toLocaleString('id-ID'):'';
+    }
+    const button=$('dwkArchiveSync');
+    if(button)button.disabled=!!state.archiveCloudSyncPromise;
+  }
+  function scheduleDWKArchiveCloudSync(delay=900) {
+    clearTimeout(state.archiveCloudSyncTimer);
+    state.archiveCloudSyncTimer=setTimeout(()=>{
+      syncDWKArchiveCloud({manual:false}).catch(error=>{
+        console.warn('DWK archive cloud sync:',error);
+        renderArchiveCloudStatus('Gagal sinkron · '+(error.message||error),true);
+      });
+    },delay);
+  }
+  async function syncDWKArchiveCloud(options={}) {
+    if(state.archiveCloudSyncPromise)return state.archiveCloudSyncPromise;
+    const context=archiveCloudContext();
+    if(!context) {
+      renderArchiveCloudStatus('Lokal saja · cloud belum siap');
+      if(options.manual)notify('Database cloud belum siap. Arsip tetap tersimpan di perangkat ini.','error');
+      return {available:false,uploaded:0,downloaded:0};
+    }
+    state.archiveCloudSyncPromise=(async()=>{
+      renderArchiveCloudStatus('Mengambil arsip dari cloud…');
+      const {client,owner}=context,prefix=archiveCloudPrefix(owner);
+      const {data,error}=await client.from('app_settings').select('setting_key,setting_value,updated_at')
+        .like('setting_key',prefix+'%').order('setting_key',{ascending:true});
+      if(error)throw new Error('Membaca Arsip DWK cloud: '+error.message);
+      const remoteData=new Map(),remoteDeleted=new Map();
+      for(const row of data||[]) {
+        const parts=String(row.setting_key||'').split('|');
+        if(parts[0]!==ARCHIVE_CLOUD_PREFIX||parts[1]!==owner)continue;
+        let payload={};
+        try { payload=typeof row.setting_value==='string'?JSON.parse(row.setting_value||'{}'):(row.setting_value||{}); }
+        catch(_) { console.warn('Lewati arsip DWK cloud dengan JSON tidak valid:',row.setting_key);continue; }
+        if(parts[2]==='deleted'&&parts[3])remoteDeleted.set(parts[3],String(payload.deletedAt||row.updated_at||''));
+        else if(parts[2]==='data'&&parts[3]&&parts[4])remoteData.set(parts[3]+'|'+parts[4],payload);
+      }
+
+      // Tombstones prevent a stale offline device from resurrecting deleted dates.
+      for(const [date,stamp] of remoteDeleted) {
+        if(archiveTimestamp(stamp)>archiveTimestamp(state.archiveDeletedDates[date]))state.archiveDeletedDates[date]=stamp;
+      }
+      applyArchiveDeletedDates();
+
+      const localSnapshots=archiveCloudLocalSnapshots();
+      const allGroupKeys=new Set([...localSnapshots.keys(),...remoteData.keys()]);
+      let downloaded=0,uploaded=0;
+      const payloadsToUpload=[];
+      for(const groupKey of allGroupKeys) {
+        const split=groupKey.indexOf('|'),date=groupKey.slice(0,split),depo=groupKey.slice(split+1);
+        const deletedAt=state.archiveDeletedDates[date]||'';
+        const local=localSnapshots.get(groupKey)||{date,depo,rows:[],run:null};
+        const remote=remoteData.get(groupKey)||null;
+        let mergedRows=mergeArchiveItems(local.rows,remote?.rows||[]);
+        mergedRows=mergedRows.filter(item=>!deletedAt||archiveItemAfterTombstone(item,deletedAt));
+        let mergedRun=mergeArchiveRun(local.run,remote?.run||null);
+        if(mergedRun&&deletedAt&&archiveTimestamp(mergedRun.processedAt)<=archiveTimestamp(deletedAt))mergedRun=null;
+        applyArchiveCloudGroup(date,depo,mergedRows,mergedRun);
+        if(mergedRows.length||mergedRun) {
+          const payload=archiveCloudPayload(date,depo,mergedRows,mergedRun);
+          if(!remote||JSON.stringify(payload)!==JSON.stringify(remote))payloadsToUpload.push({
+            setting_key:archiveCloudDataKey(owner,date,depo),owner_id:owner,
+            setting_value:JSON.stringify(payload),updated_at:payload.updatedAt
+          });
+        }
+        if(remote&&(!local.rows.length&&!local.run)&&(mergedRows.length||mergedRun))downloaded+=mergedRows.length;
+        else if(remote&&local.rows.length)downloaded+=Math.max(0,mergedRows.length-local.rows.length);
+      }
+
+      archiveStorageSave();
+      archiveRunsStorageSave();
+      archiveDeletedDatesStorageSave();
+
+      const tombstonesToUpload=[];
+      for(const [date,stamp] of Object.entries(state.archiveDeletedDates||{})) {
+        const remoteStamp=remoteDeleted.get(date)||'';
+        if(archiveTimestamp(stamp)>archiveTimestamp(remoteStamp))tombstonesToUpload.push({
+          setting_key:archiveCloudDeletedKey(owner,date),owner_id:owner,
+          setting_value:JSON.stringify({version:2,date,deletedAt:stamp}),updated_at:stamp
+        });
+      }
+      const writes=[...payloadsToUpload,...tombstonesToUpload];
+      for(let i=0;i<writes.length;i+=80) {
+        const result=await client.from('app_settings').upsert(writes.slice(i,i+80),{onConflict:'setting_key'});
+        if(result.error)throw new Error('Menyimpan Arsip DWK cloud: '+result.error.message);
+        uploaded+=Math.min(80,writes.length-i);
+      }
+      state.archiveCloudLastSync=new Date().toISOString();
+      applyPoint2AutoNotesToExistingArchive();
+      renderDWKArchive();
+      updateArchiveSaveButton();
+      renderArchiveCloudStatus('Tersinkron · '+(state.archive||[]).length.toLocaleString('id-ID')+' DA');
+      if(options.manual)notify('Arsip DWK berhasil disinkronkan. '+(state.archive||[]).length.toLocaleString('id-ID')+' DA tersedia di cloud.','success');
+      return {available:true,uploaded,downloaded,total:(state.archive||[]).length};
+    })();
+    try{return await state.archiveCloudSyncPromise;}
+    catch(error) {
+      renderArchiveCloudStatus('Gagal sinkron · '+(error.message||error),true);
+      if(options.manual)notify('Sinkronisasi Arsip DWK gagal: '+(error.message||error),'error');
+      throw error;
+    } finally {
+      state.archiveCloudSyncPromise=null;
+      const button=$('dwkArchiveSync');if(button)button.disabled=false;
+    }
+  }
+  function syncArchivedDAFromCrosscheck(row) {
+    if(!row||!state.date)return;
+    const key=archiveEntryKey(state.date,row.depo,row.code);
+    const index=(state.archive||[]).findIndex(item=>item.key===key);
+    if(index<0&&!isArchiveRunSaved(state.date,row.depo))return;
+    const metric=row.metric||{},flags=archiveViolationReasons(metric),stamp=new Date().toISOString();
+    if(!flags.call&&!flags.departure&&!flags.firstCall) {
+      if(index>=0)state.archive.splice(index,1);
+    } else {
+      const previous=index>=0?state.archive[index]:null,automatic=autoArchiveNotesFromPoint2(metric,flags);
+      const notes=normalizeArchiveNotes(previous||{});
+      for(const category of ['call','departure','firstCall'])
+        if(flags[category]&&!String(notes[category]||'').trim()&&automatic[category])notes[category]=automatic[category];
+      const item={...(previous||{}),key,date:state.date,depo:row.depo,code:row.code,name:row.name,
+        displayOrder:Number(row.displayOrder)||999999,ll:Number(metric.ll)||0,calls:Number(metric.calls)||0,
+        departure:String(metric.departure||''),firstCall:String(metric.firstCall||''),lastCall:String(metric.lastCall||''),
+        flags,violations:archiveReasonLabels(flags),notes,autoNotesVersion:1,updatedAt:stamp};
+      if(index>=0)state.archive[index]=item;else state.archive.push(item);
+    }
+    archiveStorageSave();
+    renderDWKArchive();
+    scheduleDWKArchiveCloudSync();
+  }
+
   function archiveRunKey(date,depo){return String(date)+'|'+String(depo);}
   function isArchiveRunSaved(date,depo) {
     const key=archiveRunKey(date,depo);
@@ -572,7 +798,8 @@
   function archiveViolationReasons(metric) {
     const ll=Math.max(0,Number(metric&&metric.ll)||0), calls=Math.max(0,Number(metric&&metric.calls)||0);
     const dep=timeToSeconds(metric&&metric.departure), first=timeToSeconds(metric&&metric.firstCall);
-    return {call:ll<=0||calls!==ll,departure:dep!==null&&dep>8*3600,firstCall:first!==null&&first>9*3600};
+    // CALL at or above 100% is compliant; only a shortfall is a violation.
+    return {call:ll<=0||calls<ll,departure:dep!==null&&dep>8*3600,firstCall:first!==null&&first>9*3600};
   }
   function archiveReasonLabels(flags) {
     const out=[];
@@ -641,7 +868,7 @@
     if (changed) archiveStorageSave();
   }
 
-  function saveCurrentReportToArchive() {
+  async function saveCurrentReportToArchive() {
     if(!state.ready||!state.date){notify('Proses file DWK terlebih dahulu sebelum menyimpan arsip.','error');return;}
     const processedDepots=[...new Set((state.sourceInfo||[]).map(source=>source.depo))];
     if(!processedDepots.length){notify('Tidak ada depo DWK yang sedang diproses.','error');return;}
@@ -675,6 +902,7 @@
     state.archive.push(...added);
     archiveStorageSave();
     archiveRunsStorageSave();
+    archiveDeletedDatesStorageSave();
     updateArchiveSaveButton();
     // After saving, show the date just archived rather than leaving the
     // operator on a different historical date filter.
@@ -682,6 +910,8 @@
     if(archiveDateSelect)archiveDateSelect.value='';
     renderDWKArchive();
     notify('Arsip DWK '+dateDisplay(state.date)+' tersimpan: '+added.length.toLocaleString('id-ID')+' DA tidak standar.','success');
+    try { await syncDWKArchiveCloud({manual:false}); }
+    catch(error) { console.warn('Arsip DWK tersimpan lokal; cloud sync tertunda:',error.message||error); }
   }
   function getArchiveFlags(item) {
     return item.flags || {
@@ -768,13 +998,17 @@
     if(!selectedDate){notify('Pilih satu tanggal tertentu terlebih dahulu untuk menghapus arsip.','error');return;}
     const count=(state.archive||[]).filter(item=>item.date===selectedDate).length;
     if(!confirm('Hapus arsip DWK tanggal '+dateDisplay(selectedDate)+'? '+count+' baris arsip dan status proses tanggal tersebut akan dihapus. Data DWK mentah dan database customer tidak berubah.'))return;
+    state.archiveDeletedDates=state.archiveDeletedDates||{};
+    state.archiveDeletedDates[selectedDate]=new Date().toISOString();
     state.archive=(state.archive||[]).filter(item=>item.date!==selectedDate);
     state.archiveRuns=(state.archiveRuns||[]).filter(run=>run.date!==selectedDate);
     archiveStorageSave();
     archiveRunsStorageSave();
+    archiveDeletedDatesStorageSave();
     renderDWKArchive();
     updateArchiveSaveButton();
-    notify('Arsip DWK tanggal '+dateDisplay(selectedDate)+' berhasil dihapus.','success');
+    notify('Arsip DWK tanggal '+dateDisplay(selectedDate)+' berhasil dihapus. Penghapusan akan disinkronkan ke komputer lain.','success');
+    syncDWKArchiveCloud({manual:false}).catch(error=>console.warn('Sinkron penghapusan arsip DWK tertunda:',error.message||error));
   }
   function onDWKArchiveNoteInput(event) {
     const input=event.target.closest('[data-dwk-archive-note]');
@@ -783,6 +1017,7 @@
     item.notes=normalizeArchiveNotes(item);
     const category=input.dataset.dwkArchiveCategory;if(!['call','departure','firstCall'].includes(category))return;
     item.notes[category]=input.value;
+    item.updatedAt=new Date().toISOString();
     // Update the completion percentage immediately without rerendering the
     // table, so the active textarea keeps focus while the user is typing.
     const allEntries=state.archive||[];
@@ -791,6 +1026,7 @@
     clearTimeout(state._archiveSaveTimer);
     if(event.type==='change')archiveStorageSave();
     else state._archiveSaveTimer=setTimeout(archiveStorageSave,220);
+    scheduleDWKArchiveCloudSync(1000);
   }
   function exportDWKArchiveExcel() {
     if(!window.XLSX){notify('Library Excel belum siap. Periksa koneksi internet lalu muat ulang aplikasi.','error');return;}
@@ -1530,6 +1766,8 @@
       state.llOverrides = storageLoadLL();
       state.archive = archiveStorageLoad();
       state.archiveRuns = archiveRunsStorageLoad();
+      state.archiveDeletedDates = archiveDeletedDatesStorageLoad();
+      applyArchiveDeletedDates();
       applyPoint2AutoNotesToExistingArchive();
       if ($('dwkArchiveSave')) $('dwkArchiveSave').disabled = true;
       buildState(combined);
@@ -1597,6 +1835,7 @@
     renderReasonTable();
     refreshSummaryLL();
     renderOutputs();
+    syncArchivedDAFromCrosscheck(row);
     updateArchiveSaveButton();
   }
 
@@ -1672,6 +1911,7 @@
     $('dwkArchiveRows').addEventListener('input', onDWKArchiveNoteInput);
     $('dwkArchiveRows').addEventListener('change', onDWKArchiveNoteInput);
     $('dwkArchiveSave').addEventListener('click', saveCurrentReportToArchive);
+    $('dwkArchiveSync').addEventListener('click', () => syncDWKArchiveCloud({manual:true}).catch(()=>{}));
     $('dwkArchiveExportDate').addEventListener('change', renderDWKArchive);
     $('dwkArchiveDeleteDate').addEventListener('click', deleteSelectedArchiveDate);
     $('dwkArchiveExport').addEventListener('click', exportDWKArchiveExcel);
@@ -1684,13 +1924,17 @@
         const desc = $('pageTitle')?.parentElement?.querySelector('.desc');
         if (desc) desc.textContent = 'Olah data mentah Daftar Waktu Kunjung dan buat gambar rekap untuk WhatsApp.';
         if (typeof db === 'undefined' || !db) $('dwkStatus').textContent = 'Database utama belum terbuka. Buka database CustomerStudio sebelum memproses DWK agar LL dapat dihitung.';
+        syncDWKArchiveCloud({manual:false}).catch(error=>console.warn('Muat Arsip DWK cloud:',error.message||error));
       }
     };
     window.setPage = setPage;
     const prevAfterOpen = afterOpen;
     afterOpen = function () {
       prevAfterOpen();
-      if ($('dwkPage')?.classList.contains('active')) $('dwkStatus').textContent = 'Database aktif. Pilih file TXT DWK untuk diproses.';
+      if ($('dwkPage')?.classList.contains('active')) {
+        $('dwkStatus').textContent = 'Database aktif. Pilih file TXT DWK untuk diproses.';
+        syncDWKArchiveCloud({manual:false}).catch(error=>console.warn('Muat Arsip DWK cloud:',error.message||error));
+      }
     };
   }
 
@@ -1699,6 +1943,8 @@
     loadFarRouteDistricts();
     state.archive = archiveStorageLoad();
     state.archiveRuns = archiveRunsStorageLoad();
+    state.archiveDeletedDates = archiveDeletedDatesStorageLoad();
+    applyArchiveDeletedDates();
     styleAndMarkup();
     renderFarRouteMappings();
     applyPoint2AutoNotesToExistingArchive();
@@ -1710,7 +1956,7 @@
 
   // Allow a lightweight Node.js parser check without needing a browser DOM.
   if (typeof document === 'undefined') {
-    if (typeof module !== 'undefined' && module.exports) module.exports = { parseDWKText, mergeParsedFiles, deriveRouteWeek, computeDAMetrics, timeToSeconds };
+    if (typeof module !== 'undefined' && module.exports) module.exports = { parseDWKText, mergeParsedFiles, deriveRouteWeek, computeDAMetrics, timeToSeconds, archiveViolationReasons, mergeArchiveItems, archiveItemAfterTombstone };
     return;
   }
   init();
