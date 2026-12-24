@@ -868,7 +868,7 @@
     if (changed) archiveStorageSave();
   }
 
-  function saveCurrentReportToArchive() {
+  async function saveCurrentReportToArchive() {
     if(!state.ready||!state.date){notify('Proses file DWK terlebih dahulu sebelum menyimpan arsip.','error');return;}
     const processedDepots=[...new Set((state.sourceInfo||[]).map(source=>source.depo))];
     if(!processedDepots.length){notify('Tidak ada depo DWK yang sedang diproses.','error');return;}
@@ -902,6 +902,7 @@
     state.archive.push(...added);
     archiveStorageSave();
     archiveRunsStorageSave();
+    archiveDeletedDatesStorageSave();
     updateArchiveSaveButton();
     // After saving, show the date just archived rather than leaving the
     // operator on a different historical date filter.
@@ -909,6 +910,8 @@
     if(archiveDateSelect)archiveDateSelect.value='';
     renderDWKArchive();
     notify('Arsip DWK '+dateDisplay(state.date)+' tersimpan: '+added.length.toLocaleString('id-ID')+' DA tidak standar.','success');
+    try { await syncDWKArchiveCloud({manual:false}); }
+    catch(error) { console.warn('Arsip DWK tersimpan lokal; cloud sync tertunda:',error.message||error); }
   }
   function getArchiveFlags(item) {
     return item.flags || {
@@ -995,13 +998,17 @@
     if(!selectedDate){notify('Pilih satu tanggal tertentu terlebih dahulu untuk menghapus arsip.','error');return;}
     const count=(state.archive||[]).filter(item=>item.date===selectedDate).length;
     if(!confirm('Hapus arsip DWK tanggal '+dateDisplay(selectedDate)+'? '+count+' baris arsip dan status proses tanggal tersebut akan dihapus. Data DWK mentah dan database customer tidak berubah.'))return;
+    state.archiveDeletedDates=state.archiveDeletedDates||{};
+    state.archiveDeletedDates[selectedDate]=new Date().toISOString();
     state.archive=(state.archive||[]).filter(item=>item.date!==selectedDate);
     state.archiveRuns=(state.archiveRuns||[]).filter(run=>run.date!==selectedDate);
     archiveStorageSave();
     archiveRunsStorageSave();
+    archiveDeletedDatesStorageSave();
     renderDWKArchive();
     updateArchiveSaveButton();
-    notify('Arsip DWK tanggal '+dateDisplay(selectedDate)+' berhasil dihapus.','success');
+    notify('Arsip DWK tanggal '+dateDisplay(selectedDate)+' berhasil dihapus. Penghapusan akan disinkronkan ke komputer lain.','success');
+    syncDWKArchiveCloud({manual:false}).catch(error=>console.warn('Sinkron penghapusan arsip DWK tertunda:',error.message||error));
   }
   function onDWKArchiveNoteInput(event) {
     const input=event.target.closest('[data-dwk-archive-note]');
@@ -1010,6 +1017,7 @@
     item.notes=normalizeArchiveNotes(item);
     const category=input.dataset.dwkArchiveCategory;if(!['call','departure','firstCall'].includes(category))return;
     item.notes[category]=input.value;
+    item.updatedAt=new Date().toISOString();
     // Update the completion percentage immediately without rerendering the
     // table, so the active textarea keeps focus while the user is typing.
     const allEntries=state.archive||[];
@@ -1018,6 +1026,7 @@
     clearTimeout(state._archiveSaveTimer);
     if(event.type==='change')archiveStorageSave();
     else state._archiveSaveTimer=setTimeout(archiveStorageSave,220);
+    scheduleDWKArchiveCloudSync(1000);
   }
   function exportDWKArchiveExcel() {
     if(!window.XLSX){notify('Library Excel belum siap. Periksa koneksi internet lalu muat ulang aplikasi.','error');return;}
@@ -1757,6 +1766,8 @@
       state.llOverrides = storageLoadLL();
       state.archive = archiveStorageLoad();
       state.archiveRuns = archiveRunsStorageLoad();
+      state.archiveDeletedDates = archiveDeletedDatesStorageLoad();
+      applyArchiveDeletedDates();
       applyPoint2AutoNotesToExistingArchive();
       if ($('dwkArchiveSave')) $('dwkArchiveSave').disabled = true;
       buildState(combined);
@@ -1824,6 +1835,7 @@
     renderReasonTable();
     refreshSummaryLL();
     renderOutputs();
+    syncArchivedDAFromCrosscheck(row);
     updateArchiveSaveButton();
   }
 
@@ -1899,6 +1911,7 @@
     $('dwkArchiveRows').addEventListener('input', onDWKArchiveNoteInput);
     $('dwkArchiveRows').addEventListener('change', onDWKArchiveNoteInput);
     $('dwkArchiveSave').addEventListener('click', saveCurrentReportToArchive);
+    $('dwkArchiveSync').addEventListener('click', () => syncDWKArchiveCloud({manual:true}).catch(()=>{}));
     $('dwkArchiveExportDate').addEventListener('change', renderDWKArchive);
     $('dwkArchiveDeleteDate').addEventListener('click', deleteSelectedArchiveDate);
     $('dwkArchiveExport').addEventListener('click', exportDWKArchiveExcel);
@@ -1911,13 +1924,17 @@
         const desc = $('pageTitle')?.parentElement?.querySelector('.desc');
         if (desc) desc.textContent = 'Olah data mentah Daftar Waktu Kunjung dan buat gambar rekap untuk WhatsApp.';
         if (typeof db === 'undefined' || !db) $('dwkStatus').textContent = 'Database utama belum terbuka. Buka database CustomerStudio sebelum memproses DWK agar LL dapat dihitung.';
+        syncDWKArchiveCloud({manual:false}).catch(error=>console.warn('Muat Arsip DWK cloud:',error.message||error));
       }
     };
     window.setPage = setPage;
     const prevAfterOpen = afterOpen;
     afterOpen = function () {
       prevAfterOpen();
-      if ($('dwkPage')?.classList.contains('active')) $('dwkStatus').textContent = 'Database aktif. Pilih file TXT DWK untuk diproses.';
+      if ($('dwkPage')?.classList.contains('active')) {
+        $('dwkStatus').textContent = 'Database aktif. Pilih file TXT DWK untuk diproses.';
+        syncDWKArchiveCloud({manual:false}).catch(error=>console.warn('Muat Arsip DWK cloud:',error.message||error));
+      }
     };
   }
 
@@ -1926,6 +1943,8 @@
     loadFarRouteDistricts();
     state.archive = archiveStorageLoad();
     state.archiveRuns = archiveRunsStorageLoad();
+    state.archiveDeletedDates = archiveDeletedDatesStorageLoad();
+    applyArchiveDeletedDates();
     styleAndMarkup();
     renderFarRouteMappings();
     applyPoint2AutoNotesToExistingArchive();
@@ -1937,7 +1956,7 @@
 
   // Allow a lightweight Node.js parser check without needing a browser DOM.
   if (typeof document === 'undefined') {
-    if (typeof module !== 'undefined' && module.exports) module.exports = { parseDWKText, mergeParsedFiles, deriveRouteWeek, computeDAMetrics, timeToSeconds };
+    if (typeof module !== 'undefined' && module.exports) module.exports = { parseDWKText, mergeParsedFiles, deriveRouteWeek, computeDAMetrics, timeToSeconds, archiveViolationReasons, mergeArchiveItems, archiveItemAfterTombstone };
     return;
   }
   init();
