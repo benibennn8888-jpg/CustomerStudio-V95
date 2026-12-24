@@ -11,7 +11,7 @@
   const ANCHOR_DATE_UTC=Date.UTC(2026,9,27);
   const ANCHOR_ROUTE_INDEX=1; // zero-based: Rute 2
   function parseISODate(value){
-    const match=String(value||'').trim().match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);
+    const match=String(value||'').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if(!match)return null;
     const year=Number(match[1]),month=Number(match[2]),day=Number(match[3]);
     const time=Date.UTC(year,month-1,day);
@@ -29,12 +29,12 @@
     return {route,week,weekCycle};
   }
   function normalizeRoute(value){
-    const normalized=String(value??'').trim().toUpperCase().replace(/^R(?:UTE)?\\s*/,'').replace(/\\s+/g,'');
-    return /^\\d+$/.test(normalized)?String(Number(normalized)):'';
+    const normalized=String(value??'').trim().toUpperCase().replace(/^R(?:UTE)?\s*/,'').replace(/\s+/g,'');
+    return /^\d+$/.test(normalized)?String(Number(normalized)):'';
   }
   function normalizeWeek(value){
     const normalized=String(value??'').trim().toUpperCase()
-      .replace(/^PEKAN\\s*/,'').replace(/^P\\s*/,'').replace(/[–—]/g,'-').replace(/\\s+/g,'');
+      .replace(/^PEKAN\s*/,'').replace(/^P\s*/,'').replace(/[–—]/g,'-').replace(/\s+/g,'');
     if(['1,3','1/3','1-3'].includes(normalized))return '1-3';
     if(['2,4','2/4','2-4'].includes(normalized))return '2-4';
     if(['1-2-3-4','1-4','1234','ALL'].includes(normalized))return 'ALL';
