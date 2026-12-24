@@ -700,11 +700,28 @@
       if(document.getElementById('mvHistorySitePWK')?.checked)selectedPrefixes.push('2213');
       const siteCode=sites.length===1?(sites[0]==='222613'?'PWK':'CLC'):(selectedPrefixes.length===1?(selectedPrefixes[0]==='2213'?'PWK':'CLC'):'ALL');
       const dateLabel=date.slice(8,10)+date.slice(5,7)+date.slice(2,4);
-      const files=exportable.map(kind=>({
-        kind,
-        filename:`${kind}_${siteCode}_${dateLabel}_1.csv`,
-        rows:ready.filter(x=>x.detail?.proses===kind).map(mvPrepareCsvRow)
-      }));
+      const files=[];
+      for(const kind of exportable){
+        const kindRows=ready.filter(x=>x.detail?.proses===kind);
+        if(kind==='PR'&&window.CDS_V95_MOVE_ROUTE_EXPORT_RULES?.splitPahPRRows){
+          // PR rows whose ASIS route + week equal the selected export date's
+          // operating route/week are exported separately with the PAH suffix.
+          const split=window.CDS_V95_MOVE_ROUTE_EXPORT_RULES.splitPahPRRows(kindRows,date);
+          if(split.regular.length)files.push({
+            kind,filename:`${kind}_${siteCode}_${dateLabel}_1.csv`,
+            rows:split.regular.map(mvPrepareCsvRow)
+          });
+          if(split.pah.length)files.push({
+            kind,filename:`${kind}_${siteCode}_${dateLabel}_1_PAH.csv`,
+            rows:split.pah.map(mvPrepareCsvRow)
+          });
+        }else{
+          files.push({
+            kind,filename:`${kind}_${siteCode}_${dateLabel}_1.csv`,
+            rows:kindRows.map(mvPrepareCsvRow)
+          });
+        }
+      }
       const status=document.getElementById('mvStatus');
 
       // Older browsers keep their normal Downloads behavior. Supported browsers
