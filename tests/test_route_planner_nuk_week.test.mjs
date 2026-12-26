@@ -16,9 +16,9 @@ test('Pekan 2-4 maps to NUK2 and NUK4 only',()=>{
   assert.deepEqual(nukRules.columnsForWeek('2-4'),[5,7]);
 });
 
-test('Pekan 1-2-3-4 maps to all four NUK columns',()=>{
-  assert.deepEqual(nukRules.slotsForWeek('1-2-3-4'),[0,1,2,3]);
-  assert.deepEqual(nukRules.columnsForWeek('1-2-3-4'),[4,5,6,7]);
+test('Pekan 1-2-3-4 expands into two independent visits',()=>{
+  assert.deepEqual(nukRules.expandWeekGroups('1-2-3-4'),['1-3','2-4']);
+  assert.deepEqual(nukRules.slotsForWeek('1-2-3-4'),[]);
 });
 
 test('Alternative all-week labels are normalized',()=>{
