@@ -1,5 +1,5 @@
 /* CustomerStudio V95 app-shell cache for browsers that have previously opened the app. */
-const V95_CACHE = 'customerstudio-v95-shell-v37';
+const V95_CACHE = 'customerstudio-v95-shell-v38';
 const V95_APP_FILES = [
   './','./index.html','./v95-config.js','./v95-integration.js?v=20261223-survey-export-photo-collection-fix-1','./v95-customer-import-worker.js?v=20261217-worker-2',
   './v95-integration-photo-exif-samsung-a35-20261222.js?v=20261223-legacy-exif-boundary-recovery-3',
@@ -12,7 +12,7 @@ const V95_APP_FILES = [
   './v95-integration-traffic-kiriman-20261208.js?v=20261211-v20-12-32-route-planner-dbll-tobe-bridge',
   './v95-integration-master-asp-20261211.js?v=20261212-v20-12-31-safe-cloud-sync',
   './v95-route-planner-nuk-week.js?v=20261226-nuk-split-visits-1',
-  './v95-route-planner-road-order.js?v=20261226-global-road-order-1',
+  './v95-route-planner-road-order.js?v=20261226-nearest-next-1',
   './v95-integration-route-planner-20261211.js?v=20261226-road-order-1',
   './v95-integration-v20-11-performance.js?v=20261212-v20-11-restore-survey-list-1',
   './v95-integration-master-kecamatan-20261210.js?v=20261211-v20-12-26-kecamatan-lookup-api',
