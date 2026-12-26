@@ -1,0 +1,65 @@
+'use strict';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require=createRequire(import.meta.url);
+const {routeCost,optimizeRouteOrder}=require('../v95-route-planner-road-order.js');
+
+test('road-distance optimization removes a costly zig-zag in the visit order',()=>{
+  const matrix=[
+    [0,2,6,6],
+    [2,0,10,4],
+    [6,10,0,8],
+    [6,4,4,0]
+  ];
+  const result=optimizeRouteOrder(matrix,[0,1,2,3]);
+  assert.deepEqual(result.order,[0,1,3,2]);
+  assert.equal(result.beforeDistance,26);
+  assert.equal(result.distance,16);
+  assert.ok(result.improvement>0.38);
+});
+
+test('optimized route always starts at depot and keeps every customer exactly once',()=>{
+  const matrix=[
+    [0,3,8,7,4],
+    [3,0,5,9,6],
+    [8,5,0,2,4],
+    [7,9,2,0,3],
+    [4,6,4,3,0]
+  ];
+  const result=optimizeRouteOrder(matrix,[0,3,2,1,4]);
+  assert.equal(result.order[0],0);
+  assert.equal(result.order.length,5);
+  assert.deepEqual([...result.order].sort((a,b)=>a-b),[0,1,2,3,4]);
+  assert.ok(result.distance<=result.beforeDistance);
+});
+
+test('road-distance optimizer handles asymmetric one-way road costs',()=>{
+  const matrix=[
+    [0,1,30,30],
+    [5,0,20,2],
+    [7,30,0,2],
+    [30,3,8,0]
+  ];
+  const result=optimizeRouteOrder(matrix,[0,1,2,3]);
+  assert.ok(Number.isFinite(routeCost(matrix,result.order)));
+  assert.ok(result.distance<=result.beforeDistance);
+});
+
+test('invalid initial order is replaced with a valid depot-first sequence',()=>{
+  const matrix=[
+    [0,3,7],
+    [3,0,2],
+    [7,2,0]
+  ];
+  const result=optimizeRouteOrder(matrix,[1,1,9]);
+  assert.equal(result.order[0],0);
+  assert.deepEqual([...result.order].sort((a,b)=>a-b),[0,1,2]);
+});
+
+test('single-depot route needs no extra stops',()=>{
+  const result=optimizeRouteOrder([[0]],[0]);
+  assert.deepEqual(result.order,[0]);
+  assert.equal(result.distance,0);
+});
