@@ -13,11 +13,17 @@
       .replace(/^P\s*/,'')
       .replace(/\s+/g,'');
   }
+  function expandWeekGroups(value){
+    const week=normalizeWeek(value);
+    if(['1-2-3-4','1,2,3,4','1/2/3/4','1-4','ALL','SEMUA'].includes(week))return ['1-3','2-4'];
+    return slotsForWeek(week).length?[week]:[];
+  }
   function slotsForWeek(value){
     const week=normalizeWeek(value);
     if(['1-3','1,3','1/3'].includes(week))return [0,2];
     if(['2-4','2,4','2/4'].includes(week))return [1,3];
-    if(['1-2-3-4','1,2,3,4','1/2/3/4','1-4','ALL','SEMUA'].includes(week))return [0,1,2,3];
+    // All-four-week customers must first be expanded into two separate visits.
+    if(['1-2-3-4','1,2,3,4','1/2/3/4','1-4','ALL','SEMUA'].includes(week))return [];
     return [];
   }
   function columnsForWeek(value){
@@ -28,5 +34,5 @@
     for(const slot of slotsForWeek(week))nukValues[slot]=String(visitNumber);
     return nukValues;
   }
-  return Object.freeze({normalizeWeek,slotsForWeek,columnsForWeek,applyVisitNumber});
+  return Object.freeze({normalizeWeek,expandWeekGroups,slotsForWeek,columnsForWeek,applyVisitNumber});
 });
