@@ -406,9 +406,9 @@ async function routeTask(task){
   // driving distances so nearby clusters are visited in one continuous sweep.
   if(!window.CDS_V95_ROUTE_ORDER?.optimizeRouteOrder)
    throw new Error('Modul optimasi urutan jalan belum termuat. Muat ulang aplikasi terbaru.');
-  const tableUrl=\`https://router.project-osrm.org/table/v1/driving/\${coords}?annotations=distance\`;
+  const tableUrl='https://router.project-osrm.org/table/v1/driving/'+coords+'?annotations=distance';
   const tableRes=await fetch(tableUrl);
-  if(!tableRes.ok)throw new Error(\`OSRM Table HTTP \${tableRes.status}\`);
+  if(!tableRes.ok)throw new Error('OSRM Table HTTP '+tableRes.status);
   const tableData=await tableRes.json();
   if(tableData.code!=='Ok'||!Array.isArray(tableData.distances)||
      tableData.distances.length!==pts.length||
@@ -423,10 +423,10 @@ async function routeTask(task){
   // Ask OSRM for road geometry and real legs in the refined, fixed stop order.
   // The depot is repeated as the final waypoint so the return leg is explicit.
   const finalPts=[...ordered,depotPoint];
-  const finalCoords=finalPts.map(p=>\`\${p.lon},\${p.lat}\`).join(';');
-  const routeUrl=\`https://router.project-osrm.org/route/v1/driving/\${finalCoords}?overview=full&geometries=geojson&steps=false&continue_straight=false\`;
+  const finalCoords=finalPts.map(p=>String(p.lon)+','+String(p.lat)).join(';');
+  const routeUrl='https://router.project-osrm.org/route/v1/driving/'+finalCoords+'?overview=full&geometries=geojson&steps=false&continue_straight=false';
   const routeRes=await fetch(routeUrl);
-  if(!routeRes.ok)throw new Error(\`OSRM Route HTTP \${routeRes.status}\`);
+  if(!routeRes.ok)throw new Error('OSRM Route HTTP '+routeRes.status);
   const routeData=await routeRes.json();
   if(routeData.code!=='Ok'||!routeData.routes?.length)
    throw new Error(routeData.message||routeData.code||'Jalur jalan untuk urutan hasil optimasi tidak ditemukan');
@@ -440,6 +440,7 @@ async function routeTask(task){
    routeOptimization:{initialRoadDistance:optimized.beforeDistance,optimizedRoadDistance:optimized.distance,
     improvement:optimized.improvement}
   };
+  }
  // Rute besar dipecah menjadi segmen berantai. Titik akhir segmen menjadi titik awal berikutnya.
  const remaining=[...task.stops],order=[depotPoint],legs=[],geometries=[];let current=depotPoint,totalDistance=0,totalDuration=0;
  const crow=(a,b)=>{const rad=x=>x*Math.PI/180,R=6371000,dLat=rad(b.lat-a.lat),dLon=rad(b.lon-a.lon),q=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;return 2*R*Math.asin(Math.sqrt(q))};
