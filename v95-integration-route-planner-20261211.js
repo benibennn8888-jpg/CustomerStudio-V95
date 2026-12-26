@@ -259,7 +259,11 @@ function loadCustomers(){
  for(let i=1;i<rows.length;i++){
   const r=rows[i],gps=parseGps(cell(r,hm,['Titik GPS'])),code=clean(cell(r,hm,['Customer']));
   if(!code||!gps||!Number.isFinite(gps.lat)||!Number.isFinite(gps.lon)||Math.abs(gps.lat)>90||Math.abs(gps.lon)>180)continue;
-  customerRows.push({code,name:clean(cell(r,hm,['Nama Customer'])),address:clean(cell(r,hm,['Alamat'])),kecamatan:clean(cell(r,hm,['Kecamatan'])),kelurahan:clean(cell(r,hm,['Kelurahan'])),route:clean(cell(r,hm,['R'])),week:weekKey(cell(r,hm,['P'])),sales:clean(cell(r,hm,['Kd DA'])),daName:clean(cell(r,hm,['DA'])),depo:clean(cell(r,hm,['DEPO'])),lat:gps.lat,lon:gps.lon});
+  const customer={code,name:clean(cell(r,hm,['Nama Customer'])),address:clean(cell(r,hm,['Alamat'])),kecamatan:clean(cell(r,hm,['Kecamatan'])),kelurahan:clean(cell(r,hm,['Kelurahan'])),route:clean(cell(r,hm,['R'])),sales:clean(cell(r,hm,['Kd DA'])),daName:clean(cell(r,hm,['DA'])),depo:clean(cell(r,hm,['DEPO'])),lat:gps.lat,lon:gps.lon};
+  const nukRules=window.CDS_V95_ROUTE_PLANNER_NUK_RULES;
+  if(!nukRules?.expandWeekGroups)throw new Error('Aturan pembagian pekan NUK belum termuat. Muat ulang aplikasi terbaru.');
+  // Pekan 1-2-3-4 represents two independent visits, not one shared visit number.
+  for(const visitWeek of nukRules.expandWeekGroups(cell(r,hm,['P'])))customerRows.push({...customer,week:visitWeek});
  }
  refreshDAOptions();
 }

@@ -16,21 +16,24 @@ test('Pekan 2-4 maps to NUK2 and NUK4 only',()=>{
   assert.deepEqual(nukRules.columnsForWeek('2-4'),[5,7]);
 });
 
-test('Pekan 1-2-3-4 maps to all four NUK columns',()=>{
-  assert.deepEqual(nukRules.slotsForWeek('1-2-3-4'),[0,1,2,3]);
-  assert.deepEqual(nukRules.columnsForWeek('1-2-3-4'),[4,5,6,7]);
+test('Pekan 1-2-3-4 expands into two independent visits',()=>{
+  assert.deepEqual(nukRules.expandWeekGroups('1-2-3-4'),['1-3','2-4']);
+  assert.deepEqual(nukRules.slotsForWeek('1-2-3-4'),[]);
 });
 
 test('Alternative all-week labels are normalized',()=>{
   for(const label of ['1–2–3–4','1,2,3,4','1/2/3/4','1-4','P1-4','PEKAN 1-2-3-4','ALL','SEMUA']) {
-    assert.deepEqual(nukRules.slotsForWeek(label),[0,1,2,3],label);
+    assert.deepEqual(nukRules.expandWeekGroups(label),['1-3','2-4'],label);
   }
 });
 
-test('Visit number is written to every selected NUK slot for all four weeks',()=>{
+test('Two visits for an all-week customer retain separate visit numbers',()=>{
   const values=['','','',''];
-  nukRules.applyVisitNumber(values,'1-2-3-4',12);
-  assert.deepEqual(values,['12','12','12','12']);
+  for(const week of nukRules.expandWeekGroups('1-2-3-4')){
+    const visit=week==='1-3'?3:1;
+    nukRules.applyVisitNumber(values,week,visit);
+  }
+  assert.deepEqual(values,['3','1','3','1']);
 });
 
 test('Existing alternating-week mapping stays unchanged',()=>{
