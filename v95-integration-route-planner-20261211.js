@@ -711,7 +711,9 @@ function makeNUKRows(){
  const rowsByKey=new Map();
  for(const r of allResults.filter(x=>x.type==='DA')){
   const site=siteFor(r.depo),week=String(r.week||'').replace(/\s/g,'');
-  const nukCols=week==='1-3'?[4,6]:week==='2-4'?[5,7]:[];if(!nukCols.length)continue;
+  const nukRules=window.CDS_V95_ROUTE_PLANNER_NUK_RULES;
+  if(!nukRules?.columnsForWeek)throw new Error('Aturan NUK tidak termuat. Muat ulang Route Planner dari aplikasi terbaru.');
+  const nukCols=nukRules.columnsForWeek(week);if(!nukCols.length)continue;
   for(let i=1;i<r.order.length;i++){
    const p=r.order[i],key=[site,r.da||p.sales,p.code,r.route].join('|');
    if(!rowsByKey.has(key))rowsByKey.set(key,{site,da:r.da||p.sales,code:p.code,hp:r.route,nuk:['','','','']});
