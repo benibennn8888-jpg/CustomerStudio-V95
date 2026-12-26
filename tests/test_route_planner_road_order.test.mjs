@@ -150,3 +150,68 @@ test('exact solver falls back to heuristic only above the configured customer li
   assert.equal(result.optimizationMethod,'heuristic-road-distance');
   assert.equal(result.order[1],1);
 });
+
+
+test('second visit is locked to the nearest road-distance customer from the first stop',()=>{
+  const matrix=[
+    [0,1,4,6],
+    [5,0,10,2],
+    [4,10,0,1],
+    [6,2,1,0]
+  ];
+  const result=optimizeRouteOrder(matrix,[0,1,2,3],{
+    fixedFirstStop:true,
+    fixedNearestNext:true
+  });
+  assert.equal(result.order[0],0);
+  assert.equal(result.order[1],1);
+  assert.equal(result.order[2],3);
+  assert.equal(result.firstStopIndex,1);
+  assert.equal(result.nextStopIndex,3);
+  assert.equal(result.nextStopDistance,2);
+  assert.equal(result.optimizationMethod,'exact-road-distance-fixed-next');
+});
+
+test('global optimization after the locked first two customer visits remains exact',()=>{
+  const matrix=[
+    [0,1,40,30,20],
+    [2,0,8,3,4],
+    [35,8,0,1,2],
+    [30,3,1,0,1],
+    [20,4,2,1,0]
+  ];
+  const result=optimizeRouteOrder(matrix,[0,1,2,3,4],{
+    fixedFirstStop:true,
+    fixedNearestNext:true
+  });
+  const prefix=[0,1,3];
+  assert.deepEqual(result.order.slice(0,3),prefix);
+  let bruteBest=Infinity;
+  const visit=(path,left)=>{
+    if(!left.length){
+      bruteBest=Math.min(bruteBest,routeCost(matrix,[...prefix,...path]));
+      return;
+    }
+    for(let i=0;i<left.length;i++){
+      visit([...path,left[i]],[...left.slice(0,i),...left.slice(i+1)]);
+    }
+  };
+  visit([],[2,4]);
+  assert.equal(result.distance,bruteBest);
+});
+
+test('nearest next stop is computed using directed road distance from the fixed first stop',()=>{
+  const matrix=[
+    [0,1,8,10],
+    [4,0,9,2],
+    [5,2,0,1],
+    [3,4,8,0]
+  ];
+  const result=optimizeRouteOrder(matrix,[0,1,2,3],{
+    fixedFirstStop:true,
+    fixedNearestNext:true
+  });
+  assert.equal(result.order[1],1);
+  assert.equal(result.order[2],3);
+  assert.equal(result.nextStopDistance,2);
+});
