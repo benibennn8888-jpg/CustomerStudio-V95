@@ -61,6 +61,9 @@ jobs:
           node --check v95-route-planner-road-order.js
           node --check v95-integration-route-planner-20261211.js
 
+      - name: Test nearest-depot first visit and route ordering
+        run: node --test tests/test_route_planner_road_order.test.mjs
+
       - name: Test Route Planner road-distance order
         run: node --test tests/test_route_planner_road_order.test.mjs
 

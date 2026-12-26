@@ -63,3 +63,54 @@ test('single-depot route needs no extra stops',()=>{
   assert.deepEqual(result.order,[0]);
   assert.equal(result.distance,0);
 });
+
+
+test('fixed first stop is always the customer with the shortest road distance from depot',()=>{
+  const matrix=[
+    [0,5,4,1],
+    [5,0,1,10],
+    [4,1,0,10],
+    [1,10,10,0]
+  ];
+  const result=optimizeRouteOrder(matrix,[0,1,2,3],{fixedFirstStop:true});
+  assert.equal(result.order[0],0);
+  assert.equal(result.order[1],3);
+  assert.equal(result.firstStopIndex,3);
+  assert.equal(result.firstStopDistance,1);
+  assert.deepEqual([...result.order].sort((a,b)=>a-b),[0,1,2,3]);
+});
+
+test('2-opt and relocation improve later stops without moving the fixed first customer',()=>{
+  const matrix=[
+    [0,1,8,9,7],
+    [1,0,5,9,7],
+    [8,5,0,1,3],
+    [9,9,1,0,2],
+    [7,7,3,2,0]
+  ];
+  const result=optimizeRouteOrder(matrix,[0,2,3,4,1],{fixedFirstStop:true});
+  assert.equal(result.order[1],1);
+  assert.equal(result.order[0],0);
+  assert.ok(result.distance<=result.beforeDistance);
+});
+
+test('fixed first stop is selected by directed road distance, not symmetric assumption',()=>{
+  const matrix=[
+    [0,20,7,12],
+    [25,0,2,3],
+    [9,2,0,2],
+    [10,3,2,0]
+  ];
+  const result=optimizeRouteOrder(matrix,[0,1,2,3],{fixedFirstStop:true});
+  assert.equal(result.order[1],2);
+  assert.equal(result.firstStopDistance,7);
+});
+
+test('fixed first stop fails clearly when no customer is reachable from depot',()=>{
+  const matrix=[
+    [0,Infinity,Infinity],
+    [4,0,2],
+    [3,2,0]
+  ];
+  assert.throws(()=>optimizeRouteOrder(matrix,[0,1,2],{fixedFirstStop:true}),/kunjungan pertama/);
+});
