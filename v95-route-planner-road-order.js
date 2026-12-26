@@ -201,7 +201,7 @@
     for(let j=0;j<count;j++){
       const pathCost=costs[fullOffset+j];
       if(!Number.isFinite(pathCost))continue;
-      const total=pathCost+edge(matrix,remaining[j],0);
+      const total=edge(matrix,0,fixedFirstIndex)+pathCost+edge(matrix,remaining[j],0);
       if(total<bestCost){
         bestCost=total;
         bestLast=j;
