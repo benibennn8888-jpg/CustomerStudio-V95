@@ -269,7 +269,6 @@
     if(!Number.isFinite(best.cost)){
       throw new Error('Tidak semua customer terhubung pada matriks jarak jalan OSRM.');
     }
-    const beforeDistance=routeCost(matrix,seed);
     return {
       order:best.order,
       beforeDistance:Number.isFinite(beforeDistance)?beforeDistance:null,
