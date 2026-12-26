@@ -711,11 +711,13 @@ function makeNUKRows(){
  const rowsByKey=new Map();
  for(const r of allResults.filter(x=>x.type==='DA')){
   const site=siteFor(r.depo),week=String(r.week||'').replace(/\s/g,'');
-  const nukCols=week==='1-3'?[4,6]:week==='2-4'?[5,7]:[];if(!nukCols.length)continue;
+  const nukRules=window.CDS_V95_ROUTE_PLANNER_NUK_RULES;
+  if(!nukRules?.columnsForWeek)throw new Error('Aturan NUK tidak termuat. Muat ulang Route Planner dari aplikasi terbaru.');
+  const nukSlots=nukRules.slotsForWeek(week);if(!nukSlots.length)continue;
   for(let i=1;i<r.order.length;i++){
    const p=r.order[i],key=[site,r.da||p.sales,p.code,r.route].join('|');
    if(!rowsByKey.has(key))rowsByKey.set(key,{site,da:r.da||p.sales,code:p.code,hp:r.route,nuk:['','','','']});
-   const item=rowsByKey.get(key);for(const col of nukCols)item.nuk[col-4]=String(i);
+   const item=rowsByKey.get(key);for(const slot of nukSlots)item.nuk[slot]=String(i);
   }
  }
  for(const x of rowsByKey.values())out.push([x.site,x.da,x.code,x.hp,...x.nuk]);
