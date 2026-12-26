@@ -419,7 +419,7 @@ async function routeTask(task){
      tableData.distances.some(row=>!Array.isArray(row)||row.length!==pts.length))
    throw new Error(tableData.message||'Matriks jarak jalan OSRM tidak lengkap');
 
-  const optimized=window.CDS_V95_ROUTE_ORDER.optimizeRouteOrder(tableData.distances,initialOrder,{fixedFirstStop:true});
+  const optimized=window.CDS_V95_ROUTE_ORDER.optimizeRouteOrder(tableData.distances,initialOrder,{fixedFirstStop:true,fixedNearestNext:true});
   const ordered=optimized.order.map(index=>pts[index]);
   if(ordered.length!==pts.length||ordered[0]!==depotPoint||ordered.some(x=>!x))
    throw new Error('Urutan kunjungan hasil optimasi tidak lengkap');
