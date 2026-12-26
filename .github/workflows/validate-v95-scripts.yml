@@ -58,7 +58,11 @@ jobs:
       - name: Check Route Planner scripts syntax
         run: |
           node --check v95-route-planner-nuk-week.js
+          node --check v95-route-planner-road-order.js
           node --check v95-integration-route-planner-20261211.js
+
+      - name: Test Route Planner road-distance order
+        run: node --test tests/test_route_planner_road_order.test.mjs
 
       - name: Test Route Planner NUK all-week mapping
         run: node --test tests/test_route_planner_nuk_week.test.mjs
