@@ -114,3 +114,39 @@ test('fixed first stop fails clearly when no customer is reachable from depot',(
   ];
   assert.throws(()=>optimizeRouteOrder(matrix,[0,1,2],{fixedFirstStop:true}),/kunjungan pertama/);
 });
+
+
+test('small daily route uses exact global road-distance optimization with the first stop fixed',()=>{
+  const matrix=[
+    [0,1,15,2,20],
+    [1,0,1,3,4],
+    [15,1,0,1,10],
+    [2,3,1,0,1],
+    [20,4,10,1,0]
+  ];
+  const result=optimizeRouteOrder(matrix,[0,1,3,4,2],{fixedFirstStop:true});
+  assert.equal(result.order[0],0);
+  assert.equal(result.order[1],1);
+  assert.equal(result.optimizationMethod,'exact-road-distance');
+
+  // Verify the solver result against every possible ordering of the remaining stops.
+  const rest=[2,3,4];
+  let bruteBest=Infinity;
+  const visit=(prefix,left)=>{
+    if(!left.length){
+      bruteBest=Math.min(bruteBest,routeCost(matrix,[0,1,...prefix]));
+      return;
+    }
+    for(let i=0;i<left.length;i++)visit([...prefix,left[i]],[...left.slice(0,i),...left.slice(i+1)]);
+  };
+  visit([],rest);
+  assert.equal(result.distance,bruteBest);
+});
+
+test('exact solver falls back to heuristic only above the configured customer limit',()=>{
+  const size=19,matrix=Array.from({length:size},(_,i)=>
+    Array.from({length:size},(_,j)=>i===j?0:1+Math.abs(i-j)));
+  const result=optimizeRouteOrder(matrix,Array.from({length:size},(_,i)=>i),{fixedFirstStop:true});
+  assert.equal(result.optimizationMethod,'heuristic-road-distance');
+  assert.equal(result.order[1],1);
+});

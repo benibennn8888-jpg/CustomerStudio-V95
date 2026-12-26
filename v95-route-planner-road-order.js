@@ -144,6 +144,83 @@
     }
     return {order,cost:currentCost};
   }
+  // Exact Held-Karp TSP for small daily routes. The depot and mandatory
+  // nearest first customer are fixed; all remaining stops are searched globally.
+  // At most 15 remaining stops (16 customer visits total) keeps memory bounded.
+  function exactFixedFirstOrder(matrix,fixedFirstIndex,maxRemaining=15){
+    const size=matrix.length;
+    const remaining=[];
+    for(let i=1;i<size;i++)if(i!==fixedFirstIndex)remaining.push(i);
+    const count=remaining.length;
+    if(count>maxRemaining)return null;
+    if(count===0){
+      const distance=edge(matrix,fixedFirstIndex,0);
+      if(!Number.isFinite(distance))return null;
+      return {order:[0,fixedFirstIndex],cost:edge(matrix,0,fixedFirstIndex)+distance};
+    }
+    const stateCount=1<<count;
+    const costs=new Float64Array(stateCount*count);
+    costs.fill(Infinity);
+    const parents=new Int8Array(stateCount*count);
+    parents.fill(-2);
+    for(let mask=1;mask<stateCount;mask++){
+      const rowOffset=mask*count;
+      for(let j=0;j<count;j++){
+        const bit=1<<j;
+        if(!(mask&bit))continue;
+        const previousMask=mask^bit;
+        const cell=rowOffset+j;
+        if(previousMask===0){
+          const initial=edge(matrix,fixedFirstIndex,remaining[j]);
+          if(Number.isFinite(initial)){
+            costs[cell]=initial;
+            parents[cell]=-1;
+          }
+          continue;
+        }
+        let best=Infinity,bestPrevious=-1;
+        const previousOffset=previousMask*count;
+        for(let k=0;k<count;k++){
+          if(!(previousMask&(1<<k)))continue;
+          const previousCost=costs[previousOffset+k];
+          if(!Number.isFinite(previousCost))continue;
+          const candidate=previousCost+edge(matrix,remaining[k],remaining[j]);
+          if(candidate<best){
+            best=candidate;
+            bestPrevious=k;
+          }
+        }
+        if(bestPrevious>=0){
+          costs[cell]=best;
+          parents[cell]=bestPrevious;
+        }
+      }
+    }
+    const fullMask=stateCount-1,fullOffset=fullMask*count;
+    let bestCost=Infinity,bestLast=-1;
+    for(let j=0;j<count;j++){
+      const pathCost=costs[fullOffset+j];
+      if(!Number.isFinite(pathCost))continue;
+      const total=edge(matrix,0,fixedFirstIndex)+pathCost+edge(matrix,remaining[j],0);
+      if(total<bestCost){
+        bestCost=total;
+        bestLast=j;
+      }
+    }
+    if(bestLast<0||!Number.isFinite(bestCost))return null;
+    const reverse=[];
+    let mask=fullMask,last=bestLast;
+    while(mask){
+      reverse.push(remaining[last]);
+      const previous=parents[mask*count+last];
+      mask^=1<<last;
+      last=previous;
+      if(mask&&last<0)return null;
+    }
+    reverse.reverse();
+    return {order:[0,fixedFirstIndex,...reverse],cost:bestCost};
+  }
+
   function optimizeRouteOrder(matrix,initialOrder,options={}){
     if(!validMatrix(matrix))throw new TypeError('Matriks jarak jalan OSRM tidak valid.');
     const size=matrix.length;
@@ -158,6 +235,26 @@
     const seed=fixedFirst
       ?[0,fixedFirstIndex,...initial.filter(i=>i!==0&&i!==fixedFirstIndex)]
       :initial;
+    const beforeDistance=routeCost(matrix,seed);
+
+    // For everyday DA/ASP routes with up to 16 customer stops, use a global
+    // optimum rather than relying on a local 2-opt/relocation minimum.
+    if(fixedFirst){
+      const exact=exactFixedFirstOrder(matrix,fixedFirstIndex,15);
+      if(exact){
+        return {
+          order:exact.order,
+          beforeDistance:Number.isFinite(beforeDistance)?beforeDistance:null,
+          distance:exact.cost,
+          improvement:Number.isFinite(beforeDistance)&&beforeDistance>0
+            ?Math.max(0,(beforeDistance-exact.cost)/beforeDistance):0,
+          firstStopIndex:fixedFirstIndex,
+          firstStopDistance:first?.distance??null,
+          optimizationMethod:'exact-road-distance'
+        };
+      }
+    }
+
     const candidates=[
       seed,
       nearestNeighbor(matrix,fixedFirstIndex),
@@ -172,7 +269,6 @@
     if(!Number.isFinite(best.cost)){
       throw new Error('Tidak semua customer terhubung pada matriks jarak jalan OSRM.');
     }
-    const beforeDistance=routeCost(matrix,seed);
     return {
       order:best.order,
       beforeDistance:Number.isFinite(beforeDistance)?beforeDistance:null,
@@ -180,8 +276,9 @@
       improvement:Number.isFinite(beforeDistance)&&beforeDistance>0
         ?Math.max(0,(beforeDistance-best.cost)/beforeDistance):0,
       firstStopIndex:fixedFirstIndex,
-      firstStopDistance:first?.distance??null
+      firstStopDistance:first?.distance??null,
+      optimizationMethod:'heuristic-road-distance'
     };
   }
-  return Object.freeze({routeCost,closestStopFromDepot,nearestNeighbor,farthestInsertion,optimizeRouteOrder});
+  return Object.freeze({routeCost,closestStopFromDepot,nearestNeighbor,farthestInsertion,exactFixedFirstOrder,optimizeRouteOrder});
 });
