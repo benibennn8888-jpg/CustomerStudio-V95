@@ -55,6 +55,14 @@ jobs:
       - name: Check Move Route and photo add-on syntax
         run: node --check v95-integration-photo-editor-moveroute-20261207.js
 
+      - name: Check Route Planner scripts syntax
+        run: |
+          node --check v95-route-planner-nuk-week.js
+          node --check v95-integration-route-planner-20261211.js
+
+      - name: Test Route Planner NUK all-week mapping
+        run: node --test tests/test_route_planner_nuk_week.test.mjs
+
       - name: Check V95 offline service worker syntax
         run: node --check v95-offline-sw.js
 
