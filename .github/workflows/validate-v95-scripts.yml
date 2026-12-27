@@ -61,6 +61,12 @@ jobs:
       - name: Test same-division Move Route ASIS priority
         run: node --test tests/test_moveroute_division_priority.test.mjs
 
+      - name: Check same-division PW process syntax
+        run: node --check v95-integration-moveroute-division-priority-20261228.js
+
+      - name: Test same-division PW process classification
+        run: node --test tests/test_moveroute_same_division_pw.test.mjs
+
       - name: Check Route Planner scripts syntax
         run: |
           node --check v95-route-planner-nuk-week.js
