@@ -55,6 +55,12 @@ jobs:
       - name: Check Move Route and photo add-on syntax
         run: node --check v95-integration-photo-editor-moveroute-20261207.js
 
+      - name: Check same-division Move Route priority syntax
+        run: node --check v95-integration-moveroute-division-priority-20261228.js
+
+      - name: Test same-division Move Route ASIS priority
+        run: node --test tests/test_moveroute_division_priority.test.mjs
+
       - name: Check Route Planner scripts syntax
         run: |
           node --check v95-route-planner-nuk-week.js
