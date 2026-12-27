@@ -29,15 +29,14 @@ test('prefers a same-division assignment covering the proposed week',()=>{
   assert.equal(selected.da_code,'221218');
 });
 
-test('an existing assignment on the target DA is not selected as a same-division conflict',()=>{
+test('an existing active assignment on the target DA suppresses same-division conflict classification',()=>{
   const assignments=[
     {assignment_id:10,da_code:'221211',hp:'5',minggu:'2-4',effective_divisi:'AB2'},
     {assignment_id:11,da_code:'221218',hp:'6',minggu:'1-3',effective_divisi:'AB2'}
   ];
   assert.equal(rules.selectSameDivisionAssignment(assignments,{
     targetDa:'221211',targetDivision:'AB2',targetWeek:'1-3'
-  }).da_code,'221218');
-  // The installer only calls this fallback when the result's ASIS DA is not target DA.
+  }),null);
 });
 
 test('inactive/non-operational routes do not produce a same-division cover warning',()=>{
