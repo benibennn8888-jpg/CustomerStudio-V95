@@ -93,7 +93,7 @@
       if(!targetDivision)return null;
       const candidates=query(
         'SELECT a.*,'+
-          "COALESCE(NULLIF(trim(a.divisi),''),NULLIF(trim(s.divisi),''),'') AS effective_divisi,"+
+          "COALESCE(NULLIF(trim(s.divisi),''),NULLIF(trim(a.divisi),''),'') AS effective_divisi,"+
           "COALESCE(NULLIF(trim(a.depo),''),NULLIF(trim(s.depo),''),'') AS resolved_depo,"+
           'COALESCE(s.urut,a.urut,999999) AS sales_urut,s.nama_da AS sales_name '+
         'FROM assignments a '+
@@ -139,8 +139,9 @@
       detail.customer_status_detail=statusDetail(assignment,targetDa,preferred.targetDivision);
 
       if(Array.isArray(result.row)){
-        result.row[5]=typeof win.mvSiteFromDepot==='function'
-          ?win.mvSiteFromDepot(detail.asis_depo):(result.row[5]||'');
+        const asisSite=typeof win.mvSiteFromDepot==='function'?win.mvSiteFromDepot(detail.asis_depo):'';
+        if(asisSite)result.row[5]=asisSite;
+        detail.asis_site=result.row[5]||detail.asis_site||'';
         result.row[7]=daAsis;
         result.row[8]=1;
         result.row[9]=detail.asis_route;
