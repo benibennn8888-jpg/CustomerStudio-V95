@@ -210,7 +210,10 @@
         const summary=win.document.getElementById('mvHistorySummary');
         if(summary&&pwCount){
           const pill='<span class="mv-pill mv-PW">PW '+pwCount+'</span>';
-          if(!summary.innerHTML.includes('mv-PW'))summary.innerHTML=summary.innerHTML.replace(/(<span class="mv-pill mv-PR">[\\s\\S]*?<\\/span>)/, '$1 '+pill);
+          if(!summary.innerHTML.includes('mv-PW')){
+            const prBadgeEnd=summary.innerHTML.indexOf('</span>',summary.innerHTML.indexOf('mv-pill mv-PR'));
+            if(prBadgeEnd>=0)summary.innerHTML=summary.innerHTML.slice(0,prBadgeEnd+7)+' '+pill+summary.innerHTML.slice(prBadgeEnd+7);
+          }
         }
         return result;
       };
