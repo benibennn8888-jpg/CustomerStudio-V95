@@ -38,7 +38,11 @@
     const targetDivision=normDivision(options.targetDivision);
     const targetWeek=normWeek(options.targetWeek);
     if(!targetDa||!targetDivision)return null;
-    const list=(assignments||[]).filter(row=>
+    const all=assignments||[];
+    // If the target DA already has an active assignment, the caller's normal
+    // DA-specific match remains authoritative; this is not a same-division conflict.
+    if(all.some(row=>normCode(row.da_code)===targetDa&&activeRoute(row.hp)))return null;
+    const list=all.filter(row=>
       normCode(row.da_code)!==targetDa&&
       normDivision(row.effective_divisi||row.divisi)===targetDivision&&
       activeRoute(row.hp)
