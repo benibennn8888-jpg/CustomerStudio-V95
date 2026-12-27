@@ -62,6 +62,16 @@
     if(week==='ALL')return ['yes','yes','yes','yes'];
     return ['no','no','no','no'];
   }
+  function classifyProcess(currentProcess,sameDivisionCover){
+    return sameDivisionCover?'PW':String(currentProcess||'');
+  }
+  function applySameDivisionProcess(detail,row){
+    if(!detail||!detail.same_division_cover)return detail;
+    detail.proses=classifyProcess(detail.proses,true);
+    if(Array.isArray(row))row[25]='PW';
+    return detail;
+  }
+
   function statusDetail(assignment,targetDa,targetDivision){
     return 'Customer sudah memiliki penugasan aktif pada DA '+String(assignment.da_code||'')+
       ' di divisi '+targetDivision+
@@ -76,7 +86,7 @@
     style.id='cds-moveroute-division-priority-style';
     style.textContent='#moveRoutePage .mv-db-same-division{display:inline-block;border-radius:999px;padding:4px 9px;background:#dbeafe;color:#1d4ed8;border:1px solid #93c5fd;font-size:10px;font-weight:850;white-space:normal}'+
       '#moveRoutePage tr.mv-same-division-row td{background:#eff6ff!important}'+
-      '#moveRoutePage tr.mv-same-division-row td:nth-child(12){box-shadow:inset 0 0 0 1px #bfdbfe}';
+      '#moveRoutePage tr.mv-same-division-row td:nth-child(12){box-shadow:inset 0 0 0 1px #bfdbfe}'+'#moveRoutePage .mv-PW{color:#1d4ed8}';
     win.document.head.appendChild(style);
 
     function query(sql,params){
@@ -137,6 +147,7 @@
       detail.same_division_cover_division=preferred.targetDivision;
       detail.customer_status_label='Garap DA 1 divisi';
       detail.customer_status_detail=statusDetail(assignment,targetDa,preferred.targetDivision);
+      applySameDivisionProcess(detail,result.row);
 
       if(Array.isArray(result.row)){
         const asisSite=typeof win.mvSiteFromDepot==='function'?win.mvSiteFromDepot(detail.asis_depo):'';
@@ -156,6 +167,20 @@
       const originalBuild=win.mvBuildResult;
       win.mvBuildResult=function(item){
         return enrichResult(originalBuild.apply(this,arguments),item);
+      };
+    }
+
+    // Normalize legacy and new same-division records to PW before any
+    // history counts, export eligibility, or apply eligibility are calculated.
+    if(typeof win.mvGetFilteredHistory==='function'){
+      const originalGetFilteredHistory=win.mvGetFilteredHistory;
+      win.mvGetFilteredHistory=function(){
+        const records=originalGetFilteredHistory.apply(this,arguments)||[];
+        records.forEach(record=>{
+          if(record?.detail?.same_division_cover)
+            applySameDivisionProcess(record.detail,record.row);
+        });
+        return records;
       };
     }
 
@@ -180,6 +205,13 @@
       win.mvShowHistory=function(){
         const result=originalShow.apply(this,arguments);
         paintSameDivisionStatuses();
+        const records=typeof win.mvGetFilteredHistory==='function'?win.mvGetFilteredHistory():[];
+        const pwCount=records.filter(record=>String(record?.detail?.proses||'').toUpperCase()==='PW').length;
+        const summary=win.document.getElementById('mvHistorySummary');
+        if(summary&&pwCount){
+          const pill='<span class="mv-pill mv-PW">PW '+pwCount+'</span>';
+          if(!summary.innerHTML.includes('mv-PW'))summary.innerHTML=summary.innerHTML.replace(/(<span class="mv-pill mv-PR">[\\s\\S]*?<\\/span>)/, '$1 '+pill);
+        }
         return result;
       };
     }
@@ -223,6 +255,6 @@
 
   return Object.freeze({
     normCode,normDivision,normWeek,weekRank,activeRoute,
-    selectSameDivisionAssignment,weekFlags,statusDetail,install
+    selectSameDivisionAssignment,weekFlags,classifyProcess,applySameDivisionProcess,statusDetail,install
   });
 });
