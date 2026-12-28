@@ -157,3 +157,27 @@ test('standalone search installer reads the live CustomerStudio customers table,
   assert.match(standalone,/window\.CDS_V95ProblemProposalSearchV3=function\(query\)/);
   assert.match(standalone,/Database customer aktif CustomerStudio belum siap/);
 });
+
+
+test('Problem Proposal reason choices are initialized independently and used by validation',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  const active=readFileSync(new URL('../v95-integration-mymaps-lazy-open-filters-fix-20261205.js',import.meta.url),'utf8');
+  const options=['Tutup Permanen','Bangkrut','Alih Usaha','Toko Kecewa','Tidak Mau Update KTP','Tidak Potensi','Tidak Potensi Satu Divisi','Toko Kasus','Fiktif','Blacklist','LTT'];
+  for(const value of options)assert.ok(standalone.includes(value),`missing choice: ${value}`);
+  assert.match(standalone,/CDS_V95EnsureProblemReasonOptions/);
+  assert.match(active,/problemReasonOptions\.includes\(reason\)/);
+  assert.match(active,/CDS_V95EnsureProblemReasonOptions/);
+  assert.doesNotMatch(standalone,/V95_FIELD_SURVEY_PROBLEM_OPTIONS/);
+});
+
+test('Problem Proposal recap exposes a button that closes recap then opens the existing proposal tool',()=>{
+  const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const rekap=readFileSync(new URL('../v95-integration-problem-proposal-rekap-20261228.js',import.meta.url),'utf8');
+  assert.match(index,/id="v95ProblemRekapNewProposal">＋ Buat Usulan Baru/);
+  const clickStart=rekap.indexOf("$('v95ProblemRekapNewProposal')?.addEventListener('click'");
+  assert.ok(clickStart>=0);
+  const clickHandler=rekap.slice(clickStart,clickStart+900);
+  assert.match(clickHandler,/data-v95-survey-utility-close/);
+  assert.match(clickHandler,/data-v95-open-tool="v95ProblemProposalTool"/);
+  assert.match(clickHandler,/launcher\.click\(\)/);
+});
