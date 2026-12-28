@@ -15,7 +15,7 @@ function postProgress(pct,message){self.postMessage({type:'progress',pct,message
 async function runImport({baseBuffer,files}){
  const SQL=await initSqlJs({locateFile:file=>'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.16.0/'+file});
  const db=new SQL.Database(new Uint8Array(baseBuffer));
- let imported=0,approvalRemapped=0,approvalUnmatched=0,unmatchedDA=new Set(),fileDetails=[];
+ let imported=0,approvalRemapped=0,approvalUnmatched=0,unmatchedDA=new Set(),fileDetails=[],legacyDuplicateGroupsMerged=0,legacyDuplicateRowsCollapsed=0;
  try{
   const salesMap=new Map();
   const stSales=db.prepare('SELECT da_code,depo,area,team,urut,divisi,nama_da FROM sales');
@@ -70,9 +70,97 @@ async function runImport({baseBuffer,files}){
   try{while(oldRows.step()){const r=oldRows.getAsObject(),key=[r.customer_code,r.depo,r.da_code,r.hp,r.minggu].map(norm).join(String.fromCharCode(31));putOld.run([Number(r.assignment_id),key]);putOld.reset();oldScanned++;if(oldScanned%2000===0){postProgress(72+Math.round(oldScanned/Math.max(1,oldScanned+1)*4),'Worker menyiapkan '+oldScanned.toLocaleString('id-ID')+' kunci Assignment lama');await yieldToWorker();}}db.run('COMMIT');}
   catch(e){try{db.run('ROLLBACK');}catch(_){}throw e;}finally{oldRows.free();putOld.free();}
   db.run('CREATE INDEX idx_v95_old_assignment_snapshot_key ON _v95_old_assignment_keys(snapshot_key)');
-  const duplicateOld=Number(rows(db,'SELECT COUNT(*) n FROM (SELECT 1 FROM _v95_old_assignment_keys GROUP BY snapshot_key HAVING COUNT(*)>1)')[0]?.n||0);
-  if(duplicateOld)throw Error('Data lama memiliki '+duplicateOld.toLocaleString('id-ID')+' kelompok Assignment dengan identitas ganda. Snapshot dibatalkan.');
-  postProgress(77,'Worker menghitung perubahan Customer dan Assignment…');await yieldToWorker();
+  db.run(`CREATE TEMP TABLE _v95_duplicate_assignment_groups AS
+    SELECT snapshot_key,MIN(assignment_id) AS keep_assignment_id,COUNT(*) AS old_row_count
+    FROM _v95_old_assignment_keys
+    GROUP BY snapshot_key HAVING COUNT(*)>1`);
+  const duplicateSummary=rows(db,'SELECT COUNT(*) AS group_count,COALESCE(SUM(old_row_count-1),0) AS rows_to_collapse FROM _v95_duplicate_assignment_groups')[0]||{};
+  legacyDuplicateGroupsMerged=Number(duplicateSummary.group_count||0);
+  legacyDuplicateRowsCollapsed=Number(duplicateSummary.rows_to_collapse||0);
+  if(legacyDuplicateGroupsMerged){
+   // Do not merge assignment rows if another local table has an unhandled
+   // assignment_id reference. The approval table below is explicitly captured
+   // and remapped after the new snapshot has been applied.
+   const userTables=rows(db,`SELECT name FROM sqlite_master
+     WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_v95_%'`);
+   const unhandledReferenceTables=[];
+   for(const table of userTables){
+    const tableName=String(table.name||'');
+    if(tableName==='assignments'||tableName==='pw_area_adjustment_approval')continue;
+    const quoted=tableName.replace(/"/g,'""');
+    if(rows(db,'PRAGMA table_info("'+quoted+'")').some(column=>String(column.name)==='assignment_id'))unhandledReferenceTables.push(tableName);
+   }
+   if(unhandledReferenceTables.length){
+    throw Error('Ditemukan '+legacyDuplicateGroupsMerged.toLocaleString('id-ID')+' kelompok Assignment duplikat ('+legacyDuplicateRowsCollapsed.toLocaleString('id-ID')+' baris ekstra), tetapi tabel berikut juga menyimpan assignment_id dan belum memiliki pemetaan aman: '+unhandledReferenceTables.join(', ')+'. Snapshot dibatalkan; data lama tidak diubah.');
+   }
+   // Two old rows with the same assignment identity can still have separate
+   // approval rows. They cannot both be remapped to one assignment when they
+   // target the same map because the approval table has a unique assignment+map
+   // key. Stop before any deletion so the operator can review those decisions.
+   let approvalCollisionCount=0;
+   let approvalCollisionSamples=[];
+   if(hasApproval){
+    approvalCollisionCount=Number(rows(db,`SELECT COUNT(*) AS n FROM (
+      SELECT g.snapshot_key,ap.map_id
+      FROM _v95_duplicate_assignment_groups g
+      JOIN _v95_old_assignment_keys k ON k.snapshot_key=g.snapshot_key
+      JOIN pw_area_adjustment_approval ap ON ap.assignment_id=k.assignment_id
+      GROUP BY g.snapshot_key,ap.map_id HAVING COUNT(*)>1
+    )`)[0]?.n||0);
+    if(approvalCollisionCount){
+     approvalCollisionSamples=rows(db,`SELECT a.customer_code,a.depo,a.da_code,a.hp,a.minggu,ap.map_id,
+       COUNT(*) AS approval_count,GROUP_CONCAT(ap.id) AS approval_ids
+      FROM _v95_duplicate_assignment_groups g
+      JOIN _v95_old_assignment_keys k ON k.snapshot_key=g.snapshot_key
+      JOIN assignments a ON a.assignment_id=k.assignment_id
+      JOIN pw_area_adjustment_approval ap ON ap.assignment_id=k.assignment_id
+      GROUP BY g.snapshot_key,ap.map_id HAVING COUNT(*)>1 LIMIT 10`);
+     const examples=approvalCollisionSamples.map(row=>
+       String(row.customer_code||'—')+' / '+String(row.depo||'—')+' / '+String(row.da_code||'—')+
+       ' / HP '+String(row.hp||'—')+' / Minggu '+String(row.minggu||'—')+
+       ' / Map '+String(row.map_id)+' / ID ACC '+String(row.approval_ids||'—')
+     ).join('; ');
+     throw Error('Ditemukan '+legacyDuplicateGroupsMerged.toLocaleString('id-ID')+' kelompok Assignment duplikat ('+legacyDuplicateRowsCollapsed.toLocaleString('id-ID')+' baris ekstra), tetapi '+approvalCollisionCount.toLocaleString('id-ID')+' kelompok memiliki lebih dari satu keputusan ACC untuk map yang sama. Keputusan tersebut tidak digabung otomatis. Contoh: '+examples+'. Snapshot dibatalkan; semua Assignment dan keputusan ACC lama tetap utuh.');
+    }
+   }
+   // Keep the smallest existing assignment_id for each business identity.
+   // The TXT is the authoritative snapshot for business fields; the captured
+   // approval rows are remapped to this retained ID after reconciliation.
+   db.run('BEGIN');
+   try{
+    const assignmentColumns=new Set(rows(db,'PRAGMA table_info("assignments")').map(column=>String(column.name)));
+    if(assignmentColumns.has('customer_sort_order')){
+     db.run(`UPDATE assignments SET customer_sort_order=(
+       SELECT MIN(a2.customer_sort_order)
+       FROM _v95_old_assignment_keys k2
+       JOIN assignments a2 ON a2.assignment_id=k2.assignment_id
+       WHERE k2.snapshot_key=(
+        SELECT k.snapshot_key FROM _v95_old_assignment_keys k WHERE k.assignment_id=assignments.assignment_id
+       )
+      ) WHERE assignment_id IN (SELECT keep_assignment_id FROM _v95_duplicate_assignment_groups)`);
+    }
+    db.run(`DELETE FROM assignments WHERE assignment_id IN (
+      SELECT k.assignment_id
+      FROM _v95_old_assignment_keys k
+      JOIN _v95_duplicate_assignment_groups g ON g.snapshot_key=k.snapshot_key
+      WHERE k.assignment_id<>g.keep_assignment_id
+    )`);
+    db.run(`DELETE FROM _v95_old_assignment_keys
+      WHERE EXISTS(
+       SELECT 1 FROM _v95_duplicate_assignment_groups g
+       WHERE g.snapshot_key=_v95_old_assignment_keys.snapshot_key
+        AND _v95_old_assignment_keys.assignment_id<>g.keep_assignment_id
+      )`);
+    db.run('CREATE UNIQUE INDEX idx_v95_old_assignment_snapshot_key_unique ON _v95_old_assignment_keys(snapshot_key)');
+    db.run('COMMIT');
+   }catch(error){try{db.run('ROLLBACK');}catch(_){}throw error;}
+  }else{
+   db.run('CREATE UNIQUE INDEX idx_v95_old_assignment_snapshot_key_unique ON _v95_old_assignment_keys(snapshot_key)');
+  }
+  postProgress(77,legacyDuplicateGroupsMerged
+    ?'Menggabungkan '+legacyDuplicateGroupsMerged.toLocaleString('id-ID')+' kelompok Assignment lama yang duplikat secara aman…'
+    :'Worker menghitung perubahan Customer dan Assignment…');
+  await yieldToWorker();
   const fields=['customer_code','customer_label','da_code','hp','hb','minggu','depo','area','team','divisi','nama_da','urut','status_customer','alamat','kecamatan','kelurahan','lk','tipe_rute','nuk','gps','gps_lat','gps_lon'];
   const customerFields=['customer_label','status_customer','no_identitas','alamat','kecamatan','kelurahan','gps','gps_lat','gps_lon'];
   const assignmentChanged='('+fields.map(k=>'a."'+k+'" IS NOT s."'+k+'"').join(' OR ')+')';
@@ -117,11 +205,11 @@ async function runImport({baseBuffer,files}){
   if(finalCustomerCount!==expectedCustomers||finalAssignmentCount!==expectedAssignments){
    throw Error('Verifikasi snapshot gagal: Customer '+finalCustomerCount.toLocaleString('id-ID')+'/'+expectedCustomers.toLocaleString('id-ID')+', Assignment '+finalAssignmentCount.toLocaleString('id-ID')+'/'+expectedAssignments.toLocaleString('id-ID')+'. Snapshot lama tetap dipertahankan.');
   }
-  db.exec('DROP TABLE _v95_import_assignments; DROP TABLE _v95_import_customers;');
+  db.exec('DROP TABLE _v95_duplicate_assignment_groups; DROP TABLE _v95_old_assignment_keys; DROP TABLE _v95_import_assignments; DROP TABLE _v95_import_customers;');
   const queue=Number(rows(db,'SELECT COUNT(*) n FROM _v95_change_queue')[0]?.n||0);
   if(queue)db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('sync_hold_after_snapshot_import','1')");
   const out=db.export(),buffer=out.buffer.slice(out.byteOffset,out.byteOffset+out.byteLength);
-  self.postMessage({type:'done',buffer,stats:{imported,files:fileDetails,sourceLineTotal:fileDetails.reduce((n,x)=>n+x.sourceLines,0),dataRowTotal:fileDetails.reduce((n,x)=>n+x.dataRows,0),assignmentNew:stats.assignmentNew,assignmentRemoved:stats.assignmentRemoved,assignmentUpdated:stats.assignmentUpdated,customerNew:stats.customerNew,customerRemoved:stats.customerRemoved,customerUpdated:stats.customerUpdated,approvalRemapped,approvalUnmatched,unmatchedDA:[...unmatchedDA],queued:queue,finalCustomerCount,finalAssignmentCount,expectedCustomers,expectedAssignments}},[buffer]);
+  self.postMessage({type:'done',buffer,stats:{imported,files:fileDetails,sourceLineTotal:fileDetails.reduce((n,x)=>n+x.sourceLines,0),dataRowTotal:fileDetails.reduce((n,x)=>n+x.dataRows,0),assignmentNew:stats.assignmentNew,assignmentRemoved:stats.assignmentRemoved,assignmentUpdated:stats.assignmentUpdated,customerNew:stats.customerNew,customerRemoved:stats.customerRemoved,customerUpdated:stats.customerUpdated,approvalRemapped,approvalUnmatched,legacyDuplicateGroupsMerged,legacyDuplicateRowsCollapsed,unmatchedDA:[...unmatchedDA],queued:queue,finalCustomerCount,finalAssignmentCount,expectedCustomers,expectedAssignments}},[buffer]);
  }finally{db.close();}
 }
 self.onmessage=async event=>{if(event.data?.type!=='import')return;try{await runImport(event.data);}catch(e){self.postMessage({type:'error',message:e?.message||String(e)});}};
