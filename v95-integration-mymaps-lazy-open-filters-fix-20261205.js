@@ -5156,6 +5156,7 @@ init();
         '#v95ProblemExistingHistory .v95-problem-history-photo{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:7px}',
         '#v95ProblemExistingHistory .v95-problem-history-photo button{font-size:11px;padding:6px 9px}',
         '#v95ProblemExistingHistory .v95-problem-history-photo img{display:block;max-width:180px;max-height:150px;object-fit:contain;border:1px solid #dbeafe;border-radius:7px;background:#fff}',
+        '#v95ProblemExistingHistory .v95-problem-history-photo img[hidden]{display:none}',
         '#v95ProblemExistingHistory .v95-problem-history-photo-status{font-size:11px;color:#475569}',
         '@media(max-width:600px){#v95ProblemExistingHistory .v95-problem-history-item{grid-template-columns:1fr}}'
       ].join('');
