@@ -73,9 +73,9 @@ test('versioned helper is loaded before the updated active Survey module and pre
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
   const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
-  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-duplicate-scope-1';
+  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-pk-sequence-1';
   assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
-  assert.match(sw,/customerstudio-v95-shell-v54/);
+  assert.match(sw,/customerstudio-v95-shell-v55/);
   assert.ok(sw.includes("'./"+helperTag+"'"));
   assert.ok(sw.includes("'./"+activeTag+"'"));
 });
@@ -109,11 +109,11 @@ test('V3 bootstrap always replaces stale handlers and listens for input, keyup a
 test('updated V3 script loads after the active Problem Proposal module and is precached',()=>{
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
-  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-duplicate-scope-1';
+  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-pk-sequence-1';
   const bootstrap='v95-problem-proposal-search-listener-v3.js?v=20261228-v3-listener-1';
   assert.ok(index.indexOf(active)>=0);
   assert.ok(index.indexOf(bootstrap)>index.indexOf(active));
-  assert.match(sw,/customerstudio-v95-shell-v54/);
+  assert.match(sw,/customerstudio-v95-shell-v55/);
   assert.ok(sw.includes("'./"+active+"'"));
   assert.ok(sw.includes("'./"+bootstrap+"'"));
 });
@@ -143,11 +143,11 @@ test('standalone Problem Proposal installer loads after the large integration bu
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
   const active=index.indexOf('v95-integration-mymaps-lazy-open-filters-fix-20261205.js');
-  const standalone=index.indexOf('v95-problem-proposal-tool-standalone-v4.js?v=20261228-duplicate-scope-1');
+  const standalone=index.indexOf('v95-problem-proposal-tool-standalone-v4.js?v=20261228-pk-sequence-1');
   const listener=index.indexOf('v95-problem-proposal-search-listener-v3.js');
   assert.ok(active>=0&&standalone>active&&listener>standalone);
-  assert.match(sw,/customerstudio-v95-shell-v54/);
-  assert.ok(sw.includes("'./v95-problem-proposal-tool-standalone-v4.js?v=20261228-duplicate-scope-1'"));
+  assert.match(sw,/customerstudio-v95-shell-v55/);
+  assert.ok(sw.includes("'./v95-problem-proposal-tool-standalone-v4.js?v=20261228-pk-sequence-1'"));
 });
 
 test('standalone search installer reads the live CustomerStudio customers table, with cloud history as a supplement',()=>{
@@ -195,7 +195,7 @@ test('recap New Proposal button uses the direct tool opener after synchronously 
   const openIndex=handler.indexOf("open('v95ProblemProposalTool')");
   assert.ok(closeIndex>=0&&openIndex>closeIndex,'recap must close before the proposal tool opens');
   assert.doesNotMatch(handler,/setTimeout\(/);
-  assert.match(index,/v95-integration-mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-duplicate-scope-1/);
+  assert.match(index,/v95-integration-mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-pk-sequence-1/);
 });
 
 test('direct proposal tool opener targets the existing modal and updates launcher state',()=>{
@@ -268,11 +268,44 @@ test('unique insert conflict refreshes customer history and reports the actual c
   const start=standalone.indexOf('async function submitProposal()');
   const end=standalone.indexOf('function bind()',start);
   const submit=standalone.slice(start,end);
-  const conflict=submit.indexOf('if(/duplicate|unique|23505/i.test(result.error.message||\'\'))');
+  const conflict=submit.indexOf('let conflictHistory=[]');
   assert.ok(conflict>=0);
   const block=submit.slice(conflict,conflict+2200);
   assert.match(block,/fetchProposalHistory\(code\)/);
   assert.match(block,/historyRules\.findDuplicate\(conflictHistory,proposedDaCode\)/);
   assert.match(block,/Riwayat sudah diperbarui; pilih DA berbeda/);
   assert.match(block,/result\.error\.constraint/);
+});
+
+
+test('primary-key conflicts are not misreported as customer+DA duplicates',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  const start=standalone.indexOf('async function submitProposal()');
+  const end=standalone.indexOf('function bind()',start);
+  const submit=standalone.slice(start,end);
+  assert.match(submit,/customer_problem_proposals_pkey/);
+  assert.match(submit,/Benturan PRIMARY KEY/);
+  assert.match(submit,/bukan bukti bahwa customer/);
+  assert.match(submit,/repair_customer_problem_proposals_primary_key_sequence\.sql/);
+  assert.match(submit,/result\.error\.details/);
+});
+
+test('primary-key repair SQL locks the table and only resets an attached integer PK sequence',()=>{
+  const sql=readFileSync(new URL('../sql/repair_customer_problem_proposals_primary_key_sequence.sql',import.meta.url),'utf8');
+  assert.match(sql,/LOCK TABLE public\.customer_problem_proposals IN SHARE ROW EXCLUSIVE MODE/);
+  assert.ok(sql.includes("c.contype = 'p'"));
+  assert.ok(sql.includes('cardinality(v_pk_columns), 0) <> 1'));
+  assert.match(sql,/pg_get_serial_sequence/);
+  assert.ok(sql.includes("IF v_pk_type NOT IN ('smallint', 'integer', 'bigint')"));
+  assert.match(sql,/setval\(/);
+  assert.match(sql,/RAISE EXCEPTION/);
+});
+
+
+
+test('primary-key conflict is described separately from customer+DA duplication',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  assert.match(standalone,/customer_problem_proposals_pkey/);
+  assert.match(standalone,/Benturan PRIMARY KEY/);
+  assert.match(standalone,/bukan bukti bahwa customer/);
 });

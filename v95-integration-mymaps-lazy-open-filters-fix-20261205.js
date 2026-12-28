@@ -5456,7 +5456,12 @@ init();
       };
       const result=await v95Client.from('customer_problem_proposals').insert(payload);
       if(result.error){
-        if(/duplicate|unique|23505/i.test(result.error.message||'')){
+        if(/duplicate|unique|23505/i.test([result.error.message,result.error.details,result.error.hint,result.error.constraint].filter(Boolean).join(' '))){
+          const databaseErrorText=[result.error.message,result.error.details,result.error.hint,result.error.constraint].filter(Boolean).join(' | ');
+          if(/customer_problem_proposals_pkey/i.test(databaseErrorText)){
+            const primaryKeyColumn=(databaseErrorText.match(/Key \(([^)]+)\)=/i)||[])[1]||'tidak disebutkan oleh database';
+            throw new Error('Benturan PRIMARY KEY pada tabel customer_problem_proposals (kolom: '+primaryKeyColumn+'). Ini bukan bukti bahwa customer '+code+' dan DA '+proposedDaCode+' pernah diinput. Kemungkinan sequence/auto-number primary key tidak sinkron setelah impor atau pemindahan database. Jalankan skrip sql/repair_customer_problem_proposals_primary_key_sequence.sql di SQL Editor database PostgreSQL, lalu coba kirim ulang. Detail database: '+databaseErrorText);
+          }
           let conflictHistory=[];
           let historyReadError='';
           try{conflictHistory=await fetchProposalHistory(code);}
@@ -5470,7 +5475,7 @@ init();
             }
           }
           const constraint=result.error.constraint||result.error.code||'aturan unik database';
-          throw new Error('Database menolak usulan karena benturan '+constraint+', tetapi riwayat yang dapat dibaca tidak menemukan pasangan customer '+code+' dan DA '+proposedDaCode+'.'+(historyReadError?' Riwayat gagal dibaca: '+historyReadError+'.':' Periksa kemungkinan record lama berada di luar akses akun atau format kode yang berbeda.')+' Detail: '+(result.error.message||'unique conflict'));
+          throw new Error('Database menolak usulan karena benturan '+constraint+', tetapi riwayat yang dapat dibaca tidak menemukan pasangan customer '+code+' dan DA '+proposedDaCode+'.'+(historyReadError?' Riwayat gagal dibaca: '+historyReadError+'.':' Periksa kemungkinan record lama berada di luar akses akun atau format kode yang berbeda.')+' Detail: '+databaseErrorText);
         }
         throw new Error(result.error.message||'Gagal menyimpan data usulan.');
       }
