@@ -110,7 +110,9 @@ jobs:
 
       - name: Test Survey Problem Proposal history and DA duplicate guard
         run: node --test tests/test_problem_proposal_history_rules.test.mjs
-          node --check v95-integration-problem-proposal-rekap-20261228.js
+
+      - name: Check Problem Proposal rekap bootstrap syntax
+        run: node --check v95-integration-problem-proposal-rekap-20261228.js
 
       - name: Test Survey Problem Proposal rekap auto-load safeguards
         run: node --test tests/test_survey_problem_rekap_autoload.test.mjs
