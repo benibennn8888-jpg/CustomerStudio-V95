@@ -8,11 +8,15 @@ const launcher=readFileSync(new URL('../v95-integration-survey-utility-button-fi
 const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const serviceWorker=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
 
-test('rekap loader uses the verified active tenant owner and keeps read-only query semantics',()=>{
-  assert.match(active,/const tenantOwner=String\(v95DataOwnerId\(\)\|\|''\)\.trim\(\)/);
-  assert.match(active,/\.eq\('owner_id',tenantOwner\)/);
-  assert.match(active,/from\('customer_problem_proposals'\)\.select/);
-  assert.doesNotMatch(active,/customer_problem_proposals'\)\.(delete|update|insert)/);
+test('rekap loader uses the verified active tenant owner and a read-only query',()=>{
+  const loadStart=active.indexOf('async function load(){');
+  const loadEnd=active.indexOf('function openEditor(',loadStart);
+  assert.ok(loadStart>=0&&loadEnd>loadStart,'problem rekap loader must exist');
+  const load=active.slice(loadStart,loadEnd);
+  assert.match(load,/const tenantOwner=String\(v95DataOwnerId\(\)\|\|''\)\.trim\(\)/);
+  assert.match(load,/from\('customer_problem_proposals'\)/);
+  assert.match(load,/\.eq\('owner_id',tenantOwner\)/);
+  assert.doesNotMatch(load,/\.delete\(|\.update\(|\.insert\(/);
 });
 
 test('opening the Problem Proposal rekap panel automatically triggers a re-load',()=>{
