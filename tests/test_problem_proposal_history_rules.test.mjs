@@ -286,7 +286,7 @@ test('primary-key conflicts are not misreported as customer+DA duplicates',()=>{
   assert.match(submit,/customer_problem_proposals_pkey/);
   assert.match(submit,/Benturan PRIMARY KEY/);
   assert.match(submit,/bukan bukti bahwa customer/);
-  assert.match(submit,/repair_customer_problem_proposals_primary_key_sequence\.sql/);
+  assert.match(submit,/diagnose_customer_problem_proposals_primary_key\.sql/);
   assert.match(submit,/result\.error\.details/);
 });
 
