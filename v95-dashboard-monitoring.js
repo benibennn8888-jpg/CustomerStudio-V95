@@ -38,7 +38,9 @@ function addStyles(){
 }
 function mount(){
  const page=document.getElementById('dashboard'),metrics=document.getElementById('metrics');
- if(!page||!metrics||document.getElementById('v95Monitoring'))return;
+ if(!page||!metrics)return;
+ bindQueueRefreshEvents();
+ if(document.getElementById('v95Monitoring')){if(dashboardIsActive())startQueueRefresh();return;}
  const access=window.v95GetAccessContext?.();
  if(String(access?.access?.role||access?.profile?.role||'').toUpperCase()!=='OWNER')return;
  addStyles();
@@ -50,13 +52,13 @@ function mount(){
    <div class="vm-card"><div class="vm-label">Hyperdrive usage hari ini</div><div class="vm-value" id="vmHyperdrive">Belum tersedia</div><div class="vm-note" id="vmHyperdriveNote">Menunggu konfigurasi Cloudflare Analytics API.</div><div class="vm-meter"><div class="vm-meter-fill" id="vmHyperdriveBar"></div></div><div class="vm-hyperdrive-detail" id="vmHyperdriveMetrics">Query, cache, latency, dan connection pool akan tampil setelah Analytics API tersambung.</div></div>
    <div class="vm-card"><div class="vm-label">Memori JavaScript</div><div class="vm-value" id="vmMemory">—</div><div class="vm-note" id="vmMemoryNote">Tidak semua browser menyediakan pengukuran heap.</div></div>
    <div class="vm-card"><div class="vm-label">Penyimpanan browser</div><div class="vm-value" id="vmStorage">—</div><div class="vm-note" id="vmStorageNote">Estimasi seluruh origin, bukan hanya database.</div></div>
-   <div class="vm-card"><div class="vm-label">Antrean sinkronisasi</div><div class="vm-value" id="vmQueue">—</div><div class="vm-note" id="vmQueueNote">Perubahan lokal yang belum terkirim.</div></div>
+   <div class="vm-card"><div class="vm-label">Antrean sinkronisasi</div><div class="vm-value" id="vmQueue">—</div><div class="vm-note" id="vmQueueNote">Perubahan lokal yang belum terkirim.</div><div class="vm-note" id="vmQueueProgress" aria-live="polite">Progres sinkronisasi belum dibaca.</div><div class="vm-meter"><div class="vm-meter-fill" id="vmQueueProgressBar"></div></div></div>
    <div class="vm-card"><div class="vm-label">Database lokal SQLite</div><div class="vm-value" id="vmLocalDb">—</div><div class="vm-note" id="vmMode">Status mode belum tersedia.</div></div>
    <div class="vm-card"><div class="vm-label">Status TiDB / Worker</div><div class="vm-value" id="vmConnection">—</div><div class="vm-note" id="vmConnectionNote">Belum diperiksa.</div></div>
    <div class="vm-card"><div class="vm-label">Peringatan kapasitas</div><div class="vm-value" id="vmAlert">—</div><div class="vm-note">Peringatan 70%, 85%, dan 95% jika batas kapasitas tersedia.</div></div>
   </div>
   <div class="vm-card" style="margin-bottom:10px"><div class="vm-head"><b>Rincian tabel TiDB</b><span class="vm-muted" id="vmTableNote">Statistik ukuran bersifat perkiraan</span></div><div class="vm-tablewrap" id="vmTables"><div class="vm-muted">Klik Refresh monitoring untuk mengambil statistik.</div></div></div>
-  <div class="vm-card" style="margin-bottom:10px"><div class="vm-head"><b>Daftar antrean lokal</b><span class="vm-muted">Maksimal 30 kelompok teratas</span></div><div class="vm-tablewrap" id="vmQueueList"><div class="vm-muted">Antrean belum dibaca.</div></div></div>
+  <div class="vm-card" style="margin-bottom:10px"><div class="vm-head"><b>Daftar antrean lokal</b><span class="vm-muted" id="vmQueueUpdated">Belum diperbarui</span><span class="vm-muted">Maksimal 30 kelompok teratas</span></div><div class="vm-tablewrap" id="vmQueueList"><div class="vm-muted">Antrean belum dibaca.</div></div></div>
   <div class="vm-muted" id="vmFootnote">Catatan: Hyperdrive Analytics adalah metrik observabilitas/adaptive sampling, bukan angka billing persis. Patokan 100.000 query/hari hanya untuk Workers Free; reset 00.00 UTC (07.00 WIB). Monitoring tidak mengunduh isi customer.</div>
  `;
  metrics.insertAdjacentElement('afterend',panel);
@@ -66,18 +68,82 @@ function mount(){
   window.v95RunManualSync();
  });
  renderLocal();
+ if(dashboardIsActive())startQueueRefresh();
+}
+function renderQueueLocal(local){
+ local=local||window.v95GetLocalQueueSnapshot?.()||window.v95GetLocalMonitoringSnapshot?.()||{};
+ const queue=document.getElementById('vmQueue');
+ if(queue)queue.textContent=fmt(local.queue_total);
+ const queueNote=document.getElementById('vmQueueNote');
+ if(queueNote)queueNote.textContent=fmt(local.queue_upserts)+' perubahan tambah/ubah · '+fmt(local.queue_deletes)+' penghapusan';
+ const progress=local.sync_progress||{};
+ const progressEl=document.getElementById('vmQueueProgress');
+ const progressBar=document.getElementById('vmQueueProgressBar');
+ const processed=Math.max(0,Number(progress.processed||0));
+ const total=Math.max(0,Number(progress.total||0));
+ const pending=Math.max(0,Number(local.queue_total||0));
+ let progressText='Tidak ada proses sinkronisasi yang sedang berjalan.';
+ let progressPercent=0;
+ if(progress.active&&total>0){
+  progressPercent=Math.min(100,processed/total*100);
+  const left=Math.max(0,total-processed);
+  progressText='Sedang diproses · '+fmt(processed)+' / '+fmt(total)+' revisi · '+fmt(left)+' revisi pada batch ini belum dikonfirmasi · tabel '+(progress.table_name||'menyiapkan batch')+'. Antrean lokal saat ini '+fmt(pending)+'.';
+ }else if(progress.status==='error'){
+  progressText='Sinkronisasi terhenti setelah '+fmt(processed)+' / '+fmt(total)+' revisi. '+(progress.error||'Perubahan yang belum berhasil tetap berada di antrean.')+' Antrean lokal: '+fmt(pending)+'.';
+  progressPercent=total?Math.min(100,processed/total*100):0;
+ }else if(progress.status==='complete'){
+  progressText='Batch selesai · '+fmt(processed)+' revisi berhasil dikonfirmasi. '+(pending?fmt(pending)+' perubahan baru/tersisa masih berada di antrean.':'Antrean lokal kosong.');
+  progressPercent=100;
+ }else if(progress.status==='waiting'||pending>0){
+  progressText='Menunggu sinkronisasi · '+fmt(pending)+' perubahan masih tersimpan di antrean lokal. Antrean tidak dihapus oleh panel monitoring.';
+ }else if(progress.status==='idle'){
+  progressText=pending?'Antrean siap diproses · '+fmt(pending)+' perubahan menunggu.':'Tidak ada perubahan yang menunggu sinkronisasi.';
+  progressPercent=pending?0:100;
+ }
+ if(progressEl)progressEl.textContent=progressText;
+ if(progressBar){
+  progressBar.style.width=progressPercent+'%';
+  progressBar.style.background=progress.status==='error'?'#dc2626':progress.active?'#0d9488':'#3b82f6';
+ }
+ const queueList=document.getElementById('vmQueueList');
+ if(queueList)queueList.innerHTML=local.queue_by_table?.length?'<table><thead><tr><th>Tabel lokal</th><th>Operasi</th><th>Antrean</th></tr></thead><tbody>'+local.queue_by_table.map(row=>'<tr><td>'+esc(row.table_name)+'</td><td>'+(row.operation==='D'?'Hapus':'Tambah/Ubah')+'</td><td>'+fmt(row.total)+'</td></tr>').join('')+'</tbody></table>':'<div class="vm-muted">'+(local.ready?'Tidak ada antrean lokal.':'Database lokal belum siap.')+'</div>';
+ const updated=document.getElementById('vmQueueUpdated');
+ if(updated)updated.textContent='Antrean dibaca '+new Date().toLocaleTimeString('id-ID');
+}
+function dashboardIsActive(){
+ return !!document.getElementById('dashboard')?.classList.contains('active');
+}
+let queueRefreshTimer=null;
+function stopQueueRefresh(){
+ if(queueRefreshTimer!==null){clearInterval(queueRefreshTimer);queueRefreshTimer=null;}
+}
+function startQueueRefresh(){
+ if(queueRefreshTimer!==null||!dashboardIsActive()||document.hidden)return;
+ renderQueueLocal();
+ queueRefreshTimer=setInterval(()=>{
+  if(!document.getElementById('v95Monitoring')||!dashboardIsActive()||document.hidden){stopQueueRefresh();return;}
+  renderQueueLocal();
+ },1000);
+}
+function bindQueueRefreshEvents(){
+ if(window.__v95DashboardQueueRefreshBound)return;
+ window.__v95DashboardQueueRefreshBound=true;
+ window.addEventListener('v95:sync-progress',()=>{
+  if(dashboardIsActive())renderQueueLocal();
+ });
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)stopQueueRefresh();
+  else if(dashboardIsActive())startQueueRefresh();
+ });
 }
 function renderLocal(){
  const local=window.v95GetLocalMonitoringSnapshot?.()||{};
+ renderQueueLocal(local);
  const heap=performance?.memory;
  const memory=document.getElementById('vmMemory');
  if(memory)memory.textContent=heap?bytes(heap.usedJSHeapSize)+' / '+bytes(heap.jsHeapSizeLimit):'Tidak tersedia';
  const note=document.getElementById('vmMemoryNote');
  if(note)note.textContent=heap?'Heap JavaScript terpakai / batas heap browser.':'Browser ini tidak menyediakan performance.memory.';
- if(document.getElementById('vmQueue'))document.getElementById('vmQueue').textContent=fmt(local.queue_total);
- if(document.getElementById('vmQueueNote'))document.getElementById('vmQueueNote').textContent=fmt(local.queue_upserts)+' perubahan tambah/ubah · '+fmt(local.queue_deletes)+' penghapusan';
- const queueList=document.getElementById('vmQueueList');
- if(queueList)queueList.innerHTML=local.queue_by_table?.length?'<table><thead><tr><th>Tabel lokal</th><th>Operasi</th><th>Antrean</th></tr></thead><tbody>'+local.queue_by_table.map(row=>'<tr><td>'+esc(row.table_name)+'</td><td>'+(row.operation==='D'?'Hapus':'Tambah/Ubah')+'</td><td>'+fmt(row.total)+'</td></tr>').join('')+'</tbody></table>':'<div class="vm-muted">Tidak ada antrean lokal atau database belum siap.</div>';
  if(document.getElementById('vmLocalDb'))document.getElementById('vmLocalDb').textContent=bytes(local.local_db_bytes);
  if(document.getElementById('vmMode'))document.getElementById('vmMode').textContent='Mode '+(local.mode||'belum siap')+' · '+(local.ready?'SQLite siap':'database lokal belum siap');
  if(document.getElementById('vmHyperdrive'))document.getElementById('vmHyperdrive').textContent='Belum diperbarui';
@@ -153,7 +219,12 @@ function install(){
  mount();
  const original=window.setPage;
  if(typeof original==='function'&&!original.__v95MonitoringWrapped){
-  const wrapped=function(page,...args){const result=original.apply(this,[page,...args]);if(page==='dashboard'){mount();renderLocal();}return result;};
+  const wrapped=function(page,...args){
+   const result=original.apply(this,[page,...args]);
+   if(page==='dashboard'){mount();renderLocal();startQueueRefresh();}
+   else stopQueueRefresh();
+   return result;
+  };
   wrapped.__v95MonitoringWrapped=true;window.setPage=wrapped;
  }
  // The script loads before authentication finishes. Retry when the auth wall,
