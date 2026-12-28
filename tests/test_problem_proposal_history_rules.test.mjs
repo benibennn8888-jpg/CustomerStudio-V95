@@ -195,7 +195,7 @@ test('recap New Proposal button uses the direct tool opener after synchronously 
   const openIndex=handler.indexOf("open('v95ProblemProposalTool')");
   assert.ok(closeIndex>=0&&openIndex>closeIndex,'recap must close before the proposal tool opens');
   assert.doesNotMatch(handler,/setTimeout\(/);
-  assert.match(index,/v95-integration-mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-duplicate-scope-1/);
+  assert.match(index,/v95-integration-mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-pk-sequence-1/);
 });
 
 test('direct proposal tool opener targets the existing modal and updates launcher state',()=>{
@@ -268,7 +268,7 @@ test('unique insert conflict refreshes customer history and reports the actual c
   const start=standalone.indexOf('async function submitProposal()');
   const end=standalone.indexOf('function bind()',start);
   const submit=standalone.slice(start,end);
-  const conflict=submit.indexOf('if(/duplicate|unique|23505/i.test(result.error.message||\'\'))');
+  const conflict=submit.indexOf('let conflictHistory=[]');
   assert.ok(conflict>=0);
   const block=submit.slice(conflict,conflict+2200);
   assert.match(block,/fetchProposalHistory\(code\)/);
@@ -294,7 +294,7 @@ test('primary-key repair SQL locks the table and only resets an attached integer
   const sql=readFileSync(new URL('../sql/repair_customer_problem_proposals_primary_key_sequence.sql',import.meta.url),'utf8');
   assert.match(sql,/LOCK TABLE public\.customer_problem_proposals IN SHARE ROW EXCLUSIVE MODE/);
   assert.ok(sql.includes("c.contype = 'p'"));
-  assert.ok(sql.includes('cardinality(v_pk_columns) <> 1'));
+  assert.ok(sql.includes('cardinality(v_pk_columns), 0) <> 1'));
   assert.match(sql,/pg_get_serial_sequence/);
   assert.ok(sql.includes("IF v_pk_type NOT IN ('smallint', 'integer', 'bigint')"));
   assert.match(sql,/setval\(/);
