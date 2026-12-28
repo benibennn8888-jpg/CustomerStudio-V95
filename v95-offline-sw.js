@@ -1,5 +1,5 @@
 /* CustomerStudio V95 app-shell cache for browsers that have previously opened the app. */
-const V95_CACHE = 'customerstudio-v95-shell-v50';
+const V95_CACHE = 'customerstudio-v95-shell-v51';
 const V95_APP_FILES = [
   './','./index.html','./v95-config.js','./v95-integration.js?v=20261223-survey-export-photo-collection-fix-1','./v95-customer-import-worker.js?v=20261217-worker-2',
   './v95-integration-photo-exif-samsung-a35-20261222.js?v=20261223-legacy-exif-boundary-recovery-3',
