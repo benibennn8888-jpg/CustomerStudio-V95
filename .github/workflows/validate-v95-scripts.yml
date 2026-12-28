@@ -67,6 +67,12 @@ jobs:
       - name: Test same-division PW process classification
         run: node --test tests/test_moveroute_same_division_pw.test.mjs
 
+      - name: Check PW export and archive syntax
+        run: node --check v95-integration-moveroute-pw-archive-20261228.js
+
+      - name: Test PW export and archive logic
+        run: node --test tests/test_moveroute_pw_archive.test.mjs
+
       - name: Check Route Planner scripts syntax
         run: |
           node --check v95-route-planner-nuk-week.js
