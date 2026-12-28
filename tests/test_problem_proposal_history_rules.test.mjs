@@ -325,5 +325,5 @@ test('primary-key diagnostic SQL only inspects schema, indexes and sequence meta
   assert.match(sql,/pg_get_constraintdef/);
   assert.match(sql,/pg_get_serial_sequence/);
   assert.match(sql,/pg_sequences/);
-  assert.doesNotMatch(sql,/\\b(?:INSERT|UPDATE|DELETE|ALTER|DROP|TRUNCATE|setval)\\b/i);
+  assert.doesNotMatch(sql,/\b(?:INSERT|UPDATE|DELETE|ALTER|DROP|TRUNCATE|setval)\b/i);
 });
