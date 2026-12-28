@@ -75,7 +75,7 @@ test('versioned helper is loaded before the updated active Survey module and pre
   const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
   const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-installer-v3-guard-1';
   assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
-  assert.match(sw,/customerstudio-v95-shell-v50/);
+  assert.match(sw,/customerstudio-v95-shell-v51/);
   assert.ok(sw.includes("'./"+helperTag+"'"));
   assert.ok(sw.includes("'./"+activeTag+"'"));
 });
@@ -113,7 +113,7 @@ test('updated V3 script loads after the active Problem Proposal module and is pr
   const bootstrap='v95-problem-proposal-search-listener-v3.js?v=20261228-v3-listener-1';
   assert.ok(index.indexOf(active)>=0);
   assert.ok(index.indexOf(bootstrap)>index.indexOf(active));
-  assert.match(sw,/customerstudio-v95-shell-v50/);
+  assert.match(sw,/customerstudio-v95-shell-v51/);
   assert.ok(sw.includes("'./"+active+"'"));
   assert.ok(sw.includes("'./"+bootstrap+"'"));
 });
@@ -143,11 +143,11 @@ test('standalone Problem Proposal installer loads after the large integration bu
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
   const active=index.indexOf('v95-integration-mymaps-lazy-open-filters-fix-20261205.js');
-  const standalone=index.indexOf('v95-problem-proposal-tool-standalone-v4.js?v=20261228-standalone-installer-1');
+  const standalone=index.indexOf('v95-problem-proposal-tool-standalone-v4.js?v=20261228-reason-options-1');
   const listener=index.indexOf('v95-problem-proposal-search-listener-v3.js');
   assert.ok(active>=0&&standalone>active&&listener>standalone);
-  assert.match(sw,/customerstudio-v95-shell-v50/);
-  assert.ok(sw.includes("'./v95-problem-proposal-tool-standalone-v4.js?v=20261228-standalone-installer-1'"));
+  assert.match(sw,/customerstudio-v95-shell-v51/);
+  assert.ok(sw.includes("'./v95-problem-proposal-tool-standalone-v4.js?v=20261228-reason-options-1'"));
 });
 
 test('standalone search installer reads the live CustomerStudio customers table, with cloud history as a supplement',()=>{
@@ -156,4 +156,28 @@ test('standalone search installer reads the live CustomerStudio customers table,
   assert.match(standalone,/fetchProposalHistory\(q\)/);
   assert.match(standalone,/window\.CDS_V95ProblemProposalSearchV3=function\(query\)/);
   assert.match(standalone,/Database customer aktif CustomerStudio belum siap/);
+});
+
+
+test('Problem Proposal reason choices are initialized independently and used by validation',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  const active=readFileSync(new URL('../v95-integration-mymaps-lazy-open-filters-fix-20261205.js',import.meta.url),'utf8');
+  const options=['Tutup Permanen','Bangkrut','Alih Usaha','Toko Kecewa','Tidak Mau Update KTP','Tidak Potensi','Tidak Potensi Satu Divisi','Toko Kasus','Fiktif','Blacklist','LTT'];
+  for(const value of options)assert.ok(standalone.includes(value),`missing choice: ${value}`);
+  assert.match(standalone,/CDS_V95EnsureProblemReasonOptions/);
+  assert.match(active,/problemReasonOptions\.includes\(reason\)/);
+  assert.match(active,/CDS_V95EnsureProblemReasonOptions/);
+  assert.doesNotMatch(standalone,/V95_FIELD_SURVEY_PROBLEM_OPTIONS/);
+});
+
+test('Problem Proposal recap exposes a button that closes recap then opens the existing proposal tool',()=>{
+  const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const rekap=readFileSync(new URL('../v95-integration-problem-proposal-rekap-20261228.js',import.meta.url),'utf8');
+  assert.match(index,/id="v95ProblemRekapNewProposal">＋ Buat Usulan Baru/);
+  const clickStart=rekap.indexOf("$('v95ProblemRekapNewProposal')?.addEventListener('click'");
+  assert.ok(clickStart>=0);
+  const clickHandler=rekap.slice(clickStart,clickStart+900);
+  assert.match(clickHandler,/data-v95-survey-utility-close/);
+  assert.match(clickHandler,/data-v95-open-tool="v95ProblemProposalTool"/);
+  assert.match(clickHandler,/launcher\.click\(\)/);
 });

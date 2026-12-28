@@ -1,3 +1,27 @@
+/* Problem Proposal reason options are owned by this tool, not borrowed from the Survey module scope. */
+(function(root){
+  'use strict';
+  const fallback=["Tutup Permanen","Bangkrut","Alih Usaha","Toko Kecewa","Tidak Mau Update KTP","Tidak Potensi","Tidak Potensi Satu Divisi","Toko Kasus","Fiktif","Blacklist","LTT"];
+  const choices=Array.isArray(root.CDS_V95_PROBLEM_REASON_OPTIONS)&&root.CDS_V95_PROBLEM_REASON_OPTIONS.length
+    ?root.CDS_V95_PROBLEM_REASON_OPTIONS.slice()
+    :fallback;
+  root.CDS_V95_PROBLEM_REASON_OPTIONS=choices;
+  root.CDS_V95EnsureProblemReasonOptions=function(){
+    const select=document.getElementById('v95ProblemReason');
+    if(!select)return false;
+    const existing=new Set(Array.from(select.options||[]).map(option=>String(option.value||'')));
+    choices.forEach(value=>{
+      if(existing.has(value))return;
+      const option=document.createElement('option');
+      option.value=value;option.textContent=value;select.appendChild(option);
+    });
+    select.disabled=false;
+    return choices.length>0;
+  };
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',root.CDS_V95EnsureProblemReasonOptions,{once:true});
+  else root.CDS_V95EnsureProblemReasonOptions();
+})(window);
+
 /* CustomerStudio V95 — independent fallback installer for Tool Usulan Toko Bermasalah.
    Loaded after the core CustomerStudio database runtime and before the V3 input listener.
    The matching installer embedded in the optional integration bundle remains guarded;
@@ -16,6 +40,7 @@
      typeof window.CDS_V95ProblemProposalSearchV3==='function' &&
      typeof window.CDS_V95ProblemProposalSelectV3==='function')return;
   window.__v95ProblemProposalToolInstalledV3=true;
+  const problemReasonOptions=Array.isArray(window.CDS_V95_PROBLEM_REASON_OPTIONS)?window.CDS_V95_PROBLEM_REASON_OPTIONS:["Tutup Permanen","Bangkrut","Alih Usaha","Toko Kecewa","Tidak Mau Update KTP","Tidak Potensi","Tidak Potensi Satu Divisi","Toko Kasus","Fiktif","Blacklist","LTT"];
   let selected=null,selectedFile=null,searchTimer=null,previewUrl='',searchSequence=0,proposalHistory=[],historyLoadError='',historyLoading=false,submitting=false;
   const byId=id=>document.getElementById(id);
   const escText=value=>typeof v95Esc==='function'?v95Esc(value):String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -241,7 +266,7 @@
     const proposedDaCode=String(byId('v95ProblemDA')?.value||'').trim();
     const proposedDa=proposedDaCode?rows("SELECT da_code,nama_da,depo,area,team,divisi,urut,status_da FROM sales WHERE da_code=? COLLATE NOCASE AND COALESCE(NULLIF(upper(trim(status_da)),''),CASE WHEN upper(trim(divisi)) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'",[proposedDaCode])[0]:null;
     if(!proposedDa){setInfo('Pilih Kode DA Usulan dari daftar DA aktif.',true);byId('v95ProblemDA')?.focus();return;}
-    if(!(Array.isArray(V95_FIELD_SURVEY_PROBLEM_OPTIONS)&&V95_FIELD_SURVEY_PROBLEM_OPTIONS.includes(reason))){setInfo('Pilih Keterangan toko bermasalah.',true);byId('v95ProblemReason')?.focus();return;}
+    if(!problemReasonOptions.includes(reason)){setInfo('Pilih Keterangan toko bermasalah.',true);byId('v95ProblemReason')?.focus();return;}
     const code=String(selected.customer_code||'').trim();
     if(!/^[A-Za-z0-9_-]+$/.test(code)){setInfo('Kode customer tidak sesuai format.',true);return;}
 
@@ -332,8 +357,7 @@
     const root=byId('v95ProblemProposalTool');if(!root||root.dataset.problemProposalBoundV2)return;root.dataset.problemProposalBoundV2='1';
     byId('v95ProblemDA')?.addEventListener('change',updateProposalDuplicateNotice);
     byId('v95ProblemChangeCustomer')?.addEventListener('click',()=>{selected=null;proposalHistory=[];historyLoadError='';historyLoading=false;selectedFile=null;byId('v95ProblemSelected').hidden=true;byId('v95ProblemSearch').value='';byId('v95ProblemSearchResults').innerHTML='';byId('v95ProblemSearchInfo').textContent='Masukkan minimal 2 karakter untuk mencari customer.';byId('v95ProblemSearch').focus();});
-    const reason=byId('v95ProblemReason');
-    if(reason&&Array.isArray(V95_FIELD_SURVEY_PROBLEM_OPTIONS)){reason.insertAdjacentHTML('beforeend',V95_FIELD_SURVEY_PROBLEM_OPTIONS.map(x=>`<option value="${escText(x)}">${escText(x)}</option>`).join(''));}
+    window.CDS_V95EnsureProblemReasonOptions?.();
     root.querySelectorAll('[data-v95-problem-pick]').forEach(b=>b.addEventListener('click',()=>{const src=b.dataset.v95ProblemPick;const input=byId(src==='camera'?'v95ProblemPhotoCamera':'v95ProblemPhotoGallery');input?.click();}));
     byId('v95ProblemPhotoCamera')?.addEventListener('change',e=>{if(e.target.files?.[0]){byId('v95ProblemPhotoGallery').value='';setPhoto(e.target.files[0]);}});
     byId('v95ProblemPhotoGallery')?.addEventListener('change',e=>{if(e.target.files?.[0]){byId('v95ProblemPhotoCamera').value='';setPhoto(e.target.files[0]);}});
