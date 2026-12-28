@@ -5411,7 +5411,6 @@ init();
   }
   function bind(){
     const root=byId('v95ProblemProposalTool');if(!root||root.dataset.problemProposalBoundV2)return;root.dataset.problemProposalBoundV2='1';
-    byId('v95ProblemSearchResults')?.addEventListener('click',e=>{const b=e.target.closest('[data-v95-problem-customer]');if(b)selectCustomer(b.dataset.v95ProblemCustomer).catch(err=>setInfo('Gagal membuka riwayat customer: '+(err.message||err),true));});
     byId('v95ProblemDA')?.addEventListener('change',updateProposalDuplicateNotice);
     byId('v95ProblemChangeCustomer')?.addEventListener('click',()=>{selected=null;proposalHistory=[];historyLoadError='';historyLoading=false;selectedFile=null;byId('v95ProblemSelected').hidden=true;byId('v95ProblemSearch').value='';byId('v95ProblemSearchResults').innerHTML='';byId('v95ProblemSearchInfo').textContent='Masukkan minimal 2 karakter untuk mencari customer.';byId('v95ProblemSearch').focus();});
     const reason=byId('v95ProblemReason');
@@ -5422,21 +5421,12 @@ init();
     byId('v95ProblemClearPhoto')?.addEventListener('click',()=>{setPhoto(null);byId('v95ProblemPhotoCamera').value='';byId('v95ProblemPhotoGallery').value='';});
     byId('v95ProblemSubmit')?.addEventListener('click',submitProposal);
   }
-  // Delegated listeners keep search working if the Survey tool panel is
-  // re-rendered or opened after DOMContentLoaded in the Android WebView.
-  if(!window.__v95ProblemSearchDelegatedV2){
-    const runSearch=function(target){
-      if(!target||target.id!=='v95ProblemSearch')return;
-      clearTimeout(searchTimer);
-      const q=target.value;
-      const info=byId('v95ProblemSearchInfo');
-      if(info&&String(q||'').trim().length>=2)info.textContent='Mencari customer…';
-      searchTimer=setTimeout(()=>searchCustomers(q),120);
-    };
-    document.addEventListener('input',event=>runSearch(event.target),true);
-    document.addEventListener('keyup',event=>runSearch(event.target),true);
-    window.__v95ProblemSearchDelegatedV2=true;
-  }
+  // Public bridge used by the isolated V3 event bootstrap.
+  // Search/selection logic remains here so it can reuse the local SQLite
+  // customer snapshot, tenant owner scope, and existing form validation.
+  window.CDS_V95ProblemProposalSearchV3=function(query){return searchCustomers(query);};
+  window.CDS_V95ProblemProposalSelectV3=function(code){return selectCustomer(code);};
+  window.CDS_V95ProblemProposalToolReadyV3=true;
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind,{once:true});else bind();
 })();
 

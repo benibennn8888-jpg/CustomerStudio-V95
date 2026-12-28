@@ -37,13 +37,13 @@ test('zero-result and database-error states are distinct; records are not delete
 });
 
 test('updated Survey modules are referenced by the page and precached with a new shell version',()=>{
-  assert.match(index,/mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-search-binding-2/);
+  assert.match(index,/mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-search-listener-v3/);
   assert.match(index,/survey-utility-button-fix-20261218\.js\?v=20261228-problem-rekap-load-1/);
-  assert.match(serviceWorker,/customerstudio-v95-shell-v47/);
-  assert.match(serviceWorker,/mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-search-binding-2/);
+  assert.match(serviceWorker,/customerstudio-v95-shell-v48/);
+  assert.match(serviceWorker,/mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-search-listener-v3/);
   assert.match(serviceWorker,/survey-utility-button-fix-20261218\.js\?v=20261228-problem-rekap-load-1/);
   assert.match(index,/v95-integration-problem-proposal-rekap-20261228\.js\?v=20261228-rekap-bootstrap-1/);
-  assert.match(serviceWorker,/customerstudio-v95-shell-v47/);
+  assert.match(serviceWorker,/customerstudio-v95-shell-v48/);
   assert.match(serviceWorker,/v95-integration-problem-proposal-rekap-20261228\.js\?v=20261228-rekap-bootstrap-1/);
   assert.match(standalone,/problemRekapOwnerId\(\)/);
   assert.match(standalone,/window\.v95LoadProblemProposalRekap=load/);

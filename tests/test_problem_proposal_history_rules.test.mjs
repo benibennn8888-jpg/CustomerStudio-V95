@@ -73,20 +73,18 @@ test('versioned helper is loaded before the updated active Survey module and pre
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
   const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
-  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-search-binding-2';
+  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-search-listener-v3';
   assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
-  assert.match(sw,/customerstudio-v95-shell-v47/);
+  assert.match(sw,/customerstudio-v95-shell-v48/);
   assert.ok(sw.includes("'./"+helperTag+"'"));
   assert.ok(sw.includes("'./"+activeTag+"'"));
 });
 
 
-test('Problem Proposal search uses a versioned delegated input listener and an independent installer guard',()=>{
-  assert.match(problemTool,/__v95ProblemProposalToolInstalledV2/);
-  assert.match(problemTool,/__v95ProblemSearchDelegatedV2/);
-  assert.match(problemTool,/document\.addEventListener\('input',event=>runSearch\(event\.target\),true\)/);
-  assert.match(problemTool,/dataset\.problemProposalBoundV2/);
-  assert.doesNotMatch(problemTool,/root\.dataset\.bound\)return/);
+test('Problem Proposal module exposes search and selection APIs to the independent V3 bootstrap',()=>{
+  assert.match(problemTool,/window\.CDS_V95ProblemProposalSearchV3=function\(query\)/);
+  assert.match(problemTool,/window\.CDS_V95ProblemProposalSelectV3=function\(code\)/);
+  assert.doesNotMatch(problemTool,/__v95ProblemSearchDelegatedV2/);
 });
 
 test('exact customer lookup can use cloud proposal history without a local SQLite cache',()=>{
@@ -94,4 +92,28 @@ test('exact customer lookup can use cloud proposal history without a local SQLit
   assert.match(problemTool,/const canSearchCloud=!!\(v95Client&&v95Session\)/);
   assert.match(problemTool,/if\(!v95Client\|\|!v95Session\)throw new Error/);
   assert.doesNotMatch(problemTool,/if\(!db\|\|!v95CloudReady\)\{host\.innerHTML='';info\.textContent='Database belum siap/);
+});
+
+
+test('V3 bootstrap always replaces stale handlers and listens for input, keyup and change',()=>{
+  const bootstrap=readFileSync(new URL('../v95-problem-proposal-search-listener-v3.js',import.meta.url),'utf8');
+  assert.match(bootstrap,/const previous=root\[REGISTRY_KEY\]/);
+  assert.match(bootstrap,/document\.removeEventListener\('input',previous\.input,true\)/);
+  assert.match(bootstrap,/document\.addEventListener\('input',onInput,true\)/);
+  assert.match(bootstrap,/document\.addEventListener\('keyup',onKeyup,true\)/);
+  assert.match(bootstrap,/document\.addEventListener\('change',onChange,true\)/);
+  assert.match(bootstrap,/CDS_V95ProblemProposalSearchV3/);
+  assert.match(bootstrap,/CDS_V95ProblemProposalSelectV3/);
+});
+
+test('updated V3 script loads after the active Problem Proposal module and is precached',()=>{
+  const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
+  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-search-listener-v3';
+  const bootstrap='v95-problem-proposal-search-listener-v3.js?v=20261228-v3-listener-1';
+  assert.ok(index.indexOf(active)>=0);
+  assert.ok(index.indexOf(bootstrap)>index.indexOf(active));
+  assert.match(sw,/customerstudio-v95-shell-v48/);
+  assert.ok(sw.includes("'./"+active+"'"));
+  assert.ok(sw.includes("'./"+bootstrap+"'"));
 });
