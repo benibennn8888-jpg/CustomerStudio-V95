@@ -1,0 +1,40 @@
+'use strict';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const active=readFileSync(new URL('../v95-integration-mymaps-lazy-open-filters-fix-20261205.js',import.meta.url),'utf8');
+const launcher=readFileSync(new URL('../v95-integration-survey-utility-button-fix-20261218.js',import.meta.url),'utf8');
+const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const serviceWorker=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
+
+test('rekap loader uses the verified active tenant owner and keeps read-only query semantics',()=>{
+  assert.match(active,/const tenantOwner=String\(v95DataOwnerId\(\)\|\|''\)\.trim\(\)/);
+  assert.match(active,/\.eq\('owner_id',tenantOwner\)/);
+  assert.match(active,/from\('customer_problem_proposals'\)\.select/);
+  assert.doesNotMatch(active,/customer_problem_proposals'\)\.(delete|update|insert)/);
+});
+
+test('opening the Problem Proposal rekap panel automatically triggers a re-load',()=>{
+  assert.match(launcher,/id==='v95ProblemProposalRekapPanel'/);
+  assert.match(launcher,/window\.v95LoadProblemProposalRekap\(\)/);
+});
+
+test('manual Muat Rekap remains available as a retry control',()=>{
+  assert.match(active,/\$\('v95ProblemRekapLoad'\).*addEventListener\('click',load\)/);
+  assert.match(index,/<button type="button" id="v95ProblemRekapLoad">Muat Rekap<\/button>/);
+});
+
+test('zero-result and database-error states are distinct; records are not deleted by the loader',()=>{
+  assert.match(active,/0 usulan ditemukan pada pemilik data aktif/);
+  assert.match(active,/Rekap tidak dapat dimuat:/);
+  assert.match(active,/Tidak ada record yang dihapus oleh proses Muat Rekap/);
+});
+
+test('updated Survey modules are referenced by the page and precached with a new shell version',()=>{
+  assert.match(index,/mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-problem-rekap-load-1/);
+  assert.match(index,/survey-utility-button-fix-20261218\.js\?v=20261228-problem-rekap-load-1/);
+  assert.match(serviceWorker,/customerstudio-v95-shell-v43/);
+  assert.match(serviceWorker,/mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-problem-rekap-load-1/);
+  assert.match(serviceWorker,/survey-utility-button-fix-20261218\.js\?v=20261228-problem-rekap-load-1/);
+});
