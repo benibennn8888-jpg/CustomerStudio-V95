@@ -57,3 +57,21 @@ test('customer import worker is versioned in the page, precached, and validated 
   assert.ok(workflow.includes('node --check v95-customer-import-worker.js'));
   assert.ok(workflow.includes('node --test tests/test_customer_import_worker_duplicate_identity.test.mjs'));
 });
+
+test('same customer assigned to different DAs remains separate Assignment rows', () => {
+  // Assignment identity is composite: a shared customer code is not a duplicate
+  // when the DA (or depot/HP/week) differs.
+  assert.match(worker, /const snapshotKey=\[code,sale\.depo\|\|'',da,hp,minggu\]/);
+  assert.match(worker, /const key=\[r\.customer_code,r\.depo,r\.da_code,r\.hp,r\.minggu\]/);
+  assert.match(index, /const snapshotKey=\[code,sale\.depo\|\|'',da,hp,minggu\]/);
+  assert.match(index, /if\(assignmentKeys\.has\(snapshotKey\)\)throw Error/);
+});
+
+test('TXT source rows are counted and validated as Assignment rows, not deduplicated by customer', () => {
+  assert.match(worker, /dataRows:Math\.max\(0,lines\.length-1\)/);
+  assert.match(worker, /importedAssignments:fileImported/);
+  assert.match(worker, /expectedAssignments=Number\(rows\(db,'SELECT COUNT\(\*\) n FROM _v95_import_assignments'\)/);
+  assert.match(index, /fileImported\+\+/);
+  assert.match(index, /assignmentKeys\.add\(snapshotKey\)/);
+  assert.match(index, /Assignment duplikat ditemukan:/);
+});
