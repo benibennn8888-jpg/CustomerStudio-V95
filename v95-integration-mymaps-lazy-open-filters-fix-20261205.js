@@ -5235,7 +5235,7 @@ init();
   const $=id=>document.getElementById(id);
   const esc=v=>typeof v95Esc==='function'?v95Esc(v):String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const problemOptions=typeof V95_FIELD_SURVEY_PROBLEM_OPTIONS!=='undefined'&&Array.isArray(V95_FIELD_SURVEY_PROBLEM_OPTIONS)?V95_FIELD_SURVEY_PROBLEM_OPTIONS:['Tutup Permanen','Bangkrut','Alih Usaha','Toko Kecewa','Tidak Mau Update KTP','Tidak Potensi','Tidak Potensi Satu Divisi','Toko Kasus','Fiktif','Blacklist','LTT'];
-  let allRows=[],filteredRows=[],editing=null,activeDaCache=null,photoPreviewUrl='';
+  let allRows=[],filteredRows=[],editing=null,activeDaCache=null,photoPreviewUrl='',loading=false;
   const LL_HEADERS=['Customer','Nama Customer','Alamat','Kecamatan','Kelurahan','LK','NUK','HP','Minggu','DA','Kd DA','DEPO','AREA','TEAM','URUT','Titik GPS','HB','No. Identitas','Status Customer','Tipe Rute','DIV'];
   const LL_WIDTHS=[14,28,34,20,23,13,12,8,12,27,13,15,19,18,9,22,10,22,16,13,10];
   function status(message,error=false){const el=$('v95ProblemRekapStatus');if(el){el.textContent=message||'';el.style.color=error?'#b42318':'';}}
@@ -5272,14 +5272,40 @@ init();
     host.innerHTML=`<table><thead><tr><th>No</th><th>Tanggal</th><th>Customer</th><th>Kode DA Usulan</th><th>Nama DA</th><th>Keterangan</th><th>Alasan lainnya</th><th>Foto</th><th>Aksi</th></tr></thead><tbody>${filteredRows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(localDateText(r.created_at))}</td><td><b>${esc(r.customer_code)}</b><br>${esc(r.customer_label||'')}</td><td>${esc(r.proposed_da_code||'—')}</td><td>${esc(r.proposed_da_name||'—')}</td><td>${esc(r.problem_reason||'—')}</td><td>${esc(r.other_reason||'—')}</td><td>${esc(r.photo_file_name||`${r.customer_code}.jpg`)}</td><td><div class="v95-problem-rekap-actions"><button type="button" data-v95-problem-edit="${esc(r.id)}">Edit</button><button type="button" class="danger" data-v95-problem-delete="${esc(r.id)}">Hapus</button></div></td></tr>`).join('')}</tbody></table>`;
   }
   async function load(){
-    if(!v95Client||!v95CloudReady||!v95Session){status('Login Supabase terlebih dahulu.',true);return;}
-    const button=$('v95ProblemRekapLoad');if(button)button.disabled=true;status('Mengambil rekap usulan dari Supabase…');
+    if(loading)return;
+    if(!v95Client||!v95CloudReady||!v95Session){status('Sesi database belum siap. Muat ulang setelah status Turso Online.',true);return;}
+    const tenantOwner=String(v95DataOwnerId()||'').trim();
+    if(!tenantOwner){status('Identitas pemilik data belum siap. Periksa sesi login dan hak akses akun.',true);return;}
+    const button=$('v95ProblemRekapLoad');if(button)button.disabled=true;
+    loading=true;
+    status('Mengambil rekap usulan dari database cloud untuk pemilik data aktif…');
     try{
       const result=[];let from=0;
-      for(;;){const {data,error}=await v95Client.from('customer_problem_proposals').select('id,owner_id,customer_code,customer_label,proposed_da_code,proposed_da_name,problem_reason,other_reason,photo_drive_file_id,photo_file_name,drive_folder_id,created_at,updated_at').eq('owner_id',v95DataOwnerId()).order('created_at',{ascending:false}).range(from,from+999);if(error){if(/proposed_da_code|column/i.test(error.message||''))throw new Error('Kolom Kode DA Usulan belum tersedia. Jalankan V95_Tool_Usulan_Toko_Bermasalah_DA_Rekap_Migration.sql satu kali.');throw new Error(error.message||'Gagal membaca rekap.');}if(!data?.length)break;result.push(...data);from+=data.length;if(data.length<1000)break;}
-      allRows=result;render();status(`${result.length.toLocaleString('id-ID')} usulan berhasil dimuat. ${filteredRows.length.toLocaleString('id-ID')} sesuai filter.`);
-    }catch(e){status(e.message||String(e),true);}
-    finally{if(button)button.disabled=false;}
+      for(;;){
+        const {data,error}=await v95Client.from('customer_problem_proposals')
+          .select('id,owner_id,customer_code,customer_label,proposed_da_code,proposed_da_name,problem_reason,other_reason,photo_drive_file_id,photo_file_name,drive_folder_id,created_at,updated_at')
+          .eq('owner_id',tenantOwner)
+          .order('created_at',{ascending:false})
+          .range(from,from+999);
+        if(error){
+          if(/proposed_da_code|column/i.test(error.message||''))throw new Error('Kolom Kode DA Usulan belum tersedia. Jalankan V95_Tool_Usulan_Toko_Bermasalah_DA_Rekap_Migration.sql satu kali.');
+          throw new Error('Gagal membaca customer_problem_proposals: '+(error.message||'kesalahan database tidak diketahui.'));
+        }
+        if(!data?.length)break;
+        result.push(...data);from+=data.length;
+        if(data.length<1000)break;
+      }
+      allRows=result;render();
+      status(result.length
+        ?`${result.length.toLocaleString('id-ID')} usulan ditemukan pada pemilik data aktif. ${filteredRows.length.toLocaleString('id-ID')} sesuai filter.`
+        :'0 usulan ditemukan pada pemilik data aktif. Tidak ada record yang dihapus oleh proses Muat Rekap. Jika sebelumnya pernah ada, periksa akun Owner yang digunakan dan status migrasi tabel customer_problem_proposals.');
+    }catch(e){
+      // Keep the last successful result on screen; a temporary network or
+      // permission failure must not be mistaken for an empty/deleted archive.
+      status('Rekap tidak dapat dimuat: '+(e.message||String(e)),true);
+    }finally{
+      loading=false;if(button)button.disabled=false;
+    }
   }
   function openEditor(id){
     const record=allRows.find(x=>String(x.id)===String(id));if(!record)return;
