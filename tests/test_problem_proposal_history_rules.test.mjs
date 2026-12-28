@@ -7,6 +7,9 @@ import { readFileSync } from 'node:fs';
 const require=createRequire(import.meta.url);
 const rules=require('../v95-problem-proposal-history-rules.js');
 const active=readFileSync(new URL('../v95-integration-mymaps-lazy-open-filters-fix-20261205.js',import.meta.url),'utf8');
+const problemStart=active.indexOf('/* V95 Tool Usulan Toko Bermasalah');
+const problemEnd=active.indexOf('/* V95: Rekap Usulan Toko Bermasalah',problemStart);
+const problemTool=problemStart>=0&&problemEnd>problemStart?active.slice(problemStart,problemEnd):'';
 
 test('same customer and same DA is a duplicate, case and whitespace insensitive',()=>{
   const history=[{customer_code:'22469950',proposed_da_code:'221230',problem_reason:'Tidak Potensi'}];
@@ -70,7 +73,7 @@ test('versioned helper is loaded before the updated active Survey module and pre
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
   const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
-  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-history-da-guard-1';
+  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-search-binding-2';
   assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
   assert.match(sw,/customerstudio-v95-shell-v46/);
   assert.ok(sw.includes("'./"+helperTag+"'"));
@@ -79,16 +82,16 @@ test('versioned helper is loaded before the updated active Survey module and pre
 
 
 test('Problem Proposal search uses a versioned delegated input listener and an independent installer guard',()=>{
-  assert.match(active,/__v95ProblemProposalToolInstalledV2/);
-  assert.match(active,/__v95ProblemSearchDelegatedV2/);
-  assert.match(active,/document\.addEventListener\('input',event=>runSearch\(event\.target\),true\)/);
-  assert.match(active,/dataset\.problemProposalBoundV2/);
-  assert.doesNotMatch(active,/root\.dataset\.bound\)return/);
+  assert.match(problemTool,/__v95ProblemProposalToolInstalledV2/);
+  assert.match(problemTool,/__v95ProblemSearchDelegatedV2/);
+  assert.match(problemTool,/document\.addEventListener\('input',event=>runSearch\(event\.target\),true\)/);
+  assert.match(problemTool,/dataset\.problemProposalBoundV2/);
+  assert.doesNotMatch(problemTool,/root\.dataset\.bound\)return/);
 });
 
 test('exact customer lookup can use cloud proposal history without a local SQLite cache',()=>{
-  assert.match(active,/const canSearchLocal=typeof db!=='undefined'&&!!db/);
-  assert.match(active,/const canSearchCloud=!!\(v95Client&&v95Session\)/);
-  assert.match(active,/if\(!v95Client\|\|!v95Session\)throw new Error/);
-  assert.doesNotMatch(active,/if\(!db\|\|!v95CloudReady\)\{host\.innerHTML='';info\.textContent='Database belum siap/);
+  assert.match(problemTool,/const canSearchLocal=typeof db!=='undefined'&&!!db/);
+  assert.match(problemTool,/const canSearchCloud=!!\(v95Client&&v95Session\)/);
+  assert.match(problemTool,/if\(!v95Client\|\|!v95Session\)throw new Error/);
+  assert.doesNotMatch(problemTool,/if\(!db\|\|!v95CloudReady\)\{host\.innerHTML='';info\.textContent='Database belum siap/);
 });
