@@ -73,9 +73,9 @@ test('versioned helper is loaded before the updated active Survey module and pre
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
   const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
-  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-pk-sequence-1';
+  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-pk-diagnostic-1';
   assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
-  assert.match(sw,/customerstudio-v95-shell-v55/);
+  assert.match(sw,/customerstudio-v95-shell-v56/);
   assert.ok(sw.includes("'./"+helperTag+"'"));
   assert.ok(sw.includes("'./"+activeTag+"'"));
 });
@@ -109,11 +109,11 @@ test('V3 bootstrap always replaces stale handlers and listens for input, keyup a
 test('updated V3 script loads after the active Problem Proposal module and is precached',()=>{
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
-  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-pk-sequence-1';
+  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-pk-diagnostic-1';
   const bootstrap='v95-problem-proposal-search-listener-v3.js?v=20261228-v3-listener-1';
   assert.ok(index.indexOf(active)>=0);
   assert.ok(index.indexOf(bootstrap)>index.indexOf(active));
-  assert.match(sw,/customerstudio-v95-shell-v55/);
+  assert.match(sw,/customerstudio-v95-shell-v56/);
   assert.ok(sw.includes("'./"+active+"'"));
   assert.ok(sw.includes("'./"+bootstrap+"'"));
 });
@@ -143,11 +143,11 @@ test('standalone Problem Proposal installer loads after the large integration bu
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
   const active=index.indexOf('v95-integration-mymaps-lazy-open-filters-fix-20261205.js');
-  const standalone=index.indexOf('v95-problem-proposal-tool-standalone-v4.js?v=20261228-pk-sequence-1');
+  const standalone=index.indexOf('v95-problem-proposal-tool-standalone-v4.js?v=20261228-pk-diagnostic-1');
   const listener=index.indexOf('v95-problem-proposal-search-listener-v3.js');
   assert.ok(active>=0&&standalone>active&&listener>standalone);
-  assert.match(sw,/customerstudio-v95-shell-v55/);
-  assert.ok(sw.includes("'./v95-problem-proposal-tool-standalone-v4.js?v=20261228-pk-sequence-1'"));
+  assert.match(sw,/customerstudio-v95-shell-v56/);
+  assert.ok(sw.includes("'./v95-problem-proposal-tool-standalone-v4.js?v=20261228-pk-diagnostic-1'"));
 });
 
 test('standalone search installer reads the live CustomerStudio customers table, with cloud history as a supplement',()=>{
@@ -195,7 +195,7 @@ test('recap New Proposal button uses the direct tool opener after synchronously 
   const openIndex=handler.indexOf("open('v95ProblemProposalTool')");
   assert.ok(closeIndex>=0&&openIndex>closeIndex,'recap must close before the proposal tool opens');
   assert.doesNotMatch(handler,/setTimeout\(/);
-  assert.match(index,/v95-integration-mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-pk-sequence-1/);
+  assert.match(index,/v95-integration-mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-pk-diagnostic-1/);
 });
 
 test('direct proposal tool opener targets the existing modal and updates launcher state',()=>{
@@ -286,7 +286,7 @@ test('primary-key conflicts are not misreported as customer+DA duplicates',()=>{
   assert.match(submit,/customer_problem_proposals_pkey/);
   assert.match(submit,/Benturan PRIMARY KEY/);
   assert.match(submit,/bukan bukti bahwa customer/);
-  assert.match(submit,/repair_customer_problem_proposals_primary_key_sequence\.sql/);
+  assert.match(submit,/diagnose_customer_problem_proposals_primary_key\.sql/);
   assert.match(submit,/result\.error\.details/);
 });
 
@@ -308,4 +308,22 @@ test('primary-key conflict is described separately from customer+DA duplication'
   assert.match(standalone,/customer_problem_proposals_pkey/);
   assert.match(standalone,/Benturan PRIMARY KEY/);
   assert.match(standalone,/bukan bukti bahwa customer/);
+});
+
+
+test('primary-key error directs the operator to read-only schema diagnostics before any sequence repair',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  assert.match(standalone,/diagnose_customer_problem_proposals_primary_key\.sql/);
+  assert.match(standalone,/read-only/);
+  assert.doesNotMatch(standalone,/Jalankan skrip sql\/repair_customer_problem_proposals_primary_key_sequence\.sql/);
+});
+
+test('primary-key diagnostic SQL only inspects schema, indexes and sequence metadata',()=>{
+  const sql=readFileSync(new URL('../sql/diagnose_customer_problem_proposals_primary_key.sql',import.meta.url),'utf8');
+  assert.match(sql,/information_schema\.columns/);
+  assert.match(sql,/pg_constraint/);
+  assert.match(sql,/pg_get_constraintdef/);
+  assert.match(sql,/pg_get_serial_sequence/);
+  assert.match(sql,/pg_sequences/);
+  assert.doesNotMatch(sql,/\b(?:INSERT|UPDATE|DELETE|ALTER|DROP|TRUNCATE|setval)\b/i);
 });
