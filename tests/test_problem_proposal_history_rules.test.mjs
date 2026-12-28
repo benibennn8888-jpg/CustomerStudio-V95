@@ -195,7 +195,7 @@ test('recap New Proposal button uses the direct tool opener after synchronously 
   const openIndex=handler.indexOf("open('v95ProblemProposalTool')");
   assert.ok(closeIndex>=0&&openIndex>closeIndex,'recap must close before the proposal tool opens');
   assert.doesNotMatch(handler,/setTimeout\(/);
-  assert.match(index,/v95-integration-mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-pk-sequence-1/);
+  assert.match(index,/v95-integration-mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-pk-diagnostic-1/);
 });
 
 test('direct proposal tool opener targets the existing modal and updates launcher state',()=>{
