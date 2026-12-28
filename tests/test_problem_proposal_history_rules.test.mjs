@@ -75,18 +75,16 @@ test('versioned helper is loaded before the updated active Survey module and pre
   const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
   const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-search-listener-v3';
   assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
-  assert.match(sw,/customerstudio-v95-shell-v47/);
+  assert.match(sw,/customerstudio-v95-shell-v48/);
   assert.ok(sw.includes("'./"+helperTag+"'"));
   assert.ok(sw.includes("'./"+activeTag+"'"));
 });
 
 
-test('Problem Proposal search uses a versioned delegated input listener and an independent installer guard',()=>{
-  assert.match(problemTool,/__v95ProblemProposalToolInstalledV2/);
-  assert.match(problemTool,/__v95ProblemSearchDelegatedV2/);
-  assert.match(problemTool,/document\.addEventListener\('input',event=>runSearch\(event\.target\),true\)/);
-  assert.match(problemTool,/dataset\.problemProposalBoundV2/);
-  assert.doesNotMatch(problemTool,/root\.dataset\.bound\)return/);
+test('Problem Proposal module exposes search and selection APIs to the independent V3 bootstrap',()=>{
+  assert.match(problemTool,/window\.CDS_V95ProblemProposalSearchV3=function\(query\)/);
+  assert.match(problemTool,/window\.CDS_V95ProblemProposalSelectV3=function\(code\)/);
+  assert.doesNotMatch(problemTool,/__v95ProblemSearchDelegatedV2/);
 });
 
 test('exact customer lookup can use cloud proposal history without a local SQLite cache',()=>{
