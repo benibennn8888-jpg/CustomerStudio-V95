@@ -82,12 +82,13 @@ function renderQueueLocal(local){
  const processed=Math.max(0,Number(progress.processed||0));
  const total=Math.max(0,Number(progress.total||0));
  const pending=Math.max(0,Number(local.queue_total||0));
+ const operation=progress.operation==='D'?'hapus':progress.operation==='U'?'tambah/ubah':'menyiapkan';
  let progressText='Tidak ada proses sinkronisasi yang sedang berjalan.';
  let progressPercent=0;
  if(progress.active&&total>0){
   progressPercent=Math.min(100,processed/total*100);
   const left=Math.max(0,total-processed);
-  progressText='Sedang diproses · '+fmt(processed)+' / '+fmt(total)+' revisi · '+fmt(left)+' revisi pada batch ini belum dikonfirmasi · tabel '+(progress.table_name||'menyiapkan batch')+'. Antrean lokal saat ini '+fmt(pending)+'.';
+  progressText='Sedang diproses · '+fmt(processed)+' / '+fmt(total)+' revisi · '+fmt(left)+' revisi snapshot belum dikonfirmasi · '+operation+' pada tabel '+(progress.table_name||'—')+'. Antrean lokal saat ini '+fmt(pending)+'.';
  }else if(progress.status==='error'){
   progressText='Sinkronisasi terhenti setelah '+fmt(processed)+' / '+fmt(total)+' revisi. '+(progress.error||'Perubahan yang belum berhasil tetap berada di antrean.')+' Antrean lokal: '+fmt(pending)+'.';
   progressPercent=total?Math.min(100,processed/total*100):0;
