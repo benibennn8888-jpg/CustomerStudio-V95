@@ -76,3 +76,19 @@ test('versioned helper is loaded before the updated active Survey module and pre
   assert.ok(sw.includes("'./"+helperTag+"'"));
   assert.ok(sw.includes("'./"+activeTag+"'"));
 });
+
+
+test('Problem Proposal search uses a versioned delegated input listener and an independent installer guard',()=>{
+  assert.match(active,/__v95ProblemProposalToolInstalledV2/);
+  assert.match(active,/__v95ProblemSearchDelegatedV2/);
+  assert.match(active,/document\.addEventListener\('input',event=>runSearch\(event\.target\),true\)/);
+  assert.match(active,/dataset\.problemProposalBoundV2/);
+  assert.doesNotMatch(active,/root\.dataset\.bound\)return/);
+});
+
+test('exact customer lookup can use cloud proposal history without a local SQLite cache',()=>{
+  assert.match(active,/const canSearchLocal=typeof db!=='undefined'&&!!db/);
+  assert.match(active,/const canSearchCloud=!!\(v95Client&&v95Session\)/);
+  assert.match(active,/if\(!v95Client\|\|!v95Session\)throw new Error/);
+  assert.doesNotMatch(active,/if\(!db\|\|!v95CloudReady\)\{host\.innerHTML='';info\.textContent='Database belum siap/);
+});
