@@ -73,7 +73,7 @@ test('versioned helper is loaded before the updated active Survey module and pre
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
   const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
-  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-installer-v3-guard-1';
+  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-rekap-direct-open-1';
   assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
   assert.match(sw,/customerstudio-v95-shell-v52/);
   assert.ok(sw.includes("'./"+helperTag+"'"));
@@ -109,7 +109,7 @@ test('V3 bootstrap always replaces stale handlers and listens for input, keyup a
 test('updated V3 script loads after the active Problem Proposal module and is precached',()=>{
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
-  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-installer-v3-guard-1';
+  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-rekap-direct-open-1';
   const bootstrap='v95-problem-proposal-search-listener-v3.js?v=20261228-v3-listener-1';
   assert.ok(index.indexOf(active)>=0);
   assert.ok(index.indexOf(bootstrap)>index.indexOf(active));
