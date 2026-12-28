@@ -64,3 +64,15 @@ test('same DA shows Data sudah diinput while a different DA remains selectable',
   assert.match(active,/Pengajuan oleh DA berbeda diperbolehkan/);
   assert.match(active,/v95ProblemDA'\)\?\.addEventListener\('change',updateProposalDuplicateNotice\)/);
 });
+
+
+test('versioned helper is loaded before the updated active Survey module and precached',()=>{
+  const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
+  const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
+  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-history-da-guard-1';
+  assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
+  assert.match(sw,/customerstudio-v95-shell-v46/);
+  assert.ok(sw.includes("'./"+helperTag+"'"));
+  assert.ok(sw.includes("'./"+activeTag+"'"));
+});
