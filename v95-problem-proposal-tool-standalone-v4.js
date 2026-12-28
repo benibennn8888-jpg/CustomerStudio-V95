@@ -8,8 +8,6 @@
    even if the larger optional integration bundle fails to initialize.
    It reads current active customers from CustomerStudio's local `customers` table.
 */
-   Photo goes to a dedicated Drive folder and proposal details are recorded in
-   customer_problem_proposals. Does not alter survey history or customer_photos. */
 (function v95InstallProblemProposalTool(){
   // V3 must still initialize when an earlier V2 installer already ran.
   // The previous guard returned before exporting the search/select APIs used
