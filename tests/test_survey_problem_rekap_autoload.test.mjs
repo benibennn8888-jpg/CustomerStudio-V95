@@ -54,7 +54,7 @@ test('Problem Proposal customer changes clear draft fields and never reuse anoth
   const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
   assert.match(standalone,/function resetProposalDraft\(\)/);
   assert.match(standalone,/selectedFile=file\|\|null;clearPreview\(\)/);
-  assert.match(standalone,/photoButton\.dataset\.customerCode/);
+  assert.match(standalone,/button\.dataset\.customerCode/);
   assert.match(standalone,/data-customer-code=/);
   assert.match(standalone,/customerstudio-v95-shell-v53/);
 });
