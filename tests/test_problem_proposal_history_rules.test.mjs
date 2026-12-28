@@ -239,3 +239,14 @@ test('Ganti Customer clears unsent photo and invalidates pending history respons
   assert.match(standalone,/clearHistoryPhotoPreviews\(\);resetProposalDraft\(\)/);
   assert.match(standalone,/request!==selectionSequence/);
 });
+
+
+test('active integration and standalone fallback both clear customer-specific proposal drafts',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  const active=readFileSync(new URL('../v95-integration-mymaps-lazy-open-filters-fix-20261205.js',import.meta.url),'utf8');
+  for(const source of [standalone,active]){
+    assert.match(source,/function resetProposalDraft\(\)/);
+    assert.match(source,/clearHistoryPhotoPreviews\(\);resetProposalDraft\(\)/);
+    assert.match(source,/request!==selectionSequence/);
+  }
+});
