@@ -2843,6 +2843,7 @@ async function importSourceFiles(){
        await new Promise(resolve=>setTimeout(resolve,0));
       }
      }
+     if(fileImported!==Math.max(0,lines.length-1))throw Error(`Validasi jumlah baris gagal pada ${file.name}: terbaca ${fileImported} dari ${Math.max(0,lines.length-1)} baris data. Snapshot tidak diterapkan.`);
      txtImportDetails.push(`${file.name}: ${fileImported.toLocaleString('id-ID')} assignment tervalidasi`);
     }
     next.run('COMMIT');
