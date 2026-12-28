@@ -73,9 +73,9 @@ test('versioned helper is loaded before the updated active Survey module and pre
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
   const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
-  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-rekap-direct-open-1';
+  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-customer-state-1';
   assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
-  assert.match(sw,/customerstudio-v95-shell-v52/);
+  assert.match(sw,/customerstudio-v95-shell-v53/);
   assert.ok(sw.includes("'./"+helperTag+"'"));
   assert.ok(sw.includes("'./"+activeTag+"'"));
 });
@@ -109,11 +109,11 @@ test('V3 bootstrap always replaces stale handlers and listens for input, keyup a
 test('updated V3 script loads after the active Problem Proposal module and is precached',()=>{
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
-  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-rekap-direct-open-1';
+  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-customer-state-1';
   const bootstrap='v95-problem-proposal-search-listener-v3.js?v=20261228-v3-listener-1';
   assert.ok(index.indexOf(active)>=0);
   assert.ok(index.indexOf(bootstrap)>index.indexOf(active));
-  assert.match(sw,/customerstudio-v95-shell-v52/);
+  assert.match(sw,/customerstudio-v95-shell-v53/);
   assert.ok(sw.includes("'./"+active+"'"));
   assert.ok(sw.includes("'./"+bootstrap+"'"));
 });
@@ -143,11 +143,11 @@ test('standalone Problem Proposal installer loads after the large integration bu
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
   const active=index.indexOf('v95-integration-mymaps-lazy-open-filters-fix-20261205.js');
-  const standalone=index.indexOf('v95-problem-proposal-tool-standalone-v4.js?v=20261228-reason-options-1');
+  const standalone=index.indexOf('v95-problem-proposal-tool-standalone-v4.js?v=20261228-customer-state-1');
   const listener=index.indexOf('v95-problem-proposal-search-listener-v3.js');
   assert.ok(active>=0&&standalone>active&&listener>standalone);
-  assert.match(sw,/customerstudio-v95-shell-v52/);
-  assert.ok(sw.includes("'./v95-problem-proposal-tool-standalone-v4.js?v=20261228-reason-options-1'"));
+  assert.match(sw,/customerstudio-v95-shell-v53/);
+  assert.ok(sw.includes("'./v95-problem-proposal-tool-standalone-v4.js?v=20261228-customer-state-1'"));
 });
 
 test('standalone search installer reads the live CustomerStudio customers table, with cloud history as a supplement',()=>{
@@ -206,4 +206,36 @@ test('direct proposal tool opener targets the existing modal and updates launche
   assert.match(api,/if\(!\$\(id\)\)return false/);
   assert.match(api,/openTool\(id,null\)/);
   assert.match(api,/return true/);
+});
+
+
+test('switching selected customer clears the prior proposal draft and its photo preview',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  const start=standalone.indexOf('function resetProposalDraft(){');
+  const end=standalone.indexOf('async function loadProposalHistoryPhoto',start);
+  const reset=standalone.slice(start,end);
+  assert.match(reset,/v95ProblemReason/);
+  assert.match(reset,/v95ProblemOtherReason/);
+  assert.match(reset,/v95ProblemPhotoCamera/);
+  assert.match(reset,/v95ProblemPhotoGallery/);
+  assert.match(reset,/setPhoto\(null\)/);
+  assert.match(standalone,/const request=\+\+selectionSequence/);
+  assert.match(standalone,/resetProposalDraft\(\);/);
+});
+
+test('historical proposal photos are rendered only inside the selected customer history',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  assert.match(standalone,/record\.photo_drive_file_id/);
+  assert.match(standalone,/data-customer-code=/);
+  assert.match(standalone,/data-file-id=/);
+  assert.match(standalone,/Foto milik customer/);
+  assert.match(standalone,/v95DriveDownload\(fileId\)/);
+  assert.match(standalone,/selected\.customer_code/);
+});
+
+test('Ganti Customer clears unsent photo and invalidates pending history responses',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  assert.match(standalone,/selectionSequence\+\+;selected=null;proposalHistory=\[\]/);
+  assert.match(standalone,/clearHistoryPhotoPreviews\(\);resetProposalDraft\(\)/);
+  assert.match(standalone,/request!==selectionSequence/);
 });
