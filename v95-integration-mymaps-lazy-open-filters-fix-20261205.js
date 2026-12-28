@@ -5693,6 +5693,13 @@ init();
     if(firstInput)setTimeout(()=>{try{firstInput.focus({preventScroll:true});}catch(_){firstInput.focus();}},60);
     else target.querySelector('button:not([data-v95-close-tool])')?.focus({preventScroll:true});
   }
+  // Public opener used by other modules (e.g. the Problem Proposal recap).
+  // Unlike HTMLElement.click(), this works even when the normal launcher is not visible.
+  window.CDS_V95OpenInputSurveyTool=function(id){
+    if(!$(id))return false;
+    openTool(id,null);
+    return true;
+  };
   function bind(){
     document.querySelectorAll('[data-v95-open-tool]').forEach(btn=>{
       if(btn.dataset.v95ToolButtonBound)return;
