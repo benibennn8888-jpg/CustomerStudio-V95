@@ -5307,19 +5307,38 @@ init();
     await v95SaveSetting('drive_folder_problem_store',folder);return folder;
   }
   async function submitProposal(){
+    if(submitting)return;
     if(!selected){setInfo('Pilih customer terlebih dahulu.',true);return;}
-    if(!v95Client||!v95Session||!v95CloudReady){setInfo('Login Supabase terlebih dahulu.',true);return;}
+    if(!v95Client||!v95Session||!v95CloudReady){setInfo('Login database cloud terlebih dahulu.',true);return;}
     const reason=String(byId('v95ProblemReason')?.value||'').trim();
     const other=String(byId('v95ProblemOtherReason')?.value||'').trim();
     const proposedDaCode=String(byId('v95ProblemDA')?.value||'').trim();
-    const proposedDa=proposedDaCode?rows(`SELECT da_code,nama_da,depo,area,team,divisi,urut,status_da FROM sales WHERE da_code=? COLLATE NOCASE AND COALESCE(NULLIF(upper(trim(status_da)),''),CASE WHEN upper(trim(divisi)) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'`,[proposedDaCode])[0]:null;
+    const proposedDa=proposedDaCode?rows("SELECT da_code,nama_da,depo,area,team,divisi,urut,status_da FROM sales WHERE da_code=? COLLATE NOCASE AND COALESCE(NULLIF(upper(trim(status_da)),''),CASE WHEN upper(trim(divisi)) IN ('AB2','AB3','AB23','AB4','SPC BB','HGT') THEN 'AKTIF' ELSE 'TIDAK AKTIF' END)='AKTIF'",[proposedDaCode])[0]:null;
     if(!proposedDa){setInfo('Pilih Kode DA Usulan dari daftar DA aktif.',true);byId('v95ProblemDA')?.focus();return;}
     if(!(Array.isArray(V95_FIELD_SURVEY_PROBLEM_OPTIONS)&&V95_FIELD_SURVEY_PROBLEM_OPTIONS.includes(reason))){setInfo('Pilih Keterangan toko bermasalah.',true);byId('v95ProblemReason')?.focus();return;}
-    if(!selectedFile){setInfo('Pilih foto toko terlebih dahulu.',true);return;}
+    const code=String(selected.customer_code||'').trim();
+    if(!/^[A-Za-z0-9_-]+$/.test(code)){setInfo('Kode customer tidak sesuai format.',true);return;}
+
+    submitting=true;
     const button=byId('v95ProblemSubmit');if(button)button.disabled=true;
-    let uploaded=null,activeToken='';
+    let uploaded=null,activeToken='',savedToCloud=false;
     try{
-      // Start OAuth while still in the submit-button user gesture.
+      // Always recheck the cloud immediately before upload; history in the UI
+      // is informational, while this request is the authoritative duplicate guard.
+      setInfo('Memeriksa riwayat customer dan DA usulan…');
+      let latestHistory;
+      try{latestHistory=await fetchProposalHistory(code);}
+      catch(error){throw new Error('Riwayat belum dapat diverifikasi. Pengiriman ditahan untuk menghindari input dobel: '+(error.message||error));}
+      proposalHistory=latestHistory;historyLoadError='';historyLoading=false;
+      renderProposalHistory();
+      const duplicate=historyRules.findDuplicate(latestHistory,proposedDaCode);
+      if(duplicate){
+        updateProposalDuplicateNotice();
+        return;
+      }
+      if(!selectedFile)throw new Error('Pilih foto toko terlebih dahulu.');
+
+      // OAuth and Drive upload start only after the duplicate check passed.
       const tokenPromise=v95GoogleTokenIsValid()?Promise.resolve(v95GoogleAccessToken):v95RequestGoogleTokenFromGesture();
       setInfo('Menghubungkan Google Drive…');
       const token=await tokenPromise;activeToken=token;
@@ -5327,24 +5346,61 @@ init();
       const folderId=await ensureProblemFolder(token);
       setInfo('Mengompres foto toko…');
       const blob=await v95CompressImage(selectedFile);
-      const code=String(selected.customer_code||'').trim();
-      if(!/^[A-Za-z0-9_-]+$/.test(code))throw new Error('Kode customer tidak sesuai format nama file.');
-      const fileName=`${code}.jpg`;
-      setInfo(`Mengunggah ${fileName} ke Google Drive…`);
+      const fileName=code+'.jpg';
+      setInfo('Mengunggah '+fileName+' ke Google Drive…');
       uploaded=await v95DriveUpload(token,folderId,fileName,blob);
-      setInfo('Menyimpan detail usulan ke Supabase…');
+      setInfo('Menyimpan detail usulan ke database cloud…');
       const now=new Date().toISOString();
-      const payload={owner_id:v95DataOwnerId(),customer_code:code,customer_label:cleanLabel(selected),proposed_da_code:String(proposedDa.da_code),proposed_da_name:String(proposedDa.nama_da||''),problem_reason:reason,other_reason:other||null,photo_drive_file_id:uploaded.id,photo_file_name:fileName,drive_folder_id:folderId,created_at:now,updated_at:now};
-      const {error}=await v95Client.from('customer_problem_proposals').insert(payload);
-      if(error)throw new Error(error.message||'Gagal menyimpan data usulan.');
-      setInfo(`Usulan ${code} berhasil disimpan. Foto tersimpan di Drive/Toko Bermasalah/${fileName}.`);
-      if(typeof toast==='function')toast(`Usulan toko bermasalah ${code} berhasil disimpan.`);
-      byId('v95ProblemReason').value='';byId('v95ProblemOtherReason').value='';
-      setPhoto(null);byId('v95ProblemPhotoCamera').value='';byId('v95ProblemPhotoGallery').value='';
+      const payload={
+        owner_id:proposalOwnerId(),
+        customer_code:code,
+        customer_label:cleanLabel(selected),
+        proposed_da_code:String(proposedDa.da_code),
+        proposed_da_name:String(proposedDa.nama_da||''),
+        problem_reason:reason,
+        other_reason:other||null,
+        photo_drive_file_id:uploaded.id,
+        photo_file_name:fileName,
+        drive_folder_id:folderId,
+        created_at:now,
+        updated_at:now
+      };
+      const result=await v95Client.from('customer_problem_proposals').insert(payload);
+      if(result.error){
+        if(/duplicate|unique|23505/i.test(result.error.message||'')){
+          throw new Error('Data customer dan DA ini sudah pernah diinput. Pilih DA berbeda.');
+        }
+        throw new Error(result.error.message||'Gagal menyimpan data usulan.');
+      }
+      savedToCloud=true;uploaded=null;
+      byId('v95ProblemReason').value='';
+      byId('v95ProblemOtherReason').value='';
+      setPhoto(null);
+      byId('v95ProblemPhotoCamera').value='';
+      byId('v95ProblemPhotoGallery').value='';
+      let refreshWarning='';
+      try{
+        proposalHistory=await fetchProposalHistory(code);
+        historyLoadError='';
+      }catch(error){
+        historyLoadError=error.message||String(error);
+        refreshWarning=' Data tersimpan, tetapi riwayat terbaru belum dapat dimuat ulang.';
+      }
+      historyLoading=false;
+      renderProposalHistory();
+      const duplicateNow=currentDaDuplicate();
+      if(button)button.disabled=!!historyLoadError||!!duplicateNow;
+      setInfo('Usulan '+code+' berhasil disimpan. Foto tersimpan di Drive/Toko Bermasalah/'+fileName+'.'+refreshWarning);
+      if(typeof toast==='function')toast('Usulan toko bermasalah '+code+' berhasil disimpan.');
     }catch(err){
-      if(uploaded?.id){try{await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(uploaded.id)}`,{method:'DELETE',headers:{Authorization:'Bearer '+(activeToken|| (v95GoogleTokenIsValid()?v95GoogleAccessToken:''))}});}catch(_){}}
+      if(uploaded?.id&&!savedToCloud){
+        try{await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(uploaded.id),{method:'DELETE',headers:{Authorization:'Bearer '+(activeToken||(v95GoogleTokenIsValid()?v95GoogleAccessToken:''))}});}catch(_){}
+      }
       setInfo('Usulan belum tersimpan: '+(err.message||err),true);
-    }finally{if(button)button.disabled=false;}
+    }finally{
+      submitting=false;
+      if(button)button.disabled=!!historyLoadError||!!currentDaDuplicate();
+    }
   }
   function bind(){
     const root=byId('v95ProblemProposalTool');if(!root||root.dataset.bound)return;root.dataset.bound='1';
