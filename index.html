@@ -3017,7 +3017,7 @@ async function importSourceFiles(){
         }
     next.run('COMMIT');
    }catch(e){try{next.run('ROLLBACK')}catch(_){}throw e}
-   next.exec('DROP TABLE _v95_import_assignments; DROP TABLE _v95_import_customers;');
+   next.exec('DROP TABLE _v95_duplicate_assignment_groups; DROP TABLE _v95_old_assignment_keys; DROP TABLE _v95_import_assignments; DROP TABLE _v95_import_customers;');
    next.exec('CREATE INDEX IF NOT EXISTS idx_assign_customer ON assignments(customer_code); CREATE INDEX IF NOT EXISTS idx_assign_da ON assignments(da_code); CREATE INDEX IF NOT EXISTS idx_assign_depo_div ON assignments(depo,divisi); CREATE INDEX IF NOT EXISTS idx_customer_kec ON customers(kecamatan);');
   }else if(sf){
    next.run(`UPDATE assignments SET
