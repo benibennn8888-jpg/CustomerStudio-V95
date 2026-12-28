@@ -293,17 +293,19 @@ test('primary-key conflicts are not misreported as customer+DA duplicates',()=>{
 test('primary-key repair SQL locks the table and only resets an attached integer PK sequence',()=>{
   const sql=readFileSync(new URL('../sql/repair_customer_problem_proposals_primary_key_sequence.sql',import.meta.url),'utf8');
   assert.match(sql,/LOCK TABLE public\.customer_problem_proposals IN SHARE ROW EXCLUSIVE MODE/);
-  assert.match(sql,/contype\\s*=\\s*'p'/);
-  assert.match(sql,/cardinality\(v_pk_columns\)<>1/);
+  assert.ok(sql.includes("c.contype = 'p'"));
+  assert.ok(sql.includes('cardinality(v_pk_columns) <> 1'));
   assert.match(sql,/pg_get_serial_sequence/);
-  assert.match(sql,/v_pk_type NOT IN \('smallint','integer','bigint'\)/);
+  assert.ok(sql.includes("IF v_pk_type NOT IN ('smallint', 'integer', 'bigint')"));
   assert.match(sql,/setval\(/);
   assert.match(sql,/RAISE EXCEPTION/);
 });
 
 
-test('PostgreSQL primary-key duplicate detail can be parsed without confusing it with the DA unique rule',()=>{
-  const detail='Key (id)=(427) already exists.';
-  const match=detail.match(/Key \\(([^)]+)\\)=/i);
-  assert.equal(match?.[1],'id');
+
+test('primary-key conflict is described separately from customer+DA duplication',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  assert.match(standalone,/customer_problem_proposals_pkey/);
+  assert.match(standalone,/Benturan PRIMARY KEY/);
+  assert.match(standalone,/bukan bukti bahwa customer/);
 });
