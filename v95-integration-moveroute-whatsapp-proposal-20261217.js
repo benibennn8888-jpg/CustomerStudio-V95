@@ -23,12 +23,17 @@
   if(/^(1\s*[-–]\s*2\s*[-–]\s*3\s*[-–]\s*4|1\s*[,\/]\s*2\s*[,\/]\s*3\s*[,\/]\s*4)$/.test(v))return '1-2-3-4';
   return '';
  };
+ const compactTarget=line=>window.CDS_V95_MOVEROUTE_COMPACT_TARGET?.parseCompactTarget(line)||null;
  const findRoute=line=>{
+  const compact=compactTarget(line);
+  if(compact?.route)return compact.route;
   let m=line.match(/\b(?:rute|route|rt|r)\s*[:=#.-]?\s*([1-7])\b/i);
   if(!m)m=line.match(/\b([1-7])\s*(?:rute|route)\b/i);
   return m?m[1]:'';
  };
  const findWeek=line=>{
+  const compact=compactTarget(line);
+  if(compact?.week)return compact.week;
   let m=line.match(/\b(?:pekan|minggu|week|pk|p)\s*[:=#.-]?\s*(1\s*[-–\/]\s*3|2\s*[-–\/]\s*4|1\s*[-–\/]\s*2\s*[-–\/]\s*3\s*[-–\/]\s*4|[12])\b/i);
   if(m)return normalizeWeek(m[1]);
   m=line.match(/\b(1\s*[-–\/]\s*3|2\s*[-–\/]\s*4|1\s*[-–\/]\s*2\s*[-–\/]\s*3\s*[-–\/]\s*4)\b/);

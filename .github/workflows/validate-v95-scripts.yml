@@ -134,5 +134,11 @@ jobs:
           PY
 
 
+      - name: Check compact WhatsApp Move Route parser syntax
+        run: node --check v95-moveroute-whatsapp-compact-target.js && node --check v95-integration-moveroute-whatsapp-proposal-20261217.js
+
+      - name: Test compact WhatsApp Route and Week notation
+        run: node --test tests/test_moveroute_whatsapp_compact_target.test.mjs
+
       - name: Test Move Route PAH export rules
         run: node --test tests/test_moveroute_pah_export_rules.test.mjs
