@@ -137,3 +137,23 @@ test('legacy V2 install flag cannot prevent V3 search/select API installation',(
   assert.doesNotMatch(guard,/if\(window\.__v95ProblemProposalToolInstalledV2\)return/);
   assert.doesNotMatch(guard,/window\.__v95ProblemProposalToolInstalledV2=true/);
 });
+
+
+test('standalone Problem Proposal installer loads after the large integration bundle and before V3 listener',()=>{
+  const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
+  const active=index.indexOf('v95-integration-mymaps-lazy-open-filters-fix-20261205.js');
+  const standalone=index.indexOf('v95-problem-proposal-tool-standalone-v4.js?v=20261228-standalone-installer-1');
+  const listener=index.indexOf('v95-problem-proposal-search-listener-v3.js');
+  assert.ok(active>=0&&standalone>active&&listener>standalone);
+  assert.match(sw,/customerstudio-v95-shell-v50/);
+  assert.ok(sw.includes("'./v95-problem-proposal-tool-standalone-v4.js?v=20261228-standalone-installer-1'"));
+});
+
+test('standalone search installer reads the live CustomerStudio customers table, with cloud history as a supplement',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  assert.match(standalone,/FROM customers WHERE upper\(customer_code\)/);
+  assert.match(standalone,/fetchProposalHistory\(q\)/);
+  assert.match(standalone,/window\.CDS_V95ProblemProposalSearchV3=function\(query\)/);
+  assert.match(standalone,/Database customer aktif CustomerStudio belum siap/);
+});
