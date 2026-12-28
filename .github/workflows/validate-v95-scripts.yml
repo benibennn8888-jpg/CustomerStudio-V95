@@ -11,6 +11,7 @@ on:
       - "v95-integration-photo-editor-moveroute-20261207.js"
       - "v95-integration-history-recovery-20261216.js"
       - "index.html"
+      - "v95-customer-import-worker.js"
       - "mymaps-ultimate.html"
       - "v95-integration-mymaps-ultimate.js"
       - "v95-integration-user-access-20261211.js"
@@ -41,6 +42,12 @@ jobs:
 
       - name: Test snapshot reconciliation and depot identity
         run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Check customer TXT import worker syntax
+        run: node --check v95-customer-import-worker.js
+
+      - name: Test safe legacy Assignment duplicate reconciliation
+        run: node --test tests/test_customer_import_worker_duplicate_identity.test.mjs
 
       - name: Execute temporary mode storage and network guard tests
         run: node --test tests/test_test_mode_guards.test.js
