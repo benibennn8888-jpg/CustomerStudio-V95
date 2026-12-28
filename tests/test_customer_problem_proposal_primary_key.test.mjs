@@ -58,5 +58,5 @@ test('problem proposal insert path allocates IDs under a transaction lock and re
   assert.match(source,/row\.id = await reserveNextCustomerProblemProposalId\(ctx\)/);
   assert.match(source,/SAVEPOINT customer_problem_proposal_insert_attempt/);
   assert.match(source,/isCustomerProblemProposalPrimaryKeyCollision\(error\)/);
-  assert.match(source,/customer_problem_proposals_id_seq/);
+  assert.match(source,/pg_get_serial_sequence\\('customer_problem_proposals','id'\\)/);
 });
