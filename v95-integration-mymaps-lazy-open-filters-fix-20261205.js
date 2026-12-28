@@ -5405,8 +5405,9 @@ init();
   function bind(){
     const root=byId('v95ProblemProposalTool');if(!root||root.dataset.bound)return;root.dataset.bound='1';
     const search=byId('v95ProblemSearch');search?.addEventListener('input',e=>{clearTimeout(searchTimer);const q=e.target.value;searchTimer=setTimeout(()=>searchCustomers(q),180);});
-    byId('v95ProblemSearchResults')?.addEventListener('click',e=>{const b=e.target.closest('[data-v95-problem-customer]');if(b)selectCustomer(b.dataset.v95ProblemCustomer);});
-    byId('v95ProblemChangeCustomer')?.addEventListener('click',()=>{selected=null;byId('v95ProblemSelected').hidden=true;byId('v95ProblemSearch').value='';byId('v95ProblemSearchResults').innerHTML='';byId('v95ProblemSearchInfo').textContent='Masukkan minimal 2 karakter untuk mencari customer.';byId('v95ProblemSearch').focus();});
+    byId('v95ProblemSearchResults')?.addEventListener('click',e=>{const b=e.target.closest('[data-v95-problem-customer]');if(b)selectCustomer(b.dataset.v95ProblemCustomer).catch(err=>setInfo('Gagal membuka riwayat customer: '+(err.message||err),true));});
+    byId('v95ProblemDA')?.addEventListener('change',updateProposalDuplicateNotice);
+    byId('v95ProblemChangeCustomer')?.addEventListener('click',()=>{selected=null;proposalHistory=[];historyLoadError='';historyLoading=false;selectedFile=null;byId('v95ProblemSelected').hidden=true;byId('v95ProblemSearch').value='';byId('v95ProblemSearchResults').innerHTML='';byId('v95ProblemSearchInfo').textContent='Masukkan minimal 2 karakter untuk mencari customer.';byId('v95ProblemSearch').focus();});
     const reason=byId('v95ProblemReason');
     if(reason&&Array.isArray(V95_FIELD_SURVEY_PROBLEM_OPTIONS)){reason.insertAdjacentHTML('beforeend',V95_FIELD_SURVEY_PROBLEM_OPTIONS.map(x=>`<option value="${escText(x)}">${escText(x)}</option>`).join(''));}
     root.querySelectorAll('[data-v95-problem-pick]').forEach(b=>b.addEventListener('click',()=>{const src=b.dataset.v95ProblemPick;const input=byId(src==='camera'?'v95ProblemPhotoCamera':'v95ProblemPhotoGallery');input?.click();}));
