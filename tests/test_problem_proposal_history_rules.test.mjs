@@ -1,0 +1,78 @@
+'use strict';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+
+const require=createRequire(import.meta.url);
+const rules=require('../v95-problem-proposal-history-rules.js');
+const active=readFileSync(new URL('../v95-integration-mymaps-lazy-open-filters-fix-20261205.js',import.meta.url),'utf8');
+
+test('same customer and same DA is a duplicate, case and whitespace insensitive',()=>{
+  const history=[{customer_code:'22469950',proposed_da_code:'221230',problem_reason:'Tidak Potensi'}];
+  assert.equal(rules.findDuplicate(history,' 221230 '),history[0]);
+  assert.equal(rules.findDuplicate(history,'221230'),history[0]);
+});
+
+test('same customer proposed by a different DA is allowed',()=>{
+  const history=[{customer_code:'22469950',proposed_da_code:'221230',problem_reason:'Tidak Potensi'}];
+  assert.equal(rules.findDuplicate(history,'221218'),null);
+});
+
+test('previous proposals are displayed by unique DA code',()=>{
+  const history=[{proposed_da_code:'221230'},{proposed_da_code:'221218'},{proposed_da_code:'221230'},{proposed_da_code:''}];
+  assert.deepEqual(rules.previousDaCodes(history),['221230','221218']);
+});
+
+test('a customer absent from local master can be represented from existing cloud proposal history',()=>{
+  const row=rules.syntheticCustomer('22469950',[{
+    customer_code:'22469950',customer_label:'22469950-TOKO CONTOH',proposed_da_code:'221230'
+  }]);
+  assert.equal(row.customer_code,'22469950');
+  assert.equal(row.customer_label,'22469950-TOKO CONTOH');
+  assert.equal(row.status_customer,'Pernah diusulkan');
+});
+
+test('active tool searches cloud proposal history when an exact 8-digit customer code is entered',()=>{
+  assert.match(active,/async function searchCustomers\(query\)/);
+  assert.match(active,/fetchProposalHistory\(q\)/);
+  assert.match(active,/historyRules\.syntheticCustomer\(q,history\)/);
+});
+
+test('previous proposal history is rendered with DA and problem reason',()=>{
+  assert.match(active,/Riwayat usulan customer/);
+  assert.match(active,/record\.proposed_da_code/);
+  assert.match(active,/record\.problem_reason/);
+  assert.match(active,/Riwayat usulan customer ditampilkan di atas form/);
+});
+
+test('duplicate check is performed before Drive upload and cloud insert',()=>{
+  const submitStart=active.indexOf('async function submitProposal(){',active.indexOf('V95 Tool Usulan Toko Bermasalah'));
+  const submitEnd=active.indexOf('function bind(){',submitStart);
+  const submit=active.slice(submitStart,submitEnd);
+  const guard=submit.indexOf('fetchProposalHistory(code)');
+  const duplicate=submit.indexOf('historyRules.findDuplicate(latestHistory,proposedDaCode)');
+  const upload=submit.indexOf('v95DriveUpload(');
+  const insert=submit.indexOf(".from('customer_problem_proposals').insert(payload)");
+  assert.ok(guard>=0&&duplicate>guard);
+  assert.ok(upload>duplicate,'photo upload must happen after duplicate check');
+  assert.ok(insert>upload,'proposal insert must happen after duplicate check and photo upload');
+});
+
+test('same DA shows Data sudah diinput while a different DA remains selectable',()=>{
+  assert.match(active,/Data sudah diinput oleh DA/);
+  assert.match(active,/Pengajuan oleh DA berbeda diperbolehkan/);
+  assert.match(active,/v95ProblemDA'\)\?\.addEventListener\('change',updateProposalDuplicateNotice\)/);
+});
+
+
+test('versioned helper is loaded before the updated active Survey module and precached',()=>{
+  const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
+  const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
+  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-history-da-guard-1';
+  assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
+  assert.match(sw,/customerstudio-v95-shell-v46/);
+  assert.ok(sw.includes("'./"+helperTag+"'"));
+  assert.ok(sw.includes("'./"+activeTag+"'"));
+});
