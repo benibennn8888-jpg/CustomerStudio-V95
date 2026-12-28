@@ -41,7 +41,7 @@
      typeof window.CDS_V95ProblemProposalSelectV3==='function')return;
   window.__v95ProblemProposalToolInstalledV3=true;
   const problemReasonOptions=Array.isArray(window.CDS_V95_PROBLEM_REASON_OPTIONS)?window.CDS_V95_PROBLEM_REASON_OPTIONS:["Tutup Permanen","Bangkrut","Alih Usaha","Toko Kecewa","Tidak Mau Update KTP","Tidak Potensi","Tidak Potensi Satu Divisi","Toko Kasus","Fiktif","Blacklist","LTT"];
-  let selected=null,selectedFile=null,searchTimer=null,previewUrl='',searchSequence=0,proposalHistory=[],historyLoadError='',historyLoading=false,submitting=false;
+  let selected=null,selectedFile=null,searchTimer=null,previewUrl='',searchSequence=0,proposalHistory=[],historyLoadError='',historyLoading=false,submitting=false,selectionSequence=0,historyPhotoUrls=[];
   const byId=id=>document.getElementById(id);
   const escText=value=>typeof v95Esc==='function'?v95Esc(value):String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const cleanLabel=row=>{
@@ -86,6 +86,10 @@
         '#v95ProblemExistingHistory .v95-problem-history-da{font-weight:800;color:#1d4ed8}',
         '#v95ProblemExistingHistory .v95-problem-history-meta{color:#475569}',
         '#v95ProblemExistingHistory .v95-problem-history-empty{color:#475569}',
+        '#v95ProblemExistingHistory .v95-problem-history-photo{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:7px}',
+        '#v95ProblemExistingHistory .v95-problem-history-photo button{font-size:11px;padding:6px 9px}',
+        '#v95ProblemExistingHistory .v95-problem-history-photo img{display:block;max-width:180px;max-height:150px;object-fit:contain;border:1px solid #dbeafe;border-radius:7px;background:#fff}',
+        '#v95ProblemExistingHistory .v95-problem-history-photo-status{font-size:11px;color:#475569}',
         '@media(max-width:600px){#v95ProblemExistingHistory .v95-problem-history-item{grid-template-columns:1fr}}'
       ].join('');
       document.head.appendChild(style);
@@ -96,15 +100,24 @@
     const panel=byId('v95ProblemExistingHistory');
     const body=panel&&panel.querySelector('.v95-problem-history-content');
     if(!body)return;
+    clearHistoryPhotoPreviews();
     if(historyLoading){body.textContent='Memeriksa riwayat usulan sebelumnya…';return;}
     if(historyLoadError){body.textContent='Riwayat belum dapat dibaca: '+historyLoadError+'. Pengiriman ditahan sampai pemeriksaan berhasil.';return;}
     if(!proposalHistory.length){body.innerHTML='<div class="v95-problem-history-empty">Belum ada riwayat usulan untuk customer ini.</div>';return;}
-    body.innerHTML=proposalHistory.map(function(record){
+    const customerCode=String(selected&&selected.customer_code||'');
+    body.innerHTML=proposalHistory.map(function(record,index){
       const date=record.created_at?new Date(record.created_at).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',dateStyle:'medium',timeStyle:'short'}):'Tanggal tidak tersedia';
-      return '<div class="v95-problem-history-item"><div><div class="v95-problem-history-da">DA '+escText(record.proposed_da_code||'—')+'</div><small class="v95-problem-history-meta">'+escText(date)+'</small></div><div><b>'+escText(record.problem_reason||'Tanpa keterangan')+'</b>'+
+      const photo=record.photo_drive_file_id
+        ?'<div class="v95-problem-history-photo"><button type="button" data-v95-problem-history-photo data-customer-code="'+escText(customerCode)+'" data-file-id="'+escText(record.photo_drive_file_id)+'">Lihat Foto Usulan</button><img alt="Foto usulan customer '+escText(customerCode)+'" hidden><small class="v95-problem-history-photo-status">'+escText(record.photo_file_name||'Foto tersimpan di Google Drive')+'</small></div>'
+        :'<small class="v95-problem-history-meta">Tidak ada foto pada usulan ini.</small>';
+      return '<div class="v95-problem-history-item" data-history-index="'+index+'"><div><div class="v95-problem-history-da">DA '+escText(record.proposed_da_code||'—')+'</div><small class="v95-problem-history-meta">'+escText(date)+'</small></div><div><b>'+escText(record.problem_reason||'Tanpa keterangan')+'</b>'+
         (record.other_reason?'<div class="v95-problem-history-meta">'+escText(record.other_reason)+'</div>':'')+
-        (record.proposed_da_name?'<small class="v95-problem-history-meta">'+escText(record.proposed_da_name)+'</small>':'')+'</div></div>';
-    }).join('')+'<div class="v95-problem-history-empty">Usulan dari DA berbeda tetap diperbolehkan. DA yang sudah pernah mengusulkan customer ini tidak dapat mengirim ulang.</div>';
+        (record.proposed_da_name?'<small class="v95-problem-history-meta">'+escText(record.proposed_da_name)+'</small>':'')+photo+'</div></div>';
+    }).join('')+'<div class="v95-problem-history-empty">Riwayat dan foto di atas hanya milik customer '+escText(customerCode)+'. Usulan dari DA berbeda tetap diperbolehkan. DA yang sudah pernah mengusulkan customer ini tidak dapat mengirim ulang.</div>';
+    const canAutoPreview=typeof v95GoogleTokenIsValid==='function'&&v95GoogleTokenIsValid()&&typeof v95GoogleDriveReadScopeInSession==='function'&&v95GoogleDriveReadScopeInSession();
+    if(canAutoPreview){
+      Array.from(body.querySelectorAll('[data-v95-problem-history-photo]')).slice(0,3).forEach(button=>loadProposalHistoryPhoto(button));
+    }
   }
   function currentDaDuplicate(){
     const da=String(byId('v95ProblemDA')&&byId('v95ProblemDA').value||'').trim();
@@ -129,11 +142,19 @@
       setInfo('Customer pernah diusulkan oleh DA '+historyRules.previousDaCodes(proposalHistory).join(', ')+'. Pengajuan oleh DA berbeda diperbolehkan.');
     }
   }
-  async function refreshProposalHistory(code){
+  async function refreshProposalHistory(code,request=selectionSequence){
     historyLoading=true;historyLoadError='';renderProposalHistory();updateProposalDuplicateNotice();
-    try{proposalHistory=await fetchProposalHistory(code);}
-    catch(error){historyLoadError=error.message||String(error);proposalHistory=[];}
-    finally{historyLoading=false;renderProposalHistory();updateProposalDuplicateNotice();}
+    try{
+      const history=await fetchProposalHistory(code);
+      if(request!==selectionSequence)return [];
+      proposalHistory=history;
+    }catch(error){
+      if(request!==selectionSequence)return [];
+      historyLoadError=error.message||String(error);proposalHistory=[];
+    }finally{
+      if(request===selectionSequence){historyLoading=false;renderProposalHistory();updateProposalDuplicateNotice();}
+    }
+    if(request!==selectionSequence)return [];
     if(historyLoadError)throw new Error(historyLoadError);
     return proposalHistory;
   }
@@ -149,6 +170,48 @@
     previewUrl=URL.createObjectURL(file);const img=byId('v95ProblemPhotoImage'),placeholder=byId('v95ProblemPhotoPlaceholder');
     if(img){img.src=previewUrl;img.style.display='block';}if(placeholder)placeholder.style.display='none';
     setInfo('Foto siap diunggah.');
+  }
+  function clearHistoryPhotoPreviews(){
+    for(const url of historyPhotoUrls){try{URL.revokeObjectURL(url);}catch(_){}}
+    historyPhotoUrls=[];
+  }
+  function resetProposalDraft(){
+    const reason=byId('v95ProblemReason');if(reason)reason.value='';
+    const other=byId('v95ProblemOtherReason');if(other)other.value='';
+    const da=byId('v95ProblemDA');if(da)da.value='';
+    const camera=byId('v95ProblemPhotoCamera');if(camera)camera.value='';
+    const gallery=byId('v95ProblemPhotoGallery');if(gallery)gallery.value='';
+    setPhoto(null);
+    const submit=byId('v95ProblemSubmit');if(submit)submit.disabled=true;
+    setInfo('');
+  }
+  async function loadProposalHistoryPhoto(button){
+    if(!button||!button.isConnected)return;
+    const customerCode=String(button.dataset.customerCode||'');
+    const fileId=String(button.dataset.fileId||'');
+    if(!fileId||!selected||String(selected.customer_code||'')!==customerCode)return;
+    const request=selectionSequence;
+    const row=button.closest('.v95-problem-history-photo');
+    const image=row&&row.querySelector('img');
+    const note=row&&row.querySelector('.v95-problem-history-photo-status');
+    if(!image)return;
+    button.disabled=true;
+    if(note)note.textContent='Memuat foto dari Google Drive…';
+    try{
+      if(typeof v95DriveDownload!=='function')throw new Error('Fungsi pembaca Google Drive belum siap.');
+      const blob=await v95DriveDownload(fileId);
+      if(request!==selectionSequence||!selected||String(selected.customer_code||'')!==customerCode||!button.isConnected)return;
+      const url=URL.createObjectURL(blob);
+      historyPhotoUrls.push(url);
+      image.src=url;image.hidden=false;
+      if(note)note.textContent='Foto milik customer '+customerCode+'.';
+      button.textContent='Muat Ulang Foto';
+    }catch(error){
+      if(request!==selectionSequence||!button.isConnected)return;
+      if(note)note.textContent='Foto tidak dapat dimuat: '+(error.message||String(error));
+    }finally{
+      if(button.isConnected)button.disabled=false;
+    }
   }
   async function searchCustomers(query){
     const host=byId('v95ProblemSearchResults'),info=byId('v95ProblemSearchInfo');
@@ -216,6 +279,9 @@
   }
   async function selectCustomer(code){
     const customerCode=String(code||'').trim();
+    const request=++selectionSequence;
+    clearHistoryPhotoPreviews();
+    resetProposalDraft();
     const localRow=(typeof db!=='undefined'&&db&&typeof rows==='function')?(rows('SELECT customer_code,customer_label,status_customer,kecamatan,kelurahan,alamat FROM customers WHERE customer_code=?',[customerCode])[0]||null):null;
     selected=localRow||{customer_code:customerCode,customer_label:customerCode,status_customer:'Pernah diusulkan',kecamatan:'',kelurahan:'',alamat:''};
     proposalHistory=[];historyLoadError='';historyLoading=true;
@@ -228,7 +294,8 @@
     const currentDa=(typeof db!=='undefined'&&db&&typeof rows==='function')?(rows('SELECT da_code FROM assignments WHERE customer_code=? ORDER BY assignment_id LIMIT 1',[customerCode])[0]?.da_code||''):'';
     fillProposalDAOptions(currentDa);
     try{
-      await refreshProposalHistory(customerCode);
+      await refreshProposalHistory(customerCode,request);
+      if(request!==selectionSequence)return;
       if(!localRow&&!proposalHistory.length){
         selected=null;
         byId('v95ProblemSelected').hidden=true;
@@ -241,6 +308,7 @@
         byId('v95ProblemCustomerMeta').textContent='Customer ditemukan dari riwayat usulan cloud.';
       }
     }catch(error){
+      if(request!==selectionSequence)return;
       if(!localRow){
         selected=null;
         byId('v95ProblemSelected').hidden=true;
@@ -248,7 +316,8 @@
         return;
       }
     }
-    byId('v95ProblemSearchInfo').textContent='Riwayat usulan customer ditampilkan di atas form. DA berbeda tetap boleh mengajukan.';
+    if(request!==selectionSequence)return;
+    byId('v95ProblemSearchInfo').textContent='Riwayat dan foto usulan yang tampil hanya untuk customer '+customerCode+'.';
     updateProposalDuplicateNotice();
   }
   async function ensureProblemFolder(token){
@@ -355,8 +424,12 @@
   }
   function bind(){
     const root=byId('v95ProblemProposalTool');if(!root||root.dataset.problemProposalBoundV2)return;root.dataset.problemProposalBoundV2='1';
+    root.addEventListener('click',event=>{
+      const photoButton=event.target.closest('[data-v95-problem-history-photo]');
+      if(photoButton){event.preventDefault();loadProposalHistoryPhoto(photoButton);}
+    });
     byId('v95ProblemDA')?.addEventListener('change',updateProposalDuplicateNotice);
-    byId('v95ProblemChangeCustomer')?.addEventListener('click',()=>{selected=null;proposalHistory=[];historyLoadError='';historyLoading=false;selectedFile=null;byId('v95ProblemSelected').hidden=true;byId('v95ProblemSearch').value='';byId('v95ProblemSearchResults').innerHTML='';byId('v95ProblemSearchInfo').textContent='Masukkan minimal 2 karakter untuk mencari customer.';byId('v95ProblemSearch').focus();});
+    byId('v95ProblemChangeCustomer')?.addEventListener('click',()=>{selectionSequence++;selected=null;proposalHistory=[];historyLoadError='';historyLoading=false;clearHistoryPhotoPreviews();resetProposalDraft();byId('v95ProblemSelected').hidden=true;byId('v95ProblemSearch').value='';byId('v95ProblemSearchResults').innerHTML='';byId('v95ProblemSearchInfo').textContent='Masukkan minimal 2 karakter untuk mencari customer.';byId('v95ProblemSearch').focus();});
     window.CDS_V95EnsureProblemReasonOptions?.();
     root.querySelectorAll('[data-v95-problem-pick]').forEach(b=>b.addEventListener('click',()=>{const src=b.dataset.v95ProblemPick;const input=byId(src==='camera'?'v95ProblemPhotoCamera':'v95ProblemPhotoGallery');input?.click();}));
     byId('v95ProblemPhotoCamera')?.addEventListener('change',e=>{if(e.target.files?.[0]){byId('v95ProblemPhotoGallery').value='';setPhoto(e.target.files[0]);}});
