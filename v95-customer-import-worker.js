@@ -57,6 +57,7 @@ async function runImport({baseBuffer,files}){
      imported++;fileImported++;assignmentSeen++;
      if(assignmentSeen%1000===0){postProgress(8+Math.round((fi+(i/Math.max(1,lines.length-1)))/files.length*62),'Worker membaca '+file.name+' · '+i.toLocaleString('id-ID')+' / '+(lines.length-1).toLocaleString('id-ID')+' baris');await yieldToWorker();}
     }
+    if(fileImported!==Math.max(0,lines.length-1))throw Error('Validasi jumlah baris gagal pada '+file.name+': terbaca '+fileImported+' dari '+Math.max(0,lines.length-1)+' baris data. Snapshot tidak diterapkan.');
     fileDetails.push({name:file.name,sourceLines:lines.length,headerLines:1,dataRows:Math.max(0,lines.length-1),importedAssignments:fileImported});
    }
    db.run('COMMIT');
