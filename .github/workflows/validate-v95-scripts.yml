@@ -106,6 +106,7 @@ jobs:
         run: |
           node --check v95-integration-mymaps-lazy-open-filters-fix-20261205.js
           node --check v95-integration-survey-utility-button-fix-20261218.js
+          node --check v95-problem-proposal-search-listener-v3.js
           node --check v95-problem-proposal-history-rules.js
 
       - name: Test Survey Problem Proposal history and DA duplicate guard
