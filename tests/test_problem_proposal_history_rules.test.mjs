@@ -75,7 +75,7 @@ test('versioned helper is loaded before the updated active Survey module and pre
   const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
   const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-search-binding-2';
   assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
-  assert.match(sw,/customerstudio-v95-shell-v46/);
+  assert.match(sw,/customerstudio-v95-shell-v47/);
   assert.ok(sw.includes("'./"+helperTag+"'"));
   assert.ok(sw.includes("'./"+activeTag+"'"));
 });
