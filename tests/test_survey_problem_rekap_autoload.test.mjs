@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const active=readFileSync(new URL('../v95-integration-mymaps-lazy-open-filters-fix-20261205.js',import.meta.url),'utf8');
+const standalone=readFileSync(new URL('../v95-integration-problem-proposal-rekap-20261228.js',import.meta.url),'utf8');
 const launcher=readFileSync(new URL('../v95-integration-survey-utility-button-fix-20261218.js',import.meta.url),'utf8');
 const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const serviceWorker=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
@@ -41,4 +42,9 @@ test('updated Survey modules are referenced by the page and precached with a new
   assert.match(serviceWorker,/customerstudio-v95-shell-v43/);
   assert.match(serviceWorker,/mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-problem-rekap-load-1/);
   assert.match(serviceWorker,/survey-utility-button-fix-20261218\.js\?v=20261228-problem-rekap-load-1/);
+  assert.match(index,/v95-integration-problem-proposal-rekap-20261228\.js\?v=20261228-rekap-bootstrap-1/);
+  assert.match(serviceWorker,/customerstudio-v95-shell-v44/);
+  assert.match(serviceWorker,/v95-integration-problem-proposal-rekap-20261228\.js\?v=20261228-rekap-bootstrap-1/);
+  assert.match(standalone,/problemRekapOwnerId\(\)/);
+  assert.match(standalone,/window\.v95LoadProblemProposalRekap=load/);
 });
