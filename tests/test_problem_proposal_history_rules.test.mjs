@@ -73,9 +73,9 @@ test('versioned helper is loaded before the updated active Survey module and pre
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
   const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
-  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-search-listener-v3';
+  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-installer-v3-guard-1';
   assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
-  assert.match(sw,/customerstudio-v95-shell-v48/);
+  assert.match(sw,/customerstudio-v95-shell-v49/);
   assert.ok(sw.includes("'./"+helperTag+"'"));
   assert.ok(sw.includes("'./"+activeTag+"'"));
 });
@@ -109,11 +109,31 @@ test('V3 bootstrap always replaces stale handlers and listens for input, keyup a
 test('updated V3 script loads after the active Problem Proposal module and is precached',()=>{
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
-  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-search-listener-v3';
+  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-installer-v3-guard-1';
   const bootstrap='v95-problem-proposal-search-listener-v3.js?v=20261228-v3-listener-1';
   assert.ok(index.indexOf(active)>=0);
   assert.ok(index.indexOf(bootstrap)>index.indexOf(active));
-  assert.match(sw,/customerstudio-v95-shell-v48/);
+  assert.match(sw,/customerstudio-v95-shell-v49/);
   assert.ok(sw.includes("'./"+active+"'"));
   assert.ok(sw.includes("'./"+bootstrap+"'"));
+});
+
+
+test('V3 Tool installer does not early-return merely because the legacy V2 flag exists',()=>{
+  const guard=problemTool.slice(0,problemTool.indexOf('let selected='));
+  assert.match(guard,/__v95ProblemProposalToolInstalledV3/);
+  assert.match(guard,/typeof window\.CDS_V95ProblemProposalSearchV3==='function'/);
+  assert.match(guard,/typeof window\.CDS_V95ProblemProposalSelectV3==='function'/);
+  assert.doesNotMatch(guard,/if\(window\.__v95ProblemProposalToolInstalledV2\)return/);
+  assert.doesNotMatch(guard,/window\.__v95ProblemProposalToolInstalledV2=true/);
+});
+
+
+test('legacy V2 install flag cannot prevent V3 search/select API installation',()=>{
+  const guard=problemTool.slice(0,problemTool.indexOf('let selected='));
+  assert.match(guard,/__v95ProblemProposalToolInstalledV3/);
+  assert.match(guard,/typeof window\.CDS_V95ProblemProposalSearchV3==='function'/);
+  assert.match(guard,/typeof window\.CDS_V95ProblemProposalSelectV3==='function'/);
+  assert.doesNotMatch(guard,/if\(window\.__v95ProblemProposalToolInstalledV2\)return/);
+  assert.doesNotMatch(guard,/window\.__v95ProblemProposalToolInstalledV2=true/);
 });

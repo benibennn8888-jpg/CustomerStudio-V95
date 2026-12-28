@@ -5100,8 +5100,13 @@ init();
    Photo goes to a dedicated Drive folder and proposal details are recorded in
    customer_problem_proposals. Does not alter survey history or customer_photos. */
 (function v95InstallProblemProposalTool(){
-  if(window.__v95ProblemProposalToolInstalledV2)return;
-  window.__v95ProblemProposalToolInstalledV2=true;
+  // V3 must still initialize when an earlier V2 installer already ran.
+  // The previous guard returned before exporting the search/select APIs used
+  // by the standalone V3 listener, leaving the input permanently idle.
+  if(window.__v95ProblemProposalToolInstalledV3 &&
+     typeof window.CDS_V95ProblemProposalSearchV3==='function' &&
+     typeof window.CDS_V95ProblemProposalSelectV3==='function')return;
+  window.__v95ProblemProposalToolInstalledV3=true;
   let selected=null,selectedFile=null,searchTimer=null,previewUrl='',searchSequence=0,proposalHistory=[],historyLoadError='',historyLoading=false,submitting=false;
   const byId=id=>document.getElementById(id);
   const escText=value=>typeof v95Esc==='function'?v95Esc(value):String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
