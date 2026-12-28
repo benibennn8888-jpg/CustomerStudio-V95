@@ -207,13 +207,15 @@
   function bind(){
     const panel=$('v95ProblemProposalRekapPanel');if(!panel||panel.dataset.v95Bound)return;panel.dataset.v95Bound='1';
     $('v95ProblemRekapNewProposal')?.addEventListener('click',()=>{
+      // Close the recap first so its backdrop/z-index cannot cover the proposal form.
       const close=$('v95ProblemProposalRekapPanel')?.querySelector('[data-v95-survey-utility-close]');
       if(close)close.click();
-      setTimeout(()=>{
-        const launcher=document.querySelector('[data-v95-open-tool="v95ProblemProposalTool"]');
-        if(launcher)launcher.click();
-        else status('Tombol pembuka Tool Usulan belum tersedia. Buka dari Tools tambahan Input Survey.',true);
-      },80);
+      const open=window.CDS_V95OpenInputSurveyTool;
+      if(typeof open==='function'&&open('v95ProblemProposalTool'))return;
+      // Compatibility fallback for a page still running the previous popup bundle.
+      const launcher=document.querySelector('[data-v95-open-tool="v95ProblemProposalTool"]');
+      if(launcher){launcher.click();return;}
+      status('Tool Usulan Toko Bermasalah belum siap dibuka. Muat ulang CustomerStudio setelah database selesai dimuat.',true);
     });
     $('v95ProblemRekapLoad')?.addEventListener('click',load);$('v95ProblemRekapExport')?.addEventListener('click',exportZip);
     ['v95ProblemRekapSearch','v95ProblemRekapFrom','v95ProblemRekapTo'].forEach(id=>$(id)?.addEventListener('input',render));
