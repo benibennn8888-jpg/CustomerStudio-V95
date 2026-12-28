@@ -46,7 +46,7 @@ test('previous proposal history is rendered with DA and problem reason',()=>{
   assert.match(active,/Riwayat usulan customer/);
   assert.match(active,/record\.proposed_da_code/);
   assert.match(active,/record\.problem_reason/);
-  assert.match(active,/Riwayat usulan customer ditampilkan di atas form/);
+  assert.match(active,/Riwayat dan foto usulan yang tampil hanya untuk customer/);
 });
 
 test('duplicate check is performed before Drive upload and cloud insert',()=>{
