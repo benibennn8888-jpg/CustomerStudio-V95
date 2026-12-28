@@ -397,7 +397,7 @@
         if(/duplicate|unique|23505/i.test([result.error.message,result.error.details,result.error.hint,result.error.constraint].filter(Boolean).join(' '))){
           const databaseErrorText=[result.error.message,result.error.details,result.error.hint,result.error.constraint].filter(Boolean).join(' | ');
           if(/customer_problem_proposals_pkey/i.test(databaseErrorText)){
-            const primaryKeyColumn=(databaseErrorText.match(/Key \\(([^)]+)\\)=/i)||[])[1]||'tidak disebutkan oleh database';
+            const primaryKeyColumn=(databaseErrorText.match(/Key \(([^)]+)\)=/i)||[])[1]||'tidak disebutkan oleh database';
             throw new Error('Benturan PRIMARY KEY pada tabel customer_problem_proposals (kolom: '+primaryKeyColumn+'). Ini bukan bukti bahwa customer '+code+' dan DA '+proposedDaCode+' pernah diinput. Kemungkinan sequence/auto-number primary key tidak sinkron setelah impor atau pemindahan database. Jalankan skrip sql/repair_customer_problem_proposals_primary_key_sequence.sql di SQL Editor database PostgreSQL, lalu coba kirim ulang. Detail database: '+databaseErrorText);
           }
           let conflictHistory=[];
