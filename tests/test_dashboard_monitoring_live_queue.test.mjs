@@ -7,6 +7,7 @@ const monitoring=readFileSync(new URL('../v95-dashboard-monitoring.js',import.me
 const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const serviceWorker=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
 
+// Dashboard queue monitoring is read-only: only the existing sync acknowledger may remove queue rows.
 test('sync engine publishes a live progress snapshot without changing queue acknowledgement rules',()=>{
   assert.match(integration,/let v95SyncProgressState\s*=\s*\{/);
   assert.match(integration,/window\.v95GetSyncProgressSnapshot=\(\)=>/);
