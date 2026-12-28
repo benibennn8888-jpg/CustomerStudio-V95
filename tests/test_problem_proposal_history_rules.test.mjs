@@ -127,3 +127,13 @@ test('V3 Tool installer does not early-return merely because the legacy V2 flag 
   assert.doesNotMatch(guard,/if\(window\.__v95ProblemProposalToolInstalledV2\)return/);
   assert.doesNotMatch(guard,/window\.__v95ProblemProposalToolInstalledV2=true/);
 });
+
+
+test('legacy V2 install flag cannot prevent V3 search/select API installation',()=>{
+  const guard=problemTool.slice(0,problemTool.indexOf('let selected='));
+  assert.match(guard,/__v95ProblemProposalToolInstalledV3/);
+  assert.match(guard,/typeof window\.CDS_V95ProblemProposalSearchV3==='function'/);
+  assert.match(guard,/typeof window\.CDS_V95ProblemProposalSelectV3==='function'/);
+  assert.doesNotMatch(guard,/if\(window\.__v95ProblemProposalToolInstalledV2\)return/);
+  assert.doesNotMatch(guard,/window\.__v95ProblemProposalToolInstalledV2=true/);
+});
