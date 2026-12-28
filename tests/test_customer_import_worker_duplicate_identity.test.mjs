@@ -62,7 +62,7 @@ test('same customer assigned to different DAs remains separate Assignment rows',
   // Assignment identity is composite: a shared customer code is not a duplicate
   // when the DA (or depot/HP/week) differs.
   assert.match(worker, /const snapshotKey=\[code,sale\.depo\|\|'',da,hp,minggu\]/);
-  assert.match(worker, /const key=\[r\.customer_code,r\.depo,r\.da_code,r\.hp,r\.minggu\]/);
+  assert.match(worker, /key=\[r\.customer_code,r\.depo,r\.da_code,r\.hp,r\.minggu\]/);
   assert.match(index, /const snapshotKey=\[code,sale\.depo\|\|'',da,hp,minggu\]/);
   assert.match(index, /if\(assignmentKeys\.has\(snapshotKey\)\)throw Error/);
 });
