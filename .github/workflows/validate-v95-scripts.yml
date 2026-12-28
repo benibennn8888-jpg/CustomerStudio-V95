@@ -102,6 +102,14 @@ jobs:
       - name: Check lazy Input Survey and LB entry module syntax
         run: node --check v95-integration-survey-lazy-open-lb-dropdowns-20261219.js
 
+      - name: Check Survey Problem Proposal rekap syntax
+        run: |
+          node --check v95-integration-mymaps-lazy-open-filters-fix-20261205.js
+          node --check v95-integration-survey-utility-button-fix-20261218.js
+
+      - name: Test Survey Problem Proposal rekap auto-load safeguards
+        run: node --test tests/test_survey_problem_rekap_autoload.test.mjs
+
       - name: Check progressive Input Survey search syntax
         run: node --check v95-integration-survey-progressive-search-20261219.js
 
