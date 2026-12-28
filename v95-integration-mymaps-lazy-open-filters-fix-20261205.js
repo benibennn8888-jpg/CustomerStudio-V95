@@ -5100,8 +5100,8 @@ init();
    Photo goes to a dedicated Drive folder and proposal details are recorded in
    customer_problem_proposals. Does not alter survey history or customer_photos. */
 (function v95InstallProblemProposalTool(){
-  if(window.__v95ProblemProposalToolInstalled)return;
-  window.__v95ProblemProposalToolInstalled=true;
+  if(window.__v95ProblemProposalToolInstalledV2)return;
+  window.__v95ProblemProposalToolInstalledV2=true;
   let selected=null,selectedFile=null,searchTimer=null,previewUrl='',searchSequence=0,proposalHistory=[],historyLoadError='',historyLoading=false,submitting=false;
   const byId=id=>document.getElementById(id);
   const escText=value=>typeof v95Esc==='function'?v95Esc(value):String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -5122,7 +5122,7 @@ init();
     return String(value||'').trim();
   }
   async function fetchProposalHistory(code){
-    if(!v95Client||!v95Session||!v95CloudReady)throw new Error('Database cloud belum siap untuk membaca riwayat usulan.');
+    if(!v95Client||!v95Session)throw new Error('Sesi akun cloud belum siap untuk membaca riwayat usulan.');
     const ownerId=proposalOwnerId();
     if(!ownerId)throw new Error('Identitas pemilik data belum siap. Muat ulang sesi akun.');
     const result=await v95Client.from('customer_problem_proposals')
@@ -5215,14 +5215,21 @@ init();
     const host=byId('v95ProblemSearchResults'),info=byId('v95ProblemSearchInfo');
     if(!host||!info)return;
     const q=String(query||'').trim(),request=++searchSequence;
-    if(!db||!v95CloudReady){host.innerHTML='';info.textContent='Database belum siap. Login dan tunggu sinkronisasi selesai.';return;}
+    const canSearchLocal=typeof db!=='undefined'&&!!db&&typeof rows==='function';
+    const canSearchCloud=!!(v95Client&&v95Session);
+    if(!canSearchLocal&&!canSearchCloud){
+      host.innerHTML='';
+      info.textContent='Database belum siap. Login dan tunggu koneksi data aktif.';
+      return;
+    }
     if(q.length<2){host.innerHTML='';info.textContent='Masukkan minimal 2 karakter untuk mencari customer.';return;}
+    info.textContent='Mencari master customer dan riwayat usulan…';
     host.innerHTML='<div class="notice" style="grid-column:1/-1">Mencari master customer dan riwayat usulan…</div>';
     try{
       const like='%'+q+'%',prefix=q+'%';
-      const found=rows('SELECT customer_code,customer_label,status_customer,kecamatan,kelurahan,alamat FROM customers WHERE upper(customer_code) LIKE upper(?) OR upper(customer_label) LIKE upper(?) OR upper(COALESCE(alamat,\'\')) LIKE upper(?) ORDER BY CASE WHEN upper(trim(customer_code))=upper(trim(?)) THEN 0 WHEN upper(customer_code) LIKE upper(?) THEN 1 WHEN upper(customer_label) LIKE upper(?) THEN 2 ELSE 3 END,customer_label COLLATE NOCASE,customer_code LIMIT 30',[like,like,like,q,prefix,prefix]);
+      const found=canSearchLocal?rows('SELECT customer_code,customer_label,status_customer,kecamatan,kelurahan,alamat FROM customers WHERE upper(customer_code) LIKE upper(?) OR upper(customer_label) LIKE upper(?) OR upper(COALESCE(alamat,\'\')) LIKE upper(?) ORDER BY CASE WHEN upper(trim(customer_code))=upper(trim(?)) THEN 0 WHEN upper(customer_code) LIKE upper(?) THEN 1 WHEN upper(customer_label) LIKE upper(?) THEN 2 ELSE 3 END,customer_label COLLATE NOCASE,customer_code LIMIT 30',[like,like,like,q,prefix,prefix]):[];
       let history=[],historyError='';
-      if(/^\d{8}$/.test(q)){
+      if(/^\d{8}$/.test(q)&&canSearchCloud){
         try{history=await fetchProposalHistory(q);}
         catch(error){historyError=error.message||String(error);}
       }
@@ -5265,7 +5272,7 @@ init();
   }
   async function selectCustomer(code){
     const customerCode=String(code||'').trim();
-    const localRow=rows('SELECT customer_code,customer_label,status_customer,kecamatan,kelurahan,alamat FROM customers WHERE customer_code=?',[customerCode])[0]||null;
+    const localRow=(typeof db!=='undefined'&&db&&typeof rows==='function')?(rows('SELECT customer_code,customer_label,status_customer,kecamatan,kelurahan,alamat FROM customers WHERE customer_code=?',[customerCode])[0]||null):null;
     selected=localRow||{customer_code:customerCode,customer_label:customerCode,status_customer:'Pernah diusulkan',kecamatan:'',kelurahan:'',alamat:''};
     proposalHistory=[];historyLoadError='';historyLoading=true;
     byId('v95ProblemSelected').hidden=false;
@@ -5274,7 +5281,7 @@ init();
     byId('v95ProblemSearchResults').innerHTML='';
     byId('v95ProblemSearchInfo').textContent='Customer dipilih. Memeriksa riwayat usulan sebelumnya…';
     ensureProposalHistoryPanel();renderProposalHistory();updateProposalDuplicateNotice();
-    const currentDa=rows('SELECT da_code FROM assignments WHERE customer_code=? ORDER BY assignment_id LIMIT 1',[customerCode])[0]?.da_code||'';
+    const currentDa=(typeof db!=='undefined'&&db&&typeof rows==='function')?(rows('SELECT da_code FROM assignments WHERE customer_code=? ORDER BY assignment_id LIMIT 1',[customerCode])[0]?.da_code||''):'';
     fillProposalDAOptions(currentDa);
     try{
       await refreshProposalHistory(customerCode);
@@ -5403,8 +5410,7 @@ init();
     }
   }
   function bind(){
-    const root=byId('v95ProblemProposalTool');if(!root||root.dataset.bound)return;root.dataset.bound='1';
-    const search=byId('v95ProblemSearch');search?.addEventListener('input',e=>{clearTimeout(searchTimer);const q=e.target.value;searchTimer=setTimeout(()=>searchCustomers(q),180);});
+    const root=byId('v95ProblemProposalTool');if(!root||root.dataset.problemProposalBoundV2)return;root.dataset.problemProposalBoundV2='1';
     byId('v95ProblemSearchResults')?.addEventListener('click',e=>{const b=e.target.closest('[data-v95-problem-customer]');if(b)selectCustomer(b.dataset.v95ProblemCustomer).catch(err=>setInfo('Gagal membuka riwayat customer: '+(err.message||err),true));});
     byId('v95ProblemDA')?.addEventListener('change',updateProposalDuplicateNotice);
     byId('v95ProblemChangeCustomer')?.addEventListener('click',()=>{selected=null;proposalHistory=[];historyLoadError='';historyLoading=false;selectedFile=null;byId('v95ProblemSelected').hidden=true;byId('v95ProblemSearch').value='';byId('v95ProblemSearchResults').innerHTML='';byId('v95ProblemSearchInfo').textContent='Masukkan minimal 2 karakter untuk mencari customer.';byId('v95ProblemSearch').focus();});
@@ -5415,6 +5421,21 @@ init();
     byId('v95ProblemPhotoGallery')?.addEventListener('change',e=>{if(e.target.files?.[0]){byId('v95ProblemPhotoCamera').value='';setPhoto(e.target.files[0]);}});
     byId('v95ProblemClearPhoto')?.addEventListener('click',()=>{setPhoto(null);byId('v95ProblemPhotoCamera').value='';byId('v95ProblemPhotoGallery').value='';});
     byId('v95ProblemSubmit')?.addEventListener('click',submitProposal);
+  }
+  // Delegated listeners keep search working if the Survey tool panel is
+  // re-rendered or opened after DOMContentLoaded in the Android WebView.
+  if(!window.__v95ProblemSearchDelegatedV2){
+    const runSearch=function(target){
+      if(!target||target.id!=='v95ProblemSearch')return;
+      clearTimeout(searchTimer);
+      const q=target.value;
+      const info=byId('v95ProblemSearchInfo');
+      if(info&&String(q||'').trim().length>=2)info.textContent='Mencari customer…';
+      searchTimer=setTimeout(()=>searchCustomers(q),120);
+    };
+    document.addEventListener('input',event=>runSearch(event.target),true);
+    document.addEventListener('keyup',event=>runSearch(event.target),true);
+    window.__v95ProblemSearchDelegatedV2=true;
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind,{once:true});else bind();
 })();
