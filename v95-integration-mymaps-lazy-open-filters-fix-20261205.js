@@ -5211,22 +5211,45 @@ init();
     if(img){img.src=previewUrl;img.style.display='block';}if(placeholder)placeholder.style.display='none';
     setInfo('Foto siap diunggah.');
   }
-  function searchCustomers(query){
-    const host=byId('v95ProblemSearchResults'),info=byId('v95ProblemSearchInfo');if(!host||!info)return;
-    const q=String(query||'').trim();
-    if(!db||!v95CloudReady){host.innerHTML='';info.textContent='Database belum siap. Login dan tunggu sinkronisasi lokal selesai.';return;}
+  async function searchCustomers(query){
+    const host=byId('v95ProblemSearchResults'),info=byId('v95ProblemSearchInfo');
+    if(!host||!info)return;
+    const q=String(query||'').trim(),request=++searchSequence;
+    if(!db||!v95CloudReady){host.innerHTML='';info.textContent='Database belum siap. Login dan tunggu sinkronisasi selesai.';return;}
     if(q.length<2){host.innerHTML='';info.textContent='Masukkan minimal 2 karakter untuk mencari customer.';return;}
+    host.innerHTML='<div class="notice" style="grid-column:1/-1">Mencari master customer dan riwayat usulan…</div>';
     try{
       const like='%'+q+'%',prefix=q+'%';
-      const found=rows(`SELECT customer_code,customer_label,status_customer,kecamatan,kelurahan,alamat
-        FROM customers
-        WHERE upper(customer_code) LIKE upper(?) OR upper(customer_label) LIKE upper(?) OR upper(COALESCE(alamat,'')) LIKE upper(?)
-        ORDER BY CASE WHEN upper(trim(customer_code))=upper(trim(?)) THEN 0 WHEN upper(customer_code) LIKE upper(?) THEN 1 WHEN upper(customer_label) LIKE upper(?) THEN 2 ELSE 3 END,
-        customer_label COLLATE NOCASE,customer_code LIMIT 30`,[like,like,like,q,prefix,prefix]);
-      if(!found.length){host.innerHTML='<div class="notice" style="grid-column:1/-1">Customer tidak ditemukan. Periksa kembali kode atau nama toko.</div>';info.textContent='0 customer ditemukan.';return;}
-      host.innerHTML=found.map(row=>`<button type="button" class="v95-ktp-customer-result" data-v95-problem-customer="${escText(row.customer_code)}"><b>${escText(row.customer_code)} — ${escText(cleanLabel(row))}</b><small>${escText(row.status_customer||'Status tidak tersedia')}${row.kecamatan?' · '+escText(row.kecamatan):''}${row.kelurahan?' · '+escText(row.kelurahan):''}</small></button>`).join('');
-      info.textContent=`Menampilkan ${found.length} hasil teratas. Pilih customer yang benar.`;
-    }catch(err){host.innerHTML=`<div class="notice">Pencarian gagal: ${escText(err.message||err)}</div>`;info.textContent='Gagal mencari customer.';}
+      const found=rows('SELECT customer_code,customer_label,status_customer,kecamatan,kelurahan,alamat FROM customers WHERE upper(customer_code) LIKE upper(?) OR upper(customer_label) LIKE upper(?) OR upper(COALESCE(alamat,\'\')) LIKE upper(?) ORDER BY CASE WHEN upper(trim(customer_code))=upper(trim(?)) THEN 0 WHEN upper(customer_code) LIKE upper(?) THEN 1 WHEN upper(customer_label) LIKE upper(?) THEN 2 ELSE 3 END,customer_label COLLATE NOCASE,customer_code LIMIT 30',[like,like,like,q,prefix,prefix]);
+      let history=[],historyError='';
+      if(/^\d{8}$/.test(q)){
+        try{history=await fetchProposalHistory(q);}
+        catch(error){historyError=error.message||String(error);}
+      }
+      if(request!==searchSequence)return;
+      const merged=found.slice();
+      if(!merged.some(x=>String(x.customer_code)===q)&&history.length){
+        merged.unshift(historyRules.syntheticCustomer(q,history));
+      }
+      if(!merged.length){
+        host.innerHTML='<div class="notice" style="grid-column:1/-1">'+
+          (historyError?'Riwayat usulan cloud gagal dibaca: '+escText(historyError):'Customer dan riwayat usulannya tidak ditemukan. Periksa kembali kode customer.')+'</div>';
+        info.textContent=historyError?'Pencarian belum lengkap karena riwayat cloud gagal dibaca.':'0 customer ditemukan.';
+        return;
+      }
+      const prior=history.length?'<small style="display:block;color:#1d4ed8;font-weight:700">Riwayat usulan: DA '+historyRules.previousDaCodes(history).map(escText).join(', ')+'</small>':'';
+      host.innerHTML=merged.map(function(row){
+        const isExact=String(row.customer_code)===q;
+        return '<button type="button" class="v95-ktp-customer-result" data-v95-problem-customer="'+escText(row.customer_code)+'"><b>'+escText(row.customer_code)+' — '+escText(cleanLabel(row))+'</b><small>'+escText(row.status_customer||'Status tidak tersedia')+(row.kecamatan?' · '+escText(row.kecamatan):'')+(row.kelurahan?' · '+escText(row.kelurahan):'')+'</small>'+(isExact?prior:'')+'</button>';
+      }).join('');
+      info.textContent=historyError
+        ?'Master customer ditemukan, tetapi riwayat cloud gagal dibaca: '+historyError
+        :'Menampilkan '+merged.length+' hasil. Riwayat DA sebelumnya ditampilkan bila tersedia.';
+    }catch(err){
+      if(request!==searchSequence)return;
+      host.innerHTML='<div class="notice">Pencarian gagal: '+escText(err.message||err)+'</div>';
+      info.textContent='Gagal mencari customer.';
+    }
   }
   function fillProposalDAOptions(selectedCode=''){
     const select=byId('v95ProblemDA');if(!select)return;
