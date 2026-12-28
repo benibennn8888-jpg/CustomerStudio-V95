@@ -39,12 +39,22 @@ test('zero-result and database-error states are distinct; records are not delete
 test('updated Survey modules are referenced by the page and precached with a new shell version',()=>{
   assert.match(index,/mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-rekap-direct-open-1/);
   assert.match(index,/survey-utility-button-fix-20261218\.js\?v=20261228-problem-rekap-load-1/);
-  assert.match(serviceWorker,/customerstudio-v95-shell-v52/);
+  assert.match(serviceWorker,/customerstudio-v95-shell-v53/);
   assert.match(serviceWorker,/mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-rekap-direct-open-1/);
   assert.match(serviceWorker,/survey-utility-button-fix-20261218\.js\?v=20261228-problem-rekap-load-1/);
   assert.match(index,/v95-integration-problem-proposal-rekap-20261228\.js\?v=20261228-rekap-bootstrap-1/);
-  assert.match(serviceWorker,/customerstudio-v95-shell-v52/);
+  assert.match(serviceWorker,/customerstudio-v95-shell-v53/);
   assert.match(serviceWorker,/v95-integration-problem-proposal-rekap-20261228\.js\?v=20261228-rekap-bootstrap-1/);
   assert.match(standalone,/problemRekapOwnerId\(\)/);
   assert.match(standalone,/window\.v95LoadProblemProposalRekap=load/);
+});
+
+
+test('Problem Proposal customer changes clear draft fields and never reuse another customer photo',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  assert.match(standalone,/function resetProposalDraft\(\)/);
+  assert.match(standalone,/selectedFile=file\|\|null;clearPreview\(\)/);
+  assert.match(standalone,/photoButton\.dataset\.customerCode/);
+  assert.match(standalone,/data-customer-code=/);
+  assert.match(standalone,/customerstudio-v95-shell-v53/);
 });
