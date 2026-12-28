@@ -5129,11 +5129,17 @@ init();
   }
   async function fetchProposalHistory(code){
     if(!v95Client||!v95Session)throw new Error('Sesi akun cloud belum siap untuk membaca riwayat usulan.');
-    const ownerId=proposalOwnerId();
-    if(!ownerId)throw new Error('Identitas pemilik data belum siap. Muat ulang sesi akun.');
+    const customerCode=String(code||'').trim();
+    if(!customerCode)throw new Error('Kode customer kosong; riwayat tidak dapat diperiksa.');
+    /*
+      The database's duplicate guard is for a customer + DA pair. Read every
+      row for this customer that the current session is allowed to see, rather
+      than filtering by owner_id and accidentally hiding an existing pair
+      written under a previous owner scope. Row-level security still applies.
+    */
     const result=await v95Client.from('customer_problem_proposals')
-      .select('id,owner_id,customer_code,customer_label,proposed_da_code,proposed_da_name,problem_reason,other_reason,created_at,updated_at,photo_drive_file_id,photo_file_name')
-      .eq('owner_id',ownerId).eq('customer_code',String(code||'').trim())
+      .select('id,customer_code,customer_label,proposed_da_code,proposed_da_name,problem_reason,other_reason,created_at,updated_at,photo_drive_file_id,photo_file_name')
+      .eq('customer_code',customerCode)
       .order('created_at',{ascending:false}).limit(100);
     if(result.error)throw new Error(result.error.message||'Gagal membaca riwayat usulan customer.');
     return Array.isArray(result.data)?result.data:[];
@@ -5451,7 +5457,20 @@ init();
       const result=await v95Client.from('customer_problem_proposals').insert(payload);
       if(result.error){
         if(/duplicate|unique|23505/i.test(result.error.message||'')){
-          throw new Error('Data customer dan DA ini sudah pernah diinput. Pilih DA berbeda.');
+          let conflictHistory=[];
+          let historyReadError='';
+          try{conflictHistory=await fetchProposalHistory(code);}
+          catch(historyError){historyReadError=historyError.message||String(historyError);}
+          if(conflictHistory.length){
+            proposalHistory=conflictHistory;historyLoadError='';historyLoading=false;renderProposalHistory();
+            const existing=historyRules.findDuplicate(conflictHistory,proposedDaCode);
+            if(existing){
+              const date=existing.created_at?new Date(existing.created_at).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',dateStyle:'medium',timeStyle:'short'}):'tanggal sebelumnya';
+              throw new Error('Customer '+code+' sudah pernah diusulkan oleh DA '+String(existing.proposed_da_code||'').trim()+' pada '+date+'. Riwayat sudah diperbarui; pilih DA berbeda.');
+            }
+          }
+          const constraint=result.error.constraint||result.error.code||'aturan unik database';
+          throw new Error('Database menolak usulan karena benturan '+constraint+', tetapi riwayat yang dapat dibaca tidak menemukan pasangan customer '+code+' dan DA '+proposedDaCode+'.'+(historyReadError?' Riwayat gagal dibaca: '+historyReadError+'.':' Periksa kemungkinan record lama berada di luar akses akun atau format kode yang berbeda.')+' Detail: '+(result.error.message||'unique conflict'));
         }
         throw new Error(result.error.message||'Gagal menyimpan data usulan.');
       }
