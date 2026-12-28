@@ -181,3 +181,29 @@ test('Problem Proposal recap exposes a button that closes recap then opens the e
   assert.match(clickHandler,/data-v95-open-tool="v95ProblemProposalTool"/);
   assert.match(clickHandler,/launcher\.click\(\)/);
 });
+
+
+test('recap New Proposal button uses the direct tool opener after synchronously closing the recap',()=>{
+  const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const active=readFileSync(new URL('../v95-integration-mymaps-lazy-open-filters-fix-20261205.js',import.meta.url),'utf8');
+  const rekap=readFileSync(new URL('../v95-integration-problem-proposal-rekap-20261228.js',import.meta.url),'utf8');
+  assert.match(active,/window\.CDS_V95OpenInputSurveyTool=function\(id\)/);
+  const handlerStart=rekap.indexOf("$('v95ProblemRekapNewProposal')?.addEventListener('click'");
+  assert.ok(handlerStart>=0);
+  const handler=rekap.slice(handlerStart,handlerStart+1100);
+  const closeIndex=handler.indexOf('close.click()');
+  const openIndex=handler.indexOf("open('v95ProblemProposalTool')");
+  assert.ok(closeIndex>=0&&openIndex>closeIndex,'recap must close before the proposal tool opens');
+  assert.doesNotMatch(handler,/setTimeout\(/);
+  assert.match(index,/v95-integration-mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-rekap-direct-open-1/);
+});
+
+test('direct proposal tool opener targets the existing modal and updates launcher state',()=>{
+  const active=readFileSync(new URL('../v95-integration-mymaps-lazy-open-filters-fix-20261205.js',import.meta.url),'utf8');
+  const start=active.indexOf('window.CDS_V95OpenInputSurveyTool=function(id)');
+  const end=active.indexOf('function bind(){',start);
+  const api=active.slice(start,end);
+  assert.match(api,/if\(!\$\(id\)\)return false/);
+  assert.match(api,/openTool\(id,null\)/);
+  assert.match(api,/return true/);
+});
