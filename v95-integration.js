@@ -117,6 +117,20 @@ function v95EnterNoDatabaseMode(profile) {
 }
 let v95Hydrating = false;
 let v95SyncPromise = null;
+// Live progress for the local change queue. This is presentation state only;
+// queue rows remain the durable source of truth in SQLite/IndexedDB.
+let v95SyncProgressState = {
+  active:false,status:'idle',total:0,processed:0,remaining:0,
+  table_name:'',operation:'',stage:'Belum ada sinkronisasi aktif.',
+  started_at:null,updated_at:Date.now(),completed_at:null,error:''
+};
+function v95PublishSyncProgress(patch={}){
+  v95SyncProgressState={...v95SyncProgressState,...patch,updated_at:Date.now()};
+  try{
+    window.dispatchEvent(new CustomEvent('v95:sync-progress',{detail:{...v95SyncProgressState}}));
+  }catch(_){}
+}
+window.v95GetSyncProgressSnapshot=()=>({...v95SyncProgressState});
 let v95GoogleAccessToken = '';
 let v95GoogleTokenExpires = 0;
 let v95PickerLoaded = false;
@@ -575,7 +589,12 @@ async function v95SyncChanges(){
   let pushCompleted=false;
   v95SyncPromise=(async()=>{
     const snapshot=rows('SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue ORDER BY id');
-    if(!snapshot.length){v95SetCloudStatus('Turso Online · semua perubahan lokal sudah tersinkron',true);return;}
+    if(!snapshot.length){
+      v95PublishSyncProgress({active:false,status:'idle',total:0,processed:0,remaining:0,table_name:'',operation:'',stage:'Tidak ada perubahan lokal yang menunggu.',completed_at:Date.now(),error:''});
+      v95SetCloudStatus('Turso Online · semua perubahan lokal sudah tersinkron',true);
+      return;
+    }
+    v95PublishSyncProgress({active:true,status:'running',total:snapshot.length,processed:0,remaining:snapshot.length,table_name:'',operation:'',stage:'Menyiapkan antrean sinkronisasi…',started_at:Date.now(),completed_at:null,error:''});
     v95SetCloudStatus(`Mengirim ${snapshot.length.toLocaleString('id-ID')} perubahan…`,false);
     const pkOf=item=>String(JSON.parse(item.pk_json));
     let queueProgressDirty=false,acknowledgedItems=0;
@@ -597,15 +616,25 @@ async function v95SyncChanges(){
       }catch(e){try{db.run('ROLLBACK')}catch(_){}throw e;}
       queueProgressDirty=true;
       acknowledgedItems+=items.length;
+      const acknowledgedTable=String(items[0]?.table_name||v95SyncProgressState.table_name||'');
+      const acknowledgedOperation=String(items[0]?.op||v95SyncProgressState.operation||'');
+      v95PublishSyncProgress({
+        active:true,status:'running',processed:acknowledgedItems,
+        remaining:Math.max(0,snapshot.length-acknowledgedItems),
+        table_name:acknowledgedTable,operation:acknowledgedOperation,
+        stage:'Batch berhasil · progres antrean lokal diperbarui.'
+      });
       v95SetCloudStatus(`Batch tersinkron · ${acknowledgedItems.toLocaleString('id-ID')} revisi diproses dari ${snapshot.length.toLocaleString('id-ID')} · antrean tersimpan aman`,false);
     };
     try{
       const groups=new Map();
       for(const item of snapshot){if(!groups.has(item.table_name))groups.set(item.table_name,[]);groups.get(item.table_name).push(item);}
       for(const [table,items] of groups){
+        v95PublishSyncProgress({active:true,status:'running',table_name:table,operation:'',stage:'Memproses tabel '+table+'…'});
         const meta=V95_TABLES[table];
         if(!meta)throw new Error(`Tabel perubahan tidak dikenal: ${table}`);
         const deleteItems=items.filter(x=>x.op==='D');
+        if(deleteItems.length)v95PublishSyncProgress({active:true,status:'running',table_name:table,operation:'D',stage:'Mengirim penghapusan '+table+'…'});
         const deleteKeys=[...new Set(deleteItems.map(pkOf))];
         for(const keyBatch of v95Chunks(deleteKeys,100)){
           if(!keyBatch.length)continue;
@@ -614,6 +643,7 @@ async function v95SyncChanges(){
           await acknowledge(deleteItems.filter(x=>keyBatch.includes(pkOf(x))));
         }
         const updateItems=items.filter(x=>x.op!=='D');
+        if(updateItems.length)v95PublishSyncProgress({active:true,status:'running',table_name:table,operation:'U',stage:'Mengirim tambah/ubah '+table+'…'});
         const updateKeys=[...new Set(updateItems.map(pkOf))];
         for(const keyBatch of v95Chunks(updateKeys,120)){
           if(!keyBatch.length)continue;
@@ -644,6 +674,7 @@ async function v95SyncChanges(){
       const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
       if(remaining)throw new Error(remaining.toLocaleString('id-ID')+' perubahan masih menunggu sinkronisasi.');
       pushCompleted=true;
+      v95PublishSyncProgress({active:false,status:'complete',total:snapshot.length,processed:acknowledgedItems,remaining:0,table_name:'',operation:'',stage:'Semua revisi berhasil disinkronkan dan progres tersimpan.',completed_at:Date.now(),error:''});
       v95SetCloudStatus('Turso Online · semua perubahan lokal sudah tersinkron',true);
     }catch(e){
       // Save acknowledged progress once if a later batch fails. If persistence
@@ -651,6 +682,8 @@ async function v95SyncChanges(){
       // snapshot remains available for a safe retry on the next run.
       try{await persistQueueProgress();}catch(persistError){console.error('Simpan progres antrean:',persistError.message||persistError);}
       // Successful batches stay acknowledged; failed and not-yet-sent revisions remain queued.
+      const queueRemaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+      v95PublishSyncProgress({active:false,status:'error',total:snapshot.length,processed:acknowledgedItems,remaining:queueRemaining,table_name:v95SyncProgressState.table_name,operation:v95SyncProgressState.operation,stage:'Sinkronisasi berhenti · perubahan yang belum berhasil tetap berada di antrean.',completed_at:Date.now(),error:e?.message||String(e)});
       v95SetCloudStatus('Belum tersinkron · '+(e.message||String(e)),false);
       console.error('V95 cloud sync failed:',e);
       throw e;
@@ -1560,8 +1593,8 @@ async function v95RefreshCloudDatabase(){
   }
 }
 
-window.v95GetLocalMonitoringSnapshot = function(){
-  const snapshot={ready:!!db,mode:window.CDS_V95_OFFLINE_MODE?'offline':(v95CloudReady?'online':'not-ready'),queue_total:0,queue_upserts:0,queue_deletes:0,local_db_bytes:0};
+window.v95GetLocalQueueSnapshot = function(){
+  const snapshot={ready:!!db,mode:window.CDS_V95_OFFLINE_MODE?'offline':(v95CloudReady?'online':'not-ready'),queue_total:0,queue_upserts:0,queue_deletes:0,queue_by_table:[],sync_progress:window.v95GetSyncProgressSnapshot?.()||{active:false,status:'idle',total:0,processed:0,remaining:0}};
   if(!db)return snapshot;
   try{
     const result=db.exec("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN op='D' THEN 1 ELSE 0 END),0) AS deletes, COALESCE(SUM(CASE WHEN op<>'D' THEN 1 ELSE 0 END),0) AS upserts FROM _v95_change_queue");
@@ -1572,6 +1605,12 @@ window.v95GetLocalMonitoringSnapshot = function(){
     const grouped=db.exec("SELECT table_name, op, COUNT(*) AS total FROM _v95_change_queue GROUP BY table_name, op ORDER BY total DESC LIMIT 30");
     snapshot.queue_by_table=(grouped?.[0]?.values||[]).map(row=>({table_name:String(row[0]||""),operation:String(row[1]||""),total:Number(row[2]||0)}));
   }catch(error){snapshot.queue_error=String(error.message||error);}
+  return snapshot;
+};
+window.v95GetLocalMonitoringSnapshot = function(){
+  const snapshot=window.v95GetLocalQueueSnapshot();
+  snapshot.local_db_bytes=0;
+  if(!db)return snapshot;
   try{
     const pageCount=Number(db.exec("PRAGMA page_count")?.[0]?.values?.[0]?.[0]||0);
     const pageSize=Number(db.exec("PRAGMA page_size")?.[0]?.values?.[0]?.[0]||0);
