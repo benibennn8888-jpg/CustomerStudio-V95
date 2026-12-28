@@ -206,6 +206,15 @@
   }
   function bind(){
     const panel=$('v95ProblemProposalRekapPanel');if(!panel||panel.dataset.v95Bound)return;panel.dataset.v95Bound='1';
+    $('v95ProblemRekapNewProposal')?.addEventListener('click',()=>{
+      const close=$('v95ProblemProposalRekapPanel')?.querySelector('[data-v95-survey-utility-close]');
+      if(close)close.click();
+      setTimeout(()=>{
+        const launcher=document.querySelector('[data-v95-open-tool="v95ProblemProposalTool"]');
+        if(launcher)launcher.click();
+        else status('Tombol pembuka Tool Usulan belum tersedia. Buka dari Tools tambahan Input Survey.',true);
+      },80);
+    });
     $('v95ProblemRekapLoad')?.addEventListener('click',load);$('v95ProblemRekapExport')?.addEventListener('click',exportZip);
     ['v95ProblemRekapSearch','v95ProblemRekapFrom','v95ProblemRekapTo'].forEach(id=>$(id)?.addEventListener('input',render));
     $('v95ProblemRekapTable')?.addEventListener('click',e=>{const edit=e.target.closest('[data-v95-problem-edit]'),del=e.target.closest('[data-v95-problem-delete]');if(edit)openEditor(edit.dataset.v95ProblemEdit);if(del)deleteRow(del.dataset.v95ProblemDelete);});
