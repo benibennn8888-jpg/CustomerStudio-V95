@@ -73,9 +73,9 @@ test('versioned helper is loaded before the updated active Survey module and pre
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
   const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
-  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-customer-state-1';
+  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-duplicate-scope-1';
   assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
-  assert.match(sw,/customerstudio-v95-shell-v53/);
+  assert.match(sw,/customerstudio-v95-shell-v54/);
   assert.ok(sw.includes("'./"+helperTag+"'"));
   assert.ok(sw.includes("'./"+activeTag+"'"));
 });
@@ -109,11 +109,11 @@ test('V3 bootstrap always replaces stale handlers and listens for input, keyup a
 test('updated V3 script loads after the active Problem Proposal module and is precached',()=>{
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
-  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-customer-state-1';
+  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-duplicate-scope-1';
   const bootstrap='v95-problem-proposal-search-listener-v3.js?v=20261228-v3-listener-1';
   assert.ok(index.indexOf(active)>=0);
   assert.ok(index.indexOf(bootstrap)>index.indexOf(active));
-  assert.match(sw,/customerstudio-v95-shell-v53/);
+  assert.match(sw,/customerstudio-v95-shell-v54/);
   assert.ok(sw.includes("'./"+active+"'"));
   assert.ok(sw.includes("'./"+bootstrap+"'"));
 });
@@ -143,11 +143,11 @@ test('standalone Problem Proposal installer loads after the large integration bu
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
   const active=index.indexOf('v95-integration-mymaps-lazy-open-filters-fix-20261205.js');
-  const standalone=index.indexOf('v95-problem-proposal-tool-standalone-v4.js?v=20261228-customer-state-1');
+  const standalone=index.indexOf('v95-problem-proposal-tool-standalone-v4.js?v=20261228-duplicate-scope-1');
   const listener=index.indexOf('v95-problem-proposal-search-listener-v3.js');
   assert.ok(active>=0&&standalone>active&&listener>standalone);
-  assert.match(sw,/customerstudio-v95-shell-v53/);
-  assert.ok(sw.includes("'./v95-problem-proposal-tool-standalone-v4.js?v=20261228-customer-state-1'"));
+  assert.match(sw,/customerstudio-v95-shell-v54/);
+  assert.ok(sw.includes("'./v95-problem-proposal-tool-standalone-v4.js?v=20261228-duplicate-scope-1'"));
 });
 
 test('standalone search installer reads the live CustomerStudio customers table, with cloud history as a supplement',()=>{
@@ -249,4 +249,30 @@ test('active integration and standalone fallback both clear customer-specific pr
     assert.match(source,/clearHistoryPhotoPreviews\(\);resetProposalDraft\(\)/);
     assert.match(source,/request!==selectionSequence/);
   }
+});
+
+
+test('proposal history lookup follows the customer+DA duplicate scope instead of hiding rows by owner_id',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  const start=standalone.indexOf('async function fetchProposalHistory(code)');
+  const end=standalone.indexOf('function ensureProposalHistoryPanel()',start);
+  const fetchHistory=standalone.slice(start,end);
+  assert.match(fetchHistory,/from\('customer_problem_proposals'\)/);
+  assert.match(fetchHistory,/\.eq\('customer_code',customerCode\)/);
+  assert.doesNotMatch(fetchHistory,/\.eq\('owner_id'/);
+  assert.match(fetchHistory,/Row-level security still applies/);
+});
+
+test('unique insert conflict refreshes customer history and reports the actual conflicting DA when visible',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  const start=standalone.indexOf('async function submitProposal()');
+  const end=standalone.indexOf('function bind()',start);
+  const submit=standalone.slice(start,end);
+  const conflict=submit.indexOf('if(/duplicate|unique|23505/i.test(result.error.message||\'\'))');
+  assert.ok(conflict>=0);
+  const block=submit.slice(conflict,conflict+2200);
+  assert.match(block,/fetchProposalHistory\(code\)/);
+  assert.match(block,/historyRules\.findDuplicate\(conflictHistory,proposedDaCode\)/);
+  assert.match(block,/Riwayat sudah diperbarui; pilih DA berbeda/);
+  assert.match(block,/result\.error\.constraint/);
 });
