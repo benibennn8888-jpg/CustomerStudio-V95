@@ -1,5 +1,5 @@
 /* CustomerStudio V95 app-shell cache for browsers that have previously opened the app. */
-const V95_CACHE = 'customerstudio-v95-shell-v52';
+const V95_CACHE = 'customerstudio-v95-shell-v53';
 const V95_APP_FILES = [
   './','./index.html','./v95-config.js','./v95-integration.js?v=20261223-survey-export-photo-collection-fix-1','./v95-customer-import-worker.js?v=20261217-worker-2',
   './v95-integration-photo-exif-samsung-a35-20261222.js?v=20261223-legacy-exif-boundary-recovery-3',
@@ -8,8 +8,8 @@ const V95_APP_FILES = [
   './v95-integration-moveroute-whatsapp-proposal-20261217.js?v=20261228-compact-route-week-1',
   './v95-integration-moveroute-pw-archive-20261228.js?v=20261228-pw-archive-1',
   './v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1',
-  './v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-rekap-direct-open-1',
-  './v95-problem-proposal-tool-standalone-v4.js?v=20261228-reason-options-1',
+  './v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-customer-state-1',
+  './v95-problem-proposal-tool-standalone-v4.js?v=20261228-customer-state-1',
   './v95-problem-proposal-search-listener-v3.js?v=20261228-v3-listener-1',
   './v95-integration-problem-proposal-rekap-20261228.js?v=20261228-rekap-bootstrap-1',
   './v95-integration-survey-utility-button-fix-20261218.js?v=20261228-problem-rekap-load-1',
