@@ -5263,17 +5263,42 @@ init();
       if(!active.length)select.innerHTML='<option value="">Tidak ada DA aktif di master sales</option>';
     }catch(e){select.innerHTML='<option value="">Gagal memuat DA aktif</option>';console.warn('DA aktif untuk usulan:',e);}
   }
-  function selectCustomer(code){
-    const row=rows('SELECT customer_code,customer_label,status_customer,kecamatan,kelurahan,alamat FROM customers WHERE customer_code=?',[String(code)])[0];
-    if(!row){setInfo('Customer tidak ditemukan pada database lokal.',true);return;}
-    selected=row;
-    const currentDa=rows('SELECT da_code FROM assignments WHERE customer_code=? ORDER BY assignment_id LIMIT 1',[String(row.customer_code)])[0]?.da_code||'';
+  async function selectCustomer(code){
+    const customerCode=String(code||'').trim();
+    const localRow=rows('SELECT customer_code,customer_label,status_customer,kecamatan,kelurahan,alamat FROM customers WHERE customer_code=?',[customerCode])[0]||null;
+    selected=localRow||{customer_code:customerCode,customer_label:customerCode,status_customer:'Pernah diusulkan',kecamatan:'',kelurahan:'',alamat:''};
+    proposalHistory=[];historyLoadError='';historyLoading=true;
+    byId('v95ProblemSelected').hidden=false;
+    byId('v95ProblemCustomerName').textContent=customerCode+' — '+cleanLabel(selected);
+    byId('v95ProblemCustomerMeta').textContent=[selected.status_customer,selected.kecamatan,selected.kelurahan].filter(Boolean).join(' · ');
+    byId('v95ProblemSearchResults').innerHTML='';
+    byId('v95ProblemSearchInfo').textContent='Customer dipilih. Memeriksa riwayat usulan sebelumnya…';
+    ensureProposalHistoryPanel();renderProposalHistory();updateProposalDuplicateNotice();
+    const currentDa=rows('SELECT da_code FROM assignments WHERE customer_code=? ORDER BY assignment_id LIMIT 1',[customerCode])[0]?.da_code||'';
     fillProposalDAOptions(currentDa);
-    byId('v95ProblemCustomerName').textContent=`${row.customer_code} — ${cleanLabel(row)}`;
-    byId('v95ProblemCustomerMeta').textContent=[row.status_customer,row.kecamatan,row.kelurahan].filter(Boolean).join(' · ');
-    byId('v95ProblemSelected').hidden=false;byId('v95ProblemSearchResults').innerHTML='';
-    byId('v95ProblemSearchInfo').textContent='Customer terpilih. Lengkapi keterangan dan foto toko.';
-    setInfo('Customer siap diajukan.');
+    try{
+      await refreshProposalHistory(customerCode);
+      if(!localRow&&!proposalHistory.length){
+        selected=null;
+        byId('v95ProblemSelected').hidden=true;
+        setInfo('Customer tidak ditemukan di master lokal maupun riwayat usulan cloud.',true);
+        return;
+      }
+      if(!localRow&&proposalHistory.length){
+        selected=historyRules.syntheticCustomer(customerCode,proposalHistory);
+        byId('v95ProblemCustomerName').textContent=customerCode+' — '+cleanLabel(selected);
+        byId('v95ProblemCustomerMeta').textContent='Customer ditemukan dari riwayat usulan cloud.';
+      }
+    }catch(error){
+      if(!localRow){
+        selected=null;
+        byId('v95ProblemSelected').hidden=true;
+        setInfo('Customer ditemukan pada daftar usulan, tetapi riwayat cloud belum dapat dibaca: '+(error.message||error),true);
+        return;
+      }
+    }
+    byId('v95ProblemSearchInfo').textContent='Riwayat usulan customer ditampilkan di atas form. DA berbeda tetap boleh mengajukan.';
+    updateProposalDuplicateNotice();
   }
   async function ensureProblemFolder(token){
     const saved=await v95GetSetting('drive_folder_problem_store');if(saved)return saved;
