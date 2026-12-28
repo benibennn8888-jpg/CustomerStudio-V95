@@ -40,6 +40,24 @@
     const closeButton=panel.querySelector('[data-v95-survey-utility-close]');
     if(closeButton)closeButton.focus({preventScroll:true});
     else panel.scrollTop=0;
+    // The Problem Proposal archive must refresh every time it is opened.
+    // Previously the modal stayed on its initial "Klik Muat Rekap" message,
+    // which looked like saved proposals had disappeared until users knew to
+    // press the separate load button.
+    if(id==='v95ProblemProposalRekapPanel'){
+      const status=$('v95ProblemRekapStatus');
+      if(status)status.textContent='Panel dibuka · mengambil rekap usulan tersimpan dari database cloud…';
+      setTimeout(()=>{
+        if(!panel.classList.contains('is-open'))return;
+        if(typeof window.v95LoadProblemProposalRekap==='function'){
+          Promise.resolve(window.v95LoadProblemProposalRekap()).catch(error=>{
+            if(status)status.textContent='Rekap tidak dapat dimuat: '+(error?.message||error);
+          });
+        }else if(status){
+          status.textContent='Modul rekap belum siap. Tutup panel, lalu buka kembali setelah aplikasi selesai dimuat.';
+        }
+      },0);
+    }
     return true;
   }
   function handleClick(event){
