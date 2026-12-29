@@ -348,7 +348,8 @@ function v95InstallChangeQueue(targetDb){
   const localVersion=rowsFromDb(targetDb,"SELECT value FROM _v95_local_meta WHERE key='change_queue_version'")[0]?.value||'';
   const expectedTriggers=Object.keys(V95_TABLES).length*3;
   const triggerRows=rowsFromDb(targetDb,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'v95q_%'");
-  const needsTriggerUpgrade=localVersion!=='3'||triggerRows.length!==expectedTriggers||triggerRows.some(x=>!String(x.sql||'').includes('revision'));
+  const assignmentUpdateTrigger=triggerRows.find(x=>String(x.name)==='v95q_assignments_u');
+  const needsTriggerUpgrade=localVersion!=='4'||triggerRows.length!==expectedTriggers||triggerRows.some(x=>!String(x.sql||'').includes('revision'))||(assignmentUpdateTrigger&&String(assignmentUpdateTrigger.sql||'').includes('customer_sort_order'));
   if(needsTriggerUpgrade){
     for(const t of triggerRows)targetDb.run(`DROP TRIGGER IF EXISTS "${String(t.name).replace(/"/g,'""')}"`);
     for(const [table,meta] of Object.entries(V95_TABLES)){
@@ -378,7 +379,7 @@ function v95InstallChangeQueue(targetDb){
         INSERT INTO _v95_change_queue(table_name,pk_json,op,revision) VALUES('${table}',json_quote(OLD.${pi}),'D',1)
         ON CONFLICT(table_name,pk_json) DO UPDATE SET op='D',revision=_v95_change_queue.revision+1; END;`);
     }
-    targetDb.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('change_queue_version','3')");
+    targetDb.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('change_queue_version','4')");
     changed=true;
   }
   v95InstallAutoPersistHooks(targetDb);
@@ -698,12 +699,17 @@ async function v95SyncChanges(){
   }
 }
 window.v95PrepareCustomerSort = async function(){
+  // Sorting metadata must never flush the normal Assignment change queue.
+  // Pending customer edits are handled only by the user's explicit sync action.
   if(!db || !v95CloudReady || !v95Client || !v95Session){
-    throw new Error('Database Turso belum siap. Urutan belum disimpan.');
+    throw new Error('Database TiDB belum siap. Urutan tetap dapat disimpan lokal.');
   }
-  await v95SyncChanges();
-  const pending=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue")[0]?.n||0);
-  if(pending)throw new Error(pending.toLocaleString('id-ID')+' perubahan lokal belum tersinkron. Coba urutkan lagi setelah sinkronisasi berhasil.');
+  return true;
+};
+window.v95PersistLocalOnly = async function(){
+  if(!db)return false;
+  if(v95AutoPersistTimer){clearTimeout(v95AutoPersistTimer);v95AutoPersistTimer=null;}
+  await v95OriginalPersist();
   return true;
 };
 persist=async function(){
