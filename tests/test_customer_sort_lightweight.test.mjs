@@ -188,3 +188,16 @@ test('old v3 local change-queue triggers are forcibly rebuilt before sorting',()
   assert.match(upgrade,/filter\(name=>name!=='customer_sort_order'\)/);
   assert.match(upgrade,/change_queue_version','4'/);
 });
+
+
+test('large Assignment backlogs are paused before any cloud request to protect the daily quota',()=>{
+  assert.match(integrationSource,/pendingAssignments>100000/);
+  assert.match(integrationSource,/assignment-queue-protection/);
+  assert.match(integrationSource,/Tidak ada antrean yang dihapus/);
+  const start=integrationSource.indexOf('async function v95PrepareCustomerSort');
+  const end=integrationSource.indexOf('persist=async function()',start);
+  assert.ok(start>=0&&end>start);
+  assert.doesNotMatch(integrationSource.slice(start,end),/v95SyncChanges\(\)/);
+  assert.match(integrationSource,/const syncResult=await v95SyncChanges\(\)/);
+  assert.match(integrationSource,/if\(syncResult\?\.paused\)/);
+});
