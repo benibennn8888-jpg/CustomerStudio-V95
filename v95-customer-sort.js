@@ -83,7 +83,7 @@
    "CREATE TRIGGER IF NOT EXISTS _v95_sort_ad AFTER DELETE ON assignments BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
    "CREATE TRIGGER IF NOT EXISTS _v95_sort_si AFTER INSERT ON sales BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
    "CREATE TRIGGER IF NOT EXISTS _v95_sort_su AFTER UPDATE ON sales BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
-   "CREATE TRIGGER IF NOT EXISTS _v95_sort_sd AFTER DELETE ON sales BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
+   "CREATE TRIGGER IF NOT EXISTS _v95_sort_sd AFTER DELETE ON sales BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"
   );
  }
  const sortExpressions=(()=>{
