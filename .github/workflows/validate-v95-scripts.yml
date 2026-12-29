@@ -6,11 +6,14 @@ on:
       - main
     paths:
       - "v95-integration.js"
+      - "v95-dashboard-monitoring.js"
       - "v95-integration-mymaps-lazy-open-filters-fix-20261205.js"
       - "v95-offline-sw.js"
       - "v95-integration-photo-editor-moveroute-20261207.js"
       - "v95-integration-history-recovery-20261216.js"
       - "index.html"
+      - "v95-customer-sort.js"
+      - "v95-customer-sort-worker.js"
       - "v95-customer-import-worker.js"
       - "mymaps-ultimate.html"
       - "v95-integration-mymaps-ultimate.js"
@@ -37,11 +40,23 @@ jobs:
       - name: Check V95 integration and Worker syntax
         run: |
           node --check v95-integration.js
+          node --check v95-dashboard-monitoring.js
           node --check worker/src/index.js
           node --check v95-integration-mymaps-ultimate.js
 
+      - name: Check lightweight customer sort syntax
+        run: |
+          node --check v95-customer-sort.js
+          node --check v95-customer-sort-worker.js
+
       - name: Test snapshot reconciliation and depot identity
         run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Test live dashboard sync queue monitoring
+        run: node --test tests/test_dashboard_monitoring_live_queue.test.mjs
+
+      - name: Test lightweight customer sort worker and safety
+        run: node --test tests/test_customer_sort_lightweight.test.mjs
 
       - name: Check customer TXT import worker syntax
         run: node --check v95-customer-import-worker.js
