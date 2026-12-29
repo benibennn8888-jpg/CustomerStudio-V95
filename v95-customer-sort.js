@@ -243,6 +243,7 @@
      const cloud=await window.v95PersistCustomerSortToCloud(sortedIds);
      const syncId=Number(cloud?.data?.sync_id||0);
      if(!syncId)throw new Error('TiDB tidak mengembalikan ID sinkronisasi urutan.');
+     cloudSaved=true;
      db.run('BEGIN');
      try{
       db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('customer_sort_sync_id',?)",[String(syncId)]);
@@ -250,14 +251,18 @@
       db.run("INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','0')");
       db.run('COMMIT');
      }catch(metaError){try{db.run('ROLLBACK')}catch(_){}throw metaError;}
-     await persist();
-     cloudSaved=true;
+     try{await persist()}catch(metaPersistError){
+      cloudWarning='TiDB berhasil menyimpan urutan, tetapi penanda lokal belum tersimpan: '+(metaPersistError?.message||metaPersistError);
+      console.warn(cloudWarning);
+     }
     }catch(cloudError){
      cloudWarning=cloudError?.message||String(cloudError);
      console.warn('Urutan tersimpan lokal tetapi belum berhasil disimpan ke TiDB:',cloudWarning);
-     db.run("INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1')");
-     try{await persist()}catch(localMetaError){console.warn('Penanda urutan lokal tertunda:',localMetaError?.message||localMetaError);}
     }
+   }
+   if(!cloudSaved){
+    db.run("INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1')");
+    try{await persist()}catch(localMetaError){console.warn('Penanda urutan lokal tertunda:',localMetaError?.message||localMetaError);}
    }
    if(window.v95RefreshDatabaseStatusUi)window.v95RefreshDatabaseStatusUi();
    if(typeof window.loadCustomers==='function')window.loadCustomers();
