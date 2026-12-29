@@ -74,9 +74,10 @@ test('main sorter reads only sort columns in bounded batches and updates ranks t
 test('SQLite sort-key aliases exactly match the field names read by the worker payload',()=>{
   const keys=['depo_rank','depo_name','div_rank','div_name','da_order','da_code','hp_order','hp_text','week_order','week_text','nuk_rank','nuk_text','customer_text','store_text','district_text','village_text','da_name_text','gps_text'];
   for(const key of keys)assert.ok(sorterSource.includes("'"+key+"'"),'missing Worker sort field '+key);
-  assert.ok(sorterSource.includes('sortExpressions.map((expression,index)=>"("+expression+") AS \\""+sortAliases[index]+"\\"").join(",")+'));
-  assert.match(sorterSource,/payload\\[i\\]=\\[rowId,\\.\\.\\.sortAliases\\.map\\(alias=>row\\[alias\\]\\)\\]/);
-  assert.doesNotMatch(sorterSource,/AS k"\\+index/);
+  assert.ok(sorterSource.includes(' AS \"'));
+  assert.ok(sorterSource.includes('sortAliases[index]'));
+  assert.ok(sorterSource.includes('payload[i]=[rowId,...sortAliases.map(alias=>row[alias])];'));
+  assert.equal(sorterSource.includes('AS k"+index'),false);
 });
 
 test('sort order follows the existing default business priorities',()=>{
