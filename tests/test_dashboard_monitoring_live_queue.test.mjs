@@ -72,5 +72,5 @@ test('new monitoring scripts are versioned and the Service Worker precaches the 
   assert.ok(index.includes(monitoringTag));
   assert.ok(serviceWorker.includes("'./"+integrationTag+"'"));
   assert.ok(serviceWorker.includes("'./"+monitoringTag+"'"));
-  assert.match(serviceWorker,/customerstudio-v95-shell-v59/);
+  assert.match(serviceWorker,/customerstudio-v95-shell-v60/);
 });

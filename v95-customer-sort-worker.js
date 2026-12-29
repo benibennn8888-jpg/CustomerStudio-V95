@@ -1,6 +1,7 @@
 /* CustomerStudio V95 — lightweight sort-key worker.
- * Receives only the fields used by the default customer ordering. It never
- * imports sql.js and never receives/exports the full SQLite database.
+ * Receives only Depo, Divisi, Master Sales/DA, HP and Minggu/Pekan keys.
+ * Assignment row ID is used only as a stable technical tie-breaker.
+ * It never imports sql.js or receives/exports the full SQLite database.
  */
 'use strict';
 const SEP='\u0001';
@@ -17,9 +18,6 @@ function makeKey(row){
   padSigned(row[5]),text(row[6]),
   padSigned(row[7]),text(row[8]),
   padSigned(row[9]),text(row[10]),
-  padSigned(row[11]),text(row[12]),
-  text(row[13]),text(row[14]),text(row[15]),
-  text(row[16]),text(row[17]),text(row[18]),
   padId(row[0])
  ].join(SEP);
 }
@@ -43,7 +41,7 @@ self.onmessage=event=>{
    const batch=Array.isArray(message.rows)?message.rows:[];
    if(received+batch.length>expected)throw new Error('Jumlah baris pengurutan melebihi jumlah Assignment lokal.');
    for(const row of batch){
-    if(!Array.isArray(row)||row.length!==19)throw new Error('Format kunci pengurutan tidak lengkap.');
+    if(!Array.isArray(row)||row.length!==11)throw new Error('Format kunci pengurutan harus berisi 5 tingkat urutan dan ID Assignment.');
     const id=Number(row[0]);
     if(!Number.isSafeInteger(id)||id<=0)throw new Error('ID Assignment lokal tidak valid.');
     ids[received]=id;
@@ -55,7 +53,7 @@ self.onmessage=event=>{
   }
   if(message.type==='finish'){
    if(!expected||received!==expected)throw new Error('Jumlah Assignment tidak cocok: '+received+' dari '+expected+'.');
-   self.postMessage({type:'progress',pct:57,message:'Mengurutkan '+expected.toLocaleString('id-ID')+' Assignment dengan kunci baku…'});
+   self.postMessage({type:'progress',pct:57,message:'Mengurutkan '+expected.toLocaleString('id-ID')+' Assignment sampai Minggu/Pekan…'});
    const order=new Array(expected);
    for(let i=0;i<expected;i++)order[i]=i;
    order.sort((left,right)=>{
