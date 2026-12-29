@@ -2875,8 +2875,13 @@ async function v95SurveyGetInputEntries(date,codes){
 function v95SurveyEntryValue(entry,key){return entry&&entry[key]!=null&&String(entry[key]).trim()?String(entry[key]):'—';}
 function v95SurveyFormatTimestamp(value){
   if(!value)return '—';
-  const date=new Date(value);if(!Number.isFinite(date.getTime()))return '—';
-  return new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(date);
+  let raw=String(value).trim();
+  // Database timestamps without an explicit zone are stored as UTC wall time.
+  // Mark them as UTC before formatting; otherwise Android/desktop local parsing
+  // can silently treat them as WIB already and omit the +07:00 conversion.
+  if(/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw))raw=raw.replace(' ','T')+'Z';
+  const date=new Date(raw);if(!Number.isFinite(date.getTime()))return '—';
+  return new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(date);
 }
 function v95SurveyRowsToSheet(rowsPreview){
   const aoa=[['Customer','Waktu Input Survey (WIB)','Kategori Toko','Tipe Jalan','Lokasi','Input Angka (6 digit)']];
