@@ -565,6 +565,11 @@ async function v95RunManualSync(){
     await v95OriginalPersist();
     const before=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
     const syncResult=await v95SyncChanges();
+    if(syncResult?.pausedAssignments){
+      if(typeof toast==='function')toast(syncResult.message);
+      else alert(syncResult.message);
+      return;
+    }
     if(syncResult?.paused)throw new Error(syncResult.message||'Sinkronisasi dijeda untuk melindungi kuota Hyperdrive.');
     const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
     if(remaining>0)throw new Error(remaining.toLocaleString('id-ID')+' perubahan masih menunggu sinkronisasi.');
@@ -591,26 +596,34 @@ async function v95SyncChanges(){
   let pushCompleted=false;
   v95SyncPromise=(async()=>{
     const pendingAssignments=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue WHERE table_name='assignments'")[0]?.n||0);
-    if(pendingAssignments>100000){
-      const totalPending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
-      const message='Sinkronisasi dijeda aman: '+pendingAssignments.toLocaleString('id-ID')+
-        ' perubahan Assignment menunggu (batas pengaman 100.000). Tidak ada antrean yang dihapus. Periksa dan rapikan antrean sebelum melanjutkan agar kuota Hyperdrive tidak terkuras.';
-      v95PublishSyncProgress({
-        active:false,status:'paused',total:totalPending,processed:0,remaining:totalPending,
-        table_name:'assignments',operation:'U',stage:'Dijeda aman · antrean Assignment melewati batas pengaman.',
-        completed_at:Date.now(),error:message
-      });
-      v95SetCloudStatus(message,false);
-      return {paused:true,reason:'assignment-queue-protection',pendingAssignments,totalPending,message};
-    }
-    const snapshot=rows('SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue ORDER BY id');
+    const protectAssignmentBacklog=pendingAssignments>100000;
+    const totalPending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+    // A large Assignment backlog must not block the small, explicitly scoped
+    // LPD import. While protected, only LPD records are eligible for upload.
+    // Other tables and all Assignment revisions remain untouched in SQLite.
+    const snapshot=protectAssignmentBacklog
+      ?rows("SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue WHERE table_name='lpd_records' ORDER BY id LIMIT 5000")
+      :rows('SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue ORDER BY id');
     if(!snapshot.length){
+      if(protectAssignmentBacklog){
+        const message='Sinkronisasi selain LPD ditahan: '+pendingAssignments.toLocaleString('id-ID')+
+          ' perubahan Assignment melewati batas pengaman 100.000. Tidak ada antrean yang dihapus. Impor LPD dapat disinkronkan secara terpisah.';
+        v95PublishSyncProgress({
+          active:false,status:'paused',total:totalPending,processed:0,remaining:totalPending,
+          table_name:'assignments',operation:'U',stage:'Assignment dijeda aman · tidak ada antrean LPD yang perlu dikirim.',
+          completed_at:Date.now(),error:message
+        });
+        v95SetCloudStatus(message,false);
+        return {paused:true,reason:'assignment-queue-protection',pendingAssignments,totalPending,pendingLpd:0,message};
+      }
       v95PublishSyncProgress({active:false,status:'idle',total:0,processed:0,remaining:0,table_name:'',operation:'',stage:'Tidak ada perubahan lokal yang menunggu.',completed_at:Date.now(),error:''});
       v95SetCloudStatus('Turso Online · semua perubahan lokal sudah tersinkron',true);
       return;
     }
-    v95PublishSyncProgress({active:true,status:'running',total:snapshot.length,processed:0,remaining:snapshot.length,table_name:'',operation:'',stage:'Menyiapkan antrean sinkronisasi…',started_at:Date.now(),completed_at:null,error:''});
-    v95SetCloudStatus(`Mengirim ${snapshot.length.toLocaleString('id-ID')} perubahan…`,false);
+    v95PublishSyncProgress({active:true,status:'running',total:snapshot.length,processed:0,remaining:snapshot.length,table_name:'',operation:'',stage:protectAssignmentBacklog?'Mengirim antrean LPD saja · Assignment tetap dijeda aman…':'Menyiapkan antrean sinkronisasi…',started_at:Date.now(),completed_at:null});
+    v95SetCloudStatus(protectAssignmentBacklog
+      ?`Mengirim ${snapshot.length.toLocaleString('id-ID')} perubahan LPD · ${pendingAssignments.toLocaleString('id-ID')} Assignment tetap dijeda…`
+      :`Mengirim ${snapshot.length.toLocaleString('id-ID')} perubahan…`,false);
     const pkOf=item=>String(JSON.parse(item.pk_json));
     let queueProgressDirty=false,acknowledgedItems=0;
     // Queue revisions are acknowledged in SQLite after each successful cloud
@@ -687,6 +700,29 @@ async function v95SyncChanges(){
       }
       await persistQueueProgress();
       const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+      if(protectAssignmentBacklog){
+        const remainingLpd=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue WHERE table_name='lpd_records'")[0]?.n||0);
+        const remainingAssignments=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue WHERE table_name='assignments'")[0]?.n||0);
+        const remainingOther=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue WHERE table_name NOT IN ('assignments','lpd_records')")[0]?.n||0);
+        const remainingTotal=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+        const message='Sinkronisasi LPD '+acknowledgedItems.toLocaleString('id-ID')+' revisi selesai. '+
+          (remainingLpd?remainingLpd.toLocaleString('id-ID')+' revisi LPD masih menunggu batch berikutnya. ':'')+
+          remainingAssignments.toLocaleString('id-ID')+' revisi Assignment dan '+
+          remainingOther.toLocaleString('id-ID')+' revisi tabel lain tetap ditahan agar kuota Hyperdrive terlindungi. Tidak ada antrean yang dihapus.';
+        // Do not schedule a tight retry loop for the protected Assignment queue.
+        // The next manual/background cycle can continue another LPD batch.
+        v95PublishSyncProgress({
+          active:false,status:'paused',total:totalPending,
+          processed:acknowledgedItems,remaining:remainingTotal,
+          table_name:remainingLpd?'lpd_records':'assignments',operation:'',
+          stage:remainingLpd?'Batch LPD selesai · batch berikutnya menunggu siklus sinkronisasi berikutnya.':'LPD tersinkron · Assignment tetap dijeda aman.',
+          completed_at:Date.now(),error:message
+        });
+        v95SetCloudStatus(message,false);
+        return {paused:true,pausedAssignments:true,reason:'assignment-queue-protection',
+          syncedTable:'lpd_records',processed:acknowledgedItems,pendingAssignments:remainingAssignments,
+          pendingLpd:remainingLpd,pendingOther:remainingOther,totalPending:remainingTotal,message};
+      }
       if(remaining)throw new Error(remaining.toLocaleString('id-ID')+' perubahan masih menunggu sinkronisasi.');
       pushCompleted=true;
       v95PublishSyncProgress({active:false,status:'complete',total:snapshot.length,processed:acknowledgedItems,remaining:0,table_name:'',operation:'',stage:'Semua revisi berhasil disinkronkan dan progres tersimpan.',completed_at:Date.now(),error:''});
@@ -1189,7 +1225,7 @@ async function v95RunBackgroundSync(reason='startup'){
       }
       if(result.applied){
         const active=document.querySelector('.page.active')?.id;
-        if(['customers','sales','cover','routeRecap','masterKecamatanPage','masterAspPage','trafficPage','routePlannerPage'].includes(active)){
+        if(['customers','sales','cover','routeRecap','lpdPage','masterKecamatanPage','masterAspPage','trafficPage','routePlannerPage'].includes(active)){
           try{setPage(active);}catch(e){console.warn('Refresh modul setelah sinkronisasi:',e.message||e);}
         }else if(active==='inputSurveyPage'){
           try{v95FieldOpenPage();}catch(e){console.warn('Refresh Input Survey setelah sinkronisasi:',e.message||e);}
@@ -4127,6 +4163,6 @@ v95Init();
   });
 
   if('serviceWorker'in navigator&&location.protocol==='https:'){
-    navigator.serviceWorker.register('./v95-offline-sw.js?v=20261229-queue-safe-v62',{scope:'./'}).catch(e=>console.warn('V95 offline app shell:',e));
+    navigator.serviceWorker.register('./v95-offline-sw.js?v=20261229-lpd-sync-v63',{scope:'./'}).catch(e=>console.warn('V95 offline app shell:',e));
   }
 })();

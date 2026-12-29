@@ -66,11 +66,30 @@ test('queue display updates immediately on sync progress events and does not mut
 });
 
 test('new monitoring scripts are versioned and the Service Worker precaches the exact versions',()=>{
-  const integrationTag='v95-integration.js?v=20261229-live-queue-progress-1';
+  const integrationTag='v95-integration.js?v=20261229-lpd-sync-queue-safe-1';
   const monitoringTag='v95-dashboard-monitoring.js?v=20261229-live-queue-1';
   assert.ok(index.includes(integrationTag));
   assert.ok(index.includes(monitoringTag));
   assert.ok(serviceWorker.includes("'./"+integrationTag+"'"));
   assert.ok(serviceWorker.includes("'./"+monitoringTag+"'"));
-  assert.match(serviceWorker,/customerstudio-v95-shell-v62/);
+  assert.match(serviceWorker,/customerstudio-v95-shell-v63/);
+});
+
+
+test('LPD can sync while the large Assignment backlog stays protected',()=>{
+  const start=integration.indexOf('async function v95SyncChanges(){');
+  const end=integration.indexOf('window.v95PrepareCustomerSort',start);
+  const sync=integration.slice(start,end);
+  assert.match(sync,/protectAssignmentBacklog=pendingAssignments>100000/);
+  assert.match(sync,/WHERE table_name='lpd_records' ORDER BY id LIMIT 5000/);
+  assert.match(sync,/return \{paused:true,pausedAssignments:true/);
+  assert.match(sync,/syncedTable:'lpd_records'/);
+  assert.match(sync,/remainingAssignments/);
+  assert.doesNotMatch(sync,/if\(pendingAssignments>100000\)\{[\s\S]{0,800}?return \{paused:true,reason:'assignment-queue-protection'/);
+});
+
+test('LPD page refreshes when cloud sync applies new LPD records while it is open',()=>{
+  assert.match(integration,/\['customers','sales','cover','routeRecap','lpdPage','masterKecamatanPage'/);
+  assert.match(integration,/if\(syncResult\?\.pausedAssignments\)/);
+  assert.match(integration,/toast\(syncResult\.message\)/);
 });
