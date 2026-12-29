@@ -607,7 +607,7 @@ async function v95SyncChanges(){
     if(!snapshot.length){
       if(protectAssignmentBacklog){
         const message='Sinkronisasi selain LPD ditahan: '+pendingAssignments.toLocaleString('id-ID')+
-          ' perubahan Assignment melewati batas pengaman 100.000. Data tidak dihapus; impor LPD dapat disinkronkan secara terpisah setelah ada antrean LPD.';
+          ' perubahan Assignment melewati batas pengaman 100.000. Tidak ada antrean yang dihapus. Impor LPD dapat disinkronkan secara terpisah.';
         v95PublishSyncProgress({
           active:false,status:'paused',total:totalPending,processed:0,remaining:totalPending,
           table_name:'assignments',operation:'U',stage:'Assignment dijeda aman · tidak ada antrean LPD yang perlu dikirim.',
@@ -708,7 +708,7 @@ async function v95SyncChanges(){
         const message='Sinkronisasi LPD '+acknowledgedItems.toLocaleString('id-ID')+' revisi selesai. '+
           (remainingLpd?remainingLpd.toLocaleString('id-ID')+' revisi LPD masih menunggu batch berikutnya. ':'')+
           remainingAssignments.toLocaleString('id-ID')+' revisi Assignment dan '+
-          remainingOther.toLocaleString('id-ID')+' revisi tabel lain tetap ditahan agar kuota Hyperdrive terlindungi. Antrean tidak dihapus.';
+          remainingOther.toLocaleString('id-ID')+' revisi tabel lain tetap ditahan agar kuota Hyperdrive terlindungi. Tidak ada antrean yang dihapus.';
         // Do not schedule a tight retry loop for the protected Assignment queue.
         // The next manual/background cycle can continue another LPD batch.
         v95PublishSyncProgress({
