@@ -96,7 +96,7 @@ test('main sorter reads only sort keys in bounded batches and updates ranks tran
   assert.match(sorterSource,/db\.run\('ROLLBACK'\)/);
   assert.match(sorterSource,/COUNT\(DISTINCT customer_sort_order\)/);
   assert.doesNotMatch(sorterSource,/db\.export\(\)|snapshot=db\.export|db\.close\(\);db=null/);
-  assert.match(sorterSource,/await persist\(\)/);
+  assert.match(sorterSource,/await window\.v95PersistLocalOnly\(\)/);
   assert.match(sorterSource,/a\.minggu/);
   assert.match(sorterSource,/s\.display_order/);
   assert.doesNotMatch(sorterSource,/a\.nuk|customer_label|a\.kecamatan|a\.kelurahan|a\.nama_da|a\.gps|c\.customer_code|c\.customer_label|c\.gps/);
@@ -129,7 +129,7 @@ test('updating customer_sort_order does not create cloud Assignment queue revisi
 test('new lightweight worker and sorter versions are loaded and precached',()=>{
   assert.ok(indexSource.includes('v95-customer-sort.js?v=20261229-no-assignment-queue-1'));
   assert.ok(indexSource.includes('Urutan baku: Depo → Divisi → Master Sales/DA → HP/Rute → Minggu/Pekan'));
-  assert.ok(swSource.includes("'./v95-customer-sort.js?v=20261229-tidb-sort-state-1'"));
+  assert.ok(swSource.includes("'./v95-customer-sort.js?v=20261229-no-assignment-queue-1'"));
   assert.ok(swSource.includes("'./v95-customer-sort-worker.js?v=20261229-light-sort-3'"));
   assert.match(swSource,/customerstudio-v95-shell-v62/);
 });
@@ -194,7 +194,7 @@ test('large Assignment backlogs are paused before any cloud request to protect t
   assert.match(integrationSource,/pendingAssignments>100000/);
   assert.match(integrationSource,/assignment-queue-protection/);
   assert.match(integrationSource,/Tidak ada antrean yang dihapus/);
-  const start=integrationSource.indexOf('async function v95PrepareCustomerSort');
+  const start=integrationSource.indexOf('window.v95PrepareCustomerSort = async function(){');
   const end=integrationSource.indexOf('persist=async function()',start);
   assert.ok(start>=0&&end>start);
   assert.doesNotMatch(integrationSource.slice(start,end),/v95SyncChanges\(\)/);
