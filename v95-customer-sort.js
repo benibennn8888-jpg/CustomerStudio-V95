@@ -148,17 +148,13 @@
   try{
    if(!db)throw new Error('Database lokal belum siap.');
    ensureSortSchema();
-   if(typeof window.v95PrepareCustomerSort==='function'&&typeof window.v95PersistCustomerSortToCloud==='function'){
-    setProgress(1,'Memastikan perubahan Assignment sudah tersinkron ke TiDB…');
-    try{
-     await window.v95PrepareCustomerSort();
-     cloudPrepared=true;
-    }catch(syncError){
-     cloudWarning=syncError?.message||String(syncError);
-     console.warn('Persiapan penyimpanan urutan ke TiDB tertunda; urutan akan disimpan lokal saja:',cloudWarning);
-    }
+   if(typeof window.v95PersistCustomerSortToCloud==='function'){
+    // Do not start or wait for the regular Assignment change queue here.
+    // The cloud call below sends one compact sort-state payload only.
+    cloudPrepared=true;
+    setProgress(1,'Menyiapkan urutan baku · antrean sinkronisasi customer tidak disentuh…');
    }else{
-    cloudWarning='Koneksi online TiDB belum aktif pada sesi ini.';
+    cloudWarning='Worker TiDB belum siap; urutan akan disimpan hanya pada perangkat ini.';
    }
    const total=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
    if(!total)throw new Error('Tidak ada Assignment untuk diurutkan.');
@@ -235,7 +231,8 @@
    phase='persist';
    setCancelEnabled(false,'Menyimpan…');
    setProgress(92,'Menyimpan urutan lokal ke IndexedDB browser…');
-   await persist();
+   if(typeof window.v95PersistLocalOnly!=='function')throw new Error('Fungsi simpan lokal tanpa sinkronisasi belum tersedia. Muat ulang CustomerStudio.');
+   await window.v95PersistLocalOnly();
    persisted=true;
    if(cloudPrepared){
     try{
@@ -251,7 +248,7 @@
       db.run("INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','0')");
       db.run('COMMIT');
      }catch(metaError){try{db.run('ROLLBACK')}catch(_){}throw metaError;}
-     try{await persist()}catch(metaPersistError){
+     try{await window.v95PersistLocalOnly()}catch(metaPersistError){
       cloudWarning='TiDB berhasil menyimpan urutan, tetapi penanda lokal belum tersimpan: '+(metaPersistError?.message||metaPersistError);
       console.warn(cloudWarning);
      }
@@ -262,7 +259,7 @@
    }
    if(!cloudSaved){
     db.run("INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1')");
-    try{await persist()}catch(localMetaError){console.warn('Penanda urutan lokal tertunda:',localMetaError?.message||localMetaError);}
+    try{await window.v95PersistLocalOnly()}catch(localMetaError){console.warn('Penanda urutan lokal tertunda:',localMetaError?.message||localMetaError);}
    }
    if(window.v95RefreshDatabaseStatusUi)window.v95RefreshDatabaseStatusUi();
    if(typeof window.loadCustomers==='function')window.loadCustomers();
