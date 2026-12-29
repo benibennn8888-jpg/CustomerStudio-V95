@@ -113,9 +113,14 @@
    "upper(trim(COALESCE(c.gps,a.gps,'')))"
   ];
  })();
+ const sortAliases=[
+  'depo_rank','depo_name','div_rank','div_name','da_order','da_code',
+  'hp_order','hp_text','week_order','week_text','nuk_rank','nuk_text',
+  'customer_text','store_text','district_text','village_text','da_name_text','gps_text'
+ ];
  const SELECT_SORT_ROWS=
   "SELECT a.rowid AS rid,a.customer_sort_order AS old_sort_order,"+
-  sortExpressions.map((expression,index)=>"("+expression+") AS k"+index).join(",")+
+  sortExpressions.map((expression,index)=>"("+expression+") AS \""+sortAliases[index]+"\"").join(",")+
   " FROM assignments a"+
   " LEFT JOIN customers c ON c.customer_code=a.customer_code"+
   " LEFT JOIN sales s ON s.da_code=a.da_code COLLATE NOCASE"+
@@ -157,7 +162,6 @@
    const total=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
    if(!total)throw new Error('Tidak ada Assignment untuk diurutkan.');
    oldIds=new Float64Array(total);oldRanks=new Float64Array(total);
-   const aliases=['depo_rank','depo_name','div_rank','div_name','da_order','da_code','hp_order','hp_text','week_order','week_text','nuk_rank','nuk_text','customer_text','store_text','district_text','village_text','da_name_text','gps_text'];
    worker=new Worker('v95-customer-sort-worker.js?v=20261229-light-sort-1');
    worker.onmessage=workerMessage;
    worker.onerror=event=>rejectWaiters(new Error('Worker pengurutan gagal dimuat: '+(event.message||'periksa koneksi aplikasi.')));
@@ -176,7 +180,7 @@
      const row=chunk[i],rowId=Number(row.rid);
      if(!Number.isSafeInteger(rowId)||rowId<=0)throw new Error('Ditemukan ID Assignment lokal yang tidak valid.');
      oldIds[loaded+i]=rowId;oldRanks[loaded+i]=Number(row.old_sort_order||2147483647);
-     payload[i]=[rowId,...aliases.map(alias=>row[alias])];
+     payload[i]=[rowId,...sortAliases.map(alias=>row[alias])];
     }
     lastRowId=Number(chunk[chunk.length-1].rid);
     const ack=waitFor('rows_ack');
