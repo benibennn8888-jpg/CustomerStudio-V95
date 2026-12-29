@@ -81,9 +81,6 @@
    "CREATE TRIGGER IF NOT EXISTS _v95_sort_si AFTER INSERT ON sales BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
    "CREATE TRIGGER IF NOT EXISTS _v95_sort_su AFTER UPDATE ON sales BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
    "CREATE TRIGGER IF NOT EXISTS _v95_sort_sd AFTER DELETE ON sales BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
-   "CREATE TRIGGER IF NOT EXISTS _v95_sort_ci AFTER INSERT ON customers BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
-   "CREATE TRIGGER IF NOT EXISTS _v95_sort_cu AFTER UPDATE OF customer_code,customer_label,kecamatan,kelurahan,gps ON customers BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
-   "CREATE TRIGGER IF NOT EXISTS _v95_sort_cd AFTER DELETE ON customers BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"
   );
  }
  const sortExpressions=(()=>{
@@ -150,7 +147,7 @@
    const total=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
    if(!total)throw new Error('Tidak ada Assignment untuk diurutkan.');
    oldIds=new Float64Array(total);oldRanks=new Float64Array(total);
-   worker=new Worker('v95-customer-sort-worker.js?v=20261229-light-sort-1');
+   worker=new Worker('v95-customer-sort-worker.js?v=20261229-light-sort-2');
    worker.onmessage=workerMessage;
    worker.onerror=event=>rejectWaiters(new Error('Worker pengurutan gagal dimuat: '+(event.message||'periksa koneksi aplikasi.')));
    setProgress(2,'Menyiapkan Worker pengurutan ringan…');
