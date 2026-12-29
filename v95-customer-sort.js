@@ -76,7 +76,7 @@
    "CREATE TABLE IF NOT EXISTS _v95_customer_sort_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);"+
    "CREATE TRIGGER IF NOT EXISTS _v95_sort_ai AFTER INSERT ON assignments BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
    "DROP TRIGGER IF EXISTS _v95_sort_au;"+
-   "CREATE TRIGGER _v95_sort_au AFTER UPDATE OF customer_code,da_code,hp,minggu,depo,divisi,nuk,nama_da,kecamatan,kelurahan,gps ON assignments BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
+   "CREATE TRIGGER _v95_sort_au AFTER UPDATE OF da_code,hp,minggu,depo,divisi ON assignments BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
    "CREATE TRIGGER IF NOT EXISTS _v95_sort_ad AFTER DELETE ON assignments BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
    "CREATE TRIGGER IF NOT EXISTS _v95_sort_si AFTER INSERT ON sales BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
    "CREATE TRIGGER IF NOT EXISTS _v95_sort_su AFTER UPDATE ON sales BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
@@ -90,8 +90,6 @@
   const depoName="upper(trim(COALESCE(NULLIF(trim(a.depo),''),NULLIF(trim(s.depo),''),'')))";
   const divName="upper(trim(COALESCE(NULLIF(trim(s.divisi),''),NULLIF(trim(a.divisi),''),'')))";
   const weekText="lower(trim(COALESCE(a.minggu,'')))";
-  const nukRaw="replace(upper(trim(COALESCE(NULLIF(trim(a.nuk),''),''))),' ','')";
-  const nukText="CASE "+nukRaw+" WHEN '1' THEN '1-1' WHEN '2' THEN '2-2' ELSE "+nukRaw+" END";
   return [
    "CASE "+depoName+" WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 WHEN '2751-PWK' THEN 4 ELSE 5 END",
    depoName,
@@ -102,28 +100,18 @@
    "CASE WHEN trim(COALESCE(a.hp,'')) GLOB '[0-9]*' THEN CAST(trim(a.hp) AS INTEGER) ELSE 999 END",
    "upper(trim(COALESCE(a.hp,'')))",
    "CASE WHEN "+weekText+" GLOB 'p[0-9]*' THEN CAST(substr("+weekText+",2) AS INTEGER) WHEN "+weekText+" GLOB '[0-9]*' THEN CAST("+weekText+" AS INTEGER) ELSE 999 END",
-   weekText,
-   "CASE "+nukText+" WHEN '1-1-1-1' THEN 1 WHEN '2-2-2-2' THEN 2 WHEN '1-1' THEN 3 WHEN '2-2' THEN 4 ELSE 9 END",
-   nukText,
-   "upper(trim(COALESCE(c.customer_code,'')))",
-   "upper(trim(COALESCE(c.customer_label,'')))",
-   "upper(trim(COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')))",
-   "upper(trim(COALESCE(c.kelurahan,a.kelurahan,'')))",
-   "upper(trim(COALESCE(NULLIF(trim(a.nama_da),''),s.nama_da,'')))",
-   "upper(trim(COALESCE(c.gps,a.gps,'')))"
+   weekText
   ];
  })();
  const sortAliases=[
   'depo_rank','depo_name','div_rank','div_name','da_order','da_code',
-  'hp_order','hp_text','week_order','week_text','nuk_rank','nuk_text',
-  'customer_text','store_text','district_text','village_text','da_name_text','gps_text'
+  'hp_order','hp_text','week_order','week_text'
  ];
  const SELECT_SORT_ROWS=
   "SELECT a.rowid AS rid,a.customer_sort_order AS old_sort_order,"+
   sortExpressions.map((expression,index)=>"("+expression+") AS \""+sortAliases[index]+"\"").join(",")+
   " FROM assignments a"+
-  " LEFT JOIN customers c ON c.customer_code=a.customer_code"+
-  " LEFT JOIN sales s ON s.da_code=a.da_code COLLATE NOCASE"+
+   " LEFT JOIN sales s ON s.da_code=a.da_code COLLATE NOCASE"+
   " WHERE a.rowid>? ORDER BY a.rowid ASC LIMIT ?";
  function yieldToUi(){return new Promise(resolve=>setTimeout(resolve,0));}
  function cleanup(){
@@ -152,7 +140,7 @@
  async function run(){
   if(running||!db)return;
   if(window.CDS_V95_TEST_MODE){if(window.toast)window.toast('Pengurutan permanen tidak dijalankan dalam Mode Uji Coba.');return;}
-  if(!confirm('Susun ulang seluruh Assignment sesuai urutan baku: Depo → Divisi → Master Sales/DA → HP → Minggu → NUK, lalu identitas Customer. Pengurutan hanya mengubah nomor urut lokal; data Customer, Assignment, dan antrean sinkronisasi tidak dihapus.'))return;
+  if(!confirm('Susun ulang seluruh Assignment sesuai urutan baku: Depo → Divisi → Master Sales/Kode DA → HP/Rute → Minggu/Pekan. Pengurutan hanya mengubah nomor urut lokal; data Customer, Assignment, dan antrean sinkronisasi tidak dihapus.'))return;
   running=true;cancelRequested=false;phase='prepare';button.disabled=true;button.textContent='Menyusun…';overlay();
   let transactionOpen=false,committed=false,persisted=false,update=null;
   let oldIds=null,oldRanks=null;
