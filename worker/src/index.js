@@ -328,11 +328,8 @@ async function getColumns(db, table) {
 }
 let customerSortSchemaPromise = null;
 async function ensureCustomerSortSchema(db) {
-  // TiDB needs a composite index for the tenant-scoped keyset read:
-  // WHERE owner_id=? AND assignment_id>? ORDER BY assignment_id LIMIT ...
-  // Without it, each page can trigger a large distributed sort and exceed
-  // tidb_mem_quota_query. CREATE INDEX is idempotent and runs once per Worker
-  // isolate; it does not rewrite or reorder customer data.
+  // Keep the assignment snapshot keyset scan tenant-scoped. The local browser
+  // owns the rank index; TiDB only stores the compact, atomic sort-state row.
   if (!customerSortSchemaPromise) {
     customerSortSchemaPromise = (async () => {
       const columns = await getColumns(db, "assignments");
@@ -345,13 +342,31 @@ async function ensureCustomerSortSchema(db) {
         }
       }
       await db.execute("CREATE INDEX IF NOT EXISTS idx_assign_owner_assignment ON assignments(owner_id, assignment_id)");
-      await db.execute("CREATE INDEX IF NOT EXISTS idx_assign_owner_customer_sort ON assignments(owner_id, customer_sort_order, assignment_id)");
     })().catch(error => {
       customerSortSchemaPromise = null;
       throw error;
     });
   }
   await customerSortSchemaPromise;
+}
+let customerSortStateSchemaPromise = null;
+async function ensureCustomerSortStateSchema(db) {
+  if (!customerSortStateSchemaPromise) {
+    customerSortStateSchemaPromise = db.execute(
+      "CREATE TABLE IF NOT EXISTS customer_sort_state (" +
+      "owner_id TEXT PRIMARY KEY," +
+      "generation BIGINT NOT NULL DEFAULT 1," +
+      "assignment_count INTEGER NOT NULL DEFAULT 0," +
+      "ordered_assignment_ids TEXT NOT NULL," +
+      "sync_id BIGINT NOT NULL DEFAULT 0," +
+      "algorithm_version TEXT NOT NULL DEFAULT 'customer-order-v2-five-keys'," +
+      "updated_at TEXT NOT NULL)"
+    ).catch(error => {
+      customerSortStateSchemaPromise = null;
+      throw error;
+    });
+  }
+  await customerSortStateSchemaPromise;
 }
 function whereClause(filters, columns, ownerId) {
   if (filters !== undefined && !Array.isArray(filters)) throw new Error("filters harus berupa array.");
@@ -397,6 +412,10 @@ async function readRows(ctx, table, body) {
   }
   if (!isAccessTable && !isSyncTable && !canAccess(ctx.profile, table)) {
     throw Object.assign(new Error("Tidak memiliki hak akses modul untuk tabel ini."), {status:403});
+  }
+  if (table === "assignments") {
+    await ensureCustomerSortSchema(ctx.db);
+    await ensureCustomerSortStateSchema(ctx.db);
   }
   const columns = await getColumns(ctx.db, table);
   const selected = body.columns || columns;
@@ -514,69 +533,88 @@ async function recordChange(ctx, table, pkValue, operation) {
   return recordChanges(ctx, table, [{pkValue,operation}]);
 }
 
-async function reorderCustomerAssignments(ctx) {
+async function saveCustomerSortState(ctx, body) {
   if (!canAccess(ctx.profile, "assignments")) {
-    throw Object.assign(new Error("Tidak memiliki hak akses untuk mengurutkan Data Customer."), {status:403});
+    throw Object.assign(new Error("Tidak memiliki hak akses untuk menyimpan urutan Data Customer."), {status:403});
   }
-  await ensureCustomerSortSchema(ctx.db, ctx.profile.owner_id);
+  await ensureCustomerSortSchema(ctx.db);
+  await ensureCustomerSortStateSchema(ctx.db);
+  const ids = body?.assignment_ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 500000) {
+    throw Object.assign(new Error("Daftar ID urutan tidak valid atau melebihi 500.000 Assignment."), {status:400});
+  }
+  if (body.total !== undefined && Number(body.total) !== ids.length) {
+    throw Object.assign(new Error("Jumlah ID dan total urutan tidak cocok."), {status:400});
+  }
+  const seen = new Set();
+  for (const raw of ids) {
+    const id = Number(raw);
+    if (!Number.isSafeInteger(id) || id <= 0 || seen.has(id)) {
+      throw Object.assign(new Error("ID Assignment harus berupa bilangan positif, aman, dan tidak duplikat."), {status:400});
+    }
+    seen.add(id);
+  }
   const owner = ctx.profile.owner_id;
-  const depo = "upper(trim(COALESCE(NULLIF(trim(a.depo),''),NULLIF(trim(s.depo),''),'')))";
-  const divisi = "upper(trim(COALESCE(NULLIF(trim(s.divisi),''),NULLIF(trim(a.divisi),''),'')))";
-  const minggu = "lower(trim(COALESCE(a.minggu,'')))";
-  const nukRaw = "replace(upper(trim(COALESCE(NULLIF(trim(a.nuk),''),NULLIF(trim(c.nuk),''),''))),' ','')";
-  const nuk = "CASE " + nukRaw + " WHEN '1' THEN '1-1' WHEN '2' THEN '2-2' ELSE " + nukRaw + " END";
-  const hp = "CASE WHEN trim(COALESCE(a.hp,'')) ~ '^[0-9]+$' THEN CAST(trim(a.hp) AS INTEGER) ELSE 999 END";
-  const weekRank = "CASE WHEN " + minggu + " ~ '^p[0-9]+' THEN CAST(substr(" + minggu + ",2) AS INTEGER) WHEN " + minggu + " ~ '^[0-9]+' THEN CAST(" + minggu + " AS INTEGER) ELSE 999 END";
-  const nukRank = "CASE " + nuk + " WHEN '1-1-1-1' THEN 1 WHEN '2-2-2-2' THEN 2 WHEN '1-1' THEN 3 WHEN '2-2' THEN 4 ELSE 9 END";
-  const orderBy = [
-    "CASE " + depo + " WHEN '2612-CLC' THEN 1 WHEN '2613-PWK' THEN 2 WHEN '2443-PWK' THEN 3 WHEN '2751-PWK' THEN 4 ELSE 5 END",
-    depo,
-    "CASE " + divisi + " WHEN 'AB2' THEN 1 WHEN 'AB3' THEN 2 WHEN 'AB23' THEN 3 WHEN 'AB4' THEN 4 WHEN 'SPC BB' THEN 5 WHEN 'HGT' THEN 6 ELSE 7 END",
-    divisi,
-    "COALESCE(s.display_order,2147483647)",
-    "upper(trim(COALESCE(a.da_code,'')))",
-    hp,
-    "upper(trim(COALESCE(a.hp,'')))",
-    weekRank,
-    minggu,
-    nukRank,
-    nuk,
-    "upper(trim(COALESCE(c.customer_code,'')))",
-    "upper(trim(COALESCE(c.customer_label,'')))",
-    "upper(trim(COALESCE(NULLIF(trim(c.kecamatan),''),NULLIF(trim(a.kecamatan),''),'')))",
-    "upper(trim(COALESCE(c.kelurahan,a.kelurahan,'')))",
-    "upper(trim(COALESCE(NULLIF(trim(a.nama_da),''),s.nama_da,'')))",
-    "upper(trim(COALESCE(c.gps,a.gps,'')))",
-    "a.assignment_id"
-  ].join(", ");
-
-  const countResult = await ctx.db.execute({
-    sql:"SELECT COUNT(*) AS total FROM assignments WHERE owner_id=?",
-    args:[owner]
+  const serialized = JSON.stringify(ids.map(Number));
+  const stamp = new Date().toISOString();
+  const saved = await ctx.db.execute({
+    sql:"INSERT INTO customer_sort_state(owner_id,generation,assignment_count,ordered_assignment_ids,sync_id,algorithm_version,updated_at) " +
+      "VALUES(?,1,?,?,0,?,?) ON CONFLICT(owner_id) DO UPDATE SET " +
+      "generation=customer_sort_state.generation+1,assignment_count=excluded.assignment_count," +
+      "ordered_assignment_ids=excluded.ordered_assignment_ids,sync_id=0," +
+      "algorithm_version=excluded.algorithm_version,updated_at=excluded.updated_at RETURNING generation",
+    args:[owner,ids.length,serialized,"customer-order-v2-five-keys",stamp]
   });
-  const total = Number(countResult.rows?.[0]?.total || 0);
-  await ctx.db.execute({
-    sql:"WITH ranked AS (" +
-      " SELECT a.assignment_id, ROW_NUMBER() OVER (ORDER BY " + orderBy + ") AS sort_rank" +
-      " FROM assignments a" +
-      " LEFT JOIN customers c ON c.owner_id=a.owner_id AND c.customer_code=a.customer_code" +
-      " LEFT JOIN sales s ON s.owner_id=a.owner_id AND LOWER(s.da_code)=LOWER(a.da_code)" +
-      " WHERE a.owner_id=?" +
-      ") UPDATE assignments SET customer_sort_order=(" +
-      " SELECT ranked.sort_rank FROM ranked WHERE ranked.assignment_id=assignments.assignment_id" +
-      ") WHERE owner_id=?",
-    args:[owner,owner]
-  });
-
-  // One marker represents the operation, rather than thousands of per-row HTTP writes.
+  const generation = Number(saved.rows?.[0]?.generation || 1);
+  // One marker announces the atomic state replacement to other devices. The
+  // per-assignment ranks never enter the normal assignment sync queue.
   await recordChange(ctx,"customer_sort_order","default","U");
   const marker = await ctx.db.execute({
     sql:"SELECT id FROM v95_sync_changes WHERE owner_id=? AND table_name=? AND pk_value=? LIMIT 1",
     args:[owner,"customer_sort_order","default"]
   });
-  return {count:total,sync_id:Number(marker.rows?.[0]?.id || 0),column:"customer_sort_order"};
+  const syncId = Number(marker.rows?.[0]?.id || 0);
+  await ctx.db.execute({
+    sql:"UPDATE customer_sort_state SET sync_id=? WHERE owner_id=?",
+    args:[syncId,owner]
+  });
+  return {
+    count:ids.length,
+    generation,
+    sync_id:syncId,
+    column:"ordered_assignment_ids",
+    storage:"TiDB",
+    sync_mode:"single tenant-scoped state row"
+  };
 }
-
+async function readCustomerSortState(ctx) {
+  if (!canAccess(ctx.profile, "assignments")) {
+    throw Object.assign(new Error("Tidak memiliki hak akses untuk membaca urutan Data Customer."), {status:403});
+  }
+  await ensureCustomerSortSchema(ctx.db);
+  await ensureCustomerSortStateSchema(ctx.db);
+  const result = await ctx.db.execute({
+    sql:"SELECT generation,assignment_count,ordered_assignment_ids,sync_id,algorithm_version,updated_at " +
+      "FROM customer_sort_state WHERE owner_id=? LIMIT 1",
+    args:[ctx.profile.owner_id]
+  });
+  const row=result.rows?.[0];
+  if(!row)return {data:null};
+  let ids=[];
+  try { ids=JSON.parse(String(row.ordered_assignment_ids || "[]")); }
+  catch (_) { throw new Error("Data urutan baku di TiDB tidak dapat dibaca sebagai JSON."); }
+  if(!Array.isArray(ids)||ids.length!==Number(row.assignment_count||0)||ids.length>500000) {
+    throw new Error("Data urutan baku di TiDB tidak lengkap atau tidak valid.");
+  }
+  return {data:{
+    generation:Number(row.generation||0),
+    assignment_count:Number(row.assignment_count||0),
+    ordered_assignment_ids:ids,
+    sync_id:Number(row.sync_id||0),
+    algorithm_version:String(row.algorithm_version||""),
+    updated_at:row.updated_at||null
+  }};
+}
 async function upsertRows(ctx, table, rows, options = {}) {
   if (!TABLES[table] || PRIVATE_TABLES.has(table)) throw new Error("Tabel tidak tersedia untuk penulisan umum.");
   if (!canAccess(ctx.profile, table)) throw Object.assign(new Error("Tidak memiliki hak tulis untuk tabel ini."), {status:403});
@@ -1295,7 +1333,7 @@ export default {
         const result = await client.query(
           "SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE' ORDER BY table_name"
         );
-        const expected = ["app_settings","area_cover","assignments","customer_lb_entries","customer_photos","customer_problem_proposals","customer_survey_entries","customer_survey_history","customers","lpd_records","master_kecamatan","move_route_history","pw_area_adjustment_approval","pw_area_history","pw_area_map","pw_exclusions","pw_pw_review","pw_range_settings","pw_records","pw_runs","pw_uploads","sales","sales_name_update_log","traffic_asp","traffic_asp_area","traffic_asp_area_tobe","traffic_asp_tobe","traffic_da_cover","traffic_dbll_sample","traffic_plan_dbll_source","traffic_plan_items","traffic_plans","v95_change_log","v95_sync_changes","v95_user_access"];
+        const expected = ["app_settings","area_cover","assignments","customer_sort_state","customer_lb_entries","customer_photos","customer_problem_proposals","customer_survey_entries","customer_survey_history","customers","lpd_records","master_kecamatan","move_route_history","pw_area_adjustment_approval","pw_area_history","pw_area_map","pw_exclusions","pw_pw_review","pw_range_settings","pw_records","pw_runs","pw_uploads","sales","sales_name_update_log","traffic_asp","traffic_asp_area","traffic_asp_area_tobe","traffic_asp_tobe","traffic_da_cover","traffic_dbll_sample","traffic_plan_dbll_source","traffic_plan_items","traffic_plans","v95_change_log","v95_sync_changes","v95_user_access"];
         const found = result.rows.map(row => String(row.table_name));
         const missing = expected.filter(name => !found.includes(name));
         return send({ok:missing.length===0,database:"tidb",expected_tables:expected.length,found_tables:found.length,missing_tables:missing});
@@ -1355,9 +1393,17 @@ export default {
       const parts = path.split("/").filter(Boolean);
       if (parts[1] !== "data" || !parts[2]) return send({error:"Endpoint tidak ditemukan."},404);
       const table = parts[2];
-      // Assignment sort schema/index migration is intentionally skipped while ORDER BY is disabled.
-      if (table === "assignments" && parts.length === 4 && parts[3] === "reorder-customer-list" && request.method === "POST") {
-        return send({error:"Pengurutan Data Customer sementara dinonaktifkan untuk menjaga performa TiDB."},410);
+      // The client computes the five-key order locally. TiDB stores the
+      // complete ordered ID list as one tenant-scoped row, avoiding a global
+      // ORDER BY and hundreds of thousands of Assignment updates.
+      if (table === "assignments" && parts.length === 4 && parts[3] === "reorder-customer-list") {
+        if (request.method === "GET") {
+          return send(await readCustomerSortState(ctx));
+        }
+        if (request.method === "POST") {
+          const body = await readBody(request, 12 * 1024 * 1024);
+          return send(await saveCustomerSortState(ctx, body));
+        }
       }
       const isReadOnlySystem = table === "v95_user_access" || table === "v95_sync_changes";
       const isMoveRouteDateSummary = table === "move_route_history" && parts.length === 4 && parts[3] === "dates" && request.method === "POST";
