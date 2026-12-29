@@ -117,6 +117,10 @@ function v95EnterNoDatabaseMode(profile) {
 }
 let v95Hydrating = false;
 let v95SyncPromise = null;
+let v95SyncStopRequested = false;
+let v95QueueCleanupPromise = null;
+let v95QueueCleanupCancelRequested = false;
+let v95QueueCleanupProgress = {active:false,scanned:0,total:0,safeCancelled:0,retained:0,message:'Belum ada pemeriksaan antrean.'};
 // Live progress for the local change queue. This is presentation state only;
 // queue rows remain the durable source of truth in SQLite/IndexedDB.
 let v95SyncProgressState = {
@@ -589,9 +593,147 @@ async function v95RunManualSync(){
 }
 window.v95RunManualSync=v95RunManualSync;
 
+
+function v95IsSyncQueuePaused(){
+  if(v95SyncStopRequested)return true;
+  try{return String(rows("SELECT value FROM _v95_local_meta WHERE key='sync_queue_paused' LIMIT 1")[0]?.value||'')==='1';}
+  catch(_){return false;}
+}
+function v95PublishQueueCleanupProgress(patch={}){
+  v95QueueCleanupProgress={...v95QueueCleanupProgress,...patch,updated_at:Date.now()};
+  try{window.dispatchEvent(new CustomEvent('v95:queue-cleanup-progress',{detail:{...v95QueueCleanupProgress}}));}catch(_){}
+}
+window.v95GetQueueCleanupProgress=()=>({...v95QueueCleanupProgress});
+window.v95GetSyncQueueControlState=()=>({
+  paused:v95IsSyncQueuePaused(),
+  active:!!v95SyncPromise,
+  cleanupActive:!!v95QueueCleanupPromise
+});
+window.v95SetSyncQueuePaused=async function(paused){
+  if(!db)throw new Error('Database lokal belum siap.');
+  const next=!!paused;
+  if(!next&&v95QueueCleanupPromise)throw new Error('Pemeriksaan antrean masih berjalan. Hentikan pemeriksaan terlebih dahulu.');
+  db.run("CREATE TABLE IF NOT EXISTS _v95_local_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
+  db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('sync_queue_paused',?)",[next?'1':'0']);
+  v95SyncStopRequested=next;
+  await v95OriginalPersist();
+  const state={paused:next,active:!!v95SyncPromise,cleanupActive:!!v95QueueCleanupPromise};
+  try{window.dispatchEvent(new CustomEvent('v95:sync-queue-control',{detail:state}));}catch(_){}
+  if(!next)v95ScheduleBackgroundSync(700,'manual-queue-resume');
+  return state;
+};
+function v95AssignmentQueueMatchesCloud(local,remote,columns){
+  if(!local||!remote)return false;
+  for(const column of columns){
+    const left=local[column],right=remote[column];
+    if(left==null||right==null){if(left==null&&right==null)continue;return false;}
+    if(String(left)!==String(right))return false;
+  }
+  return true;
+}
+window.v95StopQueueCleanup=function(){
+  if(!v95QueueCleanupPromise)return false;
+  v95QueueCleanupCancelRequested=true;
+  v95PublishQueueCleanupProgress({message:'Menghentikan pemeriksaan setelah batch berjalan selesai…'});
+  return true;
+};
+window.v95CancelSortOnlyAssignmentQueue=async function(){
+  if(v95QueueCleanupPromise)return v95QueueCleanupPromise;
+  if(!db||!v95Client||!v95Session||!v95CloudReady)throw new Error('Database lokal dan koneksi TiDB harus siap untuk memeriksa antrean.');
+  if(v95SyncPromise)throw new Error('Sinkronisasi sedang berjalan. Hentikan antrean terlebih dahulu.');
+  v95QueueCleanupCancelRequested=false;
+  v95QueueCleanupProgress={active:true,scanned:0,total:0,safeCancelled:0,retained:0,message:'Menyiapkan pemeriksaan antrean Assignment…'};
+  v95QueueCleanupPromise=Promise.resolve().then(async()=>{
+    const pk=V95_TABLES.assignments.pk;
+    const columns=rows('PRAGMA table_info("assignments")').map(x=>String(x.name)).filter(x=>x!== 'customer_sort_order');
+    if(!columns.includes(pk))throw new Error('Kolom kunci Assignment tidak ditemukan.');
+    const total=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue WHERE table_name='assignments'")[0]?.n||0);
+    const maxId=Number(rows("SELECT COALESCE(MAX(id),0) AS id FROM _v95_change_queue WHERE table_name='assignments'")[0]?.id||0);
+    let cursor=0,scanned=0,safeCancelled=0,retained=0,stopped=false;
+    v95PublishQueueCleanupProgress({active:true,scanned:0,total,safeCancelled:0,retained:0,message:'Memeriksa kesamaan Assignment lokal dengan TiDB. Tidak ada data Assignment yang diubah.'});
+    const batchSize=500;
+    try{
+      while(cursor<maxId){
+        if(v95QueueCleanupCancelRequested){stopped=true;break;}
+        const batch=rows(
+          "SELECT id,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue WHERE table_name='assignments' AND id>? AND id<=? ORDER BY id LIMIT ?",
+          [cursor,maxId,batchSize]
+        );
+        if(!batch.length)break;
+        cursor=Number(batch[batch.length-1].id)||cursor;
+        const updateItems=batch.filter(item=>String(item.op||'').toUpperCase()==='U');
+        const keyed=updateItems.map(item=>({item,key:JSON.parse(String(item.pk_json))})).filter(x=>x.key!==null&&['string','number'].includes(typeof x.key));
+        let safeItems=[];
+        if(keyed.length){
+          const keys=keyed.map(x=>x.key);
+          const localRows=rows(
+            'SELECT * FROM "assignments" WHERE "'+pk+'" IN ('+keys.map(()=>'?').join(',')+')',
+            keys
+          );
+          const localByKey=new Map(localRows.map(row=>[String(row[pk]),row]));
+          const query=v95Client.from('assignments').select(columns.join(',')).in(pk,keys).range(0,keys.length-1);
+          const response=await query;
+          if(response.error)throw new Error('Verifikasi TiDB gagal: '+response.error.message);
+          const remoteRows=Array.isArray(response.data)?response.data:[];
+          const remoteByKey=new Map(remoteRows.map(row=>[String(row[pk]),row]));
+          for(const entry of keyed){
+            const key=String(entry.key);
+            if(v95AssignmentQueueMatchesCloud(localByKey.get(key),remoteByKey.get(key),columns))safeItems.push(entry.item);
+          }
+        }
+        if(safeItems.length){
+          db.run('BEGIN');
+          const remove=db.prepare("DELETE FROM _v95_change_queue WHERE id=? AND revision=? AND table_name='assignments' AND op='U'");
+          try{
+            for(const item of safeItems){
+              remove.run([item.id,item.revision]);
+              safeCancelled+=Number(db.getRowsModified()||0);
+            }
+            db.run('COMMIT');
+          }catch(error){try{db.run('ROLLBACK')}catch(_){}throw error;}
+          finally{remove.free();}
+        }
+        scanned+=batch.length;
+        retained+=batch.length-safeItems.length;
+        v95PublishQueueCleanupProgress({
+          active:true,scanned,total,safeCancelled,retained,
+          message:'Memeriksa '+scanned.toLocaleString('id-ID')+' / '+total.toLocaleString('id-ID')+
+            ' · aman dibatalkan '+safeCancelled.toLocaleString('id-ID')+
+            ' · dipertahankan '+retained.toLocaleString('id-ID')
+        });
+        await new Promise(resolve=>setTimeout(resolve,0));
+      }
+      await v95OriginalPersist();
+      const remaining=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue WHERE table_name='assignments'")[0]?.n||0);
+      const message=(stopped?'Pemeriksaan dihentikan. ':'Pemeriksaan selesai. ')+
+        safeCancelled.toLocaleString('id-ID')+' antrean yang terbukti hanya berbeda pada urutan lokal dibatalkan; '+
+        remaining.toLocaleString('id-ID')+' antrean Assignment tersisa dan tetap dipertahankan.';
+      const result={scanned,total,safeCancelled,retained,remaining,stopped,message};
+      v95PublishQueueCleanupProgress({active:false,...result,message});
+      try{window.dispatchEvent(new CustomEvent('v95:local-queue-updated'));}catch(_){}
+      return result;
+    }catch(error){
+      try{await v95OriginalPersist();}catch(persistError){console.error('Simpan progres pembatalan antrean:',persistError);}
+      const remaining=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue WHERE table_name='assignments'")[0]?.n||0);
+      v95PublishQueueCleanupProgress({active:false,scanned,total,safeCancelled,retained,remaining,error:String(error.message||error),message:'Pemeriksaan berhenti karena gagal memverifikasi TiDB. Entri yang belum terbukti tetap dipertahankan.'});
+      try{window.dispatchEvent(new CustomEvent('v95:local-queue-updated'));}catch(_){}
+      throw error;
+    }
+  });
+  try{return await v95QueueCleanupPromise;}
+  finally{v95QueueCleanupPromise=null;v95QueueCleanupCancelRequested=false;try{window.dispatchEvent(new CustomEvent('v95:sync-queue-control',{detail:window.v95GetSyncQueueControlState()}));}catch(_){}}
+};
+
 async function v95SyncChanges(){
   if(window.__v95RestoringBackup)throw new Error('Sinkronisasi dijeda sementara selama pemulihan backup.');
   if(!db||!v95Client||!v95Session||!v95CloudReady)return;
+  if(v95QueueCleanupPromise)return {paused:true,reason:'assignment-queue-verification',message:'Pemeriksaan antrean Assignment sedang berjalan. Sinkronisasi ditahan.'};
+  if(v95IsSyncQueuePaused()){
+    const totalPending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+    const message='Antrean sinkronisasi dihentikan sementara oleh pengguna. Tidak ada antrean yang dihapus.';
+    v95PublishSyncProgress({active:false,status:'paused',total:totalPending,processed:0,remaining:totalPending,stage:'Antrean dijeda oleh pengguna.',completed_at:Date.now(),error:message});
+    return {paused:true,reason:'user-paused',message,totalPending};
+  }
   if(v95SyncPromise)return v95SyncPromise;
   let pushCompleted=false;
   v95SyncPromise=(async()=>{
@@ -657,7 +799,8 @@ async function v95SyncChanges(){
     try{
       const groups=new Map();
       for(const item of snapshot){if(!groups.has(item.table_name))groups.set(item.table_name,[]);groups.get(item.table_name).push(item);}
-      for(const [table,items] of groups){
+      syncTables: for(const [table,items] of groups){
+        if(v95IsSyncQueuePaused())break syncTables;
         v95PublishSyncProgress({active:true,status:'running',table_name:table,operation:'',stage:'Memproses tabel '+table+'…'});
         const meta=V95_TABLES[table];
         if(!meta)throw new Error(`Tabel perubahan tidak dikenal: ${table}`);
@@ -665,6 +808,7 @@ async function v95SyncChanges(){
         if(deleteItems.length)v95PublishSyncProgress({active:true,status:'running',table_name:table,operation:'D',stage:'Mengirim penghapusan '+table+'…'});
         const deleteKeys=[...new Set(deleteItems.map(pkOf))];
         for(const keyBatch of v95Chunks(deleteKeys,100)){
+          if(v95IsSyncQueuePaused())break syncTables;
           if(!keyBatch.length)continue;
           const {error}=await v95Client.from(table).delete().in(meta.pk,keyBatch);
           if(error)throw new Error(`${table} delete: ${error.message}`);
@@ -674,6 +818,7 @@ async function v95SyncChanges(){
         if(updateItems.length)v95PublishSyncProgress({active:true,status:'running',table_name:table,operation:'U',stage:'Mengirim tambah/ubah '+table+'…'});
         const updateKeys=[...new Set(updateItems.map(pkOf))];
         for(const keyBatch of v95Chunks(updateKeys,120)){
+          if(v95IsSyncQueuePaused())break syncTables;
           if(!keyBatch.length)continue;
           const records=rows(`SELECT * FROM "${table}" WHERE "${meta.pk}" IN (${keyBatch.map(()=>'?').join(',')})`,keyBatch);
           const found=new Set(records.map(r=>String(r[meta.pk])));
@@ -691,12 +836,22 @@ async function v95SyncChanges(){
           // batch of 50; other tables keep the existing 100-row limit.
           const uploadBatchSize=table==='customers'?50:table==='assignments'?25:100;
           for(const batch of v95Chunks(payload,uploadBatchSize)){
+            if(v95IsSyncQueuePaused())break syncTables;
             if(table==='customers')await v95UploadCustomerBatchWithRetry(batch,3);
             else await v95UploadSyncBatchWithRetry(table,batch,meta,3,2);
             const successfulKeys=new Set(batch.map(r=>String(r[meta.pk])));
             await acknowledge(updateItems.filter(x=>successfulKeys.has(pkOf(x))));
           }
         }
+      }
+      if(v95IsSyncQueuePaused()){
+        await persistQueueProgress();
+        const remainingAfterPause=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+        const message='Antrean dihentikan pada batas batch. '+acknowledgedItems.toLocaleString('id-ID')+
+          ' revisi yang sudah berhasil tetap tersimpan; '+remainingAfterPause.toLocaleString('id-ID')+' revisi tersisa dan tidak dihapus.';
+        v95PublishSyncProgress({active:false,status:'paused',total:snapshot.length,processed:acknowledgedItems,remaining:remainingAfterPause,stage:'Antrean dijeda dengan aman setelah batch selesai.',completed_at:Date.now(),error:message});
+        v95SetCloudStatus(message,false);
+        return {paused:true,reason:'user-paused',processed:acknowledgedItems,remaining:remainingAfterPause,message};
       }
       await persistQueueProgress();
       const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
@@ -1640,7 +1795,7 @@ async function v95RefreshCloudDatabase(){
 }
 
 window.v95GetLocalQueueSnapshot = function(){
-  const snapshot={ready:!!db,mode:window.CDS_V95_OFFLINE_MODE?'offline':(v95CloudReady?'online':'not-ready'),queue_total:0,queue_upserts:0,queue_deletes:0,queue_by_table:[],sync_progress:window.v95GetSyncProgressSnapshot?.()||{active:false,status:'idle',total:0,processed:0,remaining:0}};
+  const snapshot={ready:!!db,mode:window.CDS_V95_OFFLINE_MODE?'offline':(v95CloudReady?'online':'not-ready'),queue_total:0,queue_upserts:0,queue_deletes:0,queue_paused:v95IsSyncQueuePaused(),queue_by_table:[],sync_progress:window.v95GetSyncProgressSnapshot?.()||{active:false,status:'idle',total:0,processed:0,remaining:0}};
   if(!db)return snapshot;
   try{
     const result=db.exec("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN op='D' THEN 1 ELSE 0 END),0) AS deletes, COALESCE(SUM(CASE WHEN op<>'D' THEN 1 ELSE 0 END),0) AS upserts FROM _v95_change_queue");
