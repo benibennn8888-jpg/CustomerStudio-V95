@@ -539,6 +539,9 @@ async function saveCustomerSortState(ctx, body) {
   }
   await ensureCustomerSortSchema(ctx.db);
   await ensureCustomerSortStateSchema(ctx.db);
+  if (body?.algorithm && String(body.algorithm) !== "customer-order-v2-five-keys") {
+    throw Object.assign(new Error("Versi algoritma urutan baku tidak didukung."), {status:400});
+  }
   const ids = body?.assignment_ids;
   if (!Array.isArray(ids) || !ids.length || ids.length > 500000) {
     throw Object.assign(new Error("Daftar ID urutan tidak valid atau melebihi 500.000 Assignment."), {status:400});
@@ -555,6 +558,14 @@ async function saveCustomerSortState(ctx, body) {
     seen.add(id);
   }
   const owner = ctx.profile.owner_id;
+  const current = await ctx.db.execute({
+    sql:"SELECT COUNT(*) AS total FROM assignments WHERE owner_id=?",
+    args:[owner]
+  });
+  const currentCount = Number(current.rows?.[0]?.total || 0);
+  if (currentCount !== ids.length) {
+    throw Object.assign(new Error("Jumlah Assignment TiDB (" + currentCount + ") berbeda dari daftar urutan (" + ids.length + "). Sinkronkan data Customer lalu ulangi pengurutan."), {status:409});
+  }
   const serialized = JSON.stringify(ids.map(Number));
   const stamp = new Date().toISOString();
   const saved = await ctx.db.execute({
