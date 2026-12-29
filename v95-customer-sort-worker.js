@@ -17,12 +17,9 @@ function makeKey(row){
   padSigned(row[5]),text(row[6]),
   padSigned(row[7]),text(row[8]),
   padSigned(row[9]),text(row[10]),
-  padSigned(row[11]),text(row[12]),
-  text(row[13]),text(row[14]),text(row[15]),
-  text(row[16]),text(row[17]),text(row[18]),
   padId(row[0])
  ].join(SEP);
-}
+ }
 let expected=0,received=0,ids=[],keys=[];
 function reset(){expected=0;received=0;ids=[];keys=[];}
 function fail(message){self.postMessage({type:'error',message:String(message||'Pengurutan Worker gagal.')});}
@@ -43,7 +40,7 @@ self.onmessage=event=>{
    const batch=Array.isArray(message.rows)?message.rows:[];
    if(received+batch.length>expected)throw new Error('Jumlah baris pengurutan melebihi jumlah Assignment lokal.');
    for(const row of batch){
-    if(!Array.isArray(row)||row.length!==19)throw new Error('Format kunci pengurutan tidak lengkap.');
+    if(!Array.isArray(row)||row.length!==11)throw new Error('Format kunci pengurutan tidak lengkap.');
     const id=Number(row[0]);
     if(!Number.isSafeInteger(id)||id<=0)throw new Error('ID Assignment lokal tidak valid.');
     ids[received]=id;
