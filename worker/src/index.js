@@ -103,6 +103,60 @@ export async function reserveNextCustomerSurveyEntryId(ctx) {
   return String(nextId);
 }
 
+const CUSTOMER_PROBLEM_PROPOSAL_ID_LOCK_KEY = 2026122801;
+
+export function nextCustomerProblemProposalId(maxId) {
+  const value = String(maxId ?? "0");
+  if (!/^\\d+$/.test(value)) throw new Error("Nilai maksimum ID usulan toko bermasalah tidak valid.");
+  return (BigInt(value) + 1n).toString();
+}
+
+export function isCustomerProblemProposalPrimaryKeyCollision(error) {
+  const constraint = String(error?.constraint || "").toLowerCase();
+  const message = String(error?.message || error || "").toLowerCase();
+  return constraint === "customer_problem_proposals_pkey" || message.includes("customer_problem_proposals_pkey");
+}
+
+export async function reserveNextCustomerProblemProposalId(ctx) {
+  const maxResult = await ctx.db.execute({
+    sql:"SELECT COALESCE(MAX(id),0) AS max_id FROM customer_problem_proposals",
+    args:[]
+  });
+  const maxId = String(maxResult.rows?.[0]?.max_id ?? "0");
+  nextCustomerProblemProposalId(maxId);
+
+  // A migrated table can have a serial/identity sequence that still points
+  // below MAX(id). Align it while the caller holds the transaction lock.
+  const sequenceResult = await ctx.db.execute({
+    sql:"SELECT pg_get_serial_sequence('customer_problem_proposals','id') AS sequence_name",
+    args:[]
+  });
+  const sequenceName = String(sequenceResult.rows?.[0]?.sequence_name || "").trim();
+  if (!sequenceName) return nextCustomerProblemProposalId(maxId);
+
+  const maxValue = BigInt(maxId);
+  if (maxValue > 0n) {
+    await ctx.db.execute({
+      sql:"SELECT setval(?::regclass, ?::bigint, true) AS aligned",
+      args:[sequenceName,maxValue.toString()]
+    });
+  } else {
+    await ctx.db.execute({
+      sql:"SELECT setval(?::regclass, 1, false) AS aligned",
+      args:[sequenceName]
+    });
+  }
+  const nextResult = await ctx.db.execute({
+    sql:"SELECT nextval(?::regclass) AS next_id",
+    args:[sequenceName]
+  });
+  const nextId = nextResult.rows?.[0]?.next_id;
+  if (nextId === undefined || nextId === null) {
+    throw new Error("Sequence ID customer_problem_proposals tidak menghasilkan ID baru.");
+  }
+  return String(nextId);
+}
+
 const CUSTOMER_PHOTO_ID_LOCK_KEY = 2026121601;
 
 export async function reserveNextCustomerPhotoId(ctx) {
@@ -738,6 +792,8 @@ async function upsertRows(ctx, table, rows, options = {}) {
     const allocateCustomerPhotoId = table === "customer_photos" && mode === "insert" && (row.id === undefined || row.id === null);
     const allocateCustomerSurveyEntryId = table === "customer_survey_entries" && mode === "upsert" &&
       conflictCols.join(",") === "owner_id,customer_code,survey_date" && (row.id === undefined || row.id === null);
+    const allocateCustomerProblemProposalId = table === "customer_problem_proposals" && mode === "insert" &&
+      (row.id === undefined || row.id === null);
     if (allocateCustomerPhotoId) {
       if (!columns.includes("id")) throw new Error("Kolom primary key customer_photos.id tidak ditemukan.");
       if (!String(row.drive_file_id || "").trim()) throw new Error("drive_file_id wajib disertakan untuk metadata foto.");
@@ -745,6 +801,10 @@ async function upsertRows(ctx, table, rows, options = {}) {
     }
     if (allocateCustomerSurveyEntryId) {
       if (!columns.includes("id")) throw new Error("Kolom primary key customer_survey_entries.id tidak ditemukan.");
+      row.id = null;
+    }
+    if (allocateCustomerProblemProposalId) {
+      if (!columns.includes("id")) throw new Error("Kolom primary key customer_problem_proposals.id tidak ditemukan.");
       row.id = null;
     }
     const keys = Object.keys(row);
@@ -888,6 +948,47 @@ async function upsertRows(ctx, table, rows, options = {}) {
             console.error("Gagal rollback transaksi survey:",rollbackError.message);
           }
           surveyTransactionOpen = false;
+        }
+        throw error;
+      }
+    } else if (allocateCustomerProblemProposalId) {
+      let attempt = 0;
+      let proposalTransactionOpen = false;
+      try {
+        await ctx.db.execute("BEGIN");
+        proposalTransactionOpen = true;
+        // Serialize proposal ID allocation so parallel inserts cannot choose
+        // the same MAX(id)+1 while the sequence is being repaired.
+        await ctx.db.execute({
+          sql:"SELECT pg_advisory_xact_lock(?::bigint) AS locked",
+          args:[CUSTOMER_PROBLEM_PROPOSAL_ID_LOCK_KEY]
+        });
+        row.id = await reserveNextCustomerProblemProposalId(ctx);
+        values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
+
+        for (;;) {
+          await ctx.db.execute("SAVEPOINT customer_problem_proposal_insert_attempt");
+          try {
+            result = await ctx.db.execute({sql:sql,args:values});
+            await ctx.db.execute("RELEASE SAVEPOINT customer_problem_proposal_insert_attempt");
+            break;
+          } catch (error) {
+            await ctx.db.execute("ROLLBACK TO SAVEPOINT customer_problem_proposal_insert_attempt");
+            await ctx.db.execute("RELEASE SAVEPOINT customer_problem_proposal_insert_attempt");
+            if (!isCustomerProblemProposalPrimaryKeyCollision(error) || attempt >= 4) throw error;
+            attempt++;
+            row.id = await reserveNextCustomerProblemProposalId(ctx);
+            values = keys.map(k => typeof row[k] === "boolean" ? (row[k] ? 1 : 0) : (Array.isArray(row[k]) || (row[k] && typeof row[k] === "object") ? JSON.stringify(row[k]) : row[k]));
+          }
+        }
+        await ctx.db.execute("COMMIT");
+        proposalTransactionOpen = false;
+      } catch (error) {
+        if (proposalTransactionOpen) {
+          try { await ctx.db.execute("ROLLBACK"); } catch (rollbackError) {
+            console.error("Gagal rollback transaksi usulan toko bermasalah:",rollbackError.message||rollbackError);
+          }
+          proposalTransactionOpen = false;
         }
         throw error;
       }
