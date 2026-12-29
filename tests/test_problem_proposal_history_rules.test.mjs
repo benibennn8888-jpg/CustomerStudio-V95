@@ -75,7 +75,7 @@ test('versioned helper is loaded before the updated active Survey module and pre
   const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
   const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-pk-diagnostic-1';
   assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
-  assert.match(sw,/customerstudio-v95-shell-v63/);
+  assert.match(sw,/customerstudio-v95-shell-v65/);
   assert.ok(sw.includes("'./"+helperTag+"'"));
   assert.ok(sw.includes("'./"+activeTag+"'"));
 });
@@ -113,7 +113,7 @@ test('updated V3 script loads after the active Problem Proposal module and is pr
   const bootstrap='v95-problem-proposal-search-listener-v3.js?v=20261228-v3-listener-1';
   assert.ok(index.indexOf(active)>=0);
   assert.ok(index.indexOf(bootstrap)>index.indexOf(active));
-  assert.match(sw,/customerstudio-v95-shell-v63/);
+  assert.match(sw,/customerstudio-v95-shell-v65/);
   assert.ok(sw.includes("'./"+active+"'"));
   assert.ok(sw.includes("'./"+bootstrap+"'"));
 });
@@ -146,7 +146,7 @@ test('standalone Problem Proposal installer loads after the large integration bu
   const standalone=index.indexOf('v95-problem-proposal-tool-standalone-v4.js?v=20261228-pk-diagnostic-1');
   const listener=index.indexOf('v95-problem-proposal-search-listener-v3.js');
   assert.ok(active>=0&&standalone>active&&listener>standalone);
-  assert.match(sw,/customerstudio-v95-shell-v63/);
+  assert.match(sw,/customerstudio-v95-shell-v65/);
   assert.ok(sw.includes("'./v95-problem-proposal-tool-standalone-v4.js?v=20261228-pk-diagnostic-1'"));
 });
 
