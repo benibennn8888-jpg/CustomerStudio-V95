@@ -82,7 +82,8 @@ test('updating customer_sort_order does not create cloud Assignment queue revisi
   assert.match(integrationSource,/filter\(name=>name!=='customer_sort_order'\)/);
   assert.match(sorterSource,/UPDATE assignments SET customer_sort_order=\? WHERE rowid=\?/);
 });
-\ntest('new lightweight worker and sorter versions are loaded and precached',()=>{
+
+test('new lightweight worker and sorter versions are loaded and precached',()=>{
   assert.ok(indexSource.includes('v95-customer-sort.js?v=20261229-light-sort-1'));
   assert.ok(swSource.includes("'./v95-customer-sort.js?v=20261229-light-sort-1'"));
   assert.ok(swSource.includes("'./v95-customer-sort-worker.js?v=20261229-light-sort-1'"));
