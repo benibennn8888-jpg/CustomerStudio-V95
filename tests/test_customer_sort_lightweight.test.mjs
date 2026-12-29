@@ -8,6 +8,7 @@ const sorterSource=readFileSync(new URL('../v95-customer-sort.js',import.meta.ur
 const indexSource=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const swSource=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
 const integrationSource=readFileSync(new URL('../v95-integration.js',import.meta.url),'utf8');
+const cloudWorkerSource=readFileSync(new URL('../worker/src/index.js',import.meta.url),'utf8');
 
 function record(id,depoRank,depoName,divRank,divName,daOrder,daCode,hpOrder,hpText,weekOrder,weekText){
   return [id,depoRank,depoName,divRank,divName,daOrder,daCode,hpOrder,hpText,weekOrder,weekText];
@@ -126,8 +127,41 @@ test('updating customer_sort_order does not create cloud Assignment queue revisi
 });
 
 test('new lightweight worker and sorter versions are loaded and precached',()=>{
-  assert.ok(indexSource.includes('v95-customer-sort.js?v=20261229-light-sort-3'));
-  assert.ok(swSource.includes("'./v95-customer-sort.js?v=20261229-light-sort-3'"));
+  assert.ok(indexSource.includes('v95-customer-sort.js?v=20261229-tidb-sort-state-1'));
+  assert.ok(indexSource.includes('Urutan baku: Depo → Divisi → Master Sales/DA → HP/Rute → Minggu/Pekan'));
+  assert.ok(swSource.includes("'./v95-customer-sort.js?v=20261229-tidb-sort-state-1'"));
   assert.ok(swSource.includes("'./v95-customer-sort-worker.js?v=20261229-light-sort-3'"));
-  assert.match(swSource,/customerstudio-v95-shell-v60/);
+  assert.match(swSource,/customerstudio-v95-shell-v61/);
+});
+
+
+test('TiDB stores the ordered Assignment IDs in one owner-scoped state row',()=>{
+  assert.match(cloudWorkerSource,/CREATE TABLE IF NOT EXISTS customer_sort_state/);
+  assert.match(cloudWorkerSource,/owner_id TEXT PRIMARY KEY/);
+  assert.match(cloudWorkerSource,/ordered_assignment_ids TEXT NOT NULL/);
+  const start=cloudWorkerSource.indexOf('async function saveCustomerSortState(ctx, body)');
+  const end=cloudWorkerSource.indexOf('async function readCustomerSortState(ctx)',start);
+  assert.ok(start>=0&&end>start);
+  const save=cloudWorkerSource.slice(start,end);
+  assert.match(save,/JSON\.stringify\(ids\.map\(Number\)\)/);
+  assert.match(save,/INSERT INTO customer_sort_state/);
+  assert.match(save,/WHERE owner_id=\?/);
+  assert.match(save,/recordChange\(ctx,"customer_sort_order","default","U"\)/);
+  assert.doesNotMatch(save,/ROW_NUMBER\(\) OVER|UPDATE assignments SET customer_sort_order/);
+  const route=cloudWorkerSource.slice(cloudWorkerSource.indexOf('parts[3] === "reorder-customer-list"'));
+  assert.match(route,/request\.method === "GET"/);
+  assert.match(route,/readCustomerSortState\(ctx\)/);
+  assert.match(route,/request\.method === "POST"/);
+  assert.match(route,/saveCustomerSortState\(ctx, body\)/);
+});
+
+test('client sends one sorted ID list to TiDB and materializes the shared list on other devices',()=>{
+  assert.match(integrationSource,/assignment_ids:ids/);
+  assert.match(integrationSource,/window\.v95FetchCustomerSortFromCloud/);
+  assert.match(integrationSource,/window\.v95PersistCustomerSortToCloud = async function\(sortedIds\)/);
+  assert.match(integrationSource,/await window\.__v95ApplyCustomerSortToLocal\(sortSyncId\)/);
+  assert.match(sorterSource,/window\.v95PersistCustomerSortToCloud\(sortedIds\)/);
+  assert.match(sorterSource,/window\.__v95ApplyCustomerSortToLocal=applyCustomerSortFromCloud/);
+  assert.match(sorterSource,/UPDATE assignments SET customer_sort_order=\? WHERE assignment_id=\?/);
+  assert.match(sorterSource,/Jumlah Assignment lokal/);
 });
