@@ -357,7 +357,7 @@ async function ensureCustomerSortStateSchema(db) {
       "owner_id TEXT PRIMARY KEY," +
       "generation BIGINT NOT NULL DEFAULT 1," +
       "assignment_count INTEGER NOT NULL DEFAULT 0," +
-      "ordered_assignment_ids MEDIUMTEXT NOT NULL," +
+      "ordered_assignment_ids TEXT NOT NULL," +
       "sync_id BIGINT NOT NULL DEFAULT 0," +
       "algorithm_version TEXT NOT NULL DEFAULT 'customer-order-v2-five-keys'," +
       "updated_at TEXT NOT NULL)"
