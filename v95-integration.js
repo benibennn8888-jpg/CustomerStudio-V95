@@ -574,7 +574,7 @@ async function v95RunManualSync(){
       else alert(syncResult.message);
       return;
     }
-    if(syncResult?.paused)throw new Error(syncResult.message||'Sinkronisasi dijeda untuk melindungi kuota Hyperdrive.');
+    if(syncResult?.paused){if(typeof toast==='function')toast(syncResult.message||'Antrean dijeda.');else alert(syncResult.message||'Antrean dijeda.');return;}
     const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
     if(remaining>0)throw new Error(remaining.toLocaleString('id-ID')+' perubahan masih menunggu sinkronisasi.');
     if(typeof toast==='function')toast(before
@@ -685,16 +685,18 @@ window.v95CancelSortOnlyAssignmentQueue=async function(){
           db.run('BEGIN');
           const remove=db.prepare("DELETE FROM _v95_change_queue WHERE id=? AND revision=? AND table_name='assignments' AND op='U'");
           try{
+            let removedInBatch=0;
             for(const item of safeItems){
               remove.run([item.id,item.revision]);
-              safeCancelled+=Number(db.getRowsModified()||0);
+              removedInBatch+=Number(db.getRowsModified()||0);
             }
             db.run('COMMIT');
+            safeCancelled+=removedInBatch;
+            retained+=batch.length-removedInBatch;
           }catch(error){try{db.run('ROLLBACK')}catch(_){}throw error;}
           finally{remove.free();}
         }
         scanned+=batch.length;
-        retained+=batch.length-safeItems.length;
         v95PublishQueueCleanupProgress({
           active:true,scanned,total,safeCancelled,retained,
           message:'Memeriksa '+scanned.toLocaleString('id-ID')+' / '+total.toLocaleString('id-ID')+
