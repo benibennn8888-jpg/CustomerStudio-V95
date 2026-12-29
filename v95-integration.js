@@ -348,7 +348,8 @@ function v95InstallChangeQueue(targetDb){
   const localVersion=rowsFromDb(targetDb,"SELECT value FROM _v95_local_meta WHERE key='change_queue_version'")[0]?.value||'';
   const expectedTriggers=Object.keys(V95_TABLES).length*3;
   const triggerRows=rowsFromDb(targetDb,"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'v95q_%'");
-  const needsTriggerUpgrade=localVersion!=='3'||triggerRows.length!==expectedTriggers||triggerRows.some(x=>!String(x.sql||'').includes('revision'));
+  const assignmentUpdateTrigger=triggerRows.find(x=>String(x.name)==='v95q_assignments_u');
+  const needsTriggerUpgrade=localVersion!=='4'||triggerRows.length!==expectedTriggers||triggerRows.some(x=>!String(x.sql||'').includes('revision'))||(assignmentUpdateTrigger&&String(assignmentUpdateTrigger.sql||'').includes('customer_sort_order'));
   if(needsTriggerUpgrade){
     for(const t of triggerRows)targetDb.run(`DROP TRIGGER IF EXISTS "${String(t.name).replace(/"/g,'""')}"`);
     for(const [table,meta] of Object.entries(V95_TABLES)){
@@ -378,7 +379,7 @@ function v95InstallChangeQueue(targetDb){
         INSERT INTO _v95_change_queue(table_name,pk_json,op,revision) VALUES('${table}',json_quote(OLD.${pi}),'D',1)
         ON CONFLICT(table_name,pk_json) DO UPDATE SET op='D',revision=_v95_change_queue.revision+1; END;`);
     }
-    targetDb.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('change_queue_version','3')");
+    targetDb.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('change_queue_version','4')");
     changed=true;
   }
   v95InstallAutoPersistHooks(targetDb);
@@ -563,7 +564,8 @@ async function v95RunManualSync(){
     // Persist the current local SQLite snapshot before reading its change queue.
     await v95OriginalPersist();
     const before=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
-    await v95SyncChanges();
+    const syncResult=await v95SyncChanges();
+    if(syncResult?.paused)throw new Error(syncResult.message||'Sinkronisasi dijeda untuk melindungi kuota Hyperdrive.');
     const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
     if(remaining>0)throw new Error(remaining.toLocaleString('id-ID')+' perubahan masih menunggu sinkronisasi.');
     if(typeof toast==='function')toast(before
@@ -588,6 +590,19 @@ async function v95SyncChanges(){
   if(v95SyncPromise)return v95SyncPromise;
   let pushCompleted=false;
   v95SyncPromise=(async()=>{
+    const pendingAssignments=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue WHERE table_name='assignments'")[0]?.n||0);
+    if(pendingAssignments>100000){
+      const totalPending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+      const message='Sinkronisasi dijeda aman: '+pendingAssignments.toLocaleString('id-ID')+
+        ' perubahan Assignment menunggu (batas pengaman 100.000). Tidak ada antrean yang dihapus. Periksa dan rapikan antrean sebelum melanjutkan agar kuota Hyperdrive tidak terkuras.';
+      v95PublishSyncProgress({
+        active:false,status:'paused',total:totalPending,processed:0,remaining:totalPending,
+        table_name:'assignments',operation:'U',stage:'Dijeda aman · antrean Assignment melewati batas pengaman.',
+        completed_at:Date.now(),error:message
+      });
+      v95SetCloudStatus(message,false);
+      return {paused:true,reason:'assignment-queue-protection',pendingAssignments,totalPending,message};
+    }
     const snapshot=rows('SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue ORDER BY id');
     if(!snapshot.length){
       v95PublishSyncProgress({active:false,status:'idle',total:0,processed:0,remaining:0,table_name:'',operation:'',stage:'Tidak ada perubahan lokal yang menunggu.',completed_at:Date.now(),error:''});
@@ -698,12 +713,17 @@ async function v95SyncChanges(){
   }
 }
 window.v95PrepareCustomerSort = async function(){
+  // Sorting metadata must never flush the normal Assignment change queue.
+  // Pending customer edits are handled only by the user's explicit sync action.
   if(!db || !v95CloudReady || !v95Client || !v95Session){
-    throw new Error('Database Turso belum siap. Urutan belum disimpan.');
+    throw new Error('Database TiDB belum siap. Urutan tetap dapat disimpan lokal.');
   }
-  await v95SyncChanges();
-  const pending=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue")[0]?.n||0);
-  if(pending)throw new Error(pending.toLocaleString('id-ID')+' perubahan lokal belum tersinkron. Coba urutkan lagi setelah sinkronisasi berhasil.');
+  return true;
+};
+window.v95PersistLocalOnly = async function(){
+  if(!db)return false;
+  if(v95AutoPersistTimer){clearTimeout(v95AutoPersistTimer);v95AutoPersistTimer=null;}
+  await v95OriginalPersist();
   return true;
 };
 persist=async function(){
@@ -1103,11 +1123,13 @@ async function v95RunBackgroundSync(reason='startup'){
   if(!v95CloudReady||!v95Session||!v95Client||!db)return {available:false,applied:0};
   if(v95DeltaSyncPromise)return v95DeltaSyncPromise;
   v95DeltaSyncPromise=(async()=>{
+    let queuePushResult=null;
     try{
       // A manual "Periksa update" is a pull/check operation. Do not let a
       // large outbound local queue block it; the separate Sinkronkan button owns
-      // uploads. Automatic/background cycles still push before pulling.
-      if(reason!=='manual')await v95SyncChanges();
+      // uploads. Automatic/background cycles still push before pulling, subject
+      // to the same Assignment queue protection guard.
+      if(reason!=='manual')queuePushResult=await v95SyncChanges();
       let cursor=v95GetLocalCloudCursor();
       if(cursor===null){
         cursor=await v95ReadCloudHighWater();
@@ -1147,10 +1169,12 @@ async function v95RunBackgroundSync(reason='startup'){
           }
         }
       }
-      const status=result.applied
-        ?`Turso Online · ${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan`
-        :result.externalChanged?'Turso Online · metadata foto/survey diperbarui':'Turso Online · cache lokal tersinkron';
-      v95SetCloudStatus(status,true);
+      const status=queuePushResult?.paused
+        ?queuePushResult.message
+        :result.applied
+          ?`Turso Online · ${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan`
+          :result.externalChanged?'Turso Online · metadata foto/survey diperbarui':'Turso Online · cache lokal tersinkron';
+      v95SetCloudStatus(status,!queuePushResult?.paused);
       const runtime=document.getElementById('runtimeStatus');
       if(runtime)runtime.textContent=result.applied
         ?`${result.applied.toLocaleString('id-ID')} perubahan terbaru Turso diterapkan ke cache IndexedDB.`
@@ -4103,6 +4127,6 @@ v95Init();
   });
 
   if('serviceWorker'in navigator&&location.protocol==='https:'){
-    navigator.serviceWorker.register('./v95-offline-sw.js?v=20261219-pr183-lazy-survey-lb-v1',{scope:'./'}).catch(e=>console.warn('V95 offline app shell:',e));
+    navigator.serviceWorker.register('./v95-offline-sw.js?v=20261229-queue-safe-v62',{scope:'./'}).catch(e=>console.warn('V95 offline app shell:',e));
   }
 })();
