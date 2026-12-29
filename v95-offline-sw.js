@@ -1,7 +1,7 @@
 /* CustomerStudio V95 app-shell cache for browsers that have previously opened the app. */
-const V95_CACHE = 'customerstudio-v95-shell-v59';
+const V95_CACHE = 'customerstudio-v95-shell-v60';
 const V95_APP_FILES = [
-  './','./index.html','./v95-config.js','./v95-integration.js?v=20261229-live-queue-progress-1','./v95-dashboard-monitoring.js?v=20261229-live-queue-1','./v95-customer-sort.js?v=20261229-light-sort-1','./v95-customer-sort-worker.js?v=20261229-light-sort-1','./v95-customer-import-worker.js?v=20261229-worker-8',
+  './','./index.html','./v95-config.js','./v95-integration.js?v=20261229-live-queue-progress-1','./v95-dashboard-monitoring.js?v=20261229-live-queue-1','./v95-customer-sort.js?v=20261229-light-sort-2','./v95-customer-sort-worker.js?v=20261229-light-sort-2','./v95-customer-import-worker.js?v=20261229-worker-8',
   './v95-integration-photo-exif-samsung-a35-20261222.js?v=20261223-legacy-exif-boundary-recovery-3',
   './v95-integration-moveroute-division-priority-20261228.js?v=20261228-process-pw-1',
   './v95-moveroute-whatsapp-compact-target.js?v=20261228-r6m1-1',
