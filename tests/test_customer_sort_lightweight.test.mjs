@@ -71,6 +71,14 @@ test('main sorter reads only sort columns in bounded batches and updates ranks t
   assert.match(sorterSource,/await persist\(\)/);
 });
 
+test('SQLite sort-key aliases exactly match the field names read by the worker payload',()=>{
+  const keys=['depo_rank','depo_name','div_rank','div_name','da_order','da_code','hp_order','hp_text','week_order','week_text','nuk_rank','nuk_text','customer_text','store_text','district_text','village_text','da_name_text','gps_text'];
+  for(const key of keys)assert.ok(sorterSource.includes("'"+key+"'"),'missing Worker sort field '+key);
+  assert.ok(sorterSource.includes('sortExpressions.map((expression,index)=>"("+expression+") AS \\""+sortAliases[index]+"\\"").join(",")+'));
+  assert.match(sorterSource,/payload\\[i\\]=\\[rowId,\\.\\.\\.sortAliases\\.map\\(alias=>row\\[alias\\]\\)\\]/);
+  assert.doesNotMatch(sorterSource,/AS k"\\+index/);
+});
+
 test('sort order follows the existing default business priorities',()=>{
   for(const value of ['2612-CLC','2613-PWK','2443-PWK','2751-PWK','AB2','AB3','AB23','AB4','SPC BB','HGT','s.display_order','a.hp','a.minggu','a.nuk','c.customer_code','c.customer_label','c.gps']){
     assert.ok(sorterSource.includes(value),'missing priority key: '+value);
