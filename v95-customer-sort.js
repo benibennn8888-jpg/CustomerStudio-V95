@@ -74,6 +74,9 @@
   db.run('CREATE INDEX IF NOT EXISTS idx_assign_customer_sort ON assignments(customer_sort_order,assignment_id)');
   db.exec(
    "CREATE TABLE IF NOT EXISTS _v95_customer_sort_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);"+
+   "DROP TRIGGER IF EXISTS _v95_sort_ci;"+
+   "DROP TRIGGER IF EXISTS _v95_sort_cu;"+
+   "DROP TRIGGER IF EXISTS _v95_sort_cd;"+
    "CREATE TRIGGER IF NOT EXISTS _v95_sort_ai AFTER INSERT ON assignments BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
    "DROP TRIGGER IF EXISTS _v95_sort_au;"+
    "CREATE TRIGGER _v95_sort_au AFTER UPDATE OF da_code,hp,minggu,depo,divisi ON assignments BEGIN INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1'); END;"+
