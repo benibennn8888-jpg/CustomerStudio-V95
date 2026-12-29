@@ -157,7 +157,7 @@ test('customer sort never pushes the regular Assignment queue',()=>{
   assert.doesNotMatch(sorterSource,/await persist\(\)/);
   assert.match(sorterSource,/window\.v95PersistLocalOnly\(\)/);
   assert.doesNotMatch(sorterSource,/window\.v95PersistCustomerSortToCloud/);
-  assert.match(sorterSource,/antrean sinkronisasi customer tidak disentuh/);
+  assert.match(sorterSource,/tidak mengirim perubahan ke TiDB atau antrean sinkronisasi/);
 });
 
 test('old v3 local change-queue triggers are forcibly rebuilt before sorting',()=>{
