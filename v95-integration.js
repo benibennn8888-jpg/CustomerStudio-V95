@@ -4127,6 +4127,6 @@ v95Init();
   });
 
   if('serviceWorker'in navigator&&location.protocol==='https:'){
-    navigator.serviceWorker.register('./v95-offline-sw.js?v=20261219-pr183-lazy-survey-lb-v1',{scope:'./'}).catch(e=>console.warn('V95 offline app shell:',e));
+    navigator.serviceWorker.register('./v95-offline-sw.js?v=20261229-queue-safe-v62',{scope:'./'}).catch(e=>console.warn('V95 offline app shell:',e));
   }
 })();
