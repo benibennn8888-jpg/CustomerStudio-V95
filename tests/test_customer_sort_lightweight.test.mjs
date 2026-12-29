@@ -8,6 +8,7 @@ const sorterSource=readFileSync(new URL('../v95-customer-sort.js',import.meta.ur
 const indexSource=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const swSource=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
 const integrationSource=readFileSync(new URL('../v95-integration.js',import.meta.url),'utf8');
+const dashboardSource=readFileSync(new URL('../v95-dashboard-monitoring.js',import.meta.url),'utf8');
 const cloudWorkerSource=readFileSync(new URL('../worker/src/index.js',import.meta.url),'utf8');
 
 function record(id,depoRank,depoName,divRank,divName,daOrder,daCode,hpOrder,hpText,weekOrder,weekText){
@@ -127,11 +128,15 @@ test('updating customer_sort_order does not create cloud Assignment queue revisi
 });
 
 test('new lightweight worker and sorter versions are loaded and precached',()=>{
-  assert.ok(indexSource.includes('v95-customer-sort.js?v=20261229-no-assignment-queue-1'));
+  assert.ok(indexSource.includes('v95-customer-sort.js?v=20261229-local-only-2'));
   assert.ok(indexSource.includes('Urutan baku: Depo → Divisi → Master Sales/DA → HP/Rute → Minggu/Pekan'));
-  assert.ok(swSource.includes("'./v95-customer-sort.js?v=20261229-no-assignment-queue-1'"));
+  assert.ok(swSource.includes("'./v95-customer-sort.js?v=20261229-local-only-2'"));
   assert.ok(swSource.includes("'./v95-customer-sort-worker.js?v=20261229-light-sort-3'"));
-  assert.match(swSource,/customerstudio-v95-shell-v63/);
+  assert.match(swSource,/customerstudio-v95-shell-v65/);
+  assert.ok(indexSource.includes('v95-integration.js?v=20261229-queue-controls-1'));
+  assert.ok(indexSource.includes('v95-dashboard-monitoring.js?v=20261229-queue-controls-1'));
+  assert.ok(swSource.includes('v95-integration.js?v=20261229-queue-controls-1'));
+  assert.ok(swSource.includes('v95-dashboard-monitoring.js?v=20261229-queue-controls-1'));
 });
 
 
@@ -180,4 +185,31 @@ test('large Assignment backlogs are paused before any cloud request to protect t
   assert.doesNotMatch(integrationSource.slice(start,end),/v95SyncChanges\(\)/);
   assert.match(integrationSource,/const syncResult=await v95SyncChanges\(\)/);
   assert.match(integrationSource,/if\(syncResult\?\.paused\)/);
+});
+
+
+test('sync queue can be paused at a safe batch boundary and resumed locally',()=>{
+  assert.match(integrationSource,/window\.v95SetSyncQueuePaused=async function\(paused\)/);
+  assert.match(integrationSource,/sync_queue_paused/);
+  assert.match(integrationSource,/if\(v95IsSyncQueuePaused\(\)\)/);
+  assert.match(integrationSource,/syncTables: for\(const \[table,items\] of groups\)/);
+  assert.match(integrationSource,/Antrean dihentikan pada batas batch/);
+  assert.match(integrationSource,/Tidak ada antrean yang dihapus/);
+});
+
+test('only Assignment upserts proven identical to cloud without local sort rank can be cancelled',()=>{
+  assert.match(integrationSource,/window\.v95CancelSortOnlyAssignmentQueue=async function\(\)/);
+  assert.match(integrationSource,/filter\(x=>x!== 'customer_sort_order'\)/);
+  assert.match(integrationSource,/v95AssignmentQueueMatchesCloud\(localByKey\.get\(key\),remoteByKey\.get\(key\),columns\)/);
+  assert.match(integrationSource,/table_name='assignments' AND op='U'/);
+  assert.match(integrationSource,/WHERE id=\? AND revision=\? AND table_name='assignments' AND op='U'/);
+});
+
+test('Dashboard exposes pause, resume and verified sort-only queue cancellation controls',()=>{
+  assert.match(dashboardSource,/id="vmPauseQueue"/);
+  assert.match(dashboardSource,/id="vmCancelSortQueue"/);
+  assert.match(dashboardSource,/v95SetSyncQueuePaused/);
+  assert.match(dashboardSource,/v95CancelSortOnlyAssignmentQueue/);
+  assert.match(dashboardSource,/Hentikan pemeriksaan/);
+  assert.match(dashboardSource,/gagal diverifikasi tetap dipertahankan/);
 });

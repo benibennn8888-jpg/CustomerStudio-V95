@@ -46,13 +46,13 @@ function mount(){
  addStyles();
  const panel=document.createElement('section');panel.id='v95Monitoring';panel.className='card';
  panel.innerHTML=`
-  <div class="vm-head"><div><h2 style="margin:0">Monitoring Infrastruktur</h2><div class="vm-muted">Ringkasan lokal dan TiDB. Pengambilan statistik cloud hanya saat diminta.</div></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span id="vmUpdated" class="vm-muted">Belum diperbarui</span><button id="vmDrainQueue" type="button" class="secondary">↥ Proses & bersihkan antrean aman</button><button id="vmRefresh" type="button" class="secondary">↻ Refresh monitoring</button></div></div>
+  <div class="vm-head"><div><h2 style="margin:0">Monitoring Infrastruktur</h2><div class="vm-muted">Ringkasan lokal dan TiDB. Pengambilan statistik cloud hanya saat diminta.</div></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span id="vmUpdated" class="vm-muted">Belum diperbarui</span><button id="vmPauseQueue" type="button" class="secondary">⏸ Hentikan antrean</button><button id="vmCancelSortQueue" type="button" class="secondary">Periksa & batalkan antrean pengurutan</button><button id="vmDrainQueue" type="button" class="secondary">↥ Sinkronkan antrean aman</button><button id="vmRefresh" type="button" class="secondary">↻ Refresh monitoring</button></div></div>
   <div class="vm-grid">
    <div class="vm-card"><div class="vm-label">Ukuran TiDB (perkiraan)</div><div class="vm-value" id="vmTidbSize">—</div><div class="vm-note" id="vmTidbRows">Menunggu data TiDB</div></div>
    <div class="vm-card"><div class="vm-label">Hyperdrive usage hari ini</div><div class="vm-value" id="vmHyperdrive">Belum tersedia</div><div class="vm-note" id="vmHyperdriveNote">Menunggu konfigurasi Cloudflare Analytics API.</div><div class="vm-meter"><div class="vm-meter-fill" id="vmHyperdriveBar"></div></div><div class="vm-hyperdrive-detail" id="vmHyperdriveMetrics">Query, cache, latency, dan connection pool akan tampil setelah Analytics API tersambung.</div></div>
    <div class="vm-card"><div class="vm-label">Memori JavaScript</div><div class="vm-value" id="vmMemory">—</div><div class="vm-note" id="vmMemoryNote">Tidak semua browser menyediakan pengukuran heap.</div></div>
    <div class="vm-card"><div class="vm-label">Penyimpanan browser</div><div class="vm-value" id="vmStorage">—</div><div class="vm-note" id="vmStorageNote">Estimasi seluruh origin, bukan hanya database.</div></div>
-   <div class="vm-card"><div class="vm-label">Antrean sinkronisasi</div><div class="vm-value" id="vmQueue">—</div><div class="vm-note" id="vmQueueNote">Perubahan lokal yang belum terkirim.</div><div class="vm-note" id="vmQueueProgress" aria-live="polite">Progres sinkronisasi belum dibaca.</div><div class="vm-meter"><div class="vm-meter-fill" id="vmQueueProgressBar"></div></div></div>
+   <div class="vm-card"><div class="vm-label">Antrean sinkronisasi</div><div class="vm-value" id="vmQueue">—</div><div class="vm-note" id="vmQueueNote">Perubahan lokal yang belum terkirim.</div><div class="vm-note" id="vmQueueProgress" aria-live="polite">Progres sinkronisasi belum dibaca.</div><div class="vm-meter"><div class="vm-meter-fill" id="vmQueueProgressBar"></div></div><div class="vm-note" id="vmQueueActionStatus" aria-live="polite">Pembatalan hanya menghapus antrean Assignment yang terbukti identik dengan data TiDB selain kolom urutan lokal.</div></div>
    <div class="vm-card"><div class="vm-label">Database lokal SQLite</div><div class="vm-value" id="vmLocalDb">—</div><div class="vm-note" id="vmMode">Status mode belum tersedia.</div></div>
    <div class="vm-card"><div class="vm-label">Status TiDB / Worker</div><div class="vm-value" id="vmConnection">—</div><div class="vm-note" id="vmConnectionNote">Belum diperiksa.</div></div>
    <div class="vm-card"><div class="vm-label">Peringatan kapasitas</div><div class="vm-value" id="vmAlert">—</div><div class="vm-note">Peringatan 70%, 85%, dan 95% jika batas kapasitas tersedia.</div></div>
@@ -67,6 +67,26 @@ function mount(){
   if(typeof window.v95RunManualSync!=='function'){alert('Fungsi sinkronisasi belum siap. Muat ulang aplikasi setelah versi terbaru terpasang.');return;}
   window.v95RunManualSync();
  });
+ panel.querySelector('#vmPauseQueue').addEventListener('click',async()=>{
+  if(typeof window.v95SetSyncQueuePaused!=='function'){alert('Kontrol antrean belum tersedia. Muat ulang aplikasi setelah versi terbaru terpasang.');return;}
+  const current=window.v95GetSyncQueueControlState?.()||{};
+  try{await window.v95SetSyncQueuePaused(!current.paused);renderQueueLocal();}
+  catch(error){alert('Kontrol antrean gagal: '+(error.message||error));}
+ });
+ panel.querySelector('#vmCancelSortQueue').addEventListener('click',async()=>{
+  const state=window.v95GetSyncQueueControlState?.()||{};
+  if(state.cleanupActive){window.v95StopQueueCleanup?.();return;}
+  const local=window.v95GetLocalQueueSnapshot?.()||{};
+  const assignments=Number((local.queue_by_table||[]).filter(x=>x.table_name==='assignments').reduce((sum,x)=>sum+Number(x.total||0),0));
+  if(!assignments){alert('Tidak ada antrean Assignment untuk diperiksa.');return;}
+  if(!confirm('Periksa '+assignments.toLocaleString('id-ID')+' antrean Assignment dengan membandingkan kolom bisnis lokal terhadap TiDB. Hanya antrean tambah/ubah yang seluruh kolom bisnisnya sama (mengabaikan customer_sort_order lokal) yang akan dibatalkan. Entri yang berbeda, hilang, atau gagal diverifikasi tetap dipertahankan. Data Assignment di TiDB tidak diubah. Pemeriksaan membaca data TiDB per batch. Lanjutkan?'))return;
+  try{const result=await window.v95CancelSortOnlyAssignmentQueue();alert(result.message||'Pemeriksaan antrean selesai.');}
+  catch(error){alert('Pemeriksaan antrean berhenti: '+(error.message||error));}
+  renderQueueLocal();
+ });
+ window.addEventListener('v95:queue-cleanup-progress',()=>renderQueueLocal());
+ window.addEventListener('v95:sync-queue-control',()=>renderQueueLocal());
+ window.addEventListener('v95:local-queue-updated',()=>renderQueueLocal());
  renderLocal();
  if(dashboardIsActive())startQueueRefresh();
 }
@@ -76,6 +96,14 @@ function renderQueueLocal(local){
  if(queue)queue.textContent=fmt(local.queue_total);
  const queueNote=document.getElementById('vmQueueNote');
  if(queueNote)queueNote.textContent=fmt(local.queue_upserts)+' perubahan tambah/ubah · '+fmt(local.queue_deletes)+' penghapusan';
+ const control=window.v95GetSyncQueueControlState?.()||{paused:!!local.queue_paused,cleanupActive:false};
+ const pauseButton=document.getElementById('vmPauseQueue');
+ if(pauseButton){pauseButton.textContent=control.paused?'▶ Lanjutkan antrean':'⏸ Hentikan antrean';pauseButton.disabled=!local.ready;}
+ const cleanupButton=document.getElementById('vmCancelSortQueue');
+ if(cleanupButton){cleanupButton.textContent=control.cleanupActive?'Hentikan pemeriksaan':'Periksa & batalkan antrean pengurutan';cleanupButton.disabled=!local.ready||(!control.cleanupActive&&!((local.queue_by_table||[]).some(x=>x.table_name==='assignments'&&Number(x.total)>0)));}
+ const cleanup=window.v95GetQueueCleanupProgress?.()||{};
+ const cleanupStatus=document.getElementById('vmQueueActionStatus');
+ if(cleanupStatus&&cleanup.message)cleanupStatus.textContent=cleanup.message;
  const progress=local.sync_progress||{};
  const progressEl=document.getElementById('vmQueueProgress');
  const progressBar=document.getElementById('vmQueueProgressBar');

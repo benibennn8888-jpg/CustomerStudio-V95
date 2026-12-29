@@ -66,13 +66,15 @@ test('queue display updates immediately on sync progress events and does not mut
 });
 
 test('new monitoring scripts are versioned and the Service Worker precaches the exact versions',()=>{
-  const integrationTag='v95-integration.js?v=20261229-sort-local-only-1';
-  const monitoringTag='v95-dashboard-monitoring.js?v=20261229-live-queue-1';
+  const integrationTag='v95-integration.js?v=20261229-queue-controls-1';
+  const monitoringTag='v95-dashboard-monitoring.js?v=20261229-queue-controls-1';
   assert.ok(index.includes(integrationTag));
   assert.ok(index.includes(monitoringTag));
   assert.ok(serviceWorker.includes("'./"+integrationTag+"'"));
   assert.ok(serviceWorker.includes("'./"+monitoringTag+"'"));
-  assert.match(serviceWorker,/customerstudio-v95-shell-v64/);
+  assert.match(serviceWorker,/customerstudio-v95-shell-v65/);
+  assert.match(monitoring,/id="vmPauseQueue"/);
+  assert.match(monitoring,/id="vmCancelSortQueue"/);
 });
 
 
