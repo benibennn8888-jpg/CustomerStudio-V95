@@ -564,7 +564,8 @@ async function v95RunManualSync(){
     // Persist the current local SQLite snapshot before reading its change queue.
     await v95OriginalPersist();
     const before=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
-    await v95SyncChanges();
+    const syncResult=await v95SyncChanges();
+    if(syncResult?.paused)throw new Error(syncResult.message||'Sinkronisasi dijeda untuk melindungi kuota Hyperdrive.');
     const remaining=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
     if(remaining>0)throw new Error(remaining.toLocaleString('id-ID')+' perubahan masih menunggu sinkronisasi.');
     if(typeof toast==='function')toast(before
@@ -589,6 +590,19 @@ async function v95SyncChanges(){
   if(v95SyncPromise)return v95SyncPromise;
   let pushCompleted=false;
   v95SyncPromise=(async()=>{
+    const pendingAssignments=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue WHERE table_name='assignments'")[0]?.n||0);
+    if(pendingAssignments>100000){
+      const totalPending=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
+      const message='Sinkronisasi dijeda aman: '+pendingAssignments.toLocaleString('id-ID')+
+        ' perubahan Assignment menunggu (batas pengaman 100.000). Tidak ada antrean yang dihapus. Periksa dan rapikan antrean sebelum melanjutkan agar kuota Hyperdrive tidak terkuras.';
+      v95PublishSyncProgress({
+        active:false,status:'paused',total:totalPending,processed:0,remaining:totalPending,
+        table_name:'assignments',operation:'U',stage:'Dijeda aman · antrean Assignment melewati batas pengaman.',
+        completed_at:Date.now(),error:message
+      });
+      v95SetCloudStatus(message,false);
+      return {paused:true,reason:'assignment-queue-protection',pendingAssignments,totalPending,message};
+    }
     const snapshot=rows('SELECT id,table_name,pk_json,op,COALESCE(revision,1) AS revision FROM _v95_change_queue ORDER BY id');
     if(!snapshot.length){
       v95PublishSyncProgress({active:false,status:'idle',total:0,processed:0,remaining:0,table_name:'',operation:'',stage:'Tidak ada perubahan lokal yang menunggu.',completed_at:Date.now(),error:''});
@@ -1109,11 +1123,13 @@ async function v95RunBackgroundSync(reason='startup'){
   if(!v95CloudReady||!v95Session||!v95Client||!db)return {available:false,applied:0};
   if(v95DeltaSyncPromise)return v95DeltaSyncPromise;
   v95DeltaSyncPromise=(async()=>{
+    let queuePushResult=null;
     try{
       // A manual "Periksa update" is a pull/check operation. Do not let a
       // large outbound local queue block it; the separate Sinkronkan button owns
-      // uploads. Automatic/background cycles still push before pulling.
-      if(reason!=='manual')await v95SyncChanges();
+      // uploads. Automatic/background cycles still push before pulling, subject
+      // to the same Assignment queue protection guard.
+      if(reason!=='manual')queuePushResult=await v95SyncChanges();
       let cursor=v95GetLocalCloudCursor();
       if(cursor===null){
         cursor=await v95ReadCloudHighWater();
@@ -1153,10 +1169,12 @@ async function v95RunBackgroundSync(reason='startup'){
           }
         }
       }
-      const status=result.applied
-        ?`Turso Online · ${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan`
-        :result.externalChanged?'Turso Online · metadata foto/survey diperbarui':'Turso Online · cache lokal tersinkron';
-      v95SetCloudStatus(status,true);
+      const status=queuePushResult?.paused
+        ?queuePushResult.message
+        :result.applied
+          ?`Turso Online · ${result.applied.toLocaleString('id-ID')} perubahan cloud diterapkan`
+          :result.externalChanged?'Turso Online · metadata foto/survey diperbarui':'Turso Online · cache lokal tersinkron';
+      v95SetCloudStatus(status,!queuePushResult?.paused);
       const runtime=document.getElementById('runtimeStatus');
       if(runtime)runtime.textContent=result.applied
         ?`${result.applied.toLocaleString('id-ID')} perubahan terbaru Turso diterapkan ke cache IndexedDB.`
