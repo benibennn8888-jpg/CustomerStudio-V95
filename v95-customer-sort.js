@@ -141,13 +141,25 @@
  async function run(){
   if(running||!db)return;
   if(window.CDS_V95_TEST_MODE){if(window.toast)window.toast('Pengurutan permanen tidak dijalankan dalam Mode Uji Coba.');return;}
-  if(!confirm('Susun ulang seluruh Assignment sesuai urutan baku: Depo → Divisi → Master Sales/Kode DA → HP/Rute → Minggu/Pekan. Jika semua kunci sama, ID Assignment hanya menjadi tie-breaker teknis. Pengurutan hanya mengubah nomor urut lokal; data Customer, Assignment, dan antrean sinkronisasi tidak dihapus.'))return;
+  if(!confirm('Susun ulang seluruh Assignment sesuai urutan baku: Depo → Divisi → Master Sales/Kode DA → HP/Rute → Minggu/Pekan. Jika semua kunci sama, ID Assignment hanya menjadi tie-breaker teknis. Hasil disimpan di perangkat ini dan, saat online serta sinkronisasi siap, dikirim ke TiDB agar perangkat lain memakai urutan yang sama. Data Customer dan Assignment tidak dihapus.'))return;
   running=true;cancelRequested=false;phase='prepare';button.disabled=true;button.textContent='Menyusun…';overlay();
   let transactionOpen=false,committed=false,persisted=false,update=null;
-  let oldIds=null,oldRanks=null;
+  let oldIds=null,oldRanks=null,cloudPrepared=false,cloudSaved=false,cloudWarning='';
   try{
    if(!db)throw new Error('Database lokal belum siap.');
    ensureSortSchema();
+   if(typeof window.v95PrepareCustomerSort==='function'&&typeof window.v95PersistCustomerSortToCloud==='function'){
+    setProgress(1,'Memastikan perubahan Assignment sudah tersinkron ke TiDB…');
+    try{
+     await window.v95PrepareCustomerSort();
+     cloudPrepared=true;
+    }catch(syncError){
+     cloudWarning=syncError?.message||String(syncError);
+     console.warn('Persiapan penyimpanan urutan ke TiDB tertunda; urutan akan disimpan lokal saja:',cloudWarning);
+    }
+   }else{
+    cloudWarning='Koneksi online TiDB belum aktif pada sesi ini.';
+   }
    const total=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
    if(!total)throw new Error('Tidak ada Assignment untuk diurutkan.');
    oldIds=new Float64Array(total);oldRanks=new Float64Array(total);
@@ -222,15 +234,40 @@
    }
    phase='persist';
    setCancelEnabled(false,'Menyimpan…');
-   setProgress(95,'Menyimpan perubahan urutan ke penyimpanan lokal browser…');
+   setProgress(92,'Menyimpan urutan lokal ke IndexedDB browser…');
    await persist();
    persisted=true;
+   if(cloudPrepared){
+    try{
+     setProgress(95,'Mengirim satu daftar urutan ke TiDB…');
+     const cloud=await window.v95PersistCustomerSortToCloud(sortedIds);
+     const syncId=Number(cloud?.data?.sync_id||0);
+     if(!syncId)throw new Error('TiDB tidak mengembalikan ID sinkronisasi urutan.');
+     db.run('BEGIN');
+     try{
+      db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('customer_sort_sync_id',?)",[String(syncId)]);
+      db.run("DELETE FROM _v95_local_meta WHERE key='customer_sort_sync_pending_id'");
+      db.run("INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','0')");
+      db.run('COMMIT');
+     }catch(metaError){try{db.run('ROLLBACK')}catch(_){}throw metaError;}
+     await persist();
+     cloudSaved=true;
+    }catch(cloudError){
+     cloudWarning=cloudError?.message||String(cloudError);
+     console.warn('Urutan tersimpan lokal tetapi belum berhasil disimpan ke TiDB:',cloudWarning);
+     db.run("INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','1')");
+     try{await persist()}catch(localMetaError){console.warn('Penanda urutan lokal tertunda:',localMetaError?.message||localMetaError);}
+    }
+   }
    if(window.v95RefreshDatabaseStatusUi)window.v95RefreshDatabaseStatusUi();
    if(typeof window.loadCustomers==='function')window.loadCustomers();
    setProgress(100,'Selesai: '+total.toLocaleString('id-ID')+' Assignment tersusun sesuai urutan baku.');
-   button.textContent='✓ Urutan Baku Tersimpan';
-   if(window.toast)window.toast('Urutan baku tersimpan · '+total.toLocaleString('id-ID')+' Assignment.');
-   setTimeout(cleanup,1300);
+   button.textContent=cloudSaved?'✓ Urutan Baku Tersimpan di TiDB':'✓ Tersimpan di Perangkat Ini';
+   if(window.toast){
+    if(cloudSaved)window.toast('Urutan baku tersimpan di TiDB · '+total.toLocaleString('id-ID')+' Assignment · perangkat lain akan mengikuti.');
+    else window.toast('Urutan baku tersimpan lokal · belum terkirim ke TiDB'+(cloudWarning?' · '+cloudWarning:''));
+   }
+   setTimeout(cleanup,1800);
   }catch(error){
    if(transactionOpen){try{db.run('ROLLBACK')}catch(_){}transactionOpen=false;}
    if(committed&&!persisted&&oldIds&&oldRanks){
@@ -256,6 +293,56 @@
    try{update?.free()}catch(_){}
   }
  }
+ async function applyCustomerSortFromCloud(syncId=0){
+  if(!db||typeof window.v95FetchCustomerSortFromCloud!=='function')return false;
+  const response=await window.v95FetchCustomerSortFromCloud();
+  const state=response?.data;
+  if(!state)return false;
+  const ids=state.ordered_assignment_ids;
+  const expected=Number(state.assignment_count||0);
+  if(!Array.isArray(ids)||!expected||ids.length!==expected||ids.length>500000){
+   throw new Error('Daftar urutan TiDB tidak lengkap atau melewati batas 500.000 Assignment.');
+  }
+  const localCount=Number(rows('SELECT COUNT(*) AS n FROM assignments')[0]?.n||0);
+  if(localCount!==expected){
+   throw new Error('Jumlah Assignment lokal ('+localCount.toLocaleString('id-ID')+') berbeda dari urutan TiDB ('+expected.toLocaleString('id-ID')+'). Periksa sinkronisasi data sebelum menerapkan urutan.');
+  }
+  const seen=new Set();
+  for(let i=0;i<ids.length;i++){
+   const id=Number(ids[i]);
+   if(!Number.isSafeInteger(id)||id<=0||seen.has(id)){
+    throw new Error('Daftar urutan TiDB memuat ID Assignment tidak valid atau ganda.');
+   }
+   seen.add(id);
+  }
+  setProgress?.(0,''); // no-op when the background sync applies a cloud sort.
+  const statement=db.prepare('UPDATE assignments SET customer_sort_order=? WHERE assignment_id=?');
+  let transactionOpen=false;
+  try{
+   db.run('BEGIN');transactionOpen=true;
+   for(let start=0;start<ids.length;start+=WRITE_BATCH){
+    const end=Math.min(ids.length,start+WRITE_BATCH);
+    for(let i=start;i<end;i++)statement.run([i+1,Number(ids[i])]);
+    await yieldToUi();
+   }
+   const check=rows('SELECT COUNT(*) AS total,COUNT(DISTINCT customer_sort_order) AS ranks,MIN(customer_sort_order) AS min_rank,MAX(customer_sort_order) AS max_rank FROM assignments')[0]||{};
+   if(Number(check.total)!==expected||Number(check.ranks)!==expected||Number(check.min_rank)!==1||Number(check.max_rank)!==expected){
+    throw new Error('Validasi hasil urutan dari TiDB gagal. Urutan lokal sebelumnya dipertahankan.');
+   }
+   const markerId=Number(state.sync_id||syncId||0);
+   if(markerId){
+    db.run("INSERT OR REPLACE INTO _v95_local_meta(key,value) VALUES('customer_sort_sync_id',?)",[String(markerId)]);
+    db.run("DELETE FROM _v95_local_meta WHERE key='customer_sort_sync_pending_id'");
+   }
+   db.run("INSERT OR REPLACE INTO _v95_customer_sort_meta(key,value) VALUES('dirty','0')");
+   db.run('COMMIT');transactionOpen=false;
+   return true;
+  }catch(error){
+   if(transactionOpen){try{db.run('ROLLBACK')}catch(_){}transactionOpen=false;}
+   throw error;
+  }finally{try{statement.free()}catch(_){}}
+ }
+ window.__v95ApplyCustomerSortToLocal=applyCustomerSortFromCloud;
  window.__v95RunPersistedCustomerSort=run;
  try{
   const meta=rows("SELECT value FROM _v95_customer_sort_meta WHERE key='dirty'");
