@@ -1173,23 +1173,6 @@ async function v95RunBackgroundSync(reason='startup'){
         v95SaveLocalCloudCursor(cursor);
       }
       const result=await v95PullCloudChanges(cursor);
-      const pendingSortSyncId=Number(rows("SELECT value FROM _v95_local_meta WHERE key='customer_sort_sync_pending_id'")[0]?.value||0);
-      const sortSyncId=Math.max(Number(result.customerSortSyncId||0),pendingSortSyncId);
-      const localSortSyncId=Number(rows("SELECT value FROM _v95_local_meta WHERE key='customer_sort_sync_id'")[0]?.value||0);
-      // First online hydration may start its change cursor at the current
-      // high-water mark, so an old sort marker is not replayed. Ask for the
-      // single compact state once when this browser has never materialized it.
-      if((sortSyncId>localSortSyncId||localSortSyncId===0)&&typeof window.__v95ApplyCustomerSortToLocal==='function'){
-        try{
-          const appliedSort=await window.__v95ApplyCustomerSortToLocal(sortSyncId);
-          if(appliedSort){
-            await v95OriginalPersist();
-            if(document.getElementById('customers')?.classList.contains('active')){
-              try{setPage('customers');}catch(refreshError){console.warn('Refresh Data Customer setelah urutan cloud:',refreshError.message||refreshError);}
-            }
-          }
-        }catch(sortError){console.warn('Materialisasi urutan Data Customer dari TiDB tertunda:',sortError.message||sortError);}
-      }
       if(!result.available){
         v95SetCloudStatus('Turso terhubung, tetapi log sinkronisasi belum tersedia pada database ini.',false);
         return result;
@@ -1801,24 +1784,7 @@ function v95CreateTursoSupabaseBridge(authClient, workerUrl) {
     return data;
   };
 
-  window.v95PersistCustomerSortToCloud = async function(sortedIds){
-    const ids=Array.from(sortedIds||[],value=>Number(value));
-    if(!ids.length)throw new Error("Daftar urutan baku kosong.");
-    if(ids.length>500000)throw new Error("Jumlah Assignment melebihi batas penyimpanan urutan 500.000.");
-    const result=await request("/v1/data/assignments/reorder-customer-list","POST",{
-      algorithm:"customer-order-v2-five-keys",
-      total:ids.length,
-      assignment_ids:ids
-    });
-    if(result.error)throw new Error(result.error.message||"Worker TiDB gagal menyimpan urutan baku.");
-    if(!Number(result.data?.sync_id))throw new Error("TiDB belum mengembalikan ID sinkronisasi urutan.");
-    return result;
-  };
-  window.v95FetchCustomerSortFromCloud = async function(){
-    const result=await request("/v1/data/assignments/reorder-customer-list","GET");
-    if(result.error)throw new Error(result.error.message||"Gagal mengambil urutan baku dari TiDB.");
-    return result.data;
-  };
+
 
   class TursoQuery {
     constructor(table) {

@@ -135,37 +135,17 @@ test('new lightweight worker and sorter versions are loaded and precached',()=>{
 });
 
 
-test('TiDB stores the ordered Assignment IDs in one owner-scoped state row',()=>{
-  assert.match(cloudWorkerSource,/CREATE TABLE IF NOT EXISTS customer_sort_state/);
-  assert.match(cloudWorkerSource,/owner_id TEXT PRIMARY KEY/);
-  assert.match(cloudWorkerSource,/ordered_assignment_ids TEXT NOT NULL/);
-  const start=cloudWorkerSource.indexOf('async function saveCustomerSortState(ctx, body)');
-  const end=cloudWorkerSource.indexOf('async function readCustomerSortState(ctx)',start);
-  assert.ok(start>=0&&end>start);
-  const save=cloudWorkerSource.slice(start,end);
-  assert.match(save,/JSON\.stringify\(ids\.map\(Number\)\)/);
-  assert.match(save,/INSERT INTO customer_sort_state/);
-  assert.match(save,/WHERE owner_id=\?/);
-  assert.match(save,/recordChange\(ctx,"customer_sort_order","default","U"\)/);
-  assert.doesNotMatch(save,/ROW_NUMBER\(\) OVER|UPDATE assignments SET customer_sort_order/);
-  const route=cloudWorkerSource.slice(cloudWorkerSource.indexOf('parts[3] === "reorder-customer-list"'));
-  assert.match(route,/request\.method === "GET"/);
-  assert.match(route,/readCustomerSortState\(ctx\)/);
-  assert.match(route,/request\.method === "POST"/);
-  assert.match(route,/saveCustomerSortState\(ctx, body\)/);
+test('customer sort remains local-only and never calls TiDB sort endpoints',()=>{
+  assert.doesNotMatch(integrationSource,/window\.v95PersistCustomerSortToCloud/);
+  assert.doesNotMatch(integrationSource,/window\.v95FetchCustomerSortFromCloud/);
+  assert.doesNotMatch(integrationSource,/reorder-customer-list/);
+  assert.doesNotMatch(sorterSource,/v95PersistCustomerSortToCloud/);
+  assert.doesNotMatch(sorterSource,/v95FetchCustomerSortFromCloud/);
+  assert.doesNotMatch(sorterSource,/__v95ApplyCustomerSortToLocal/);
+  assert.match(sorterSource,/Hasil hanya disimpan di perangkat ini/);
+  assert.match(sorterSource,/await window\.v95PersistLocalOnly\(\)/);
+  assert.doesNotMatch(sorterSource,/Mengirim satu daftar urutan ke TiDB/);
 });
-
-test('client sends one sorted ID list to TiDB and materializes the shared list on other devices',()=>{
-  assert.match(integrationSource,/assignment_ids:ids/);
-  assert.match(integrationSource,/window\.v95FetchCustomerSortFromCloud/);
-  assert.match(integrationSource,/window\.v95PersistCustomerSortToCloud = async function\(sortedIds\)/);
-  assert.match(integrationSource,/await window\.__v95ApplyCustomerSortToLocal\(sortSyncId\)/);
-  assert.match(sorterSource,/window\.v95PersistCustomerSortToCloud\(sortedIds\)/);
-  assert.match(sorterSource,/window\.__v95ApplyCustomerSortToLocal=applyCustomerSortFromCloud/);
-  assert.match(sorterSource,/UPDATE assignments SET customer_sort_order=\? WHERE assignment_id=\?/);
-  assert.match(sorterSource,/Jumlah Assignment lokal/);
-});
-
 
 test('customer sort never pushes the regular Assignment queue',()=>{
   assert.match(integrationSource,/const needsTriggerUpgrade=localVersion!=='4'/);
@@ -176,8 +156,8 @@ test('customer sort never pushes the regular Assignment queue',()=>{
   assert.doesNotMatch(sorterSource,/window\.v95PrepareCustomerSort\(\)/);
   assert.doesNotMatch(sorterSource,/await persist\(\)/);
   assert.match(sorterSource,/window\.v95PersistLocalOnly\(\)/);
-  assert.match(sorterSource,/window\.v95PersistCustomerSortToCloud\(sortedIds\)/);
-  assert.match(sorterSource,/antrean sinkronisasi customer tidak disentuh/);
+  assert.doesNotMatch(sorterSource,/window\.v95PersistCustomerSortToCloud/);
+  assert.match(sorterSource,/tidak mengirim perubahan ke TiDB atau antrean sinkronisasi/);
 });
 
 test('old v3 local change-queue triggers are forcibly rebuilt before sorting',()=>{
