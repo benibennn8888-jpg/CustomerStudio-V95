@@ -127,11 +127,11 @@ test('updating customer_sort_order does not create cloud Assignment queue revisi
 });
 
 test('new lightweight worker and sorter versions are loaded and precached',()=>{
-  assert.ok(indexSource.includes('v95-customer-sort.js?v=20261229-tidb-sort-state-1'));
+  assert.ok(indexSource.includes('v95-customer-sort.js?v=20261229-no-assignment-queue-1'));
   assert.ok(indexSource.includes('Urutan baku: Depo → Divisi → Master Sales/DA → HP/Rute → Minggu/Pekan'));
   assert.ok(swSource.includes("'./v95-customer-sort.js?v=20261229-tidb-sort-state-1'"));
   assert.ok(swSource.includes("'./v95-customer-sort-worker.js?v=20261229-light-sort-3'"));
-  assert.match(swSource,/customerstudio-v95-shell-v61/);
+  assert.match(swSource,/customerstudio-v95-shell-v62/);
 });
 
 
@@ -164,4 +164,27 @@ test('client sends one sorted ID list to TiDB and materializes the shared list o
   assert.match(sorterSource,/window\.__v95ApplyCustomerSortToLocal=applyCustomerSortFromCloud/);
   assert.match(sorterSource,/UPDATE assignments SET customer_sort_order=\? WHERE assignment_id=\?/);
   assert.match(sorterSource,/Jumlah Assignment lokal/);
+});
+
+
+test('customer sort never pushes the regular Assignment queue',()=>{
+  assert.match(integrationSource,/const needsTriggerUpgrade=localVersion!=='4'/);
+  assert.match(integrationSource,/change_queue_version','4'/);
+  assert.match(integrationSource,/filter\(name=>name!=='customer_sort_order'\)/);
+  assert.match(integrationSource,/window\.v95PersistLocalOnly = async function\(\)/);
+  assert.match(integrationSource,/await v95OriginalPersist\(\);\s*return true;/);
+  assert.doesNotMatch(sorterSource,/window\.v95PrepareCustomerSort\(\)/);
+  assert.doesNotMatch(sorterSource,/await persist\(\)/);
+  assert.match(sorterSource,/window\.v95PersistLocalOnly\(\)/);
+  assert.match(sorterSource,/window\.v95PersistCustomerSortToCloud\(sortedIds\)/);
+  assert.match(sorterSource,/antrean sinkronisasi customer tidak disentuh/);
+});
+
+test('old v3 local change-queue triggers are forcibly rebuilt before sorting',()=>{
+  const upgrade=integrationSource.slice(integrationSource.indexOf('function v95InstallChangeQueue'),integrationSource.indexOf('window.v95BeginDatabaseRestore'));
+  assert.match(upgrade,/localVersion!=='4'/);
+  assert.match(upgrade,/assignmentUpdateTrigger/);
+  assert.match(upgrade,/includes\('customer_sort_order'\)/);
+  assert.match(upgrade,/filter\(name=>name!=='customer_sort_order'\)/);
+  assert.match(upgrade,/change_queue_version','4'/);
 });
