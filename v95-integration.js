@@ -703,14 +703,17 @@ async function v95SyncChanges(){
       if(protectAssignmentBacklog){
         const remainingLpd=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue WHERE table_name='lpd_records'")[0]?.n||0);
         const remainingAssignments=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue WHERE table_name='assignments'")[0]?.n||0);
+        const remainingOther=Number(rows("SELECT COUNT(*) AS n FROM _v95_change_queue WHERE table_name NOT IN ('assignments','lpd_records')")[0]?.n||0);
+        const remainingTotal=Number(rows('SELECT COUNT(*) AS n FROM _v95_change_queue')[0]?.n||0);
         const message='Sinkronisasi LPD '+acknowledgedItems.toLocaleString('id-ID')+' revisi selesai. '+
           (remainingLpd?remainingLpd.toLocaleString('id-ID')+' revisi LPD masih menunggu batch berikutnya. ':'')+
-          remainingAssignments.toLocaleString('id-ID')+' revisi Assignment tetap dijeda agar kuota Hyperdrive terlindungi. Antrean tidak dihapus.';
+          remainingAssignments.toLocaleString('id-ID')+' revisi Assignment dan '+
+          remainingOther.toLocaleString('id-ID')+' revisi tabel lain tetap ditahan agar kuota Hyperdrive terlindungi. Antrean tidak dihapus.';
         // Do not schedule a tight retry loop for the protected Assignment queue.
         // The next manual/background cycle can continue another LPD batch.
         v95PublishSyncProgress({
-          active:false,status:'paused',total:snapshot.length+remainingAssignments+remainingLpd,
-          processed:acknowledgedItems,remaining:remainingAssignments+remainingLpd,
+          active:false,status:'paused',total:totalPending,
+          processed:acknowledgedItems,remaining:remainingTotal,
           table_name:remainingLpd?'lpd_records':'assignments',operation:'',
           stage:remainingLpd?'Batch LPD selesai · batch berikutnya menunggu siklus sinkronisasi berikutnya.':'LPD tersinkron · Assignment tetap dijeda aman.',
           completed_at:Date.now(),error:message
@@ -718,7 +721,7 @@ async function v95SyncChanges(){
         v95SetCloudStatus(message,false);
         return {paused:true,pausedAssignments:true,reason:'assignment-queue-protection',
           syncedTable:'lpd_records',processed:acknowledgedItems,pendingAssignments:remainingAssignments,
-          pendingLpd:remainingLpd,totalPending:remaining,message};
+          pendingLpd:remainingLpd,pendingOther:remainingOther,totalPending:remainingTotal,message};
       }
       if(remaining)throw new Error(remaining.toLocaleString('id-ID')+' perubahan masih menunggu sinkronisasi.');
       pushCompleted=true;
