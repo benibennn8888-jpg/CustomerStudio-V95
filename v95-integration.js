@@ -663,7 +663,7 @@ window.v95CancelSortOnlyAssignmentQueue=async function(){
         cursor=Number(batch[batch.length-1].id)||cursor;
         const updateItems=batch.filter(item=>String(item.op||'').toUpperCase()==='U');
         const keyed=updateItems.map(item=>({item,key:JSON.parse(String(item.pk_json))})).filter(x=>x.key!==null&&['string','number'].includes(typeof x.key));
-        let safeItems=[];
+        let safeItems=[],removedInBatch=0;
         if(keyed.length){
           const keys=keyed.map(x=>x.key);
           const localRows=rows(
@@ -685,17 +685,16 @@ window.v95CancelSortOnlyAssignmentQueue=async function(){
           db.run('BEGIN');
           const remove=db.prepare("DELETE FROM _v95_change_queue WHERE id=? AND revision=? AND table_name='assignments' AND op='U'");
           try{
-            let removedInBatch=0;
             for(const item of safeItems){
               remove.run([item.id,item.revision]);
               removedInBatch+=Number(db.getRowsModified()||0);
             }
             db.run('COMMIT');
             safeCancelled+=removedInBatch;
-            retained+=batch.length-removedInBatch;
           }catch(error){try{db.run('ROLLBACK')}catch(_){}throw error;}
           finally{remove.free();}
         }
+        retained+=batch.length-removedInBatch;
         scanned+=batch.length;
         v95PublishQueueCleanupProgress({
           active:true,scanned,total,safeCancelled,retained,
