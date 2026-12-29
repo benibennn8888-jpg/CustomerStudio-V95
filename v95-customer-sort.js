@@ -303,6 +303,9 @@
   const response=await window.v95FetchCustomerSortFromCloud();
   const state=response?.data;
   if(!state)return false;
+  if(state.algorithm_version&&state.algorithm_version!=='customer-order-v2-five-keys'){
+   throw new Error('Versi urutan di TiDB belum sesuai dengan lima tingkat urutan baku terbaru.');
+  }
   const ids=state.ordered_assignment_ids;
   const expected=Number(state.assignment_count||0);
   if(!Array.isArray(ids)||!expected||ids.length!==expected||ids.length>500000){
