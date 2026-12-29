@@ -80,6 +80,18 @@ Deploy Worker produksi terlebih dahulu; setelah endpoint `/health` merespons suk
 - `GET/POST /v1/data/v95_sync_changes/search`: hanya pencatatan perubahan tenant aktif yang dapat dibaca; endpoint umum tidak bisa menulis tabel sistem.
 - `GET/POST /v1/data/v95_user_access/search`: daftar pengguna hanya untuk Owner/Admin dan hanya dalam tenant aktif.
 
+## Penyimpanan Urutan Baku Data Customer di TiDB
+
+Urutan baku lima tingkat (Depo → Divisi → Master Sales/Kode DA → HP/Rute → Minggu/Pekan) dihitung di browser menggunakan Worker ringan, bukan dengan `ORDER BY` global di database.
+
+- `POST /v1/data/assignments/reorder-customer-list`: menyimpan daftar `assignment_id` sesuai hasil urutan ke satu baris `customer_sort_state` milik `owner_id` yang terverifikasi.
+- `GET /v1/data/assignments/reorder-customer-list`: mengambil state urutan milik tenant yang sama.
+- Satu penanda `customer_sort_order/default` dikirim melalui `v95_sync_changes` agar perangkat lain tahu bahwa state berubah.
+- Daftar ID disimpan sebagai satu state JSON atomik; nilai peringkat lokal tetap dimaterialisasi ke SQLite/IndexedDB masing-masing perangkat. Perubahan peringkat tidak masuk antrean Assignment biasa.
+- Worker memeriksa batas daftar, ID unik, dan jumlah Assignment cloud sebelum menyimpan. Jika jumlah data lokal dan cloud belum cocok, perangkat perlu menyelesaikan sinkronisasi data terlebih dahulu.
+
+Deploy Worker terbaru sebelum memakai bundle web yang memanggil endpoint baru. Setelah itu, jalankan **Urutkan Ulang** satu kali dari perangkat dengan data Customer yang sudah lengkap; perangkat lain akan mengambil daftar yang sama saat sinkronisasi berikutnya.
+
 ## Optimasi Rows Read untuk paket Turso Free
 Versi V95 menggunakan cursor berbasis primary key untuk baseline snapshot dan backfill tabel modul. Ini menghindari pemindaian ulang baris sebelumnya yang terjadi pada pagination OFFSET. Cache Dashboard juga dipakai kembali hingga ada perubahan terkait pada assignments, customers, sales, foto, atau riwayat survey; polling Worker menjadi setiap lima menit.
 
