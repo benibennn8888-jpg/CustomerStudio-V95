@@ -315,7 +315,6 @@
    }
    seen.add(id);
   }
-  setProgress?.(0,''); // no-op when the background sync applies a cloud sort.
   const statement=db.prepare('UPDATE assignments SET customer_sort_order=? WHERE assignment_id=?');
   let transactionOpen=false;
   try{
