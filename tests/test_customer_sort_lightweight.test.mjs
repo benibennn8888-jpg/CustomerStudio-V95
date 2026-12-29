@@ -203,7 +203,7 @@ test('only Assignment upserts proven identical to cloud without local sort rank 
   assert.match(integrationSource,/v95AssignmentQueueMatchesCloud\(localByKey\.get\(key\),remoteByKey\.get\(key\),columns\)/);
   assert.match(integrationSource,/table_name='assignments' AND op='U'/);
   assert.match(integrationSource,/WHERE id=\? AND revision=\? AND table_name='assignments' AND op='U'/);
-  assert.doesNotMatch(integrationSource,/DELETE FROM _v95_change_queue\s*['"`]/);
+  assert.match(integrationSource,/DELETE FROM _v95_change_queue WHERE id=\\? AND revision=\\? AND table_name='assignments' AND op='U'/);
 });
 
 test('Dashboard exposes pause, resume and verified sort-only queue cancellation controls',()=>{
