@@ -7,6 +7,7 @@ const workerSource=readFileSync(new URL('../v95-customer-sort-worker.js',import.
 const sorterSource=readFileSync(new URL('../v95-customer-sort.js',import.meta.url),'utf8');
 const indexSource=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const swSource=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
+const integrationSource=readFileSync(new URL('../v95-integration.js',import.meta.url),'utf8');
 
 function record(id,depoRank,depoName,divRank,divName,daOrder,daCode,hpOrder,hpText,weekOrder,weekText,nukRank,nukText,customer,store,district,village,daName,gps){
   return [id,depoRank,depoName,divRank,divName,daOrder,daCode,hpOrder,hpText,weekOrder,weekText,nukRank,nukText,customer,store,district,village,daName,gps];
@@ -76,7 +77,12 @@ test('sort order follows the existing default business priorities',()=>{
   }
 });
 
-test('new lightweight worker and sorter versions are loaded and precached',()=>{
+
+test('updating customer_sort_order does not create cloud Assignment queue revisions',()=>{
+  assert.match(integrationSource,/filter\(name=>name!=='customer_sort_order'\)/);
+  assert.match(sorterSource,/UPDATE assignments SET customer_sort_order=\? WHERE rowid=\?/);
+});
+\ntest('new lightweight worker and sorter versions are loaded and precached',()=>{
   assert.ok(indexSource.includes('v95-customer-sort.js?v=20261229-light-sort-1'));
   assert.ok(swSource.includes("'./v95-customer-sort.js?v=20261229-light-sort-1'"));
   assert.ok(swSource.includes("'./v95-customer-sort-worker.js?v=20261229-light-sort-1'"));
