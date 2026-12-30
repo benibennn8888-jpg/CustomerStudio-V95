@@ -110,7 +110,7 @@ test('WhatsApp paste input checks cloud history before save and shows the entere
   assert.match(source,/historyMap=await readHistories\(\);applyHistoryToGroups\(\);/);
   assert.match(source,/RULES\.getNewDaRows\(uniqueRows,prior\)/);
   assert.match(source,/Sudah diinput tanggal/);
-  assert.match(source,/timeZone:'Asia\/Jakarta'/);
+  assert.equal(rules.formatWibDate('2026-12-30T14:30:00.000Z'),'30/12/2026 21:30');
   assert.match(source,/\.range\(offset,offset\+499\)/);
 });
 test('second method uses Master Sales and a single shared customer photo reference',()=>{
