@@ -7,9 +7,10 @@
  'use strict';
  const TABLE='customer_problem_reason_references';
  const BATCH_SIZE=80;
+ const MAX_ROWS=80;
  const MAX_PATTERN_LENGTH=512;
  function normalizePattern(value){
-  return String(value??'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\\s+/g,' ').trim();
+  return String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\s+/g,' ').trim();
  }
  function cloudContext(){
   const root=typeof window!=='undefined'?window:globalThis;
@@ -76,7 +77,7 @@
    }
    candidates.set(normalized,candidate);
   });
-  if(!candidates.size)return {saved:0,rows:[]};
+  if(!candidates.size)return {saved:0};
   const payload=Array.from(candidates.values());
   for(let start=0;start<payload.length;start+=MAX_ROWS){
    const batch=payload.slice(start,start+MAX_ROWS);
@@ -86,6 +87,5 @@
   }
   return {saved:payload.length};
  }
- const MAX_ROWS=80;
  return Object.freeze({TABLE,normalizePattern,readForTexts,saveMany});
 });
