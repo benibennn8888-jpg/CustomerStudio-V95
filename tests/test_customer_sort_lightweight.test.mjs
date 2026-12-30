@@ -132,7 +132,7 @@ test('new lightweight worker and sorter versions are loaded and precached',()=>{
   assert.ok(indexSource.includes('Urutan baku: Depo → Divisi → Master Sales/DA → HP/Rute → Minggu/Pekan'));
   assert.ok(swSource.includes("'./v95-customer-sort.js?v=20261229-local-only-2'"));
   assert.ok(swSource.includes("'./v95-customer-sort-worker.js?v=20261229-light-sort-3'"));
-  assert.match(swSource,/customerstudio-v95-shell-v66/);
+  assert.match(swSource,/customerstudio-v95-shell-v67/);
   assert.ok(indexSource.includes('v95-integration.js?v=20261229-queue-controls-1'));
   assert.ok(indexSource.includes('v95-dashboard-monitoring.js?v=20261229-queue-controls-1'));
   assert.ok(swSource.includes('v95-integration.js?v=20261229-queue-controls-1'));
