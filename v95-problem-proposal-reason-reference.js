@@ -26,7 +26,7 @@
  }
  function workerError(error,operation){
   const detail=String(error&&error.message||error||'Kesalahan API');
-  if(/404|tabel tidak tersedia|not found|does not exist/i.test(detail)){
+  if(/404|tabel tidak tersedia|not found|does not exist|daftar kolom tidak valid/i.test(detail)){
    return new Error('Tabel customer_problem_reason_references belum tersedia di TiDB. Jalankan sql/tidb_create_customer_problem_reason_references.sql pada database TiDB. Detail: '+detail);
   }
   return new Error('Gagal '+operation+' referensi keterangan di TiDB: '+detail);
