@@ -75,14 +75,14 @@ function renderDaRows(group,index){
 }
 function render(){
  const host=$('v95ProblemWhatsAppPreview');if(!host)return;
- const total=groups.length,good=groups.filter(group=>group.customer&&group.daRows.length&&group.daRows.every(row=>row.sale)&&!!group.category).length;
+ const total=groups.length,good=groups.filter(group=>group.daRows.length&&group.daRows.every(row=>row.sale)&&!!group.category).length;
  host.style.display='block';
  host.innerHTML='<div class="notice" style="margin-bottom:9px"><b>Hasil pembacaan:</b> '+total+' customer · '+good+' customer cocok dengan Master Customer dan Master Sales · '+parsedErrors.length+' pesan perlu diperiksa.</div>'+
   (parsedErrors.length?'<details class="v95-wa-errors" open><summary>'+parsedErrors.length+' pesan tidak terbaca</summary><ul>'+parsedErrors.map(e=>'<li>'+(e.line?'Baris '+e.line+': ':'')+esc(e.message)+'</li>').join('')+'</ul></details>':'')+
   salesDatalist()+
   groups.map((group,index)=>{
    const raw=group.rawReasons.join(' / '),unresolved=group.daRows.some(row=>!row.sale);
-   const customerState=group.customer?'Master Customer cocok':'Belum ditemukan di Master Customer lokal; akan diperiksa ke riwayat cloud';
+   const customerState=group.customer?'Master Customer cocok':'Tidak ada di cache lokal; akan diverifikasi ke riwayat cloud sebelum disimpan';
    return '<article class="v95-wa-customer-card" data-wa-group="'+index+'">'+
     '<div class="v95-wa-customer-head"><div><b>'+esc(group.code)+' — '+esc(group.label)+'</b><small>'+esc(customerState)+(group.depot?' · Depo '+esc(group.depot):'')+'</small></div><span class="v95-wa-count">'+group.daRows.filter(row=>row.sale).length+' DA</span></div>'+
     (raw?'<div class="v95-wa-source"><b>Teks keterangan WA:</b> '+esc(raw)+'</div>':'<div class="v95-wa-warning">Keterangan tidak terbaca. Isi kategori dan alasan secara manual.</div>')+
@@ -177,7 +177,7 @@ async function saveAll(){
    let other=String(group.otherReason||'').trim();if(noPotential&&!other)other='Tidak mampu minimal dropsize';
    const customerLabel=String(group.customer&&group.customer.customer_label||prior[0]&&prior[0].customer_label||group.label||group.code).trim();
    for(const row of fresh){entries.push({group:group,payload:{owner_id:ownerId(),customer_code:group.code,customer_label:customerLabel,proposed_da_code:String(row.sale.da_code),proposed_da_name:String(row.sale.nama_da||''),problem_reason:category,other_reason:other||null,photo_drive_file_id:photoId||null,photo_file_name:photoName||null,drive_folder_id:rowFolder||null,created_at:now,updated_at:now},photoId:photoId||''});}
-   group.computedCategory=category;group.priorNoPotential=prior.some(row=>row.problem_reason==='Tidak Potensi Satu Divisi');
+   group.computedCategory=category;group.priorNoPotential=prior.some(row=>row.problem_reason==='Tidak Potensi Satu Divisi');group.sharedPhoto={photoId:photoId||'',photoName:photoName||'',folderId:rowFolder||''};
   }
   if(!entries.length){status('Tidak ada usulan baru yang perlu disimpan. Duplikat: '+duplicateCount+'; tidak cocok: '+errorCount+'.');}
   else{
@@ -193,6 +193,10 @@ async function saveAll(){
     }
    }
    for(const group of insertedGroups){
+    if(group.sharedPhoto&&group.sharedPhoto.photoId){
+     const photoUpdate=await v95Client.from('customer_problem_proposals').update({photo_drive_file_id:group.sharedPhoto.photoId,photo_file_name:group.sharedPhoto.photoName||null,drive_folder_id:group.sharedPhoto.folderId||null}).eq('customer_code',group.code);
+     if(photoUpdate.error)group.saveState='Usulan tersimpan, tetapi penyamaan referensi foto semua DA gagal: '+photoUpdate.error.message;
+    }
     if(group.computedCategory==='Tidak Potensi'&&group.priorNoPotential){
      const update=await v95Client.from('customer_problem_proposals').update({problem_reason:'Tidak Potensi'}).eq('customer_code',group.code).eq('problem_reason','Tidak Potensi Satu Divisi');
      if(update.error)group.saveState='Usulan baru tersimpan, tetapi kategori riwayat lama belum berhasil diperbarui: '+update.error.message;
