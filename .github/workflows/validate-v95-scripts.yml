@@ -27,6 +27,7 @@ on:
       - "v95-problem-proposal-whatsapp-*.js"
       - "v95-problem-proposal-tool-standalone-v4.js"
       - "v95-problem-proposal-history-rules.js"
+      - "sql/tidb_create_customer_problem_reason_references.sql"
       - ".github/workflows/validate-v95-scripts.yml"
 
 jobs:
