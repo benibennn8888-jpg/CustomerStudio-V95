@@ -103,7 +103,7 @@ function render(){
   salesDatalist()+
   groups.map((group,index)=>{
    const raw=group.rawReasons.join(' / '),unresolved=group.daRows.some(row=>!row.sale);
-   const referenceHint=group.referenceSaved?'Referensi keterangan berhasil disimpan di TiDB dan dapat digunakan pada input berikutnya.':group.referenceMatched?'Keterangan dipilih otomatis dari referensi online.':'Bila memilih keterangan manual, pilihan akan disimpan sebagai referensi online setelah usulan berhasil disimpan.';
+   const referenceHint=group.referenceSaved?'Referensi keterangan berhasil disimpan di TiDB dan dapat digunakan pada input berikutnya.':pendingReferenceRetry(group)?'Usulan DA sudah ada. Klik Simpan Referensi untuk menyimpan pilihan tanpa membuat usulan duplikat.':group.referenceMatched?'Keterangan dipilih otomatis dari referensi online.':'Bila memilih keterangan manual, pilihan akan disimpan sebagai referensi online setelah usulan berhasil disimpan.';
    const customerState=group.customer?'Master Customer cocok':'Tidak ada di cache lokal; akan diverifikasi ke riwayat cloud sebelum disimpan';
    return '<article class="v95-wa-customer-card" data-wa-group="'+index+'">'+
     '<div class="v95-wa-customer-head"><div><b>'+esc(group.code)+' — '+esc(group.label)+'</b><small>'+esc(customerState)+(group.depot?' · Depo '+esc(group.depot):'')+'</small></div><span class="v95-wa-count">'+group.daRows.filter(row=>row.sale).length+' DA</span></div>'+
@@ -260,7 +260,7 @@ async function saveAll(){
    }
    const customerLabel=String(group.customer&&group.customer.customer_label||prior[0]&&prior[0].customer_label||group.label||group.code).trim();
    for(const row of fresh){entries.push({group:group,daRow:row,payload:{owner_id:ownerId(),customer_code:group.code,customer_label:customerLabel,proposed_da_code:String(row.sale.da_code),proposed_da_name:String(row.sale.nama_da||''),problem_reason:category,other_reason:other||null,photo_drive_file_id:photoId||null,photo_file_name:photoName||null,drive_folder_id:rowFolder||null,created_at:now,updated_at:now},photoId:photoId||''});}
-   group.computedCategory=category;group.categoryLocked=false;group.categoryNeedsChoice=false;group.sharedPhoto={photoId:photoId||'',photoName:photoName||'',folderId:rowFolder||''};
+   group.computedCategory=category;group.computedOtherReason=other;group.categoryLocked=false;group.categoryNeedsChoice=false;group.sharedPhoto={photoId:photoId||'',photoName:photoName||'',folderId:rowFolder||''};
   }
   if(!entries.length&&!referenceOnlyGroups.size){status('Tidak ada usulan baru yang perlu disimpan. '+duplicateCount+' pasangan customer–DA sudah ada; tidak dibuat duplikat. Gagal/perlu pemeriksaan: '+errorCount+'.');render();}
   else{
