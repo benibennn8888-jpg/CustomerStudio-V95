@@ -41,7 +41,7 @@
      typeof window.CDS_V95ProblemProposalSelectV3==='function')return;
   window.__v95ProblemProposalToolInstalledV3=true;
   const problemReasonOptions=Array.isArray(window.CDS_V95_PROBLEM_REASON_OPTIONS)?window.CDS_V95_PROBLEM_REASON_OPTIONS:["Tutup Permanen","Bangkrut","Alih Usaha","Toko Kecewa","Tidak Mau Update KTP","Tidak Potensi","Tidak Potensi Satu Divisi","Toko Kasus","Fiktif","Blacklist","LTT"];
-  let selected=null,selectedFile=null,searchTimer=null,previewUrl='',searchSequence=0,proposalHistory=[],historyLoadError='',historyLoading=false,submitting=false,selectionSequence=0,historyPhotoUrls=[];
+  let selected=null,selectedFile=null,searchTimer=null,previewUrl='',searchSequence=0,proposalHistory=[],historyLoadError='',historyLoading=false,submitting=false,selectionSequence=0,historyPhotoUrls=[],proposalCategoryChoice='';
   const byId=id=>document.getElementById(id);
   const escText=value=>typeof v95Esc==='function'?v95Esc(value):String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const cleanLabel=row=>{
@@ -54,7 +54,8 @@
   const historyRules=window.CDS_V95_PROBLEM_PROPOSAL_HISTORY_RULES||{
     findDuplicate:function(list,da){const key=String(da||'').trim().toUpperCase();return (list||[]).find(x=>String(x.proposed_da_code||'').trim().toUpperCase()===key)||null;},
     syntheticCustomer:function(code,list){return {customer_code:code,customer_label:list&&list[0]&&list[0].customer_label||code,status_customer:'Pernah diusulkan',kecamatan:'',kelurahan:'',alamat:''};},
-    previousDaCodes:function(list){return Array.from(new Set((list||[]).map(x=>String(x.proposed_da_code||'').trim()).filter(Boolean)));}
+    previousDaCodes:function(list){return Array.from(new Set((list||[]).map(x=>String(x.proposed_da_code||'').trim()).filter(Boolean)));},
+    prepareCustomerCategoryChoice:function(history,incoming,codes,choice){const list=Array.isArray(history)?history:[];const first=list.slice().sort((a,b)=>(Date.parse(a.created_at)||Infinity)-(Date.parse(b.created_at)||Infinity)).find(x=>String(x.problem_reason||'').trim());const firstCategory=String(first&&first.problem_reason||'').trim();const noPot=x=>['tidak potensi','tidak potensi satu divisi'].includes(String(x||'').trim().toLowerCase());const conflict=!!firstCategory&&!!incoming&&firstCategory!==incoming&&!(noPot(firstCategory)&&noPot(incoming));const all=new Set(list.map(x=>String(x.proposed_da_code||'').trim().toUpperCase()).filter(Boolean));(Array.isArray(codes)?codes:[codes]).forEach(x=>{if(String(x||'').trim())all.add(String(x).trim().toUpperCase());});const selected=conflict?(choice==='first'?firstCategory:choice==='new'?incoming:''):(firstCategory||incoming);let category=selected;if(noPot(category))category=all.size>1?'Tidak Potensi':'Tidak Potensi Satu Divisi';return {firstCategory,incomingCategory:incoming,conflict,requiresChoice:conflict&&choice!=='first'&&choice!=='new',category,daCount:all.size,locked:false};}
   };
   function proposalOwnerId(){
     const value=typeof v95DataOwnerId==='function'?v95DataOwnerId():(v95Session&&v95Session.user?v95Session.user.id:'');
@@ -82,26 +83,41 @@
     }
     return history;
   }
-  function resolveProposalCategory(history,incomingCategory,additionalDaCodes){
-    if(typeof historyRules.resolveCustomerCategory==='function')return historyRules.resolveCustomerCategory(history,incomingCategory,additionalDaCodes);
-    const list=Array.isArray(history)?history.slice():[];
-    list.sort((a,b)=>(Date.parse(a&&a.created_at)||Infinity)-(Date.parse(b&&b.created_at)||Infinity));
-    const first=list.find(row=>String(row&&row.problem_reason||'').trim());
-    const existingCategory=first?String(first.problem_reason).trim():'';
-    const codes=new Set(list.map(row=>String(row&&row.proposed_da_code||'').trim().toUpperCase()).filter(Boolean));
-    (Array.isArray(additionalDaCodes)?additionalDaCodes:[additionalDaCodes]).forEach(code=>{const value=String(code||'').trim().toUpperCase();if(value)codes.add(value);});
-    let category=existingCategory||String(incomingCategory||'').trim();
-    if(category==='Tidak Potensi'||category==='Tidak Potensi Satu Divisi')category=codes.size>1?'Tidak Potensi':'Tidak Potensi Satu Divisi';
-    return {category,existingCategory,locked:!!existingCategory,daCount:codes.size};
+  function prepareProposalCategory(history,incomingCategory,additionalDaCodes,choice){
+    return historyRules.prepareCustomerCategoryChoice(history,incomingCategory,additionalDaCodes,choice);
+  }
+  function ensureProposalCategoryChoicePanel(){
+    ensureProposalHistoryPanel();
+    const historyPanel=byId('v95ProblemExistingHistory');
+    if(!historyPanel)return null;
+    let panel=byId('v95ProblemCategoryChoice');
+    if(!panel){
+      historyPanel.insertAdjacentHTML('afterend','<div id="v95ProblemCategoryChoice" aria-live="polite" hidden></div>');
+      panel=byId('v95ProblemCategoryChoice');
+    }
+    if(panel&&!byId('v95ProblemCategoryChoiceStyle')){
+      const style=document.createElement('style');style.id='v95ProblemCategoryChoiceStyle';
+      style.textContent='#v95ProblemCategoryChoice{margin:8px 0 12px;padding:11px 13px;border:1px solid #f0c36d;background:#fffaf0;border-radius:9px;color:#7c4a03;font-size:12px}#v95ProblemCategoryChoice label{display:grid;gap:6px;font-weight:700}#v95ProblemCategoryChoice select{width:100%;margin-top:4px}#v95ProblemCategoryChoice small{display:block;margin-top:6px;color:#6b5a3c}';
+      document.head.appendChild(style);
+    }
+    return panel;
   }
   function updateProposalCategoryFromHistory(){
     const select=byId('v95ProblemReason');
     if(!select)return null;
     const daCode=String(byId('v95ProblemDA')&&byId('v95ProblemDA').value||'').trim();
-    const decision=resolveProposalCategory(proposalHistory,select.value,daCode?[daCode]:[]);
-    const available=Array.from(select.options||[]).some(option=>String(option.value||'')===decision.category);
-    if(decision.category&&available)select.value=decision.category;
-    select.disabled=!!decision.locked&&!!decision.category&&available;
+    const decision=prepareProposalCategory(proposalHistory,select.value,daCode?[daCode]:[],proposalCategoryChoice);
+    const panel=ensureProposalCategoryChoicePanel();
+    if(panel){
+      if(decision.conflict){
+        panel.hidden=false;
+        panel.innerHTML='<b>Keterangan customer sebelumnya: '+escText(decision.firstCategory)+'.</b><label>Bagaimana menyamakan seluruh laporan customer ini?<select id="v95ProblemCategoryChoiceSelect"><option value="">Pilih cara penyelarasan…</option><option value="first">Gunakan keterangan pertama: '+escText(decision.firstCategory)+'</option><option value="new">Gunakan keterangan usulan baru: '+escText(decision.incomingCategory)+'</option></select></label><small>Pilihan ini akan diterapkan ke semua baris DA, termasuk riwayat yang sudah tersimpan.</small>';
+        const choice=byId('v95ProblemCategoryChoiceSelect');if(choice)choice.value=proposalCategoryChoice;
+      }else{
+        panel.hidden=true;panel.innerHTML='';proposalCategoryChoice='';
+      }
+    }
+    select.disabled=false;
     return decision;
   }
   function ensureProposalHistoryPanel(){
@@ -158,13 +174,14 @@
     return da?historyRules.findDuplicate(proposalHistory,da):null;
   }
   function updateProposalDuplicateNotice(){
-    updateProposalCategoryFromHistory();
+    const categoryDecision=updateProposalCategoryFromHistory();
     const button=byId('v95ProblemSubmit');
     if(historyLoading||historyLoadError){
       if(button)button.disabled=true;
       if(historyLoadError)setInfo('Riwayat usulan belum dapat diverifikasi. Pengajuan ditahan agar tidak terjadi input dobel.',true);
       return;
     }
+    if(categoryDecision&&categoryDecision.requiresChoice){if(button)button.disabled=true;setInfo('Pilih penyelarasan: gunakan keterangan pertama atau keterangan usulan baru.',true);return;}
     const duplicate=currentDaDuplicate();
     if(duplicate){
       if(button)button.disabled=true;
@@ -211,6 +228,8 @@
     historyPhotoUrls=[];
   }
   function resetProposalDraft(){
+    proposalCategoryChoice='';
+    const choicePanel=byId('v95ProblemCategoryChoice');if(choicePanel){choicePanel.hidden=true;choicePanel.innerHTML='';}
     const reason=byId('v95ProblemReason');if(reason){reason.value='';reason.disabled=false;}
     const other=byId('v95ProblemOtherReason');if(other)other.value='';
     const da=byId('v95ProblemDA');if(da)da.value='';
@@ -385,13 +404,14 @@
       try{latestHistory=await fetchProposalHistory(code);}
       catch(error){throw new Error('Riwayat belum dapat diverifikasi. Pengiriman ditahan untuk menghindari input dobel: '+(error.message||error));}
       proposalHistory=latestHistory;historyLoadError='';historyLoading=false;
-      renderProposalHistory();
+      renderProposalHistory();updateProposalDuplicateNotice();
       const duplicate=historyRules.findDuplicate(latestHistory,proposedDaCode);
       if(duplicate){
         updateProposalDuplicateNotice();
         return;
       }
-      const categoryDecision=resolveProposalCategory(latestHistory,reason,[proposedDaCode]);
+      const categoryDecision=prepareProposalCategory(latestHistory,reason,[proposedDaCode],proposalCategoryChoice);
+      if(categoryDecision.requiresChoice)throw new Error('Pilih apakah seluruh keterangan mengikuti keterangan pertama atau keterangan usulan baru.');
       const resolvedReason=categoryDecision.category||reason;
       if(!selectedFile)throw new Error('Pilih foto toko terlebih dahulu.');
 
@@ -485,6 +505,10 @@
     root.addEventListener('click',event=>{
       const photoButton=event.target.closest('[data-v95-problem-history-photo]');
       if(photoButton){event.preventDefault();loadProposalHistoryPhoto(photoButton);}
+    });
+    root.addEventListener('change',event=>{
+      if(event.target.id==='v95ProblemCategoryChoiceSelect'){proposalCategoryChoice=event.target.value;updateProposalDuplicateNotice();}
+      else if(event.target.id==='v95ProblemReason'){proposalCategoryChoice='';updateProposalDuplicateNotice();}
     });
     byId('v95ProblemDA')?.addEventListener('change',updateProposalDuplicateNotice);
     byId('v95ProblemChangeCustomer')?.addEventListener('click',()=>{selectionSequence++;selected=null;proposalHistory=[];historyLoadError='';historyLoading=false;clearHistoryPhotoPreviews();resetProposalDraft();byId('v95ProblemSelected').hidden=true;byId('v95ProblemSearch').value='';byId('v95ProblemSearchResults').innerHTML='';byId('v95ProblemSearchInfo').textContent='Masukkan minimal 2 karakter untuk mencari customer.';byId('v95ProblemSearch').focus();});

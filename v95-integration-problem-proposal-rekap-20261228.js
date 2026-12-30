@@ -14,27 +14,8 @@
   const LL_WIDTHS=[14,28,34,20,23,13,12,8,12,27,13,15,19,18,9,22,10,22,16,13,10];
   function status(message,error=false){const el=$('v95ProblemRekapStatus');if(el){el.textContent=message||'';el.style.color=error?'#b42318':'';}}
   function localDateText(value){if(!value)return'—';const d=new Date(value);if(!Number.isFinite(d.getTime()))return String(value);return d.toLocaleString('id-ID',{timeZone:'Asia/Jakarta',dateStyle:'short',timeStyle:'short'});}
-  function effectiveProblemReason(record){return String(record&&record._effective_problem_reason||record&&record.problem_reason||'—');}
-  function applyEffectiveCustomerCategories(list){
-    const groups=new Map();
-    (list||[]).forEach(record=>{
-      const key=String(record.customer_code||'');
-      if(!groups.has(key))groups.set(key,[]);
-      groups.get(key).push(record);
-    });
-    groups.forEach(records=>{
-      const resolver=window.CDS_V95_PROBLEM_PROPOSAL_HISTORY_RULES?.resolveCustomerCategory;
-      let category='';
-      if(typeof resolver==='function')category=resolver(records,'',[]).category||'';
-      if(!category){
-        const ordered=records.slice().sort((a,b)=>(Date.parse(a.created_at)||Infinity)-(Date.parse(b.created_at)||Infinity));
-        category=String(ordered.find(row=>String(row.problem_reason||'').trim())?.problem_reason||'');
-        const codes=new Set(records.map(row=>String(row.proposed_da_code||'').trim().toUpperCase()).filter(Boolean));
-        if(category==='Tidak Potensi'||category==='Tidak Potensi Satu Divisi')category=codes.size>1?'Tidak Potensi':'Tidak Potensi Satu Divisi';
-      }
-      records.forEach(record=>{record._effective_problem_reason=category||record.problem_reason||'';});
-    });
-  }
+  function effectiveProblemReason(record){return String(record&&record.problem_reason||'—');}
+  function applyEffectiveCustomerCategories(){/* Rekap menampilkan keterangan asli per baris; tidak otomatis memilih kategori pertama. */}
   function localDateKey(value){if(!value)return'';const d=new Date(value);if(!Number.isFinite(d.getTime()))return String(value).slice(0,10);const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day}`;}
   function activeDAs(){
     if(activeDaCache)return activeDaCache;
@@ -139,16 +120,12 @@
           const up=await v95DriveUpload(token,folder,fileName,blob);newPhotoId=up.id;editing.drive_folder_id=folder;
         }
       }
-      const customerRows=allRows.filter(row=>String(row.customer_code)===String(editing.customer_code));
-    const uniqueDaCodes=new Set(customerRows.map(row=>String(row.proposed_da_code||'').trim().toUpperCase()).filter(Boolean));uniqueDaCodes.add(String(da.da_code).trim().toUpperCase());
-    const normalizedReason=(reason==='Tidak Potensi'||reason==='Tidak Potensi Satu Divisi')?(uniqueDaCodes.size>1?'Tidak Potensi':'Tidak Potensi Satu Divisi'):reason;
+      const normalizedReason=reason;
     const update={proposed_da_code:String(da.da_code),proposed_da_name:String(da.nama_da||''),problem_reason:normalizedReason,other_reason:other||null,updated_at:new Date().toISOString()};
       if(photo){update.photo_drive_file_id=newPhotoId;update.photo_file_name=`${editing.customer_code}.jpg`;}
       if(!v95Client||!v95Session)throw new Error('Sesi Supabase tidak tersedia.');
       const {error}=await v95Client.from('customer_problem_proposals').update(update).eq('id',editing.id).eq('owner_id',problemRekapOwnerId());
       if(error)throw new Error(error.message||'Gagal menyimpan perubahan.');
-      const harmonize=await v95Client.from('customer_problem_proposals').update({problem_reason:normalizedReason}).eq('customer_code',editing.customer_code).eq('owner_id',problemRekapOwnerId());
-      if(harmonize.error)throw new Error('Baris yang diedit tersimpan, tetapi penyamaan keterangan semua DA gagal: '+(harmonize.error.message||'kesalahan database'));
       if(photo&&editing.photo_drive_file_id&&newPhotoId!==editing.photo_drive_file_id){try{await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(editing.photo_drive_file_id)}`,{method:'DELETE',headers:{Authorization:'Bearer '+token}});}catch(_){}}
       closeEditor();toast('Usulan toko bermasalah berhasil diperbarui.');await load();
     }catch(err){$('v95ProblemProposalEditStatus').textContent='Gagal menyimpan: '+(err.message||err);}
