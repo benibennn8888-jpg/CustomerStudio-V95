@@ -100,15 +100,15 @@ test('duplicate filtering also prevents duplicate DA rows within the same pasted
 });
 test('WhatsApp paste input checks cloud history before save and shows the entered date for duplicates',()=>{
   const source=readFileSync(new URL('../v95-problem-proposal-whatsapp-input.js',import.meta.url),'utf8');
-  assert.match(source,/async function analyze\\(\\)/);
-  assert.match(source,/historyMap=await readHistories\\(\\)/);
-  assert.match(source,/applyHistoryToGroups\\(\\)/);
-  assert.match(source,/if\\(!historyLoaded\\)/);
-  assert.match(source,/historyMap=await readHistories\\(\\);applyHistoryToGroups\\(\\);/);
-  assert.match(source,/RULES\\.getNewDaRows\\(uniqueRows,prior\\)/);
+  assert.match(source,/async function analyze\(\)/);
+  assert.match(source,/historyMap=await readHistories\(\)/);
+  assert.match(source,/applyHistoryToGroups\(\)/);
+  assert.match(source,/if\(!historyLoaded\)/);
+  assert.match(source,/historyMap=await readHistories\(\);applyHistoryToGroups\(\);/);
+  assert.match(source,/RULES\.getNewDaRows\(uniqueRows,prior\)/);
   assert.match(source,/Sudah diinput tanggal/);
-  assert.match(source,/timeZone:'Asia\\/Jakarta'/);
-  assert.match(source,/\\.range\\(offset,offset\\+499\\)/);
+  assert.match(source,/timeZone:'Asia\/Jakarta'/);
+  assert.match(source,/\.range\(offset,offset\+499\)/);
 });
 test('second method uses Master Sales and a single shared customer photo reference',()=>{
   const source=readFileSync(new URL('../v95-problem-proposal-whatsapp-input.js',import.meta.url),'utf8');
