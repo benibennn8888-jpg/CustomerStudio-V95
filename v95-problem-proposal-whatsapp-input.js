@@ -40,7 +40,7 @@ function refreshNoPotentialCategory(group){
  if(!group)return;
  const codes=group.daRows.map(row=>String(row.sale&&row.sale.da_code||RULES.normalizeDaCode(row.raw,group.depot)||row.raw||'').trim().toUpperCase()).filter(Boolean);
  const decision=RULES.prepareCustomerCategoryChoice(historyMap.get(group.code)||[],group.incomingCategory||group.category,codes,group.categoryChoice);
- group.categoryDecision=decision;group.categoryFirst=decision.firstCategory||'';group.categoryNeedsChoice=!!decision.requiresChoice;
+ group.categoryDecision=decision;group.categoryFirst=decision.firstCategory||'';group.categoryConflict=!!decision.conflict;group.categoryNeedsChoice=!!decision.requiresChoice;
  group.category=decision.category||group.incomingCategory||group.category;
  group.categoryLocked=false;group.isNoPotential=RULES.isNoPotentialCategory(group.category);
 }
@@ -106,7 +106,7 @@ function render(){
     '<div class="v95-wa-customer-head"><div><b>'+esc(group.code)+' — '+esc(group.label)+'</b><small>'+esc(customerState)+(group.depot?' · Depo '+esc(group.depot):'')+'</small></div><span class="v95-wa-count">'+group.daRows.filter(row=>row.sale).length+' DA</span></div>'+
     (raw?'<div class="v95-wa-source"><b>Teks keterangan WA:</b> '+esc(raw)+'</div>':'<div class="v95-wa-warning">Keterangan tidak terbaca. Isi kategori dan alasan secara manual.</div>')+
     (group.reasonConflict?'<div class="v95-wa-warning">Ada beberapa pesan dengan keterangan berbeda untuk customer ini. Periksa kategori dan alasan sebelum menyimpan.</div>':'')+
-    (group.categoryNeedsChoice?'<div class="v95-wa-category-choice"><b>Keterangan sebelumnya: '+esc(group.categoryFirst)+'.</b><label>Pilih penyelarasan seluruh laporan<select data-wa-category-choice="'+index+'"><option value="">Pilih cara penyelarasan…</option><option value="first">Gunakan keterangan pertama: '+esc(group.categoryFirst)+'</option><option value="new">Gunakan keterangan usulan baru: '+esc(group.incomingCategory)+'</option></select></label><small>Pilihan akan diterapkan ke semua baris DA customer ini, termasuk riwayat lama.</small></div>':'')+
+    (group.categoryConflict?'<div class="v95-wa-category-choice"><b>Keterangan sebelumnya: '+esc(group.categoryFirst)+'.</b><label>Pilih penyelarasan seluruh laporan<select data-wa-category-choice="'+index+'"><option value="">Pilih cara penyelarasan…</option><option value="first" '+(group.categoryChoice==='first'?'selected':'')+'>Gunakan keterangan pertama: '+esc(group.categoryFirst)+'</option><option value="new" '+(group.categoryChoice==='new'?'selected':'')+'>Gunakan keterangan usulan baru: '+esc(group.incomingCategory)+'</option></select></label><small>'+(group.categoryNeedsChoice?'Pilih salah satu sebelum menyimpan.':'Pilihan saat ini: '+esc(group.category)+'. Pilihan akan diterapkan ke semua baris DA customer ini, termasuk riwayat lama.')+'</small></div>':'')+
     '<div class="v95-wa-da-list">'+renderDaRows(group,index)+'</div>'+
     '<div class="v95-wa-da-add"><input list="v95ProblemWhatsAppSalesList" data-wa-add-input="'+index+'" placeholder="Tambah DA dari Master Sales"><button type="button" class="tiny" data-wa-add-da="'+index+'">+ Tambah DA</button></div>'+
     '<div class="v95-wa-fields"><label>Keterangan<select data-wa-reason="'+index+'">'+reasonOptions(group.incomingCategory||group.category)+'</select></label><label>Alasan lainnya (opsional)<textarea rows="2" maxlength="1000" data-wa-other="'+index+'" placeholder="Alasan tambahan">'+esc(group.otherReason)+'</textarea></label></div>'+
