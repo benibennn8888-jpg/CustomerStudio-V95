@@ -27,6 +27,40 @@ test('previous proposals are displayed by unique DA code',()=>{
   assert.deepEqual(rules.previousDaCodes(history),['221230','221218']);
 });
 
+test('first customer proposal category is the canonical category for later DA reports',()=>{
+  const history=[
+    {proposed_da_code:'221263',problem_reason:'Bangkrut',created_at:'2026-12-30T14:32:00.000Z'},
+    {proposed_da_code:'221219',problem_reason:'Tidak Potensi',created_at:'2026-12-30T15:00:00.000Z'}
+  ];
+  const decision=rules.resolveCustomerCategory(history,'Toko Kecewa',['221211']);
+  assert.equal(decision.category,'Bangkrut');
+  assert.equal(decision.existingCategory,'Bangkrut');
+  assert.equal(decision.locked,true);
+  assert.equal(decision.daCount,3);
+});
+test('a second unique DA upgrades all no-potential reports to Tidak Potensi',()=>{
+  const history=[
+    {proposed_da_code:'221211',problem_reason:'Tidak Potensi Satu Divisi',created_at:'2026-12-30T14:00:00.000Z'}
+  ];
+  const decision=rules.resolveCustomerCategory(history,'Tidak Potensi Satu Divisi',['221219']);
+  assert.equal(decision.category,'Tidak Potensi');
+  assert.equal(decision.daCount,2);
+});
+test('same DA does not upgrade a no-potential report to multi-division',()=>{
+  const history=[
+    {proposed_da_code:'221211',problem_reason:'Tidak Potensi Satu Divisi',created_at:'2026-12-30T14:00:00.000Z'}
+  ];
+  const decision=rules.resolveCustomerCategory(history,'Tidak Potensi',['221211']);
+  assert.equal(decision.category,'Tidak Potensi Satu Divisi');
+  assert.equal(decision.daCount,1);
+});
+test('when history is inconsistent, the earliest existing category is the authoritative category',()=>{
+  const history=[
+    {proposed_da_code:'221219',problem_reason:'Tidak Potensi',created_at:'2026-12-30T15:00:00.000Z'},
+    {proposed_da_code:'221211',problem_reason:'Bangkrut',created_at:'2026-12-30T14:00:00.000Z'}
+  ];
+  assert.equal(rules.resolveCustomerCategory(history,'Toko Kecewa',['221220']).category,'Bangkrut');
+});
 test('a customer absent from local master can be represented from existing cloud proposal history',()=>{
   const row=rules.syntheticCustomer('22469950',[{
     customer_code:'22469950',customer_label:'22469950-TOKO CONTOH',proposed_da_code:'221230'
