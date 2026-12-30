@@ -27,6 +27,40 @@ test('previous proposals are displayed by unique DA code',()=>{
   assert.deepEqual(rules.previousDaCodes(history),['221230','221218']);
 });
 
+test('first customer proposal category is the canonical category for later DA reports',()=>{
+  const history=[
+    {proposed_da_code:'221263',problem_reason:'Bangkrut',created_at:'2026-12-30T14:32:00.000Z'},
+    {proposed_da_code:'221219',problem_reason:'Tidak Potensi',created_at:'2026-12-30T15:00:00.000Z'}
+  ];
+  const decision=rules.resolveCustomerCategory(history,'Toko Kecewa',['221211']);
+  assert.equal(decision.category,'Bangkrut');
+  assert.equal(decision.existingCategory,'Bangkrut');
+  assert.equal(decision.locked,true);
+  assert.equal(decision.daCount,3);
+});
+test('a second unique DA upgrades all no-potential reports to Tidak Potensi',()=>{
+  const history=[
+    {proposed_da_code:'221211',problem_reason:'Tidak Potensi Satu Divisi',created_at:'2026-12-30T14:00:00.000Z'}
+  ];
+  const decision=rules.resolveCustomerCategory(history,'Tidak Potensi Satu Divisi',['221219']);
+  assert.equal(decision.category,'Tidak Potensi');
+  assert.equal(decision.daCount,2);
+});
+test('same DA does not upgrade a no-potential report to multi-division',()=>{
+  const history=[
+    {proposed_da_code:'221211',problem_reason:'Tidak Potensi Satu Divisi',created_at:'2026-12-30T14:00:00.000Z'}
+  ];
+  const decision=rules.resolveCustomerCategory(history,'Tidak Potensi',['221211']);
+  assert.equal(decision.category,'Tidak Potensi Satu Divisi');
+  assert.equal(decision.daCount,1);
+});
+test('when history is inconsistent, the earliest existing category is the authoritative category',()=>{
+  const history=[
+    {proposed_da_code:'221219',problem_reason:'Tidak Potensi',created_at:'2026-12-30T15:00:00.000Z'},
+    {proposed_da_code:'221211',problem_reason:'Bangkrut',created_at:'2026-12-30T14:00:00.000Z'}
+  ];
+  assert.equal(rules.resolveCustomerCategory(history,'Toko Kecewa',['221220']).category,'Bangkrut');
+});
 test('a customer absent from local master can be represented from existing cloud proposal history',()=>{
   const row=rules.syntheticCustomer('22469950',[{
     customer_code:'22469950',customer_label:'22469950-TOKO CONTOH',proposed_da_code:'221230'
@@ -62,6 +96,32 @@ test('duplicate check is performed before Drive upload and cloud insert',()=>{
   assert.ok(insert>upload,'proposal insert must happen after duplicate check and photo upload');
 });
 
+test('manual and primary installer take the earliest customer category and harmonize old rows after a new DA insert',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  for(const source of [active,standalone]){
+    assert.match(source,/resolveProposalCategory\(latestHistory,reason,\[proposedDaCode\]\)/);
+    assert.match(source,/problem_reason:resolvedReason/);
+    assert.match(source,/update\(\{problem_reason:resolvedReason\}\)\.eq\('customer_code',code\)/);
+    assert.match(source,/select\.disabled=!!decision\.locked/);
+    assert.match(source,/\.range\(offset,offset\+499\)/);
+  }
+});
+test('manual proposal category follows existing first proposal even when a later DA submits a different reason',()=>{
+  const start=active.indexOf('async function submitProposal()',active.indexOf('V95 Tool Usulan Toko Bermasalah'));
+  const end=active.indexOf('function bind()',start);
+  const submit=active.slice(start,end);
+  assert.ok(submit.indexOf('fetchProposalHistory(code)')>=0);
+  assert.ok(submit.indexOf('resolveProposalCategory(latestHistory,reason,[proposedDaCode])')>submit.indexOf('fetchProposalHistory(code)'));
+  assert.ok(submit.indexOf('update({problem_reason:resolvedReason})')>submit.indexOf(".insert(payload)"));
+});
+test('recap displays a canonical category per customer and manual edits harmonize all of that customer DA rows',()=>{
+  const rekap=readFileSync(new URL('../v95-integration-problem-proposal-rekap-20261228.js',import.meta.url),'utf8');
+  assert.match(rekap,/applyEffectiveCustomerCategories\(allRows\)/);
+  assert.match(rekap,/effectiveProblemReason\(r\)/);
+  assert.match(rekap,/effectiveProblemReason\(p\)/);
+  assert.match(rekap,/const normalizedReason=/);
+  assert.match(rekap,/update\(\{problem_reason:normalizedReason\}\)\.eq\('customer_code',editing\.customer_code\)/);
+});
 test('same DA shows Data sudah diinput while a different DA remains selectable',()=>{
   assert.match(active,/Data sudah diinput oleh DA/);
   assert.match(active,/Pengajuan oleh DA berbeda diperbolehkan/);
@@ -72,10 +132,10 @@ test('same DA shows Data sudah diinput while a different DA remains selectable',
 test('versioned helper is loaded before the updated active Survey module and precached',()=>{
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
-  const helperTag='v95-problem-proposal-history-rules.js?v=20261228-proposal-history-1';
-  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-pk-diagnostic-1';
+  const helperTag='v95-problem-proposal-history-rules.js?v=20261230-customer-category-1';
+  const activeTag='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261230-customer-category-1';
   assert.ok(index.indexOf(helperTag)>=0&&index.indexOf(activeTag)>index.indexOf(helperTag));
-  assert.match(sw,/customerstudio-v95-shell-v66/);
+  assert.match(sw,/customerstudio-v95-shell-v67/);
   assert.ok(sw.includes("'./"+helperTag+"'"));
   assert.ok(sw.includes("'./"+activeTag+"'"));
 });
@@ -109,11 +169,11 @@ test('V3 bootstrap always replaces stale handlers and listens for input, keyup a
 test('updated V3 script loads after the active Problem Proposal module and is precached',()=>{
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
-  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261228-proposal-pk-diagnostic-1';
+  const active='v95-integration-mymaps-lazy-open-filters-fix-20261205.js?v=20261230-customer-category-1';
   const bootstrap='v95-problem-proposal-search-listener-v3.js?v=20261228-v3-listener-1';
   assert.ok(index.indexOf(active)>=0);
   assert.ok(index.indexOf(bootstrap)>index.indexOf(active));
-  assert.match(sw,/customerstudio-v95-shell-v66/);
+  assert.match(sw,/customerstudio-v95-shell-v67/);
   assert.ok(sw.includes("'./"+active+"'"));
   assert.ok(sw.includes("'./"+bootstrap+"'"));
 });
@@ -143,11 +203,11 @@ test('standalone Problem Proposal installer loads after the large integration bu
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const sw=readFileSync(new URL('../v95-offline-sw.js',import.meta.url),'utf8');
   const active=index.indexOf('v95-integration-mymaps-lazy-open-filters-fix-20261205.js');
-  const standalone=index.indexOf('v95-problem-proposal-tool-standalone-v4.js?v=20261228-pk-diagnostic-1');
+  const standalone=index.indexOf('v95-problem-proposal-tool-standalone-v4.js?v=20261230-customer-category-1');
   const listener=index.indexOf('v95-problem-proposal-search-listener-v3.js');
   assert.ok(active>=0&&standalone>active&&listener>standalone);
-  assert.match(sw,/customerstudio-v95-shell-v66/);
-  assert.ok(sw.includes("'./v95-problem-proposal-tool-standalone-v4.js?v=20261228-pk-diagnostic-1'"));
+  assert.match(sw,/customerstudio-v95-shell-v67/);
+  assert.ok(sw.includes("'./v95-problem-proposal-tool-standalone-v4.js?v=20261230-customer-category-1'"));
 });
 
 test('standalone search installer reads the live CustomerStudio customers table, with cloud history as a supplement',()=>{
@@ -195,7 +255,7 @@ test('recap New Proposal button uses the direct tool opener after synchronously 
   const openIndex=handler.indexOf("open('v95ProblemProposalTool')");
   assert.ok(closeIndex>=0&&openIndex>closeIndex,'recap must close before the proposal tool opens');
   assert.doesNotMatch(handler,/setTimeout\(/);
-  assert.match(index,/v95-integration-mymaps-lazy-open-filters-fix-20261205\.js\?v=20261228-proposal-pk-diagnostic-1/);
+  assert.match(index,/v95-integration-mymaps-lazy-open-filters-fix-20261205\.js\?v=20261230-customer-category-1/);
 });
 
 test('direct proposal tool opener targets the existing modal and updates launcher state',()=>{

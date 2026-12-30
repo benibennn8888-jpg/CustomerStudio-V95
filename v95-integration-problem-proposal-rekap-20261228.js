@@ -14,6 +14,27 @@
   const LL_WIDTHS=[14,28,34,20,23,13,12,8,12,27,13,15,19,18,9,22,10,22,16,13,10];
   function status(message,error=false){const el=$('v95ProblemRekapStatus');if(el){el.textContent=message||'';el.style.color=error?'#b42318':'';}}
   function localDateText(value){if(!value)return'—';const d=new Date(value);if(!Number.isFinite(d.getTime()))return String(value);return d.toLocaleString('id-ID',{timeZone:'Asia/Jakarta',dateStyle:'short',timeStyle:'short'});}
+  function effectiveProblemReason(record){return String(record&&record._effective_problem_reason||record&&record.problem_reason||'—');}
+  function applyEffectiveCustomerCategories(list){
+    const groups=new Map();
+    (list||[]).forEach(record=>{
+      const key=String(record.customer_code||'');
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(record);
+    });
+    groups.forEach(records=>{
+      const resolver=window.CDS_V95_PROBLEM_PROPOSAL_HISTORY_RULES?.resolveCustomerCategory;
+      let category='';
+      if(typeof resolver==='function')category=resolver(records,'',[]).category||'';
+      if(!category){
+        const ordered=records.slice().sort((a,b)=>(Date.parse(a.created_at)||Infinity)-(Date.parse(b.created_at)||Infinity));
+        category=String(ordered.find(row=>String(row.problem_reason||'').trim())?.problem_reason||'');
+        const codes=new Set(records.map(row=>String(row.proposed_da_code||'').trim().toUpperCase()).filter(Boolean));
+        if(category==='Tidak Potensi'||category==='Tidak Potensi Satu Divisi')category=codes.size>1?'Tidak Potensi':'Tidak Potensi Satu Divisi';
+      }
+      records.forEach(record=>{record._effective_problem_reason=category||record.problem_reason||'';});
+    });
+  }
   function localDateKey(value){if(!value)return'';const d=new Date(value);if(!Number.isFinite(d.getTime()))return String(value).slice(0,10);const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day}`;}
   function activeDAs(){
     if(activeDaCache)return activeDaCache;
@@ -35,7 +56,7 @@
     return allRows.filter(r=>{
       const date=localDateKey(r.created_at);
       if(from&&date<from)return false;if(to&&date>to)return false;
-      if(q&&!([r.customer_code,r.customer_label,r.proposed_da_code,r.proposed_da_name,r.problem_reason,r.other_reason].some(x=>String(x||'').toLowerCase().includes(q))))return false;
+      if(q&&!([r.customer_code,r.customer_label,r.proposed_da_code,r.proposed_da_name,effectiveProblemReason(r),r.other_reason].some(x=>String(x||'').toLowerCase().includes(q))))return false;
       return true;
     });
   }
@@ -43,7 +64,7 @@
     filteredRows=getFiltered();const host=$('v95ProblemRekapTable'),btn=$('v95ProblemRekapExport');if(btn)btn.disabled=!filteredRows.length;
     if(!host)return;
     if(!filteredRows.length){host.innerHTML='<div class="hint" style="padding:12px">Tidak ada usulan yang cocok dengan filter.</div>';return;}
-    host.innerHTML=`<table><thead><tr><th>No</th><th>Tanggal</th><th>Customer</th><th>Kode DA Usulan</th><th>Nama DA</th><th>Keterangan</th><th>Alasan lainnya</th><th>Foto</th><th>Aksi</th></tr></thead><tbody>${filteredRows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(localDateText(r.created_at))}</td><td><b>${esc(r.customer_code)}</b><br>${esc(r.customer_label||'')}</td><td>${esc(r.proposed_da_code||'—')}</td><td>${esc(r.proposed_da_name||'—')}</td><td>${esc(r.problem_reason||'—')}</td><td>${esc(r.other_reason||'—')}</td><td>${esc(r.photo_file_name||`${r.customer_code}.jpg`)}</td><td><div class="v95-problem-rekap-actions"><button type="button" data-v95-problem-edit="${esc(r.id)}">Edit</button><button type="button" class="danger" data-v95-problem-delete="${esc(r.id)}">Hapus</button></div></td></tr>`).join('')}</tbody></table>`;
+    host.innerHTML=`<table><thead><tr><th>No</th><th>Tanggal</th><th>Customer</th><th>Kode DA Usulan</th><th>Nama DA</th><th>Keterangan</th><th>Alasan lainnya</th><th>Foto</th><th>Aksi</th></tr></thead><tbody>${filteredRows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(localDateText(r.created_at))}</td><td><b>${esc(r.customer_code)}</b><br>${esc(r.customer_label||'')}</td><td>${esc(r.proposed_da_code||'—')}</td><td>${esc(r.proposed_da_name||'—')}</td><td>${esc(effectiveProblemReason(r))}</td><td>${esc(r.other_reason||'—')}</td><td>${esc(r.photo_file_name||`${r.customer_code}.jpg`)}</td><td><div class="v95-problem-rekap-actions"><button type="button" data-v95-problem-edit="${esc(r.id)}">Edit</button><button type="button" class="danger" data-v95-problem-delete="${esc(r.id)}">Hapus</button></div></td></tr>`).join('')}</tbody></table>`;
   }
   async function load(){
     if(loading)return;
@@ -69,7 +90,7 @@
         result.push(...data);from+=data.length;
         if(data.length<1000)break;
       }
-      allRows=result;render();
+      allRows=result;applyEffectiveCustomerCategories(allRows);render();
       status(result.length
         ?`${result.length.toLocaleString('id-ID')} usulan ditemukan pada pemilik data aktif. ${filteredRows.length.toLocaleString('id-ID')} sesuai filter.`
         :'0 usulan ditemukan pada pemilik data aktif. Tidak ada record yang dihapus oleh proses Muat Rekap. Jika sebelumnya pernah ada, periksa akun Owner yang digunakan dan status migrasi tabel customer_problem_proposals.');
@@ -87,7 +108,7 @@
     try{
       editing=record;activeDaCache=null;setSelectOptions($('v95ProblemProposalEditDA'),record.proposed_da_code||'');
       $('v95ProblemProposalEditReason').innerHTML='<option value="">Pilih keterangan…</option>'+problemOptions.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');
-      $('v95ProblemProposalEditReason').value=record.problem_reason||'';$('v95ProblemProposalEditOther').value=record.other_reason||'';
+      $('v95ProblemProposalEditReason').value=effectiveProblemReason(record)||'';$('v95ProblemProposalEditOther').value=record.other_reason||'';
       $('v95ProblemProposalEditCustomer').textContent=`${record.customer_code} — ${record.customer_label||''}`;
       $('v95ProblemProposalEditPhoto').value='';$('v95ProblemProposalEditPhotoName').textContent=`Foto saat ini: ${record.photo_file_name||record.customer_code+'.jpg'}. Pilih file hanya jika ingin mengganti foto.`;
       $('v95ProblemProposalEditStatus').textContent='Perubahan disimpan ke Supabase; foto pengganti akan memperbarui file di Google Drive.';
@@ -118,11 +139,16 @@
           const up=await v95DriveUpload(token,folder,fileName,blob);newPhotoId=up.id;editing.drive_folder_id=folder;
         }
       }
-      const update={proposed_da_code:String(da.da_code),proposed_da_name:String(da.nama_da||''),problem_reason:reason,other_reason:other||null,updated_at:new Date().toISOString()};
+      const customerRows=allRows.filter(row=>String(row.customer_code)===String(editing.customer_code));
+    const uniqueDaCodes=new Set(customerRows.map(row=>String(row.proposed_da_code||'').trim().toUpperCase()).filter(Boolean));uniqueDaCodes.add(String(da.da_code).trim().toUpperCase());
+    const normalizedReason=(reason==='Tidak Potensi'||reason==='Tidak Potensi Satu Divisi')?(uniqueDaCodes.size>1?'Tidak Potensi':'Tidak Potensi Satu Divisi'):reason;
+    const update={proposed_da_code:String(da.da_code),proposed_da_name:String(da.nama_da||''),problem_reason:normalizedReason,other_reason:other||null,updated_at:new Date().toISOString()};
       if(photo){update.photo_drive_file_id=newPhotoId;update.photo_file_name=`${editing.customer_code}.jpg`;}
       if(!v95Client||!v95Session)throw new Error('Sesi Supabase tidak tersedia.');
       const {error}=await v95Client.from('customer_problem_proposals').update(update).eq('id',editing.id).eq('owner_id',problemRekapOwnerId());
       if(error)throw new Error(error.message||'Gagal menyimpan perubahan.');
+      const harmonize=await v95Client.from('customer_problem_proposals').update({problem_reason:normalizedReason}).eq('customer_code',editing.customer_code).eq('owner_id',problemRekapOwnerId());
+      if(harmonize.error)throw new Error('Baris yang diedit tersimpan, tetapi penyamaan keterangan semua DA gagal: '+(harmonize.error.message||'kesalahan database'));
       if(photo&&editing.photo_drive_file_id&&newPhotoId!==editing.photo_drive_file_id){try{await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(editing.photo_drive_file_id)}`,{method:'DELETE',headers:{Authorization:'Bearer '+token}});}catch(_){}}
       closeEditor();toast('Usulan toko bermasalah berhasil diperbarui.');await load();
     }catch(err){$('v95ProblemProposalEditStatus').textContent='Gagal menyimpan: '+(err.message||err);}
@@ -190,7 +216,7 @@
       const ws=wb.addWorksheet('LL Update');addWorkbookRows(ws,LL_HEADERS,list.map(p=>llRow(p,maps)),LL_WIDTHS);
       const detail=wb.addWorksheet('Rekap Usulan');
       const detailHeaders=['Tanggal Usulan','Customer','Nama Customer','Kode DA Usulan','Nama DA Usulan','Keterangan','Alasan Lainnya','Foto'];
-      const detailRows=list.map(p=>[localDateText(p.created_at),p.customer_code,p.customer_label||'',p.proposed_da_code||'',p.proposed_da_name||'',p.problem_reason||'',p.other_reason||'',`${p.customer_code}.jpg`]);
+      const detailRows=list.map(p=>[localDateText(p.created_at),p.customer_code,p.customer_label||'',p.proposed_da_code||'',p.proposed_da_name||'',effectiveProblemReason(p),p.other_reason||'',`${p.customer_code}.jpg`]);
       addWorkbookRows(detail,detailHeaders,detailRows,[22,14,28,16,28,28,42,20]);
       const xlsx=await wb.xlsx.writeBuffer();
       const zip=new JSZip();zip.file('LL_Update_Toko_Bermasalah.xlsx',xlsx);const photosFolder=zip.folder('Foto Toko Bermasalah');const missing=[];let saved=0;

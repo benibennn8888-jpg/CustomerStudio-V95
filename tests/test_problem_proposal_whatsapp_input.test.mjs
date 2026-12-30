@@ -113,6 +113,22 @@ test('WhatsApp paste input checks cloud history before save and shows the entere
   assert.equal(rules.formatWibDate('2026-12-30T14:30:00.000Z'),'30/12/2026 21:30');
   assert.match(source,/\.range\(offset,offset\+499\)/);
 });
+test('Paste WhatsApp keeps the first customer category for new DA proposals',()=>{
+  const history=[{proposed_da_code:'221263',problem_reason:'Bangkrut',created_at:'2026-12-30T14:32:00.000Z'}];
+  assert.equal(rules.resolveCustomerCategory(history,'Toko Kecewa',['221211']).category,'Bangkrut');
+});
+test('Paste WhatsApp upgrades all customer proposal rows when a second no-potential DA is added',()=>{
+  const history=[{proposed_da_code:'221211',problem_reason:'Tidak Potensi Satu Divisi',created_at:'2026-12-30T14:00:00.000Z'}];
+  assert.equal(rules.resolveCustomerCategory(history,'Tidak Potensi Satu Divisi',['221219']).category,'Tidak Potensi');
+  assert.equal(rules.resolveCustomerCategory(history,'Tidak Potensi',['221211']).category,'Tidak Potensi Satu Divisi');
+});
+test('Paste WhatsApp locks an existing customer category and harmonizes previous report rows after insert',()=>{
+  const source=readFileSync(new URL('../v95-problem-proposal-whatsapp-input.js',import.meta.url),'utf8');
+  assert.match(source,/RULES\.resolveCustomerCategory\(historyMap\.get\(group\.code\)\|\|\[\],group\.category,codes\)/);
+  assert.match(source,/categoryLocked\?'disabled':''/);
+  assert.match(source,/const categoryDecision=RULES\.resolveCustomerCategory\(prior,group\.category,uniqueRows\.map\(row=>row\.sale\.da_code\)\)/);
+  assert.match(source,/update\(harmonize\)\.eq\('customer_code',group\.code\)/);
+});
 test('second method uses Master Sales and a single shared customer photo reference',()=>{
   const source=readFileSync(new URL('../v95-problem-proposal-whatsapp-input.js',import.meta.url),'utf8');
   assert.match(source,/Metode 2 — Paste Usulan WhatsApp/);
@@ -127,7 +143,7 @@ test('index and service worker load and precache second method after existing ma
   const old=index.indexOf('v95-problem-proposal-tool-standalone-v4.js');
   const next=index.indexOf('v95-problem-proposal-whatsapp-rules.js');
   assert.ok(old>=0&&next>old);
-  assert.match(sw,/customerstudio-v95-shell-v66/);
+  assert.match(sw,/customerstudio-v95-shell-v67/);
   assert.ok(sw.includes('v95-problem-proposal-whatsapp-rules.js'));
   assert.ok(sw.includes('v95-problem-proposal-whatsapp-input.js'));
 });
