@@ -5466,7 +5466,7 @@ init();
       try{latestHistory=await fetchProposalHistory(code);}
       catch(error){throw new Error('Riwayat belum dapat diverifikasi. Pengiriman ditahan untuk menghindari input dobel: '+(error.message||error));}
       proposalHistory=latestHistory;historyLoadError='';historyLoading=false;
-      renderProposalHistory();
+      renderProposalHistory();updateProposalDuplicateNotice();
       const duplicate=historyRules.findDuplicate(latestHistory,proposedDaCode);
       if(duplicate){
         updateProposalDuplicateNotice();
