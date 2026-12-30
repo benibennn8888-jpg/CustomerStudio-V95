@@ -454,7 +454,7 @@ async function readRows(ctx, table, body) {
   if (isSyncTable && ctx.profile.role !== "OWNER") {
     const visibleTables = Object.entries(TABLES)
       // Online phrase references are queried directly from TiDB on demand; they are not copied into device sync caches.
-      .filter(([name, definition]) => name !== "customer_problem_reason_references" && definition[1].some(module => ctx.profile.allowed_modules.includes(module)))
+      .filter(([name, definition]) => name !== PROBLEM_REASON_REFERENCE_TABLE && definition[1].some(module => ctx.profile.allowed_modules.includes(module)))
       .map(([name]) => name);
     if (canAccess(ctx.profile,"assignments")) {
       visibleTables.push("customer_sort_order");
@@ -793,7 +793,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
           }
         }
       }
-      if (table !== "customer_problem_reason_references") await recordChanges(ctx,table,changedKeys);
+      if (table !== PROBLEM_REASON_REFERENCE_TABLE) await recordChanges(ctx,table,changedKeys);
       return out;
     }
   }
@@ -826,7 +826,8 @@ async function upsertRows(ctx, table, rows, options = {}) {
       row.id = null;
     }
     const keys = Object.keys(row);
-    if (keys.some(k => !columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
+    const unknownColumns = keys.filter(k => !columns.includes(k));
+    if (unknownColumns.length) throw new Error("Row memiliki kolom yang tidak dikenal: " + unknownColumns.join(", ") + ". Kolom tabel: " + columns.join(", ") + ".");
     if (mode === "upsert" && conflictCols.some(k => row[k] === undefined || row[k] === null)) {
       throw new Error("Nilai kunci konflik upsert wajib disertakan.");
     }
@@ -1000,7 +1001,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
       }
     }
   }
-  if (table !== "customer_problem_reason_references") await recordChanges(ctx, table, changedKeys);
+  if (table !== PROBLEM_REASON_REFERENCE_TABLE) await recordChanges(ctx, table, changedKeys);
   return out;
 }
 async function updateWhere(ctx, table, values, filters) {
@@ -1020,7 +1021,7 @@ async function updateWhere(ctx, table, values, filters) {
   const sql = "UPDATE " + quote(table) + " SET " + keys.map(k => quote(k) + "=?").join(",") +
     " WHERE " + filter.where + " RETURNING *";
   const result = await ctx.db.execute({sql:sql,args:[...valuesArgs,...filter.args]});
-  if (table !== "customer_problem_reason_references") await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[TABLES[table][0]],operation:"U"})));
+  if (table !== PROBLEM_REASON_REFERENCE_TABLE) await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[TABLES[table][0]],operation:"U"})));
   return result.rows;
 }
 async function updateOne(ctx, table, key, values) {
@@ -1040,7 +1041,7 @@ async function deleteWhere(ctx, table, filters) {
     sql:"DELETE FROM " + quote(table) + " WHERE " + filter.where + " RETURNING " + quote(pk),
     args:filter.args
   });
-  if (table !== "customer_problem_reason_references") await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[pk],operation:"D"})));
+  if (table !== PROBLEM_REASON_REFERENCE_TABLE) await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[pk],operation:"D"})));
   return Number(result.rows.length || 0);
 }
 async function purgeCustomerData(ctx) {
