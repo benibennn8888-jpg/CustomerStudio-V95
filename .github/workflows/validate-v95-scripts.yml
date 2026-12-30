@@ -25,6 +25,8 @@ on:
       - "worker/sql/**"
       - "tests/**"
       - "v95-problem-proposal-whatsapp-*.js"
+      - "v95-problem-proposal-tool-standalone-v4.js"
+      - "v95-problem-proposal-history-rules.js"
       - ".github/workflows/validate-v95-scripts.yml"
 
 jobs:
@@ -136,6 +138,7 @@ jobs:
       - name: Check Survey Problem Proposal rekap syntax
         run: |
           node --check v95-integration-mymaps-lazy-open-filters-fix-20261205.js
+          node --check v95-problem-proposal-tool-standalone-v4.js
           node --check v95-integration-survey-utility-button-fix-20261218.js
           node --check v95-problem-proposal-search-listener-v3.js
           node --check v95-problem-proposal-history-rules.js
