@@ -20,7 +20,7 @@ function activeSales(){
 }
 function saleByName(name){
  const wanted=norm(name);if(!wanted)return null;
- const candidates=sales.filter(row=>{const full=norm(row.nama_da);return full===wanted||full.startsWith(wanted+' ')||wanted.startsWith(full+' ');});
+ const candidates=sales.filter(row=>{const full=norm(row.nama_da);return full===wanted||full.startsWith(wanted+' ')||wanted.startsWith(full+' ')||full.includes(wanted)||wanted.includes(full);});
  return candidates.length===1?candidates[0]:null;
 }
 function saleByInput(value,depot){
@@ -35,6 +35,11 @@ function resolveInitialDa(group,item){
  const byName=saleByName(item.daName);
  if(byName)group.daRows.push({raw:String(byName.da_code),sale:byName});
  else group.daRows.push({raw:item.daName||'',sale:null});
+}
+function refreshNoPotentialCategory(group){
+ if(!group||!group.isNoPotential)return;
+ const keys=new Set(group.daRows.map(row=>String(row.sale&&row.sale.da_code||RULES.normalizeDaCode(row.raw,group.depot)||row.raw||'').trim().toUpperCase()).filter(Boolean));
+ group.category=keys.size>1?'Tidak Potensi':'Tidak Potensi Satu Divisi';
 }
 function mergeParsedItems(items){
  const map=new Map();
@@ -52,7 +57,7 @@ function mergeParsedItems(items){
   }
  }
  const result=Array.from(map.values());
- result.forEach(group=>{group.reasonConflict=group.rawReasons.length>1;const classified=RULES.classifyReason(group.rawReasons[0]||'',group.daRows.filter(x=>x.sale).length||1);group.category=classified.category;group.otherReason=classified.otherReason;group.isNoPotential=classified.isNoPotential;});
+ result.forEach(group=>{group.reasonConflict=group.rawReasons.length>1;if(group.reasonConflict){group.category='';group.otherReason='';group.isNoPotential=false;return;}const daCount=new Set(group.daRows.map(row=>String(row.sale&&row.sale.da_code||RULES.normalizeDaCode(row.raw,group.depot)||row.raw||'').trim().toUpperCase()).filter(Boolean)).size||1;const classified=RULES.classifyReason(group.rawReasons[0]||'',daCount);group.category=classified.category;group.otherReason=classified.otherReason;group.isNoPotential=classified.isNoPotential;refreshNoPotentialCategory(group);});
  return result;
 }
 function queryCustomerMaster(){
@@ -110,7 +115,7 @@ function analyze(){
 function updateGroupFromControl(target){
  const index=Number(target.dataset.waReason!==undefined?target.dataset.waReason:target.dataset.waOther);
  const group=groups[index];if(!group)return;
- if(target.dataset.waReason!==undefined)group.category=target.value;
+ if(target.dataset.waReason!==undefined){group.category=target.value;group.isNoPotential=group.category==='Tidak Potensi'||group.category==='Tidak Potensi Satu Divisi';refreshNoPotentialCategory(group);}
  if(target.dataset.waOther!==undefined)group.otherReason=target.value;
 }
 function addSaleToGroup(index,input){
@@ -120,12 +125,12 @@ function addSaleToGroup(index,input){
  const code=String(sale.da_code).toUpperCase();
  if(group.daRows.some(row=>row.sale&&String(row.sale.da_code).toUpperCase()===code)){status('DA '+code+' sudah tercantum untuk customer '+group.code+'.',true);return false;}
  group.daRows=group.daRows.filter(row=>row.sale||row.raw);
- group.daRows.push({raw:code,sale});return true;
+ group.daRows.push({raw:code,sale});refreshNoPotentialCategory(group);return true;
 }
 async function readHistories(){
  const codes=groups.map(group=>group.code),map=new Map(codes.map(code=>[code,[]]));
- for(let start=0;start<codes.length;start+=35){
-  const batch=codes.slice(start,start+35);
+ for(let start=0;start<codes.length;start+=10){
+  const batch=codes.slice(start,start+10);
   const response=await v95Client.from('customer_problem_proposals').select('id,customer_code,customer_label,proposed_da_code,proposed_da_name,problem_reason,other_reason,created_at,photo_drive_file_id,photo_file_name,drive_folder_id').in('customer_code',batch).order('created_at',{ascending:false}).limit(batch.length*100);
   if(response.error)throw new Error(response.error.message||'Gagal membaca riwayat usulan cloud.');
   (response.data||[]).forEach(row=>{const key=String(row.customer_code||'');if(map.has(key))map.get(key).push(row);});
@@ -149,7 +154,7 @@ async function saveAll(){
  const hasNewPhotos=groups.some(group=>group.file);
  let token='',folderId='',successCount=0,duplicateCount=0,errorCount=0,historyMap=new Map();const uploadedUsed=new Set();uploadedFiles=[];
  const now=new Date().toISOString();
- const tokenPromise=hasNewPhotos?(v95GoogleTokenIsValid()?Promise.resolve(v95GoogleAccessToken):v95RequestGoogleTokenFromGesture()):Promise.resolve('');
+ let tokenPromise=null;
  try{
   status('Memeriksa riwayat customer dan pasangan DA…');historyMap=await readHistories();
   const entries=[];
@@ -164,7 +169,7 @@ async function saveAll(){
    const oldPhoto=prior.find(row=>row.photo_drive_file_id)||null;
    let photoId=oldPhoto?oldPhoto.photo_drive_file_id:null,photoName=oldPhoto?oldPhoto.photo_file_name:null,rowFolder=oldPhoto?oldPhoto.drive_folder_id:null;
    if(group.file){
-    if(!token)token=await tokenPromise;
+    if(!token){if(!tokenPromise)tokenPromise=v95GoogleTokenIsValid()?Promise.resolve(v95GoogleAccessToken):v95RequestGoogleTokenFromGesture();token=await tokenPromise;}
     if(!folderId)folderId=await ensureFolder(token);
     status('Mengompres dan mengunggah foto customer '+group.code+'…');
     const blob=await v95CompressImage(group.file);photoName=group.code+'.jpg';
@@ -270,9 +275,9 @@ function bind(){
  const host=$('v95ProblemWhatsAppPreview');
  host.addEventListener('click',event=>{
   const remove=event.target.closest('[data-wa-remove-da]');
-  if(remove){const group=groups[Number(remove.dataset.waRemoveDa)];if(group){group.daRows.splice(Number(remove.dataset.waDaIndex),1);render();}return;}
+  if(remove){const group=groups[Number(remove.dataset.waRemoveDa)];if(group){group.daRows.splice(Number(remove.dataset.waDaIndex),1);refreshNoPotentialCategory(group);render();}return;}
   const fix=event.target.closest('[data-wa-fix-da]');
-  if(fix){const index=Number(fix.dataset.waFixDa),rowIndex=Number(fix.dataset.waDaIndex),group=groups[index],input=host.querySelector('[data-wa-fix-input="'+index+'"][data-wa-da-index="'+rowIndex+'"]'),sale=group&&saleByInput(input&&input.value,group.depot);if(!sale){status('Kode/nama belum cocok dengan satu DA aktif pada Master Sales.',true);return;}group.daRows[rowIndex]={raw:String(sale.da_code),sale};render();return;}
+  if(fix){const index=Number(fix.dataset.waFixDa),rowIndex=Number(fix.dataset.waDaIndex),group=groups[index],input=host.querySelector('[data-wa-fix-input="'+index+'"][data-wa-da-index="'+rowIndex+'"]'),sale=group&&saleByInput(input&&input.value,group.depot);if(!sale){status('Kode/nama belum cocok dengan satu DA aktif pada Master Sales.',true);return;}group.daRows[rowIndex]={raw:String(sale.da_code),sale};refreshNoPotentialCategory(group);render();return;}
   const add=event.target.closest('[data-wa-add-da]');
   if(add){const index=Number(add.dataset.waAddDa),input=host.querySelector('[data-wa-add-input="'+index+'"]');if(addSaleToGroup(index,input&&input.value)){if(input)input.value='';render();}return;}
  });
