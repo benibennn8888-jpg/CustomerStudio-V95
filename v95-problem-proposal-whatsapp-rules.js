@@ -119,6 +119,29 @@ function getNewDaRows(daRows,historyRows){
   seen.add(code);return true;
  });
 }
+function isNoPotentialCategory(value){
+ const reason=String(value||'').trim().toLowerCase();
+ return reason==='tidak potensi'||reason==='tidak potensi satu divisi';
+}
+function resolveCustomerCategory(history,incomingCategory,additionalDaCodes){
+ const records=Array.isArray(history)?history.slice():[];
+ records.sort((a,b)=>{
+  const at=a&&a.created_at?Date.parse(a.created_at):NaN;
+  const bt=b&&b.created_at?Date.parse(b.created_at):NaN;
+  if(Number.isFinite(at)&&Number.isFinite(bt))return at-bt;
+  if(Number.isFinite(at))return -1;
+  if(Number.isFinite(bt))return 1;
+  return 0;
+ });
+ const first=records.find(record=>String(record&&record.problem_reason||'').trim());
+ const existingCategory=first?String(first.problem_reason).trim():'';
+ const codes=new Set();
+ records.forEach(record=>{const code=normalizeDaCode(record&&record.proposed_da_code,'');if(code)codes.add(code);});
+ (Array.isArray(additionalDaCodes)?additionalDaCodes:[additionalDaCodes]).forEach(value=>{const code=normalizeDaCode(value,'');if(code)codes.add(code);});
+ let category=existingCategory||String(incomingCategory||'').trim();
+ if(isNoPotentialCategory(category))category=codes.size>1?'Tidak Potensi':'Tidak Potensi Satu Divisi';
+ return {category,existingCategory,locked:!!existingCategory,daCount:codes.size,source:existingCategory?'history':'incoming'};
+}
 function classifyReason(rawReason,daCount){const source=stripLeadingNoise(rawReason);const lower=source.toLowerCase();if(!source)return {category:'',otherReason:'',isNoPotential:false};const noPotential=/tidak\s*potensi|kemampuan.{0,40}\bdown\b|tidak\s*mampu.{0,35}dropsize|dropsize/i.test(source);if(noPotential){let other=source;if(/^tidak\s*potensi(?:\s*satu\s*divisi)?[.! ]*$/i.test(source)||/^toko\s+tidak\s*potensi[.! ]*$/i.test(source))other='Tidak mampu minimal dropsize';else if(/tidak\s*mampu.{0,35}dropsize/i.test(source))other=source.replace(/^toko\s+/i,'');const category=Number(daCount)>1?'Tidak Potensi':'Tidak Potensi Satu Divisi';return {category,otherReason:cleanOther(other),isNoPotential:true};}
 if(/\bbangkrut\b/i.test(lower)){let other=source.replace(/^toko\s+/i,'').replace(/\btutup\s+bangkrut\b/i,'').replace(/\bbangkrut\b/i,'');return {category:'Bangkrut',otherReason:cleanOther(other),isNoPotential:false};}
 if(/\b(?:tutup\s+permanen|toko\s+tutup|tutup\s+sejak|tutup\s+lama)\b/i.test(lower)){let other=source.replace(/^toko\s+/i,'').replace(/\bpermanen\b/i,'');other=cleanOther(other);if(/^tutup$/i.test(other))other='';return {category:'Tutup Permanen',otherReason:other,isNoPotential:false};}
@@ -130,5 +153,5 @@ if(/\bfiktif\b/i.test(lower))return {category:'Fiktif',otherReason:cleanOther(so
 if(/\bblacklist\b/i.test(lower))return {category:'Blacklist',otherReason:cleanOther(source.replace(/\bblacklist\b/i,'')),isNoPotential:false};
 if(/\bltt\b/i.test(lower))return {category:'LTT',otherReason:cleanOther(source.replace(/\bltt\b/i,'')),isNoPotential:false};
 return {category:'',otherReason:source,isNoPotential:false};}
-return Object.freeze({detectDepot,normalizeDaCode,normalizeText,extractDaContext,cleanCustomerLabel,parse,classifyReason,annotateDaRows,getNewDaRows,formatWibDate});
+return Object.freeze({detectDepot,normalizeDaCode,normalizeText,extractDaContext,cleanCustomerLabel,parse,classifyReason,annotateDaRows,getNewDaRows,formatWibDate,isNoPotentialCategory,resolveCustomerCategory});
 });
