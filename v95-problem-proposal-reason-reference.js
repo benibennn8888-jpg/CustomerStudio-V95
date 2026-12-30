@@ -1,4 +1,4 @@
-/* CustomerStudio V95 — shared online references learned from manual WhatsApp categories. */
+/* CustomerStudio V95 — shared WhatsApp reason references stored in TiDB via Cloudflare Worker. */
 (function(root,factory){
  const api=factory();
  if(typeof module!=='undefined'&&module.exports)module.exports=api;
@@ -7,35 +7,42 @@
  'use strict';
  const TABLE='customer_problem_reason_references';
  const BATCH_SIZE=80;
+ const MAX_PATTERN_LENGTH=512;
  function normalizePattern(value){
-  return String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\s+/g,' ').trim();
+  return String(value??'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\\s+/g,' ').trim();
  }
- function requireCloud(){
+ function cloudContext(){
   const root=typeof window!=='undefined'?window:globalThis;
-  if(!root.v95Client||!root.v95Session||!root.v95CloudReady){
-   throw new Error('Login dan koneksi Supabase Cloud diperlukan untuk membaca atau menyimpan referensi keterangan.');
+  const context=typeof root.v95GetAccessContext==='function'?root.v95GetAccessContext():null;
+  const ownerId=String(context&&context.owner_id||'').trim();
+  if(!context||!context.client||!context.session||!context.session.user||!context.session.user.id||!ownerId){
+   throw new Error('Login CustomerStudio belum siap. Referensi keterangan disimpan ke TiDB melalui Cloudflare Worker setelah sesi dan hak akses aktif.');
   }
-  return {client:root.v95Client,userId:String(root.v95Session?.user?.id||'').trim()};
+  if(String(root.CDS_V95_TURSO_STATUS||'')!=='online'){
+   throw new Error('Koneksi TiDB melalui Cloudflare Worker belum online. Periksa status database sebelum membaca atau menyimpan referensi.');
+  }
+  return {client:context.client,ownerId,userId:String(context.session.user.id)};
  }
- function tableError(error,operation){
-  const detail=String(error&&error.message||error||'Kesalahan database');
-  if(/42P01|PGRST205|does not exist|could not find the table/i.test(detail)){
-   return new Error('Tabel referensi online belum tersedia. Jalankan sql/create_customer_problem_reason_references.sql sekali di Supabase SQL Editor. Detail: '+detail);
+ function workerError(error,operation){
+  const detail=String(error&&error.message||error||'Kesalahan API');
+  if(/404|tabel tidak tersedia|not found|does not exist/i.test(detail)){
+   return new Error('Tabel customer_problem_reason_references belum tersedia di TiDB. Jalankan sql/tidb_create_customer_problem_reason_references.sql pada database TiDB. Detail: '+detail);
   }
-  return new Error('Gagal '+operation+' referensi keterangan online: '+detail);
+  return new Error('Gagal '+operation+' referensi keterangan di TiDB: '+detail);
  }
  async function readForTexts(texts){
-  const keys=Array.from(new Set((Array.isArray(texts)?texts:[texts]).map(normalizePattern).filter(key=>key.length>=3)));
+  const keys=Array.from(new Set((Array.isArray(texts)?texts:[texts]).map(normalizePattern).filter(key=>key.length>=3&&key.length<=MAX_PATTERN_LENGTH)));
   const result=new Map();
   if(!keys.length)return result;
-  const {client}=requireCloud();
+  const {client}=cloudContext();
   for(let start=0;start<keys.length;start+=BATCH_SIZE){
    const batch=keys.slice(start,start+BATCH_SIZE);
    const response=await client.from(TABLE)
     .select('normalized_pattern,raw_pattern,problem_reason,other_reason,updated_at')
     .in('normalized_pattern',batch)
-    .eq('is_active',true);
-   if(response.error)throw tableError(response.error,'membaca');
+    .eq('is_active',true)
+    .limit(BATCH_SIZE);
+   if(response.error)throw workerError(response.error,'membaca');
    (response.data||[]).forEach(row=>{
     const key=String(row.normalized_pattern||'');
     if(key&&row.problem_reason)result.set(key,row);
@@ -44,19 +51,24 @@
   return result;
  }
  async function saveMany(entries){
+  const {client,ownerId,userId}=cloudContext();
   const candidates=new Map();
   (Array.isArray(entries)?entries:[]).forEach(entry=>{
    const rawText=String(entry&&entry.rawText||'').trim();
    const normalized=normalizePattern(rawText);
    const problemReason=String(entry&&entry.problemReason||'').trim();
    if(!normalized||!problemReason)return;
+   if(normalized.length>MAX_PATTERN_LENGTH)throw new Error('Keterangan WhatsApp terlalu panjang untuk dijadikan referensi online (maksimal 512 karakter setelah normalisasi).');
    const candidate={
+    id:ownerId+':'+normalized,
+    owner_id:ownerId,
     normalized_pattern:normalized,
-    raw_pattern:rawText,
+    raw_pattern:rawText.slice(0,1000),
     problem_reason:problemReason,
-    other_reason:String(entry&&entry.otherReason||'').trim()||null,
-    source:String(entry&&entry.source||'whatsapp-paste').trim()||'whatsapp-paste',
-    is_active:true
+    other_reason:String(entry&&entry.otherReason||'').trim().slice(0,1000)||null,
+    source:String(entry&&entry.source||'whatsapp-paste').trim().slice(0,64)||'whatsapp-paste',
+    is_active:true,
+    updated_by:userId
    };
    const existing=candidates.get(normalized);
    if(existing&&existing.problem_reason!==candidate.problem_reason){
@@ -65,16 +77,15 @@
    candidates.set(normalized,candidate);
   });
   if(!candidates.size)return {saved:0,rows:[]};
-  const {client,userId}=requireCloud();
-  const now=new Date().toISOString();
-  const payload=Array.from(candidates.values()).map(row=>Object.assign({},row,{
-   updated_by:userId||null,
-   updated_at:now
-  }));
-  const response=await client.from(TABLE).upsert(payload,{onConflict:'normalized_pattern'})
-   .select('normalized_pattern,raw_pattern,problem_reason,other_reason,updated_at');
-  if(response.error)throw tableError(response.error,'menyimpan');
-  return {saved:payload.length,rows:response.data||[]};
+  const payload=Array.from(candidates.values());
+  for(let start=0;start<payload.length;start+=MAX_ROWS){
+   const batch=payload.slice(start,start+MAX_ROWS);
+   const response=await client.from(TABLE).upsert(batch,{onConflict:'id'})
+    .select('normalized_pattern,raw_pattern,problem_reason,other_reason,updated_at');
+   if(response.error)throw workerError(response.error,'menyimpan');
+  }
+  return {saved:payload.length};
  }
+ const MAX_ROWS=80;
  return Object.freeze({TABLE,normalizePattern,readForTexts,saveMany});
 });
