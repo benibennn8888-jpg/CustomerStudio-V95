@@ -92,17 +92,18 @@ function renderDaRows(group,index){
   return '<div class="v95-wa-da-row v95-wa-da-unresolved"><div class="v95-wa-da-hint">Kode/nama DA belum cocok dengan Master Sales aktif'+(row.raw?' ('+esc(row.raw)+')':'')+'. Pilih DA yang benar:</div><div class="v95-wa-da-edit"><input list="v95ProblemWhatsAppSalesList" data-wa-fix-input="'+index+'" data-wa-da-index="'+rowIndex+'" placeholder="Cari kode atau nama DA"><button type="button" class="tiny" data-wa-fix-da="'+index+'" data-wa-da-index="'+rowIndex+'">Cocokkan</button></div></div>';
  }).join('');
 }
+function pendingReferenceRetry(group){return !!(group&&group.categoryManuallySelected&&!group.referenceSaved&&!group.referenceMatched&&group.rawReasons.length===1&&group.daRows.some(row=>row.sale&&row.isDuplicate));}
 function render(){
  const host=$('v95ProblemWhatsAppPreview');if(!host)return;
  const total=groups.length,good=groups.filter(group=>group.daRows.length&&group.daRows.every(row=>row.sale)&&!!group.category&&!group.categoryNeedsChoice).length;
- const duplicateTotal=groups.reduce((sum,group)=>sum+group.daRows.filter(row=>row.isDuplicate).length,0),newTotal=groups.reduce((sum,group)=>sum+group.daRows.filter(row=>row.sale&&!row.isDuplicate).length,0);
+ const duplicateTotal=groups.reduce((sum,group)=>sum+group.daRows.filter(row=>row.isDuplicate).length,0),newTotal=groups.reduce((sum,group)=>sum+group.daRows.filter(row=>row.sale&&!row.isDuplicate).length,0),referenceRetryTotal=groups.filter(pendingReferenceRetry).length;
  host.style.display='block';
  host.innerHTML='<div class="notice" style="margin-bottom:9px"><b>Hasil pembacaan:</b> '+total+' customer · '+good+' customer cocok dengan Master Customer dan Master Sales · '+duplicateTotal+' DA sudah pernah diusulkan · '+newTotal+' DA baru · '+parsedErrors.length+' pesan perlu diperiksa.</div>'+
   (parsedErrors.length?'<details class="v95-wa-errors" open><summary>'+parsedErrors.length+' pesan tidak terbaca</summary><ul>'+parsedErrors.map(e=>'<li>'+(e.line?'Baris '+e.line+': ':'')+esc(e.message)+'</li>').join('')+'</ul></details>':'')+
   salesDatalist()+
   groups.map((group,index)=>{
    const raw=group.rawReasons.join(' / '),unresolved=group.daRows.some(row=>!row.sale);
-   const referenceHint=group.referenceMatched?'Keterangan dipilih otomatis dari referensi online.':'Bila memilih keterangan manual, pilihan akan disimpan sebagai referensi online setelah usulan berhasil disimpan.';
+   const referenceHint=group.referenceSaved?'Referensi keterangan berhasil disimpan di TiDB dan dapat digunakan pada input berikutnya.':pendingReferenceRetry(group)?'Usulan DA sudah ada. Klik Simpan Referensi untuk menyimpan pilihan tanpa membuat usulan duplikat.':group.referenceMatched?'Keterangan dipilih otomatis dari referensi online.':'Bila memilih keterangan manual, pilihan akan disimpan sebagai referensi online setelah usulan berhasil disimpan.';
    const customerState=group.customer?'Master Customer cocok':'Tidak ada di cache lokal; akan diverifikasi ke riwayat cloud sebelum disimpan';
    return '<article class="v95-wa-customer-card" data-wa-group="'+index+'">'+
     '<div class="v95-wa-customer-head"><div><b>'+esc(group.code)+' — '+esc(group.label)+'</b><small>'+esc(customerState)+(group.depot?' · Depo '+esc(group.depot):'')+'</small></div><span class="v95-wa-count">'+group.daRows.filter(row=>row.sale).length+' DA</span></div>'+
@@ -117,7 +118,7 @@ function render(){
     (unresolved?'<div class="v95-wa-warning">Masih ada DA yang belum cocok. Selesaikan pencocokan sebelum menyimpan.</div>':'')+
     '</article>';
   }).join('')+
-  '<div class="v95-wa-savebar"><button type="button" id="v95ProblemWhatsAppSave" class="primary" '+(historyLoaded&&good===total&&total&&newTotal?'':'disabled')+'>Simpan Usulan Baru ('+newTotal+' DA)</button><small>DA yang sudah pernah diusulkan tidak disimpan ulang. Foto satu customer tetap digunakan bersama oleh semua baris DA.</small></div>';
+  '<div class="v95-wa-savebar"><button type="button" id="v95ProblemWhatsAppSave" class="primary" '+(historyLoaded&&good===total&&total&&(newTotal||referenceRetryTotal)?'':'disabled')+'>Simpan Usulan Baru ('+newTotal+' DA)'+(referenceRetryTotal?' · Simpan Referensi ('+referenceRetryTotal+')':'')+'</button><small>DA yang sudah pernah diusulkan tidak disimpan ulang. Referensi keterangan yang gagal disimpan dapat dicoba ulang tanpa membuat usulan duplikat.</small></div>';
  $('v95ProblemWhatsAppSave')?.addEventListener('click',saveAll);
 }
 async function analyze(){
@@ -176,7 +177,7 @@ function applyHistoryToGroups(){
 function updateGroupFromControl(target){
  const index=Number(target.dataset.waReason!==undefined?target.dataset.waReason:(target.dataset.waOther!==undefined?target.dataset.waOther:target.dataset.waCategoryChoice));
  const group=groups[index];if(!group)return;
- if(target.dataset.waReason!==undefined){group.incomingCategory=target.value;group.categoryChoice='';group.categoryManuallySelected=!!target.value;group.referenceMatched=false;refreshNoPotentialCategory(group);render();return;}
+ if(target.dataset.waReason!==undefined){group.incomingCategory=target.value;group.categoryChoice='';group.categoryManuallySelected=!!target.value;group.referenceMatched=false;group.referenceSaved=false;refreshNoPotentialCategory(group);render();return;}
  if(target.dataset.waCategoryChoice!==undefined){group.categoryChoice=target.value;refreshNoPotentialCategory(group);render();return;}
  if(target.dataset.waOther!==undefined)group.otherReason=target.value;
 }
@@ -219,7 +220,7 @@ async function saveAll(){
  if(incomplete.length){status('Masih ada customer yang belum cocok dengan Master Sales atau belum memiliki keterangan. Periksa kartu yang ditandai.',true);return;}
  isBusy=true;const saveButton=$('v95ProblemWhatsAppSave');if(saveButton)saveButton.disabled=true;
  const hasNewPhotos=groups.some(group=>group.file);
- let token='',folderId='',successCount=0,duplicateCount=0,errorCount=0,savedReferenceCount=0,referenceSaveError='';const uploadedUsed=new Set(),referenceDrafts=[];uploadedFiles=[];
+ let token='',folderId='',successCount=0,duplicateCount=0,errorCount=0,savedReferenceCount=0,referenceSaveError='';const uploadedUsed=new Set(),referenceDrafts=[],referenceOnlyGroups=new Set();uploadedFiles=[];
  const now=new Date().toISOString();
  let tokenPromise=null;
  try{
@@ -231,10 +232,22 @@ async function saveAll(){
    const group=groups[index],prior=historyMap.get(group.code)||[];
    if(!group.customer&&!prior.length){errorCount++;group.saveState='Customer tidak ditemukan di Master Customer maupun riwayat cloud.';continue;}
    const uniqueRows=[];for(const row of group.daRows){const code=String(row.sale.da_code||'').toUpperCase();if(!uniqueRows.some(x=>String(x.sale.da_code).toUpperCase()===code))uniqueRows.push(row);}
-   const priorCodes=new Set(prior.map(row=>String(row.proposed_da_code||'').trim().toUpperCase()).filter(Boolean));
    const fresh=RULES.getNewDaRows(uniqueRows,prior);
    duplicateCount+=uniqueRows.length-fresh.length;
-   if(!fresh.length){group.saveState='Semua pasangan customer–DA sudah pernah diusulkan.';continue;}
+   const categoryDecision=RULES.prepareCustomerCategoryChoice(prior,group.incomingCategory||group.category,uniqueRows.map(row=>row.sale.da_code),group.categoryChoice);
+   if(categoryDecision.requiresChoice)throw new Error('Customer '+group.code+' memiliki keterangan berbeda dari riwayat. Pilih penyelarasan dengan keterangan pertama atau keterangan baru sebelum menyimpan.');
+   const category=categoryDecision.category||group.incomingCategory||group.category;
+   let other=String(group.otherReason||'').trim();if(RULES.isNoPotentialCategory(category)&&!other)other='Tidak mampu minimal dropsize';
+   const learnManualReference=group.categoryManuallySelected&&group.rawReasons.length===1&&String(group.rawReasons[0]||'').trim();
+   if(learnManualReference)referenceDrafts.push({group:group,rawText:group.rawReasons[0],problemReason:category,otherReason:other,source:'whatsapp-paste'});
+   if(!fresh.length){
+    if(learnManualReference){
+     referenceOnlyGroups.add(group);
+     group.computedCategory=category;group.computedOtherReason=other;
+     group.saveState='Semua pasangan customer–DA sudah ada. Keterangan dan referensi dapat disimpan ulang tanpa membuat duplikat.';
+    }else group.saveState='Semua pasangan customer–DA sudah pernah diusulkan.';
+    continue;
+   }
    const oldPhoto=prior.find(row=>row.photo_drive_file_id)||null;
    let photoId=oldPhoto?oldPhoto.photo_drive_file_id:null,photoName=oldPhoto?oldPhoto.photo_file_name:null,rowFolder=oldPhoto?oldPhoto.drive_folder_id:null;
    if(group.file){
@@ -245,16 +258,11 @@ async function saveAll(){
     const uploaded=await v95DriveUpload(token,folderId,photoName,blob);
     photoId=uploaded.id;rowFolder=folderId;uploadedFiles.push({id:uploaded.id,token});
    }
-   const categoryDecision=RULES.prepareCustomerCategoryChoice(prior,group.incomingCategory||group.category,uniqueRows.map(row=>row.sale.da_code),group.categoryChoice);
-   if(categoryDecision.requiresChoice)throw new Error('Customer '+group.code+' memiliki keterangan berbeda dari riwayat. Pilih penyelarasan dengan keterangan pertama atau keterangan baru sebelum menyimpan.');
-   let category=categoryDecision.category||group.incomingCategory||group.category;
-   let other=String(group.otherReason||'').trim();if(RULES.isNoPotentialCategory(category)&&!other)other='Tidak mampu minimal dropsize';
-   if(group.categoryManuallySelected&&group.rawReasons.length===1&&String(group.rawReasons[0]||'').trim())referenceDrafts.push({group:group,rawText:group.rawReasons[0],problemReason:category,otherReason:other,source:'whatsapp-paste'});
    const customerLabel=String(group.customer&&group.customer.customer_label||prior[0]&&prior[0].customer_label||group.label||group.code).trim();
    for(const row of fresh){entries.push({group:group,daRow:row,payload:{owner_id:ownerId(),customer_code:group.code,customer_label:customerLabel,proposed_da_code:String(row.sale.da_code),proposed_da_name:String(row.sale.nama_da||''),problem_reason:category,other_reason:other||null,photo_drive_file_id:photoId||null,photo_file_name:photoName||null,drive_folder_id:rowFolder||null,created_at:now,updated_at:now},photoId:photoId||''});}
-   group.computedCategory=category;group.categoryLocked=false;group.categoryNeedsChoice=false;group.sharedPhoto={photoId:photoId||'',photoName:photoName||'',folderId:rowFolder||''};
+   group.computedCategory=category;group.computedOtherReason=other;group.categoryLocked=false;group.categoryNeedsChoice=false;group.sharedPhoto={photoId:photoId||'',photoName:photoName||'',folderId:rowFolder||''};
   }
-  if(!entries.length){status('Tidak ada usulan baru yang perlu disimpan. '+duplicateCount+' pasangan customer–DA sudah ada; tidak dibuat duplikat. Gagal/perlu pemeriksaan: '+errorCount+'.');render();}
+  if(!entries.length&&!referenceOnlyGroups.size){status('Tidak ada usulan baru yang perlu disimpan. '+duplicateCount+' pasangan customer–DA sudah ada; tidak dibuat duplikat. Gagal/perlu pemeriksaan: '+errorCount+'.');render();}
   else{
    const insertedGroups=new Set();
    for(let start=0;start<entries.length;start+=60){
@@ -267,35 +275,43 @@ async function saveAll(){
      else{errorCount++;entry.group.saveState='Sebagian baris gagal: '+(one.error.message||'database menolak usulan');}
     }
    }
-   for(const group of insertedGroups){
+   const groupsToHarmonize=new Set([...insertedGroups,...referenceOnlyGroups]);
+   const failedReferenceOnlyGroups=new Set();
+   for(const group of groupsToHarmonize){
     const harmonize={problem_reason:group.computedCategory};
+    if(group.computedOtherReason!==undefined)harmonize.other_reason=group.computedOtherReason||null;
     if(group.sharedPhoto&&group.sharedPhoto.photoId){
      harmonize.photo_drive_file_id=group.sharedPhoto.photoId;
      harmonize.photo_file_name=group.sharedPhoto.photoName||null;
      harmonize.drive_folder_id=group.sharedPhoto.folderId||null;
     }
     const update=await v95Client.from('customer_problem_proposals').update(harmonize).eq('customer_code',group.code);
-    if(update.error)group.saveState='Usulan tersimpan, tetapi penyamaan keterangan/foto semua DA gagal: '+update.error.message;
-    if(!group.saveState)group.saveState='Berhasil disimpan.';
+    if(update.error){
+     group.saveState='Usulan sudah ada, tetapi penyelarasan keterangan/foto gagal: '+update.error.message;
+     if(referenceOnlyGroups.has(group))failedReferenceOnlyGroups.add(group);
+    }else if(!group.saveState)group.saveState=insertedGroups.has(group)?'Berhasil disimpan.':'Keterangan lama diselaraskan tanpa membuat duplikat.';
    }
    for(const file of uploadedFiles){if(!uploadedUsed.has(file.id))await deleteDriveFile(file.id,file.token);}
-   const savedReferenceDrafts=referenceDrafts.filter(draft=>insertedGroups.has(draft.group));
-   if(successCount&&savedReferenceDrafts.length){
+   const confirmedGroups=new Set(insertedGroups);
+   referenceOnlyGroups.forEach(group=>{if(!failedReferenceOnlyGroups.has(group))confirmedGroups.add(group);});
+   const savedReferenceDrafts=referenceDrafts.filter(draft=>confirmedGroups.has(draft.group));
+   if(savedReferenceDrafts.length){
     try{
      if(!REASON_REFERENCE)throw new Error('Modul referensi TiDB belum dimuat.');
-     status('Usulan tersimpan. Menyimpan '+savedReferenceDrafts.length+' referensi keterangan ke TiDB melalui Cloudflare Worker…');
+     status('Menyimpan '+savedReferenceDrafts.length+' referensi keterangan ke TiDB melalui Cloudflare Worker…');
      const stored=await REASON_REFERENCE.saveMany(savedReferenceDrafts);
      savedReferenceCount=Number(stored&&stored.saved)||0;
+     if(savedReferenceCount)savedReferenceDrafts.forEach(draft=>{draft.group.referenceSaved=true;draft.group.saveState=(draft.group.saveState||'Usulan sudah tersimpan.')+' Referensi keterangan berhasil disimpan di TiDB.';});
     }catch(referenceError){referenceSaveError=referenceError.message||String(referenceError);}
    }
-   status('Selesai: '+successCount+' baris usulan tersimpan · '+duplicateCount+' pasangan sudah pernah diusulkan · '+errorCount+' gagal/perlu pemeriksaan.'+(savedReferenceCount?' · '+savedReferenceCount+' referensi keterangan tersimpan di TiDB':'')+(referenceSaveError?' · Referensi belum tersimpan: '+referenceSaveError:''));
+   status('Selesai: '+successCount+' baris usulan baru tersimpan · '+duplicateCount+' pasangan sudah pernah diusulkan · '+errorCount+' gagal/perlu pemeriksaan.'+(savedReferenceCount?' · '+savedReferenceCount+' referensi keterangan tersimpan di TiDB':'')+(referenceSaveError?' · Referensi belum tersimpan: '+referenceSaveError:''));
    if(typeof toast==='function'&&successCount)toast(successCount+' baris Usulan Toko Bermasalah berhasil disimpan.');
    renderResultStates();
   }
  }catch(error){
   errorCount++;for(const file of uploadedFiles){if(!uploadedUsed.has(file.id))await deleteDriveFile(file.id,file.token);}
   status('Penyimpanan terhenti: '+(error.message||error)+'. Baris yang sudah tersimpan tidak dihapus; periksa rekap sebelum mencoba ulang.',true);
- }finally{isBusy=false;const currentSaveButton=$('v95ProblemWhatsAppSave');if(currentSaveButton){const ready=historyLoaded&&groups.length&&groups.every(group=>group.daRows.length&&group.daRows.every(row=>row.sale)&&!!group.category)&&groups.some(group=>group.daRows.some(row=>row.sale&&!row.isDuplicate));currentSaveButton.disabled=!ready;}}
+ }finally{isBusy=false;const currentSaveButton=$('v95ProblemWhatsAppSave');if(currentSaveButton){const ready=historyLoaded&&groups.length&&groups.every(group=>group.daRows.length&&group.daRows.every(row=>row.sale)&&!!group.category)&&(groups.some(group=>group.daRows.some(row=>row.sale&&!row.isDuplicate))||groups.some(pendingReferenceRetry));currentSaveButton.disabled=!ready;}}
 }
 function renderResultStates(){
  render();

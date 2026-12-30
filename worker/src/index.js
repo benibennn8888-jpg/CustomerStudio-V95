@@ -6,7 +6,7 @@ const TABLES = {
   customer_lb_entries: ["id", ["lpdPage","surveyLangganan"]],
   customer_photos: ["id", ["customers","inputSurveyPage","surveyLangganan"]],
   customer_problem_proposals: ["id", ["surveyLangganan"]],
-  customer_problem_reason_references: ["id", ["surveyLangganan"]],
+  customer_problem_reason_references_v2: ["id", ["surveyLangganan"]],
   customer_survey_entries: ["id", ["inputSurveyPage","surveyLangganan"]],
   customer_survey_history: ["id", ["inputSurveyPage","surveyLangganan"]],
   customers: ["customer_code", ["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan"]],
@@ -327,6 +327,33 @@ async function getColumns(db, table) {
   const result = await db.execute("PRAGMA table_info(" + quote(table) + ")");
   return result.rows.map(row => String(row.name));
 }
+const PROBLEM_REASON_REFERENCE_TABLE = "customer_problem_reason_references_v2";
+async function ensureProblemReasonReferenceSchema(db) {
+  // Keep this reference dictionary isolated from the earlier experimental
+  // table, whose columns may have been created before tenant-scoped TiDB storage.
+  // A versioned table prevents stale/global schemas from blocking new inserts.
+  await db.execute(`CREATE TABLE IF NOT EXISTS ${quote(PROBLEM_REASON_REFERENCE_TABLE)} (
+    id VARCHAR(600) NOT NULL,
+    owner_id VARCHAR(64) NOT NULL,
+    normalized_pattern VARCHAR(512) NOT NULL,
+    raw_pattern VARCHAR(1000) NOT NULL,
+    problem_reason VARCHAR(64) NOT NULL,
+    other_reason TEXT NULL,
+    source VARCHAR(64) NOT NULL DEFAULT 'whatsapp-paste',
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_by VARCHAR(64) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE (owner_id, normalized_pattern)
+  )`);
+  const columns = await getColumns(db, PROBLEM_REASON_REFERENCE_TABLE);
+  const required = ["id","owner_id","normalized_pattern","raw_pattern","problem_reason","other_reason","source","is_active","updated_by","created_at","updated_at"];
+  const missing = required.filter(column => !columns.includes(column));
+  if (missing.length) {
+    throw new Error("Struktur tabel referensi TiDB belum lengkap. Kolom yang belum tersedia: " + missing.join(", ") + ". Tabel versi baru: " + PROBLEM_REASON_REFERENCE_TABLE + ".");
+  }
+}
 let customerSortSchemaPromise = null;
 async function ensureCustomerSortSchema(db) {
   // Keep the assignment snapshot keyset scan tenant-scoped. The local browser
@@ -427,7 +454,7 @@ async function readRows(ctx, table, body) {
   if (isSyncTable && ctx.profile.role !== "OWNER") {
     const visibleTables = Object.entries(TABLES)
       // Online phrase references are queried directly from TiDB on demand; they are not copied into device sync caches.
-      .filter(([name, definition]) => name !== "customer_problem_reason_references" && definition[1].some(module => ctx.profile.allowed_modules.includes(module)))
+      .filter(([name, definition]) => name !== PROBLEM_REASON_REFERENCE_TABLE && definition[1].some(module => ctx.profile.allowed_modules.includes(module)))
       .map(([name]) => name);
     if (canAccess(ctx.profile,"assignments")) {
       visibleTables.push("customer_sort_order");
@@ -766,7 +793,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
           }
         }
       }
-      if (table !== "customer_problem_reason_references") await recordChanges(ctx,table,changedKeys);
+      if (table !== PROBLEM_REASON_REFERENCE_TABLE) await recordChanges(ctx,table,changedKeys);
       return out;
     }
   }
@@ -799,7 +826,8 @@ async function upsertRows(ctx, table, rows, options = {}) {
       row.id = null;
     }
     const keys = Object.keys(row);
-    if (keys.some(k => !columns.includes(k))) throw new Error("Row memiliki kolom yang tidak dikenal.");
+    const unknownColumns = keys.filter(k => !columns.includes(k));
+    if (unknownColumns.length) throw new Error("Row memiliki kolom yang tidak dikenal: " + unknownColumns.join(", ") + ". Kolom tabel: " + columns.join(", ") + ".");
     if (mode === "upsert" && conflictCols.some(k => row[k] === undefined || row[k] === null)) {
       throw new Error("Nilai kunci konflik upsert wajib disertakan.");
     }
@@ -973,7 +1001,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
       }
     }
   }
-  if (table !== "customer_problem_reason_references") await recordChanges(ctx, table, changedKeys);
+  if (table !== PROBLEM_REASON_REFERENCE_TABLE) await recordChanges(ctx, table, changedKeys);
   return out;
 }
 async function updateWhere(ctx, table, values, filters) {
@@ -993,7 +1021,7 @@ async function updateWhere(ctx, table, values, filters) {
   const sql = "UPDATE " + quote(table) + " SET " + keys.map(k => quote(k) + "=?").join(",") +
     " WHERE " + filter.where + " RETURNING *";
   const result = await ctx.db.execute({sql:sql,args:[...valuesArgs,...filter.args]});
-  if (table !== "customer_problem_reason_references") await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[TABLES[table][0]],operation:"U"})));
+  if (table !== PROBLEM_REASON_REFERENCE_TABLE) await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[TABLES[table][0]],operation:"U"})));
   return result.rows;
 }
 async function updateOne(ctx, table, key, values) {
@@ -1013,7 +1041,7 @@ async function deleteWhere(ctx, table, filters) {
     sql:"DELETE FROM " + quote(table) + " WHERE " + filter.where + " RETURNING " + quote(pk),
     args:filter.args
   });
-  if (table !== "customer_problem_reason_references") await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[pk],operation:"D"})));
+  if (table !== PROBLEM_REASON_REFERENCE_TABLE) await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[pk],operation:"D"})));
   return Number(result.rows.length || 0);
 }
 async function purgeCustomerData(ctx) {
@@ -1346,7 +1374,7 @@ export default {
         const result = await client.query(
           "SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE' ORDER BY table_name"
         );
-        const expected = ["app_settings","area_cover","assignments","customer_sort_state","customer_lb_entries","customer_photos","customer_problem_proposals","customer_problem_reason_references","customer_survey_entries","customer_survey_history","customers","lpd_records","master_kecamatan","move_route_history","pw_area_adjustment_approval","pw_area_history","pw_area_map","pw_exclusions","pw_pw_review","pw_range_settings","pw_records","pw_runs","pw_uploads","sales","sales_name_update_log","traffic_asp","traffic_asp_area","traffic_asp_area_tobe","traffic_asp_tobe","traffic_da_cover","traffic_dbll_sample","traffic_plan_dbll_source","traffic_plan_items","traffic_plans","v95_change_log","v95_sync_changes","v95_user_access"];
+        const expected = ["app_settings","area_cover","assignments","customer_sort_state","customer_lb_entries","customer_photos","customer_problem_proposals","customer_problem_reason_references_v2","customer_survey_entries","customer_survey_history","customers","lpd_records","master_kecamatan","move_route_history","pw_area_adjustment_approval","pw_area_history","pw_area_map","pw_exclusions","pw_pw_review","pw_range_settings","pw_records","pw_runs","pw_uploads","sales","sales_name_update_log","traffic_asp","traffic_asp_area","traffic_asp_area_tobe","traffic_asp_tobe","traffic_da_cover","traffic_dbll_sample","traffic_plan_dbll_source","traffic_plan_items","traffic_plans","v95_change_log","v95_sync_changes","v95_user_access"];
         const found = result.rows.map(row => String(row.table_name));
         const missing = expected.filter(name => !found.includes(name));
         return send({ok:missing.length===0,database:"tidb",expected_tables:expected.length,found_tables:found.length,missing_tables:missing});
@@ -1406,6 +1434,9 @@ export default {
       const parts = path.split("/").filter(Boolean);
       if (parts[1] !== "data" || !parts[2]) return send({error:"Endpoint tidak ditemukan."},404);
       const table = parts[2];
+      if (table === PROBLEM_REASON_REFERENCE_TABLE) {
+        await ensureProblemReasonReferenceSchema(ctx.db);
+      }
       // The client computes the five-key order locally. TiDB stores the
       // complete ordered ID list as one tenant-scoped row, avoiding a global
       // ORDER BY and hundreds of thousands of Assignment updates.

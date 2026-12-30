@@ -5,7 +5,7 @@
  if(root)root.CDS_V95_PROBLEM_REASON_REFERENCE=api;
 })(typeof window!=='undefined'?window:globalThis,function(){
  'use strict';
- const TABLE='customer_problem_reason_references';
+ const TABLE='customer_problem_reason_references_v2';
  const BATCH_SIZE=80;
  const MAX_ROWS=80;
  const MAX_PATTERN_LENGTH=512;
@@ -26,8 +26,8 @@
  }
  function workerError(error,operation){
   const detail=String(error&&error.message||error||'Kesalahan API');
-  if(/404|tabel tidak tersedia|not found|does not exist|daftar kolom tidak valid/i.test(detail)){
-   return new Error('Tabel customer_problem_reason_references belum tersedia di TiDB. Jalankan sql/tidb_create_customer_problem_reason_references.sql pada database TiDB. Detail: '+detail);
+  if(/404|tabel tidak tersedia|not found|does not exist|daftar kolom tidak valid|struktur tabel referensi belum lengkap/i.test(detail)){
+   return new Error('Tabel customer_problem_reason_references_v2 belum tersedia atau belum lengkap di TiDB. Worker akan membuat tabel versi baru secara otomatis saat endpoint referensi dipanggil. Detail: '+detail);
   }
   return new Error('Gagal '+operation+' referensi keterangan di TiDB: '+detail);
  }
@@ -69,7 +69,8 @@
     other_reason:String(entry&&entry.otherReason||'').trim().slice(0,1000)||null,
     source:String(entry&&entry.source||'whatsapp-paste').trim().slice(0,64)||'whatsapp-paste',
     is_active:true,
-    updated_by:userId
+    updated_by:userId,
+    updated_at:new Date().toISOString()
    };
    const existing=candidates.get(normalized);
    if(existing&&existing.problem_reason!==candidate.problem_reason){
