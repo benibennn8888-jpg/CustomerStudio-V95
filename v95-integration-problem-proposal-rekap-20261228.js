@@ -108,7 +108,7 @@
     try{
       editing=record;activeDaCache=null;setSelectOptions($('v95ProblemProposalEditDA'),record.proposed_da_code||'');
       $('v95ProblemProposalEditReason').innerHTML='<option value="">Pilih keterangan…</option>'+problemOptions.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');
-      $('v95ProblemProposalEditReason').value=record.problem_reason||'';$('v95ProblemProposalEditOther').value=record.other_reason||'';
+      $('v95ProblemProposalEditReason').value=effectiveProblemReason(record)||'';$('v95ProblemProposalEditOther').value=record.other_reason||'';
       $('v95ProblemProposalEditCustomer').textContent=`${record.customer_code} — ${record.customer_label||''}`;
       $('v95ProblemProposalEditPhoto').value='';$('v95ProblemProposalEditPhotoName').textContent=`Foto saat ini: ${record.photo_file_name||record.customer_code+'.jpg'}. Pilih file hanya jika ingin mengganti foto.`;
       $('v95ProblemProposalEditStatus').textContent='Perubahan disimpan ke Supabase; foto pengganti akan memperbarui file di Google Drive.';
