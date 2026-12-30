@@ -75,6 +75,44 @@ test('DA sender name without explicit code remains available for Master Sales ma
   assert.equal(parsed.items[0].daName,'Viska');
   assert.deepEqual(parsed.items[0].daTokens,[]);
 });
+test('duplicate entered timestamp is formatted in WIB',()=>{
+  assert.equal(rules.formatWibDate('2026-12-30T14:30:00.000Z'),'30/12/2026 21:30');
+});
+test('already-proposed customer/DA pair is marked with the existing timestamp and skipped',()=>{
+  const proposed=[
+    {sale:{da_code:'221263',nama_da:'ISNA ARIS KAWATI'}},
+    {sale:{da_code:'221211',nama_da:'ANTON SAPUTRO'}}
+  ];
+  const history=[
+    {customer_code:'22181023',proposed_da_code:'221263',created_at:'2026-12-30T14:30:00.000Z'}
+  ];
+  const annotated=rules.annotateDaRows(proposed,history);
+  assert.equal(annotated[0].isDuplicate,true);
+  assert.equal(annotated[0].duplicateAt,'2026-12-30T14:30:00.000Z');
+  assert.equal(annotated[1].isDuplicate,false);
+  assert.deepEqual(rules.getNewDaRows(annotated,history).map(row=>row.sale.da_code),['221211']);
+});
+test('duplicate filtering also prevents duplicate DA rows within the same pasted text',()=>{
+  const proposed=[
+    {sale:{da_code:'221263'}},
+    {sale:{da_code:'221263'}},
+    {sale:{da_code:'221211'}}
+  ];
+  const fresh=rules.getNewDaRows(proposed,[]);
+  assert.deepEqual(fresh.map(row=>row.sale.da_code),['221263','221211']);
+});
+test('WhatsApp paste input checks cloud history before save and shows the entered date for duplicates',()=>{
+  const source=readFileSync(new URL('../v95-problem-proposal-whatsapp-input.js',import.meta.url),'utf8');
+  assert.match(source,/async function analyze\(\)/);
+  assert.match(source,/historyMap=await readHistories\(\)/);
+  assert.match(source,/applyHistoryToGroups\(\)/);
+  assert.match(source,/if\(!historyLoaded\)/);
+  assert.match(source,/historyMap=await readHistories\(\);applyHistoryToGroups\(\);/);
+  assert.match(source,/RULES\.getNewDaRows\(uniqueRows,prior\)/);
+  assert.match(source,/Sudah diinput tanggal/);
+  assert.equal(rules.formatWibDate('2026-12-30T14:30:00.000Z'),'30/12/2026 21:30');
+  assert.match(source,/\.range\(offset,offset\+499\)/);
+});
 test('second method uses Master Sales and a single shared customer photo reference',()=>{
   const source=readFileSync(new URL('../v95-problem-proposal-whatsapp-input.js',import.meta.url),'utf8');
   assert.match(source,/Metode 2 — Paste Usulan WhatsApp/);

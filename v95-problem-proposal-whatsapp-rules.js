@@ -79,6 +79,46 @@ function parse(value){
 }
 function stripLeadingNoise(value){return String(value||'').replace(/^\s*ket(?:erangan)?\.?\s*[:=-]?\s*/i,'').replace(/\b(?:hapus|mohon\s+persetujuan|usulan)\b/gi,' ').replace(/^[\s,;:|.\-]+|[\s,;:|.\-]+$/g,'').replace(/\s+/g,' ').trim();}
 function cleanOther(value){return String(value||'').replace(/^[\s,;:|.\-]+|[\s,;:|.\-]+$/g,'').replace(/\s+/g,' ').trim();}
+function formatWibDate(value){
+ const date=new Date(value);
+ if(!value||Number.isNaN(date.getTime()))return 'waktu tidak tersedia';
+ const datePart=new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'2-digit',year:'numeric'}).format(date);
+ const timePart=new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date);
+ const normalizedTime=timePart.replace(/\./g,':');
+ return datePart+' '+normalizedTime;
+}
+function getProposalDaCode(row){
+ if(!row)return '';
+ if(row.sale&&row.sale.da_code!=null)return String(row.sale.da_code).trim().toUpperCase();
+ if(row.proposed_da_code!=null)return String(row.proposed_da_code).trim().toUpperCase();
+ if(row.da_code!=null)return String(row.da_code).trim().toUpperCase();
+ if(row.raw!=null)return String(row.raw).trim().toUpperCase();
+ return '';
+}
+function annotateDaRows(daRows,historyRows){
+ const latestByCode=new Map();
+ (Array.isArray(historyRows)?historyRows:[]).forEach(row=>{
+  const code=getProposalDaCode(row);
+  if(code){const current=latestByCode.get(code);const currentTime=current&&current.created_at?Date.parse(current.created_at):0;const nextTime=row&&row.created_at?Date.parse(row.created_at):0;if(!current||nextTime>currentTime)latestByCode.set(code,row);}
+ });
+ return (Array.isArray(daRows)?daRows:[]).map(row=>{
+  const existing=latestByCode.get(getProposalDaCode(row))||null;
+  return Object.assign({},row,{
+   existingProposal:existing,
+   duplicateAt:existing&&existing.created_at?existing.created_at:null,
+   isDuplicate:!!existing
+  });
+ });
+}
+function getNewDaRows(daRows,historyRows){
+ const existing=new Set((Array.isArray(historyRows)?historyRows:[]).map(getProposalDaCode).filter(Boolean));
+ const seen=new Set();
+ return (Array.isArray(daRows)?daRows:[]).filter(row=>{
+  const code=getProposalDaCode(row);
+  if(!code||existing.has(code)||seen.has(code))return false;
+  seen.add(code);return true;
+ });
+}
 function classifyReason(rawReason,daCount){const source=stripLeadingNoise(rawReason);const lower=source.toLowerCase();if(!source)return {category:'',otherReason:'',isNoPotential:false};const noPotential=/tidak\s*potensi|kemampuan.{0,40}\bdown\b|tidak\s*mampu.{0,35}dropsize|dropsize/i.test(source);if(noPotential){let other=source;if(/^tidak\s*potensi(?:\s*satu\s*divisi)?[.! ]*$/i.test(source)||/^toko\s+tidak\s*potensi[.! ]*$/i.test(source))other='Tidak mampu minimal dropsize';else if(/tidak\s*mampu.{0,35}dropsize/i.test(source))other=source.replace(/^toko\s+/i,'');const category=Number(daCount)>1?'Tidak Potensi':'Tidak Potensi Satu Divisi';return {category,otherReason:cleanOther(other),isNoPotential:true};}
 if(/\bbangkrut\b/i.test(lower)){let other=source.replace(/^toko\s+/i,'').replace(/\btutup\s+bangkrut\b/i,'').replace(/\bbangkrut\b/i,'');return {category:'Bangkrut',otherReason:cleanOther(other),isNoPotential:false};}
 if(/\b(?:tutup\s+permanen|toko\s+tutup|tutup\s+sejak|tutup\s+lama)\b/i.test(lower)){let other=source.replace(/^toko\s+/i,'').replace(/\bpermanen\b/i,'');other=cleanOther(other);if(/^tutup$/i.test(other))other='';return {category:'Tutup Permanen',otherReason:other,isNoPotential:false};}
@@ -90,5 +130,5 @@ if(/\bfiktif\b/i.test(lower))return {category:'Fiktif',otherReason:cleanOther(so
 if(/\bblacklist\b/i.test(lower))return {category:'Blacklist',otherReason:cleanOther(source.replace(/\bblacklist\b/i,'')),isNoPotential:false};
 if(/\bltt\b/i.test(lower))return {category:'LTT',otherReason:cleanOther(source.replace(/\bltt\b/i,'')),isNoPotential:false};
 return {category:'',otherReason:source,isNoPotential:false};}
-return Object.freeze({detectDepot,normalizeDaCode,normalizeText,extractDaContext,cleanCustomerLabel,parse,classifyReason});
+return Object.freeze({detectDepot,normalizeDaCode,normalizeText,extractDaContext,cleanCustomerLabel,parse,classifyReason,annotateDaRows,getNewDaRows,formatWibDate});
 });
