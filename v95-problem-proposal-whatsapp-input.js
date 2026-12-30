@@ -6,13 +6,14 @@
 if(root.__v95ProblemProposalWhatsAppInputV1)return;
 root.__v95ProblemProposalWhatsAppInputV1=true;
 const RULES=root.CDS_V95_PROBLEM_PROPOSAL_WHATSAPP_RULES;
+const REASON_REFERENCE=root.CDS_V95_PROBLEM_REASON_REFERENCE;
 if(!RULES){console.error('WhatsApp Problem Proposal rules are not loaded.');return;}
 const PANEL_ID='v95ProblemProposalWhatsAppTool';
 const REASONS=['Tutup Permanen','Bangkrut','Alih Usaha','Toko Kecewa','Tidak Mau Update KTP','Tidak Potensi','Tidak Potensi Satu Divisi','Toko Kasus','Fiktif','Blacklist','LTT'];
 const $=id=>document.getElementById(id);
 const esc=value=>typeof v95Esc==='function'?v95Esc(value):String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm=value=>RULES.normalizeText(value);
-let groups=[],sales=[],salesByCode=new Map(),parsedErrors=[],isBusy=false,uploadedFiles=[],historyMap=new Map(),historyLoaded=false,historyError='';
+let groups=[],sales=[],salesByCode=new Map(),parsedErrors=[],isBusy=false,uploadedFiles=[],historyMap=new Map(),historyLoaded=false,historyError='',reasonReferenceMap=new Map(),reasonReferenceError='';
 function status(message,error){const el=$('v95ProblemWhatsAppStatus');if(el){el.textContent=message||'';el.style.color=error?'var(--danger,#b42318)':'var(--muted)';}}
 function activeSales(){
  if(typeof ensureSalesStatusColumn==='function')ensureSalesStatusColumn();
@@ -48,7 +49,7 @@ function mergeParsedItems(items){
  const map=new Map();
  for(const item of items){
   let group=map.get(item.customerCode);
-  if(!group){group={code:item.customerCode,label:item.customerLabel||item.customerCode,customer:null,depot:item.depot||'',daRows:[],rawReasons:[],category:'',incomingCategory:'',categoryChoice:'',categoryFirst:'',categoryNeedsChoice:false,categoryDecision:null,otherReason:'',file:null,fileName:'',sourceLines:[],reasonConflict:false,saveState:'',isNoPotential:false};map.set(item.customerCode,group);}
+  if(!group){group={code:item.customerCode,label:item.customerLabel||item.customerCode,customer:null,depot:item.depot||'',daRows:[],rawReasons:[],category:'',incomingCategory:'',categoryChoice:'',categoryFirst:'',categoryNeedsChoice:false,categoryDecision:null,categoryManuallySelected:false,referenceMatched:false,otherReason:'',file:null,fileName:'',sourceLines:[],reasonConflict:false,saveState:'',isNoPotential:false};map.set(item.customerCode,group);}
   if(item.customerLabel&&!group.label)group.label=item.customerLabel;
   if(item.depot&&!group.depot)group.depot=item.depot;
   if(item.rawReason&&!group.rawReasons.includes(item.rawReason))group.rawReasons.push(item.rawReason);
@@ -101,15 +102,17 @@ function render(){
   salesDatalist()+
   groups.map((group,index)=>{
    const raw=group.rawReasons.join(' / '),unresolved=group.daRows.some(row=>!row.sale);
+   const referenceHint=group.referenceMatched?'Keterangan dipilih otomatis dari referensi online.':'Bila memilih keterangan manual, pilihan akan disimpan sebagai referensi online setelah usulan berhasil disimpan.';
    const customerState=group.customer?'Master Customer cocok':'Tidak ada di cache lokal; akan diverifikasi ke riwayat cloud sebelum disimpan';
    return '<article class="v95-wa-customer-card" data-wa-group="'+index+'">'+
     '<div class="v95-wa-customer-head"><div><b>'+esc(group.code)+' — '+esc(group.label)+'</b><small>'+esc(customerState)+(group.depot?' · Depo '+esc(group.depot):'')+'</small></div><span class="v95-wa-count">'+group.daRows.filter(row=>row.sale).length+' DA</span></div>'+
     (raw?'<div class="v95-wa-source"><b>Teks keterangan WA:</b> '+esc(raw)+'</div>':'<div class="v95-wa-warning">Keterangan tidak terbaca. Isi kategori dan alasan secara manual.</div>')+
+    (group.referenceMatched?'<div class="v95-wa-reference-match">Referensi online cocok — keterangan: <b>'+esc(group.incomingCategory)+'</b></div>':'')+
     (group.reasonConflict?'<div class="v95-wa-warning">Ada beberapa pesan dengan keterangan berbeda untuk customer ini. Periksa kategori dan alasan sebelum menyimpan.</div>':'')+
     (group.categoryConflict?'<div class="v95-wa-category-choice"><b>Keterangan sebelumnya: '+esc(group.categoryFirst)+'.</b><label>Pilih penyelarasan seluruh laporan<select data-wa-category-choice="'+index+'"><option value="">Pilih cara penyelarasan…</option><option value="first" '+(group.categoryChoice==='first'?'selected':'')+'>Gunakan keterangan pertama: '+esc(group.categoryFirst)+'</option><option value="new" '+(group.categoryChoice==='new'?'selected':'')+'>Gunakan keterangan usulan baru: '+esc(group.incomingCategory)+'</option></select></label><small>'+(group.categoryNeedsChoice?'Pilih salah satu sebelum menyimpan.':'Pilihan saat ini: '+esc(group.category)+'. Pilihan akan diterapkan ke semua baris DA customer ini, termasuk riwayat lama.')+'</small></div>':'')+
     '<div class="v95-wa-da-list">'+renderDaRows(group,index)+'</div>'+
     '<div class="v95-wa-da-add"><input list="v95ProblemWhatsAppSalesList" data-wa-add-input="'+index+'" placeholder="Tambah DA dari Master Sales"><button type="button" class="tiny" data-wa-add-da="'+index+'">+ Tambah DA</button></div>'+
-    '<div class="v95-wa-fields"><label>Keterangan<select data-wa-reason="'+index+'">'+reasonOptions(group.incomingCategory||group.category)+'</select></label><label>Alasan lainnya (opsional)<textarea rows="2" maxlength="1000" data-wa-other="'+index+'" placeholder="Alasan tambahan">'+esc(group.otherReason)+'</textarea></label></div>'+
+    '<div class="v95-wa-fields"><label>Keterangan<select data-wa-reason="'+index+'">'+reasonOptions(group.incomingCategory||group.category)+'</select></label><label>Alasan lainnya (opsional)<textarea rows="2" maxlength="1000" data-wa-other="'+index+'" placeholder="Alasan tambahan">'+esc(group.otherReason)+'</textarea></label></div><small class="v95-wa-reference-hint">'+esc(referenceHint)+'</small>'+
     '<div class="v95-wa-photo"><label>Foto toko (opsional, satu foto untuk semua DA)<input type="file" accept="image/*" data-wa-photo="'+index+'"></label><small data-wa-photo-name="'+index+'">'+(group.fileName?'Foto: '+esc(group.fileName):'Tidak ada foto baru dipilih. Jika ada foto sebelumnya, foto terakhir akan digunakan.')+'</small></div>'+
     (unresolved?'<div class="v95-wa-warning">Masih ada DA yang belum cocok. Selesaikan pencocokan sebelum menyimpan.</div>':'')+
     '</article>';
@@ -133,16 +136,35 @@ async function analyze(){
   }
   status('Pembacaan selesai. Memeriksa riwayat customer dan kode DA di database cloud…');
   historyMap=await readHistories();
+  reasonReferenceMap=new Map();reasonReferenceError='';
+  try{
+   if(!REASON_REFERENCE)throw new Error('Modul referensi online belum dimuat.');
+   const referenceTexts=groups.filter(group=>!group.category&&!group.reasonConflict&&group.rawReasons.length===1).map(group=>group.rawReasons[0]);
+   reasonReferenceMap=await REASON_REFERENCE.readForTexts(referenceTexts);
+  }catch(error){reasonReferenceError=error.message||String(error);}
+  applyReasonReferencesToGroups();
   applyHistoryToGroups();
   historyLoaded=true;
   render();
   const duplicates=groups.reduce((sum,group)=>sum+group.daRows.filter(row=>row.isDuplicate).length,0);
   const fresh=groups.reduce((sum,group)=>sum+group.daRows.filter(row=>row.sale&&!row.isDuplicate).length,0);
-  status('Pemeriksaan riwayat selesai. '+duplicates+' DA sudah pernah diusulkan; '+fresh+' DA baru siap disimpan.');
+  status('Pemeriksaan riwayat selesai. '+duplicates+' DA sudah pernah diusulkan; '+fresh+' DA baru siap disimpan.'+(reasonReferenceError?' Referensi online belum dapat dimuat: '+reasonReferenceError:''));
  }catch(error){
   historyLoaded=false;historyError=error.message||String(error);
   render();status('Gagal memeriksa riwayat usulan: '+historyError+'. Penyimpanan diblokir agar tidak membuat duplikat.',true);
  }
+}
+function applyReasonReferencesToGroups(){
+ groups.forEach(group=>{
+  if(group.reasonConflict||group.category||group.incomingCategory||group.rawReasons.length!==1)return;
+  const key=REASON_REFERENCE&&REASON_REFERENCE.normalizePattern(group.rawReasons[0]);
+  const reference=key&&reasonReferenceMap.get(key);
+  const category=String(reference&&reference.problem_reason||'').trim();
+  if(!reference||!REASONS.includes(category))return;
+  group.incomingCategory=category;
+  if(reference.other_reason!=null)group.otherReason=String(reference.other_reason||'').trim();
+  group.referenceMatched=true;
+ });
 }
 function applyHistoryToGroups(){
  groups.forEach(group=>{
@@ -154,7 +176,7 @@ function applyHistoryToGroups(){
 function updateGroupFromControl(target){
  const index=Number(target.dataset.waReason!==undefined?target.dataset.waReason:(target.dataset.waOther!==undefined?target.dataset.waOther:target.dataset.waCategoryChoice));
  const group=groups[index];if(!group)return;
- if(target.dataset.waReason!==undefined){group.incomingCategory=target.value;group.categoryChoice='';refreshNoPotentialCategory(group);render();return;}
+ if(target.dataset.waReason!==undefined){group.incomingCategory=target.value;group.categoryChoice='';group.categoryManuallySelected=!!target.value;group.referenceMatched=false;refreshNoPotentialCategory(group);render();return;}
  if(target.dataset.waCategoryChoice!==undefined){group.categoryChoice=target.value;refreshNoPotentialCategory(group);render();return;}
  if(target.dataset.waOther!==undefined)group.otherReason=target.value;
 }
@@ -197,7 +219,7 @@ async function saveAll(){
  if(incomplete.length){status('Masih ada customer yang belum cocok dengan Master Sales atau belum memiliki keterangan. Periksa kartu yang ditandai.',true);return;}
  isBusy=true;const saveButton=$('v95ProblemWhatsAppSave');if(saveButton)saveButton.disabled=true;
  const hasNewPhotos=groups.some(group=>group.file);
- let token='',folderId='',successCount=0,duplicateCount=0,errorCount=0;const uploadedUsed=new Set();uploadedFiles=[];
+ let token='',folderId='',successCount=0,duplicateCount=0,errorCount=0,savedReferenceCount=0;const uploadedUsed=new Set(),referenceDrafts=[];uploadedFiles=[];
  const now=new Date().toISOString();
  let tokenPromise=null;
  try{
@@ -227,9 +249,16 @@ async function saveAll(){
    if(categoryDecision.requiresChoice)throw new Error('Customer '+group.code+' memiliki keterangan berbeda dari riwayat. Pilih penyelarasan dengan keterangan pertama atau keterangan baru sebelum menyimpan.');
    let category=categoryDecision.category||group.incomingCategory||group.category;
    let other=String(group.otherReason||'').trim();if(RULES.isNoPotentialCategory(category)&&!other)other='Tidak mampu minimal dropsize';
+   if(group.categoryManuallySelected&&group.rawReasons.length===1&&String(group.rawReasons[0]||'').trim())referenceDrafts.push({rawText:group.rawReasons[0],problemReason:category,otherReason:other,source:'whatsapp-paste'});
    const customerLabel=String(group.customer&&group.customer.customer_label||prior[0]&&prior[0].customer_label||group.label||group.code).trim();
    for(const row of fresh){entries.push({group:group,daRow:row,payload:{owner_id:ownerId(),customer_code:group.code,customer_label:customerLabel,proposed_da_code:String(row.sale.da_code),proposed_da_name:String(row.sale.nama_da||''),problem_reason:category,other_reason:other||null,photo_drive_file_id:photoId||null,photo_file_name:photoName||null,drive_folder_id:rowFolder||null,created_at:now,updated_at:now},photoId:photoId||''});}
    group.computedCategory=category;group.categoryLocked=false;group.categoryNeedsChoice=false;group.sharedPhoto={photoId:photoId||'',photoName:photoName||'',folderId:rowFolder||''};
+  }
+  if(entries.length&&referenceDrafts.length){
+   if(!REASON_REFERENCE)throw new Error('Modul referensi online belum dimuat; usulan belum disimpan agar pilihan manual tidak hilang.');
+   status('Menyimpan '+referenceDrafts.length+' referensi keterangan ke Supabase Cloud…');
+   const stored=await REASON_REFERENCE.saveMany(referenceDrafts);
+   savedReferenceCount=Number(stored&&stored.saved)||0;
   }
   if(!entries.length){status('Tidak ada usulan baru yang perlu disimpan. '+duplicateCount+' pasangan customer–DA sudah ada; tidak dibuat duplikat. Gagal/perlu pemeriksaan: '+errorCount+'.');render();}
   else{
@@ -256,7 +285,7 @@ async function saveAll(){
     if(!group.saveState)group.saveState='Berhasil disimpan.';
    }
    for(const file of uploadedFiles){if(!uploadedUsed.has(file.id))await deleteDriveFile(file.id,file.token);}
-   status('Selesai: '+successCount+' baris usulan tersimpan · '+duplicateCount+' pasangan sudah pernah diusulkan · '+errorCount+' gagal/perlu pemeriksaan.');
+   status('Selesai: '+successCount+' baris usulan tersimpan · '+duplicateCount+' pasangan sudah pernah diusulkan · '+errorCount+' gagal/perlu pemeriksaan.'+(savedReferenceCount?' · '+savedReferenceCount+' referensi keterangan tersimpan online':''));
    if(typeof toast==='function'&&successCount)toast(successCount+' baris Usulan Toko Bermasalah berhasil disimpan.');
    renderResultStates();
   }
@@ -307,6 +336,8 @@ function bind(){
   '#'+PANEL_ID+' .v95-wa-category-choice label{display:grid;gap:5px;font-weight:700}',
   '#'+PANEL_ID+' .v95-wa-category-choice select{width:100%}',
   '#'+PANEL_ID+' .v95-wa-category-choice small{color:#6b5a3c}',
+  '#'+PANEL_ID+' .v95-wa-reference-hint{display:block;margin:4px 0 8px;color:var(--muted);font-size:10px;line-height:1.45}',
+  '#'+PANEL_ID+' .v95-wa-reference-match{margin:6px 0;padding:7px 9px;border:1px solid #86c99d;border-radius:7px;background:#f0fdf4;color:#166534;font-size:11px}',
   '#'+PANEL_ID+' .v95-wa-fields{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:10px}',
   '#'+PANEL_ID+' .v95-wa-fields label{display:grid;gap:5px;font-size:11px;font-weight:700}',
   '#'+PANEL_ID+' .v95-wa-fields select,#'+PANEL_ID+' .v95-wa-fields textarea{width:100%;min-width:0}',
@@ -329,7 +360,7 @@ function bind(){
  document.body.appendChild(panel);
  $('v95ProblemWhatsAppClose').addEventListener('click',()=>{panel.classList.remove('v95-tool-popup-open');panel.setAttribute('aria-hidden','true');const launcher=$('v95ProblemWhatsAppLaunch');if(launcher)launcher.setAttribute('aria-expanded','false');const backdrop=$('v95InputSurveyToolsBackdrop');if(backdrop)backdrop.hidden=true;document.body.classList.remove('v95-tools-modal-open');});
  $('v95ProblemWhatsAppAnalyze').addEventListener('click',analyze);
- $('v95ProblemWhatsAppClear').addEventListener('click',()=>{$('v95ProblemWhatsAppText').value='';groups=[];parsedErrors=[];historyMap=new Map();historyLoaded=false;historyError='';$('v95ProblemWhatsAppPreview').innerHTML='';$('v95ProblemWhatsAppPreview').style.display='none';status('Kolom pesan dan hasil pembacaan sudah dibersihkan.');});
+ $('v95ProblemWhatsAppClear').addEventListener('click',()=>{$('v95ProblemWhatsAppText').value='';groups=[];parsedErrors=[];historyMap=new Map();historyLoaded=false;historyError='';reasonReferenceMap=new Map();reasonReferenceError='';$('v95ProblemWhatsAppPreview').innerHTML='';$('v95ProblemWhatsAppPreview').style.display='none';status('Kolom pesan dan hasil pembacaan sudah dibersihkan.');});
  const host=$('v95ProblemWhatsAppPreview');
  host.addEventListener('click',event=>{
   const remove=event.target.closest('[data-wa-remove-da]');
