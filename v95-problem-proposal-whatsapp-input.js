@@ -202,6 +202,8 @@ async function saveAll(){
  let tokenPromise=null;
  try{
   status('Memeriksa ulang riwayat customer dan pasangan DA sebelum menyimpan…');historyMap=await readHistories();applyHistoryToGroups();render();const activeSaveButton=$('v95ProblemWhatsAppSave');if(activeSaveButton)activeSaveButton.disabled=true;
+  const unresolvedChoice=groups.find(group=>RULES.prepareCustomerCategoryChoice(historyMap.get(group.code)||[],group.incomingCategory||group.category,group.daRows.map(row=>row.sale&&row.sale.da_code||row.raw),group.categoryChoice).requiresChoice);
+  if(unresolvedChoice)throw new Error('Customer '+unresolvedChoice.code+' belum memilih apakah semua keterangan mengikuti keterangan pertama atau keterangan usulan baru.');
   const entries=[];
   for(let index=0;index<groups.length;index++){
    const group=groups[index],prior=historyMap.get(group.code)||[];
@@ -221,12 +223,10 @@ async function saveAll(){
     const uploaded=await v95DriveUpload(token,folderId,photoName,blob);
     photoId=uploaded.id;rowFolder=folderId;uploadedFiles.push({id:uploaded.id,token});
    }
-   const noPotential=group.category==='Tidak Potensi'||group.category==='Tidak Potensi Satu Divisi';
-   const allDa=new Set(priorCodes);fresh.forEach(row=>allDa.add(String(row.sale.da_code||'').trim().toUpperCase()));
    const categoryDecision=RULES.prepareCustomerCategoryChoice(prior,group.incomingCategory||group.category,uniqueRows.map(row=>row.sale.da_code),group.categoryChoice);
    if(categoryDecision.requiresChoice)throw new Error('Customer '+group.code+' memiliki keterangan berbeda dari riwayat. Pilih penyelarasan dengan keterangan pertama atau keterangan baru sebelum menyimpan.');
    let category=categoryDecision.category||group.incomingCategory||group.category;
-   let other=String(group.otherReason||'').trim();if(noPotential&&!other)other='Tidak mampu minimal dropsize';
+   let other=String(group.otherReason||'').trim();if(RULES.isNoPotentialCategory(category)&&!other)other='Tidak mampu minimal dropsize';
    const customerLabel=String(group.customer&&group.customer.customer_label||prior[0]&&prior[0].customer_label||group.label||group.code).trim();
    for(const row of fresh){entries.push({group:group,daRow:row,payload:{owner_id:ownerId(),customer_code:group.code,customer_label:customerLabel,proposed_da_code:String(row.sale.da_code),proposed_da_name:String(row.sale.nama_da||''),problem_reason:category,other_reason:other||null,photo_drive_file_id:photoId||null,photo_file_name:photoName||null,drive_folder_id:rowFolder||null,created_at:now,updated_at:now},photoId:photoId||''});}
    group.computedCategory=category;group.categoryLocked=false;group.categoryNeedsChoice=false;group.sharedPhoto={photoId:photoId||'',photoName:photoName||'',folderId:rowFolder||''};
