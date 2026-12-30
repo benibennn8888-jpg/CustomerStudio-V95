@@ -5,7 +5,7 @@
  if(root)root.CDS_V95_PROBLEM_REASON_REFERENCE=api;
 })(typeof window!=='undefined'?window:globalThis,function(){
  'use strict';
- const TABLE='customer_problem_reason_references';
+ const TABLE='customer_problem_reason_references_v2';
  const BATCH_SIZE=80;
  const MAX_ROWS=80;
  const MAX_PATTERN_LENGTH=512;
@@ -69,7 +69,8 @@
     other_reason:String(entry&&entry.otherReason||'').trim().slice(0,1000)||null,
     source:String(entry&&entry.source||'whatsapp-paste').trim().slice(0,64)||'whatsapp-paste',
     is_active:true,
-    updated_by:userId
+    updated_by:userId,
+    updated_at:new Date().toISOString()
    };
    const existing=candidates.get(normalized);
    if(existing&&existing.problem_reason!==candidate.problem_reason){
