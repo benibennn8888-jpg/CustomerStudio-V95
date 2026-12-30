@@ -130,10 +130,14 @@ jobs:
       - name: Check WhatsApp Problem Proposal paste method syntax
         run: |
           node --check v95-problem-proposal-whatsapp-rules.js
+          node --check v95-problem-proposal-reason-reference.js
           node --check v95-problem-proposal-whatsapp-input.js
 
       - name: Test WhatsApp Problem Proposal bulk paste parser
         run: node --test tests/test_problem_proposal_whatsapp_input.test.mjs
+
+      - name: Test shared online WhatsApp reason references
+        run: node --test tests/test_problem_proposal_reason_reference.test.mjs
 
       - name: Check Survey Problem Proposal rekap syntax
         run: |
