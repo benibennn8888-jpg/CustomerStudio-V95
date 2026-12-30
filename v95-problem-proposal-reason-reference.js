@@ -8,7 +8,7 @@
  const TABLE='customer_problem_reason_references';
  const BATCH_SIZE=80;
  function normalizePattern(value){
-  return String(value??'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\\s+/g,' ').trim();
+  return String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\s+/g,' ').trim();
  }
  function requireCloud(){
   const root=typeof window!=='undefined'?window:globalThis;
