@@ -75,6 +75,9 @@ test('DA sender name without explicit code remains available for Master Sales ma
   assert.equal(parsed.items[0].daName,'Viska');
   assert.deepEqual(parsed.items[0].daTokens,[]);
 });
+test('duplicate entered timestamp is formatted in WIB',()=>{
+  assert.equal(rules.formatWibDate('2026-12-30T14:30:00.000Z'),'30/12/2026 21:30');
+});
 test('already-proposed customer/DA pair is marked with the existing timestamp and skipped',()=>{
   const proposed=[
     {sale:{da_code:'221263',nama_da:'ISNA ARIS KAWATI'}},
