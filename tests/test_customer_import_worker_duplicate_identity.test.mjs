@@ -53,7 +53,7 @@ test('customer import worker is versioned in the page, precached, and validated 
   const version = 'v95-customer-import-worker.js?v=20261229-worker-8';
   assert.ok(index.includes(version));
   assert.ok(serviceWorker.includes('./' + version));
-  assert.match(serviceWorker, /customerstudio-v95-shell-v65/);
+  assert.match(serviceWorker, /customerstudio-v95-shell-v66/);
   assert.ok(workflow.includes('node --check v95-customer-import-worker.js'));
   assert.ok(workflow.includes('node --test tests/test_customer_import_worker_duplicate_identity.test.mjs'));
 });
