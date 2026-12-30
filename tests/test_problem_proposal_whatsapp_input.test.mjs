@@ -29,6 +29,29 @@ test('caption messages preserve the parenthetical reason and capture customer co
   assert.equal(parsed.items[0].rawReason,'hapus, toko kecewa tidak mau order lagi');
   assert.equal(parsed.items[1].customerCode,'22469970');
 });
+test('format from screenshot reads a standalone six-digit DA and a reason on a separate line',()=>{
+  const parsed=rules.parse([
+    '22181023 toko bintang',
+    'Hapus toko (bangkrut)',
+    '221263'
+  ].join('\n'));
+  assert.equal(parsed.items.length,1);
+  assert.equal(parsed.items[0].customerCode,'22181023');
+  assert.deepEqual(parsed.items[0].daTokens,['221263']);
+  assert.equal(parsed.items[0].rawReason,'bangkrut');
+  const classified=rules.classifyReason(parsed.items[0].rawReason,parsed.items[0].daTokens.length);
+  assert.equal(classified.category,'Bangkrut');
+});
+test('reason written before the customer row is carried forward to that customer',()=>{
+  const parsed=rules.parse([
+    'Hapus toko (bangkrut)',
+    '221263',
+    '22181023 toko bintang'
+  ].join('\n'));
+  assert.equal(parsed.items.length,1);
+  assert.deepEqual(parsed.items[0].daTokens,['221263']);
+  assert.equal(parsed.items[0].rawReason,'bangkrut');
+});
 test('single-DA and multiple-DA no-potential categories depend on unique DA count',()=>{
   assert.equal(rules.classifyReason('Tidak Potensi',1).category,'Tidak Potensi Satu Divisi');
   assert.equal(rules.classifyReason('Tidak Potensi',2).category,'Tidak Potensi');

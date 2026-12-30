@@ -8,7 +8,75 @@ function normalizeText(value){return String(value??'').normalize('NFD').replace(
 function extractDaContext(line){const match=String(line||'').match(/\bda\b/i);if(!match)return null;const tail=String(line).slice(match.index+match[0].length);const tokens=tail.match(/(?<!\d)(?:22[A-Z]{2}\d{2}|\d{6}|\d{3}|\d{2})(?!\d)/gi)||[];const unique=Array.from(new Set(tokens.map(x=>String(x).toUpperCase())));const name=tail.replace(/(?<!\d)(?:22[A-Z]{2}\d{2}|\d{6}|\d{3}|\d{2})(?!\d)/gi,' ').replace(/\b(?:tobe|tujuan|baru|asal|usulan|og|dan|atau)\b/gi,' ').replace(/[\/&|,;:#=()\-]+/g,' ').replace(/\s+/g,' ').trim();return {tokens:unique,name};}
 function cleanCustomerLabel(line,code){let value=String(line||'').replace(/\([^)]*\)/g,' ');value=value.replace(new RegExp('(?<!\\d)'+String(code)+'(?!\\d)','g'),' ');value=value.replace(/\b(?:hapus|usulan|toko)\b/gi,' ').replace(/[\/|,:;()\-]+/g,' ').replace(/\s+/g,' ').trim();return value;}
 function inlineReason(line){const text=String(line||'');const parentheses=Array.from(text.matchAll(/\(([^)]*)\)/g));if(parentheses.length)return parentheses[parentheses.length-1][1].trim();const marker=/(?:hapus|ket(?:erangan)?\.?|tutup|bangkrut|kecewa|tidak\s*potensi|kemampuan|dropsize|alih\s+usaha|tidak\s+mau\s+update\s+ktp|fiktif|blacklist|ltt|toko\s+kasus)/i.exec(text);return marker?text.slice(marker.index).trim():'';}
-function parse(value){const lines=String(value||'').replace(/\r/g,'').split('\n');const context={depot:'',daTokens:[],daName:''};const items=[],errors=[];let pending=null;lines.forEach((raw,index)=>{const line=String(raw||'').trim();if(!line)return;const depot=detectDepot(line);if(depot)context.depot=depot;const daContext=extractDaContext(line);if(daContext){context.daTokens=daContext.tokens;context.daName=daContext.name;}if(/\b(?:pak\s*)?mohon\s+persetujuan\b/i.test(line))pending=null;const codes=Array.from(new Set(Array.from(line.matchAll(/(?<!\d)(\d{8})(?!\d)/g)).map(match=>match[1])));if(codes.length){codes.forEach(code=>{const item={customerCode:code,customerLabel:cleanCustomerLabel(line,code),depot:context.depot,daTokens:context.daTokens.slice(),daName:context.daName,rawReason:inlineReason(line),sourceLine:index+1,sourceText:line};items.push(item);pending=item;});return;}if(pending&&/^\s*ket(?:erangan)?\.?\s*[:=-]?/i.test(line))pending.rawReason=line.replace(/^\s*ket(?:erangan)?\.?\s*[:=-]?\s*/i,'').trim();if(/\bterima\s*kasih\b/i.test(line))pending=null;});if(!items.length)errors.push({line:0,message:'Tidak menemukan kode customer 8 digit pada teks WhatsApp.'});return {items,errors};}
+function parse(value){
+ const lines=String(value||'').replace(/\r/g,'').split('\n');
+ const context={depot:'',daTokens:[],daName:''};
+ const items=[],errors=[];
+ let pending=null,pendingReason='';
+ lines.forEach((raw,index)=>{
+  const line=String(raw||'').trim();
+  if(!line)return;
+  const depot=detectDepot(line);
+  if(depot)context.depot=depot;
+  const daContext=extractDaContext(line);
+  if(daContext){
+   context.daTokens=daContext.tokens;
+   context.daName=daContext.name;
+  }
+  if(/\b(?:pak\s*)?mohon\s+persetujuan\b/i.test(line)){
+   pending=null;
+   pendingReason='';
+  }
+  const customerCodes=Array.from(new Set(Array.from(line.matchAll(/(?<!\d)(\d{8})(?!\d)/g)).map(match=>match[1])));
+  if(customerCodes.length){
+   customerCodes.forEach(code=>{
+    const item={
+     customerCode:code,
+     customerLabel:cleanCustomerLabel(line,code),
+     depot:context.depot,
+     daTokens:context.daTokens.slice(),
+     daName:context.daName,
+     rawReason:inlineReason(line)||pendingReason,
+     sourceLine:index+1,
+     sourceText:line
+    };
+    items.push(item);
+    pending=item;
+   });
+   pendingReason='';
+   return;
+  }
+  // In common WhatsApp captions, the DA's six-digit sales code is sent
+  // on its own line (without the word "DA"). Attach it to the current
+  // customer and keep it as context for subsequent customer rows.
+  if(/^\d{6}$/.test(line)){
+   const daCode=line.toUpperCase();
+   if(!context.daTokens.some(code=>String(code).toUpperCase()===daCode))context.daTokens.push(daCode);
+   context.daName='';
+   if(pending){
+    if(!Array.isArray(pending.daTokens))pending.daTokens=[];
+    if(!pending.daTokens.some(code=>String(code).toUpperCase()===daCode))pending.daTokens.push(daCode);
+    pending.daName='';
+   }
+   return;
+  }
+  const ket=line.match(/^\s*ket(?:erangan)?\.?\s*[:=-]?\s*(.*)$/i);
+  if(ket){
+   const reason=String(ket[1]||'').trim();
+   if(pending)pending.rawReason=reason;
+   else if(reason)pendingReason=reason;
+   return;
+  }
+  const reason=inlineReason(line);
+  if(reason){
+   if(pending)pending.rawReason=reason;
+   else pendingReason=reason;
+  }
+  if(/\bterima\s*kasih\b/i.test(line))pending=null;
+ });
+ if(!items.length)errors.push({line:0,message:'Tidak menemukan kode customer 8 digit pada teks WhatsApp.'});
+ return {items,errors};
+}
 function stripLeadingNoise(value){return String(value||'').replace(/^\s*ket(?:erangan)?\.?\s*[:=-]?\s*/i,'').replace(/\b(?:hapus|mohon\s+persetujuan|usulan)\b/gi,' ').replace(/^[\s,;:|.\-]+|[\s,;:|.\-]+$/g,'').replace(/\s+/g,' ').trim();}
 function cleanOther(value){return String(value||'').replace(/^[\s,;:|.\-]+|[\s,;:|.\-]+$/g,'').replace(/\s+/g,' ').trim();}
 function classifyReason(rawReason,daCount){const source=stripLeadingNoise(rawReason);const lower=source.toLowerCase();if(!source)return {category:'',otherReason:'',isNoPotential:false};const noPotential=/tidak\s*potensi|kemampuan.{0,40}\bdown\b|tidak\s*mampu.{0,35}dropsize|dropsize/i.test(source);if(noPotential){let other=source;if(/^tidak\s*potensi(?:\s*satu\s*divisi)?[.! ]*$/i.test(source)||/^toko\s+tidak\s*potensi[.! ]*$/i.test(source))other='Tidak mampu minimal dropsize';else if(/tidak\s*mampu.{0,35}dropsize/i.test(source))other=source.replace(/^toko\s+/i,'');const category=Number(daCount)>1?'Tidak Potensi':'Tidak Potensi Satu Divisi';return {category,otherReason:cleanOther(other),isNoPotential:true};}
