@@ -27,39 +27,38 @@ test('previous proposals are displayed by unique DA code',()=>{
   assert.deepEqual(rules.previousDaCodes(history),['221230','221218']);
 });
 
-test('first customer proposal category is the canonical category for later DA reports',()=>{
-  const history=[
-    {proposed_da_code:'221263',problem_reason:'Bangkrut',created_at:'2026-12-30T14:32:00.000Z'},
-    {proposed_da_code:'221219',problem_reason:'Tidak Potensi',created_at:'2026-12-30T15:00:00.000Z'}
-  ];
-  const decision=rules.resolveCustomerCategory(history,'Toko Kecewa',['221211']);
-  assert.equal(decision.category,'Bangkrut');
-  assert.equal(decision.existingCategory,'Bangkrut');
-  assert.equal(decision.locked,true);
-  assert.equal(decision.daCount,3);
+test('a category conflict requires an explicit choice between the first report and the new report',()=>{
+  const history=[{proposed_da_code:'221263',problem_reason:'Bangkrut',created_at:'2026-12-30T14:32:00.000Z'}];
+  const pending=rules.prepareCustomerCategoryChoice(history,'Toko Kecewa',['221211']);
+  assert.equal(pending.conflict,true);
+  assert.equal(pending.requiresChoice,true);
+  assert.equal(pending.firstCategory,'Bangkrut');
+  assert.equal(pending.category,'');
+  const first=rules.prepareCustomerCategoryChoice(history,'Toko Kecewa',['221211'],'first');
+  const newest=rules.prepareCustomerCategoryChoice(history,'Toko Kecewa',['221211'],'new');
+  assert.equal(first.category,'Bangkrut');
+  assert.equal(newest.category,'Toko Kecewa');
 });
-test('a second unique DA upgrades all no-potential reports to Tidak Potensi',()=>{
-  const history=[
-    {proposed_da_code:'221211',problem_reason:'Tidak Potensi Satu Divisi',created_at:'2026-12-30T14:00:00.000Z'}
-  ];
-  const decision=rules.resolveCustomerCategory(history,'Tidak Potensi Satu Divisi',['221219']);
+test('a new no-potential DA changes the shared category to Tidak Potensi without asking a false category conflict',()=>{
+  const history=[{proposed_da_code:'221211',problem_reason:'Tidak Potensi Satu Divisi',created_at:'2026-12-30T14:00:00.000Z'}];
+  const decision=rules.prepareCustomerCategoryChoice(history,'Tidak Potensi Satu Divisi',['221219']);
+  assert.equal(decision.conflict,false);
+  assert.equal(decision.requiresChoice,false);
   assert.equal(decision.category,'Tidak Potensi');
   assert.equal(decision.daCount,2);
 });
-test('same DA does not upgrade a no-potential report to multi-division',()=>{
-  const history=[
-    {proposed_da_code:'221211',problem_reason:'Tidak Potensi Satu Divisi',created_at:'2026-12-30T14:00:00.000Z'}
-  ];
-  const decision=rules.resolveCustomerCategory(history,'Tidak Potensi',['221211']);
+test('a user can choose the first or new category when a no-potential history conflicts with another reason',()=>{
+  const history=[{proposed_da_code:'221211',problem_reason:'Tidak Potensi Satu Divisi',created_at:'2026-12-30T14:00:00.000Z'}];
+  const first=rules.prepareCustomerCategoryChoice(history,'Bangkrut',['221219'],'first');
+  const newest=rules.prepareCustomerCategoryChoice(history,'Bangkrut',['221219'],'new');
+  assert.equal(first.category,'Tidak Potensi');
+  assert.equal(newest.category,'Bangkrut');
+});
+test('same DA does not increase the number of unique DA for no-potential classification',()=>{
+  const history=[{proposed_da_code:'221211',problem_reason:'Tidak Potensi Satu Divisi',created_at:'2026-12-30T14:00:00.000Z'}];
+  const decision=rules.prepareCustomerCategoryChoice(history,'Tidak Potensi',['221211']);
   assert.equal(decision.category,'Tidak Potensi Satu Divisi');
   assert.equal(decision.daCount,1);
-});
-test('when history is inconsistent, the earliest existing category is the authoritative category',()=>{
-  const history=[
-    {proposed_da_code:'221219',problem_reason:'Tidak Potensi',created_at:'2026-12-30T15:00:00.000Z'},
-    {proposed_da_code:'221211',problem_reason:'Bangkrut',created_at:'2026-12-30T14:00:00.000Z'}
-  ];
-  assert.equal(rules.resolveCustomerCategory(history,'Toko Kecewa',['221220']).category,'Bangkrut');
 });
 test('a customer absent from local master can be represented from existing cloud proposal history',()=>{
   const row=rules.syntheticCustomer('22469950',[{
@@ -96,31 +95,32 @@ test('duplicate check is performed before Drive upload and cloud insert',()=>{
   assert.ok(insert>upload,'proposal insert must happen after duplicate check and photo upload');
 });
 
-test('manual and primary installer take the earliest customer category and harmonize old rows after a new DA insert',()=>{
+test('manual input asks the operator to choose the category for every DA row when the new category conflicts',()=>{
   const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
   for(const source of [active,standalone]){
-    assert.match(source,/resolveProposalCategory\(latestHistory,reason,\[proposedDaCode\]\)/);
-    assert.match(source,/problem_reason:resolvedReason/);
+    assert.match(source,/prepareProposalCategory\(proposalHistory,select\.value,daCode\?\[daCode\]:\[\],proposalCategoryChoice\)/);
+    assert.match(source,/v95ProblemCategoryChoiceSelect/);
+    assert.match(source,/categoryDecision\.requiresChoice/);
     assert.match(source,/update\(\{problem_reason:resolvedReason\}\)\.eq\('customer_code',code\)/);
-    assert.match(source,/select\.disabled=!!decision\.locked/);
-    assert.match(source,/\.range\(offset,offset\+499\)/);
+    assert.doesNotMatch(source,/select\.disabled=!!decision\.locked/);
   }
 });
-test('manual proposal category follows existing first proposal even when a later DA submits a different reason',()=>{
+test('manual proposal applies the selected old or new category to the existing customer rows only after insert',()=>{
   const start=active.indexOf('async function submitProposal()',active.indexOf('V95 Tool Usulan Toko Bermasalah'));
   const end=active.indexOf('function bind()',start);
   const submit=active.slice(start,end);
-  assert.ok(submit.indexOf('fetchProposalHistory(code)')>=0);
-  assert.ok(submit.indexOf('resolveProposalCategory(latestHistory,reason,[proposedDaCode])')>submit.indexOf('fetchProposalHistory(code)'));
-  assert.ok(submit.indexOf('update({problem_reason:resolvedReason})')>submit.indexOf(".insert(payload)"));
+  const history=submit.indexOf('fetchProposalHistory(code)');
+  const choice=submit.indexOf('prepareProposalCategory(latestHistory,reason,[proposedDaCode],proposalCategoryChoice)');
+  const insert=submit.indexOf(".from('customer_problem_proposals').insert(payload)");
+  const harmonize=submit.indexOf("update({problem_reason:resolvedReason})");
+  assert.ok(history>=0&&choice>history&&insert>choice&&harmonize>insert);
 });
-test('recap displays a canonical category per customer and manual edits harmonize all of that customer DA rows',()=>{
+test('Rekap displays the actual category stored on each proposal row and does not auto-harmonize',()=>{
   const rekap=readFileSync(new URL('../v95-integration-problem-proposal-rekap-20261228.js',import.meta.url),'utf8');
-  assert.match(rekap,/applyEffectiveCustomerCategories\(allRows\)/);
-  assert.match(rekap,/effectiveProblemReason\(r\)/);
-  assert.match(rekap,/effectiveProblemReason\(p\)/);
-  assert.match(rekap,/const normalizedReason=/);
-  assert.match(rekap,/update\(\{problem_reason:normalizedReason\}\)\.eq\('customer_code',editing\.customer_code\)/);
+  assert.match(rekap,/function effectiveProblemReason\(record\)\{return String\(record&&record\.problem_reason/);
+  assert.doesNotMatch(rekap,/_effective_problem_reason/);
+  assert.doesNotMatch(rekap,/update\(\{problem_reason:normalizedReason\}\)\.eq\('customer_code',editing\.customer_code\)/);
+  assert.match(rekap,/update\(update\)\.eq\('id',editing\.id\)/);
 });
 test('same DA shows Data sudah diinput while a different DA remains selectable',()=>{
   assert.match(active,/Data sudah diinput oleh DA/);
