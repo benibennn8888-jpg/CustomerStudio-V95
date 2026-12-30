@@ -24,6 +24,43 @@
       alamat:''
     };
   }
+  function isNoPotentialCategory(value){
+    const reason=String(value||'').trim().toLowerCase();
+    return reason==='tidak potensi'||reason==='tidak potensi satu divisi';
+  }
+  function resolveCustomerCategory(history,incomingCategory,additionalDaCodes){
+    const records=Array.isArray(history)?history.slice():[];
+    records.sort((a,b)=>{
+      const at=a&&a.created_at?Date.parse(a.created_at):NaN;
+      const bt=b&&b.created_at?Date.parse(b.created_at):NaN;
+      if(Number.isFinite(at)&&Number.isFinite(bt))return at-bt;
+      if(Number.isFinite(at))return -1;
+      if(Number.isFinite(bt))return 1;
+      return 0;
+    });
+    const first=records.find(record=>String(record&&record.problem_reason||'').trim());
+    const existingCategory=first?String(first.problem_reason).trim():'';
+    let category=existingCategory||String(incomingCategory||'').trim();
+    const codes=new Set();
+    records.forEach(record=>{
+      const code=normalizeDaCode(record&&record.proposed_da_code);
+      if(code)codes.add(code);
+    });
+    (Array.isArray(additionalDaCodes)?additionalDaCodes:[additionalDaCodes]).forEach(value=>{
+      const code=normalizeDaCode(value);
+      if(code)codes.add(code);
+    });
+    if(isNoPotentialCategory(category)){
+      category=codes.size>1?'Tidak Potensi':'Tidak Potensi Satu Divisi';
+    }
+    return {
+      category,
+      existingCategory,
+      locked:!!existingCategory,
+      daCount:codes.size,
+      source:existingCategory?'history':'incoming'
+    };
+  }
   function previousDaCodes(history){
     const seen=new Set(),result=[];
     for(const record of history||[]){
@@ -33,5 +70,5 @@
     }
     return result;
   }
-  return Object.freeze({normalizeDaCode,findDuplicate,syntheticCustomer,previousDaCodes});
+  return Object.freeze({normalizeDaCode,findDuplicate,syntheticCustomer,previousDaCodes,isNoPotentialCategory,resolveCustomerCategory});
 });
