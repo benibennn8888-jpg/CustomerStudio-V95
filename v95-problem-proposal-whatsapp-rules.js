@@ -84,7 +84,8 @@ function formatWibDate(value){
  if(!value||Number.isNaN(date.getTime()))return 'waktu tidak tersedia';
  const datePart=new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'2-digit',year:'numeric'}).format(date);
  const timePart=new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date);
- return datePart+' '+timePart;
+ const normalizedTime=timePart.replace(/\./g,':');
+ return datePart+' '+normalizedTime;
 }
 function getProposalDaCode(row){
  if(!row)return '';
