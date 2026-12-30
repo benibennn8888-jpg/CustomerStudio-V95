@@ -131,7 +131,7 @@ async function analyze(){
   render();
   if(!groups.length){status('Belum ada usulan yang dapat dibaca.',true);return;}
   if(typeof v95Client==='undefined'||!v95Client||!v95Session||!v95CloudReady){
-   historyError='Login database cloud diperlukan untuk memeriksa duplikasi. Usulan belum dapat disimpan.';
+   historyError='Login dan koneksi TiDB melalui Cloudflare Worker diperlukan untuk memeriksa riwayat. Usulan belum dapat disimpan.';
    render();status(historyError,true);return;
   }
   status('Pembacaan selesai. Memeriksa riwayat customer dan kode DA di database cloud…');
@@ -214,12 +214,12 @@ async function saveAll(){
  if(isBusy)return;
  if(!groups.length){status('Belum ada hasil pembacaan. Tempel pesan dan tekan Baca WhatsApp.',true);return;}
  if(!historyLoaded){status('Riwayat duplikasi belum berhasil diperiksa. Tekan Baca WhatsApp lagi sebelum menyimpan.',true);return;}
- if(!v95Client||!v95Session||!v95CloudReady){status('Login database cloud terlebih dahulu.',true);return;}
+ if(!v95Client||!v95Session||!v95CloudReady){status('Login dan koneksi TiDB melalui Cloudflare Worker terlebih dahulu.',true);return;}
  const incomplete=groups.filter(group=>!group.daRows.length||group.daRows.some(row=>!row.sale)||!group.category||group.categoryNeedsChoice);
  if(incomplete.length){status('Masih ada customer yang belum cocok dengan Master Sales atau belum memiliki keterangan. Periksa kartu yang ditandai.',true);return;}
  isBusy=true;const saveButton=$('v95ProblemWhatsAppSave');if(saveButton)saveButton.disabled=true;
  const hasNewPhotos=groups.some(group=>group.file);
- let token='',folderId='',successCount=0,duplicateCount=0,errorCount=0,savedReferenceCount=0;const uploadedUsed=new Set(),referenceDrafts=[];uploadedFiles=[];
+ let token='',folderId='',successCount=0,duplicateCount=0,errorCount=0,savedReferenceCount=0,referenceSaveError='';const uploadedUsed=new Set(),referenceDrafts=[];uploadedFiles=[];
  const now=new Date().toISOString();
  let tokenPromise=null;
  try{
@@ -249,16 +249,10 @@ async function saveAll(){
    if(categoryDecision.requiresChoice)throw new Error('Customer '+group.code+' memiliki keterangan berbeda dari riwayat. Pilih penyelarasan dengan keterangan pertama atau keterangan baru sebelum menyimpan.');
    let category=categoryDecision.category||group.incomingCategory||group.category;
    let other=String(group.otherReason||'').trim();if(RULES.isNoPotentialCategory(category)&&!other)other='Tidak mampu minimal dropsize';
-   if(group.categoryManuallySelected&&group.rawReasons.length===1&&String(group.rawReasons[0]||'').trim())referenceDrafts.push({rawText:group.rawReasons[0],problemReason:category,otherReason:other,source:'whatsapp-paste'});
+   if(group.categoryManuallySelected&&group.rawReasons.length===1&&String(group.rawReasons[0]||'').trim())referenceDrafts.push({group:group,rawText:group.rawReasons[0],problemReason:category,otherReason:other,source:'whatsapp-paste'});
    const customerLabel=String(group.customer&&group.customer.customer_label||prior[0]&&prior[0].customer_label||group.label||group.code).trim();
    for(const row of fresh){entries.push({group:group,daRow:row,payload:{owner_id:ownerId(),customer_code:group.code,customer_label:customerLabel,proposed_da_code:String(row.sale.da_code),proposed_da_name:String(row.sale.nama_da||''),problem_reason:category,other_reason:other||null,photo_drive_file_id:photoId||null,photo_file_name:photoName||null,drive_folder_id:rowFolder||null,created_at:now,updated_at:now},photoId:photoId||''});}
    group.computedCategory=category;group.categoryLocked=false;group.categoryNeedsChoice=false;group.sharedPhoto={photoId:photoId||'',photoName:photoName||'',folderId:rowFolder||''};
-  }
-  if(entries.length&&referenceDrafts.length){
-   if(!REASON_REFERENCE)throw new Error('Modul referensi online belum dimuat; usulan belum disimpan agar pilihan manual tidak hilang.');
-   status('Menyimpan '+referenceDrafts.length+' referensi keterangan ke Supabase Cloud…');
-   const stored=await REASON_REFERENCE.saveMany(referenceDrafts);
-   savedReferenceCount=Number(stored&&stored.saved)||0;
   }
   if(!entries.length){status('Tidak ada usulan baru yang perlu disimpan. '+duplicateCount+' pasangan customer–DA sudah ada; tidak dibuat duplikat. Gagal/perlu pemeriksaan: '+errorCount+'.');render();}
   else{
@@ -285,7 +279,16 @@ async function saveAll(){
     if(!group.saveState)group.saveState='Berhasil disimpan.';
    }
    for(const file of uploadedFiles){if(!uploadedUsed.has(file.id))await deleteDriveFile(file.id,file.token);}
-   status('Selesai: '+successCount+' baris usulan tersimpan · '+duplicateCount+' pasangan sudah pernah diusulkan · '+errorCount+' gagal/perlu pemeriksaan.'+(savedReferenceCount?' · '+savedReferenceCount+' referensi keterangan tersimpan online':''));
+   const savedReferenceDrafts=referenceDrafts.filter(draft=>insertedGroups.has(draft.group));
+   if(successCount&&savedReferenceDrafts.length){
+    try{
+     if(!REASON_REFERENCE)throw new Error('Modul referensi TiDB belum dimuat.');
+     status('Usulan tersimpan. Menyimpan '+savedReferenceDrafts.length+' referensi keterangan ke TiDB melalui Cloudflare Worker…');
+     const stored=await REASON_REFERENCE.saveMany(savedReferenceDrafts);
+     savedReferenceCount=Number(stored&&stored.saved)||0;
+    }catch(referenceError){referenceSaveError=referenceError.message||String(referenceError);}
+   }
+   status('Selesai: '+successCount+' baris usulan tersimpan · '+duplicateCount+' pasangan sudah pernah diusulkan · '+errorCount+' gagal/perlu pemeriksaan.'+(savedReferenceCount?' · '+savedReferenceCount+' referensi keterangan tersimpan di TiDB':'')+(referenceSaveError?' · Referensi belum tersimpan: '+referenceSaveError:''));
    if(typeof toast==='function'&&successCount)toast(successCount+' baris Usulan Toko Bermasalah berhasil disimpan.');
    renderResultStates();
   }
