@@ -113,20 +113,27 @@ test('WhatsApp paste input checks cloud history before save and shows the entere
   assert.equal(rules.formatWibDate('2026-12-30T14:30:00.000Z'),'30/12/2026 21:30');
   assert.match(source,/\.range\(offset,offset\+499\)/);
 });
-test('Paste WhatsApp keeps the first customer category for new DA proposals',()=>{
+test('Paste WhatsApp requires a choice when the incoming category differs from prior customer category',()=>{
   const history=[{proposed_da_code:'221263',problem_reason:'Bangkrut',created_at:'2026-12-30T14:32:00.000Z'}];
-  assert.equal(rules.resolveCustomerCategory(history,'Toko Kecewa',['221211']).category,'Bangkrut');
+  const pending=rules.prepareCustomerCategoryChoice(history,'Toko Kecewa',['221211']);
+  assert.equal(pending.requiresChoice,true);
+  assert.equal(rules.prepareCustomerCategoryChoice(history,'Toko Kecewa',['221211'],'first').category,'Bangkrut');
+  assert.equal(rules.prepareCustomerCategoryChoice(history,'Toko Kecewa',['221211'],'new').category,'Toko Kecewa');
 });
-test('Paste WhatsApp upgrades all customer proposal rows when a second no-potential DA is added',()=>{
+test('Paste WhatsApp keeps special multi-DA rule for Tidak Potensi',()=>{
   const history=[{proposed_da_code:'221211',problem_reason:'Tidak Potensi Satu Divisi',created_at:'2026-12-30T14:00:00.000Z'}];
-  assert.equal(rules.resolveCustomerCategory(history,'Tidak Potensi Satu Divisi',['221219']).category,'Tidak Potensi');
-  assert.equal(rules.resolveCustomerCategory(history,'Tidak Potensi',['221211']).category,'Tidak Potensi Satu Divisi');
+  assert.equal(rules.prepareCustomerCategoryChoice(history,'Tidak Potensi Satu Divisi',['221219']).category,'Tidak Potensi');
+  assert.equal(rules.prepareCustomerCategoryChoice(history,'Bangkrut',['221219'],'first').category,'Tidak Potensi');
+  assert.equal(rules.prepareCustomerCategoryChoice(history,'Bangkrut',['221219'],'new').category,'Bangkrut');
 });
-test('Paste WhatsApp locks an existing customer category and harmonizes previous report rows after insert',()=>{
+test('Paste WhatsApp presents both category choices and requires a selection before saving',()=>{
   const source=readFileSync(new URL('../v95-problem-proposal-whatsapp-input.js',import.meta.url),'utf8');
-  assert.match(source,/RULES\.resolveCustomerCategory\(historyMap\.get\(group\.code\)\|\|\[\],group\.category,codes\)/);
-  assert.match(source,/categoryLocked\?'disabled':''/);
-  assert.match(source,/const categoryDecision=RULES\.resolveCustomerCategory\(prior,group\.category,uniqueRows\.map\(row=>row\.sale\.da_code\)\)/);
+  assert.match(source,/RULES\.prepareCustomerCategoryChoice\(historyMap\.get\(group\.code\)\|\|\[\],group\.incomingCategory\|\|group\.category,codes,group\.categoryChoice\)/);
+  assert.match(source,/data-wa-category-choice/);
+  assert.match(source,/Gunakan keterangan pertama/);
+  assert.match(source,/Gunakan keterangan usulan baru/);
+  assert.match(source,/unresolvedChoice=groups\.find/);
+  assert.match(source,/categoryNeedsChoice/);
   assert.match(source,/update\(harmonize\)\.eq\('customer_code',group\.code\)/);
 });
 test('second method uses Master Sales and a single shared customer photo reference',()=>{
