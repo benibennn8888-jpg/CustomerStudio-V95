@@ -79,6 +79,13 @@ function parse(value){
 }
 function stripLeadingNoise(value){return String(value||'').replace(/^\s*ket(?:erangan)?\.?\s*[:=-]?\s*/i,'').replace(/\b(?:hapus|mohon\s+persetujuan|usulan)\b/gi,' ').replace(/^[\s,;:|.\-]+|[\s,;:|.\-]+$/g,'').replace(/\s+/g,' ').trim();}
 function cleanOther(value){return String(value||'').replace(/^[\s,;:|.\-]+|[\s,;:|.\-]+$/g,'').replace(/\s+/g,' ').trim();}
+function formatWibDate(value){
+ const date=new Date(value);
+ if(!value||Number.isNaN(date.getTime()))return 'waktu tidak tersedia';
+ const datePart=new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'2-digit',year:'numeric'}).format(date);
+ const timePart=new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date);
+ return datePart+' '+timePart;
+}
 function getProposalDaCode(row){
  if(!row)return '';
  if(row.sale&&row.sale.da_code!=null)return String(row.sale.da_code).trim().toUpperCase();
@@ -91,7 +98,7 @@ function annotateDaRows(daRows,historyRows){
  const latestByCode=new Map();
  (Array.isArray(historyRows)?historyRows:[]).forEach(row=>{
   const code=getProposalDaCode(row);
-  if(code&&!latestByCode.has(code))latestByCode.set(code,row);
+  if(code){const current=latestByCode.get(code);const currentTime=current&&current.created_at?Date.parse(current.created_at):0;const nextTime=row&&row.created_at?Date.parse(row.created_at):0;if(!current||nextTime>currentTime)latestByCode.set(code,row);}
  });
  return (Array.isArray(daRows)?daRows:[]).map(row=>{
   const existing=latestByCode.get(getProposalDaCode(row))||null;
@@ -122,5 +129,5 @@ if(/\bfiktif\b/i.test(lower))return {category:'Fiktif',otherReason:cleanOther(so
 if(/\bblacklist\b/i.test(lower))return {category:'Blacklist',otherReason:cleanOther(source.replace(/\bblacklist\b/i,'')),isNoPotential:false};
 if(/\bltt\b/i.test(lower))return {category:'LTT',otherReason:cleanOther(source.replace(/\bltt\b/i,'')),isNoPotential:false};
 return {category:'',otherReason:source,isNoPotential:false};}
-return Object.freeze({detectDepot,normalizeDaCode,normalizeText,extractDaContext,cleanCustomerLabel,parse,classifyReason,annotateDaRows,getNewDaRows});
+return Object.freeze({detectDepot,normalizeDaCode,normalizeText,extractDaContext,cleanCustomerLabel,parse,classifyReason,annotateDaRows,getNewDaRows,formatWibDate});
 });
