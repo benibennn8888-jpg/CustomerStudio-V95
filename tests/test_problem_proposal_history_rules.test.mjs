@@ -96,6 +96,32 @@ test('duplicate check is performed before Drive upload and cloud insert',()=>{
   assert.ok(insert>upload,'proposal insert must happen after duplicate check and photo upload');
 });
 
+test('manual and primary installer take the earliest customer category and harmonize old rows after a new DA insert',()=>{
+  const standalone=readFileSync(new URL('../v95-problem-proposal-tool-standalone-v4.js',import.meta.url),'utf8');
+  for(const source of [active,standalone]){
+    assert.match(source,/resolveProposalCategory\(latestHistory,reason,\[proposedDaCode\]\)/);
+    assert.match(source,/problem_reason:resolvedReason/);
+    assert.match(source,/update\(\{problem_reason:resolvedReason\}\)\.eq\('customer_code',code\)/);
+    assert.match(source,/select\.disabled=!!decision\.locked/);
+    assert.match(source,/\.range\(offset,offset\+499\)/);
+  }
+});
+test('manual proposal category follows existing first proposal even when a later DA submits a different reason',()=>{
+  const start=active.indexOf('async function submitProposal()',active.indexOf('V95 Tool Usulan Toko Bermasalah'));
+  const end=active.indexOf('function bind()',start);
+  const submit=active.slice(start,end);
+  assert.ok(submit.indexOf('fetchProposalHistory(code)')>=0);
+  assert.ok(submit.indexOf('resolveProposalCategory(latestHistory,reason,[proposedDaCode])')>submit.indexOf('fetchProposalHistory(code)'));
+  assert.ok(submit.indexOf('update({problem_reason:resolvedReason})')>submit.indexOf(".insert(payload)"));
+});
+test('recap displays a canonical category per customer and manual edits harmonize all of that customer DA rows',()=>{
+  const rekap=readFileSync(new URL('../v95-integration-problem-proposal-rekap-20261228.js',import.meta.url),'utf8');
+  assert.match(rekap,/applyEffectiveCustomerCategories\(allRows\)/);
+  assert.match(rekap,/effectiveProblemReason\(r\)/);
+  assert.match(rekap,/effectiveProblemReason\(p\)/);
+  assert.match(rekap,/const normalizedReason=/);
+  assert.match(rekap,/update\(\{problem_reason:normalizedReason\}\)\.eq\('customer_code',editing\.customer_code\)/);
+});
 test('same DA shows Data sudah diinput while a different DA remains selectable',()=>{
   assert.match(active,/Data sudah diinput oleh DA/);
   assert.match(active,/Pengajuan oleh DA berbeda diperbolehkan/);
