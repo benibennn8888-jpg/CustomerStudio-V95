@@ -150,7 +150,8 @@ test('index and service worker load and precache second method after existing ma
   const old=index.indexOf('v95-problem-proposal-tool-standalone-v4.js');
   const next=index.indexOf('v95-problem-proposal-whatsapp-rules.js');
   assert.ok(old>=0&&next>old);
-  assert.match(sw,/customerstudio-v95-shell-v68/);
+  assert.match(sw,/customerstudio-v95-shell-v69/);
   assert.ok(sw.includes('v95-problem-proposal-whatsapp-rules.js'));
+  assert.ok(sw.includes('v95-problem-proposal-reason-reference.js'));
   assert.ok(sw.includes('v95-problem-proposal-whatsapp-input.js'));
 });
