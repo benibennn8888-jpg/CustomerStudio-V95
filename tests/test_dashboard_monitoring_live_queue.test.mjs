@@ -72,7 +72,7 @@ test('new monitoring scripts are versioned and the Service Worker precaches the 
   assert.ok(index.includes(monitoringTag));
   assert.ok(serviceWorker.includes("'./"+integrationTag+"'"));
   assert.ok(serviceWorker.includes("'./"+monitoringTag+"'"));
-  assert.match(serviceWorker,/customerstudio-v95-shell-v66/);
+  assert.match(serviceWorker,/customerstudio-v95-shell-v67/);
   assert.match(monitoring,/id="vmPauseQueue"/);
   assert.match(monitoring,/id="vmCancelSortQueue"/);
 });
