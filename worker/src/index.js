@@ -6,6 +6,7 @@ const TABLES = {
   customer_lb_entries: ["id", ["lpdPage","surveyLangganan"]],
   customer_photos: ["id", ["customers","inputSurveyPage","surveyLangganan"]],
   customer_problem_proposals: ["id", ["surveyLangganan"]],
+  customer_problem_reason_references: ["id", ["surveyLangganan"]],
   customer_survey_entries: ["id", ["inputSurveyPage","surveyLangganan"]],
   customer_survey_history: ["id", ["inputSurveyPage","surveyLangganan"]],
   customers: ["customer_code", ["dashboard","customers","importPage","sales","routeRecap","cover","mapPage","myMapsPage","moveRoutePage","pecahWilayah","trafficPage","routePlannerPage","lpdPage","inputSurveyPage","surveyLangganan"]],
@@ -425,7 +426,8 @@ async function readRows(ctx, table, body) {
   const filter = whereClause(body.filters, columns, ctx.profile.owner_id);
   if (isSyncTable && ctx.profile.role !== "OWNER") {
     const visibleTables = Object.entries(TABLES)
-      .filter(([, definition]) => definition[1].some(module => ctx.profile.allowed_modules.includes(module)))
+      // Online phrase references are queried directly from TiDB on demand; they are not copied into device sync caches.
+      .filter(([name, definition]) => name !== "customer_problem_reason_references" && definition[1].some(module => ctx.profile.allowed_modules.includes(module)))
       .map(([name]) => name);
     if (canAccess(ctx.profile,"assignments")) {
       visibleTables.push("customer_sort_order");
@@ -764,7 +766,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
           }
         }
       }
-      await recordChanges(ctx,table,changedKeys);
+      if (table !== "customer_problem_reason_references") await recordChanges(ctx,table,changedKeys);
       return out;
     }
   }
@@ -971,7 +973,7 @@ async function upsertRows(ctx, table, rows, options = {}) {
       }
     }
   }
-  await recordChanges(ctx, table, changedKeys);
+  if (table !== "customer_problem_reason_references") await recordChanges(ctx, table, changedKeys);
   return out;
 }
 async function updateWhere(ctx, table, values, filters) {
@@ -991,7 +993,7 @@ async function updateWhere(ctx, table, values, filters) {
   const sql = "UPDATE " + quote(table) + " SET " + keys.map(k => quote(k) + "=?").join(",") +
     " WHERE " + filter.where + " RETURNING *";
   const result = await ctx.db.execute({sql:sql,args:[...valuesArgs,...filter.args]});
-  await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[TABLES[table][0]],operation:"U"})));
+  if (table !== "customer_problem_reason_references") await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[TABLES[table][0]],operation:"U"})));
   return result.rows;
 }
 async function updateOne(ctx, table, key, values) {
@@ -1011,7 +1013,7 @@ async function deleteWhere(ctx, table, filters) {
     sql:"DELETE FROM " + quote(table) + " WHERE " + filter.where + " RETURNING " + quote(pk),
     args:filter.args
   });
-  await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[pk],operation:"D"})));
+  if (table !== "customer_problem_reason_references") await recordChanges(ctx, table, result.rows.map(row => ({pkValue:row[pk],operation:"D"})));
   return Number(result.rows.length || 0);
 }
 async function purgeCustomerData(ctx) {
@@ -1344,7 +1346,7 @@ export default {
         const result = await client.query(
           "SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE' ORDER BY table_name"
         );
-        const expected = ["app_settings","area_cover","assignments","customer_sort_state","customer_lb_entries","customer_photos","customer_problem_proposals","customer_survey_entries","customer_survey_history","customers","lpd_records","master_kecamatan","move_route_history","pw_area_adjustment_approval","pw_area_history","pw_area_map","pw_exclusions","pw_pw_review","pw_range_settings","pw_records","pw_runs","pw_uploads","sales","sales_name_update_log","traffic_asp","traffic_asp_area","traffic_asp_area_tobe","traffic_asp_tobe","traffic_da_cover","traffic_dbll_sample","traffic_plan_dbll_source","traffic_plan_items","traffic_plans","v95_change_log","v95_sync_changes","v95_user_access"];
+        const expected = ["app_settings","area_cover","assignments","customer_sort_state","customer_lb_entries","customer_photos","customer_problem_proposals","customer_problem_reason_references","customer_survey_entries","customer_survey_history","customers","lpd_records","master_kecamatan","move_route_history","pw_area_adjustment_approval","pw_area_history","pw_area_map","pw_exclusions","pw_pw_review","pw_range_settings","pw_records","pw_runs","pw_uploads","sales","sales_name_update_log","traffic_asp","traffic_asp_area","traffic_asp_area_tobe","traffic_asp_tobe","traffic_da_cover","traffic_dbll_sample","traffic_plan_dbll_source","traffic_plan_items","traffic_plans","v95_change_log","v95_sync_changes","v95_user_access"];
         const found = result.rows.map(row => String(row.table_name));
         const missing = expected.filter(name => !found.includes(name));
         return send({ok:missing.length===0,database:"tidb",expected_tables:expected.length,found_tables:found.length,missing_tables:missing});
