@@ -24,6 +24,7 @@ on:
       - "worker/src/**"
       - "worker/sql/**"
       - "tests/**"
+      - "v95-problem-proposal-whatsapp-*.js"
       - ".github/workflows/validate-v95-scripts.yml"
 
 jobs:
@@ -123,6 +124,14 @@ jobs:
 
       - name: Check lazy Input Survey and LB entry module syntax
         run: node --check v95-integration-survey-lazy-open-lb-dropdowns-20261219.js
+
+      - name: Check WhatsApp Problem Proposal paste method syntax
+        run: |
+          node --check v95-problem-proposal-whatsapp-rules.js
+          node --check v95-problem-proposal-whatsapp-input.js
+
+      - name: Test WhatsApp Problem Proposal bulk paste parser
+        run: node --test tests/test_problem_proposal_whatsapp_input.test.mjs
 
       - name: Check Survey Problem Proposal rekap syntax
         run: |
