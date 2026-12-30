@@ -229,6 +229,7 @@
   }
   function resetProposalDraft(){
     proposalCategoryChoice='';
+    const choicePanel=byId('v95ProblemCategoryChoice');if(choicePanel){choicePanel.hidden=true;choicePanel.innerHTML='';}
     const reason=byId('v95ProblemReason');if(reason){reason.value='';reason.disabled=false;}
     const other=byId('v95ProblemOtherReason');if(other)other.value='';
     const da=byId('v95ProblemDA');if(da)da.value='';
