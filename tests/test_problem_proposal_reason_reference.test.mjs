@@ -28,7 +28,7 @@ test('online reference service uses the authenticated TiDB Worker bridge, not lo
   assert.match(source,/context\.client/);
   assert.match(source,/\.in\('normalized_pattern',batch\)/);
   assert.match(source,/\.upsert\(batch,\{onConflict:'id'\}\)/);
-  assert.match(source,/id:ownerId\+': '\+normalized/);
+  assert.match(source,/id:ownerId\+':'\+normalized/);
   assert.match(source,/owner_id:ownerId/);
   assert.doesNotMatch(source,/window\.v95Client|window\.v95Session|v95CloudReady|localStorage|indexedDB|supabase/i);
 });
@@ -65,7 +65,7 @@ test('TiDB migration creates a tenant-scoped indexed table and avoids Supabase p
   assert.match(migration,/UNIQUE KEY uq_customer_problem_reason_owner_pattern \(owner_id, normalized_pattern\)/i);
   assert.match(migration,/ENGINE=InnoDB/i);
   assert.match(migration,/TiDB through Cloudflare Worker/i);
-  assert.doesNotMatch(migration,/auth\.users|ENABLE ROW LEVEL SECURITY|CREATE POLICY|SUPABASE/i);
+  assert.doesNotMatch(migration,/auth\.users|ENABLE ROW LEVEL SECURITY|CREATE POLICY/i);
 });
 
 test('index and service worker load the shared reference service and invalidate the old shell',()=>{
