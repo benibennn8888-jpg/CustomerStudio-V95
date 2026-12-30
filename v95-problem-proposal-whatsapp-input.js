@@ -72,13 +72,7 @@ function salesDatalist(){
  return '<datalist id="v95ProblemWhatsAppSalesList">'+sales.map(row=>'<option value="'+esc(String(row.da_code||'')+' · '+(row.nama_da||''))+'"></option>').join('')+'</datalist>';
 }
 function reasonOptions(value){return '<option value="">Pilih keterangan toko bermasalah…</option>'+REASONS.map(reason=>'<option value="'+esc(reason)+'" '+(reason===value?'selected':'')+'>'+esc(reason)+'</option>').join('');}
-function formatWibDate(value){
- const date=new Date(value);
- if(!value||Number.isNaN(date.getTime()))return 'waktu tidak tersedia';
- const datePart=new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'2-digit',year:'numeric'}).format(date);
- const timePart=new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date);
- return datePart+' '+timePart;
-}
+
 function renderDaRows(group,index){
  if(!group.daRows.length)group.daRows.push({raw:'',sale:null});
  return group.daRows.map((row,rowIndex)=>{
@@ -86,7 +80,7 @@ function renderDaRows(group,index){
    const code=String(row.sale.da_code||'');
    const duplicate=!!row.isDuplicate;
    const note=duplicate
-    ?'<small class="v95-wa-da-status v95-wa-da-duplicate">Sudah diinput tanggal '+esc(formatWibDate(row.duplicateAt||row.existingProposal&&row.existingProposal.created_at))+' WIB</small>'
+    ?'<small class="v95-wa-da-status v95-wa-da-duplicate">Sudah diinput tanggal '+esc(RULES.formatWibDate(row.duplicateAt||row.existingProposal&&row.existingProposal.created_at))+' WIB</small>'
     :historyLoaded?'<small class="v95-wa-da-status v95-wa-da-new">Belum pernah diusulkan — akan ditambahkan</small>':'<small class="v95-wa-da-status">Menunggu pemeriksaan riwayat…</small>';
    return '<div class="v95-wa-da-entry '+(duplicate?'is-duplicate':'is-new')+'"><div class="v95-wa-da-main"><span class="v95-wa-chip">'+esc(code)+' · '+esc(row.sale.nama_da||'')+' · '+esc(row.sale.depo||'')+' · '+esc(row.sale.divisi||'')+'</span>'+note+'</div>'+
     (duplicate?'<span class="v95-wa-duplicate-label">Sudah ada</span>':'<button type="button" class="tiny" data-wa-remove-da="'+index+'" data-wa-da-index="'+rowIndex+'" aria-label="Hapus DA">Hapus</button>')+
@@ -263,7 +257,7 @@ async function saveAll(){
  }catch(error){
   errorCount++;for(const file of uploadedFiles){if(!uploadedUsed.has(file.id))await deleteDriveFile(file.id,file.token);}
   status('Penyimpanan terhenti: '+(error.message||error)+'. Baris yang sudah tersimpan tidak dihapus; periksa rekap sebelum mencoba ulang.',true);
- }finally{isBusy=false;const currentSaveButton=$('v95ProblemWhatsAppSave');if(currentSaveButton)currentSaveButton.disabled=false;}
+ }finally{isBusy=false;const currentSaveButton=$('v95ProblemWhatsAppSave');if(currentSaveButton){const ready=historyLoaded&&groups.length&&groups.every(group=>group.daRows.length&&group.daRows.every(row=>row.sale)&&!!group.category)&&groups.some(group=>group.daRows.some(row=>row.sale&&!row.isDuplicate));currentSaveButton.disabled=!ready;}}
 }
 function renderResultStates(){
  render();
