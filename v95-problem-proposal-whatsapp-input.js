@@ -87,7 +87,7 @@ function renderDaRows(group,index){
    const duplicate=!!row.isDuplicate;
    const note=duplicate
     ?'<small class="v95-wa-da-status v95-wa-da-duplicate">Sudah diinput tanggal '+esc(formatWibDate(row.duplicateAt||row.existingProposal&&row.existingProposal.created_at))+' WIB</small>'
-    :'<small class="v95-wa-da-status v95-wa-da-new">Belum pernah diusulkan — akan ditambahkan</small>';
+    :historyLoaded?'<small class="v95-wa-da-status v95-wa-da-new">Belum pernah diusulkan — akan ditambahkan</small>':'<small class="v95-wa-da-status">Menunggu pemeriksaan riwayat…</small>';
    return '<div class="v95-wa-da-entry '+(duplicate?'is-duplicate':'is-new')+'"><div class="v95-wa-da-main"><span class="v95-wa-chip">'+esc(code)+' · '+esc(row.sale.nama_da||'')+' · '+esc(row.sale.depo||'')+' · '+esc(row.sale.divisi||'')+'</span>'+note+'</div>'+
     (duplicate?'<span class="v95-wa-duplicate-label">Sudah ada</span>':'<button type="button" class="tiny" data-wa-remove-da="'+index+'" data-wa-da-index="'+rowIndex+'" aria-label="Hapus DA">Hapus</button>')+
    '</div>';
@@ -199,11 +199,11 @@ async function saveAll(){
  if(incomplete.length){status('Masih ada customer yang belum cocok dengan Master Sales atau belum memiliki keterangan. Periksa kartu yang ditandai.',true);return;}
  isBusy=true;const saveButton=$('v95ProblemWhatsAppSave');if(saveButton)saveButton.disabled=true;
  const hasNewPhotos=groups.some(group=>group.file);
- let token='',folderId='',successCount=0,duplicateCount=0,errorCount=0,historyMap=new Map();const uploadedUsed=new Set();uploadedFiles=[];
+ let token='',folderId='',successCount=0,duplicateCount=0,errorCount=0;const uploadedUsed=new Set();uploadedFiles=[];
  const now=new Date().toISOString();
  let tokenPromise=null;
  try{
-  status('Memeriksa ulang riwayat customer dan pasangan DA sebelum menyimpan…');historyMap=await readHistories();applyHistoryToGroups();render();
+  status('Memeriksa ulang riwayat customer dan pasangan DA sebelum menyimpan…');historyMap=await readHistories();applyHistoryToGroups();render();const activeSaveButton=$('v95ProblemWhatsAppSave');if(activeSaveButton)activeSaveButton.disabled=true;
   const entries=[];
   for(let index=0;index<groups.length;index++){
    const group=groups[index],prior=historyMap.get(group.code)||[];
@@ -263,7 +263,7 @@ async function saveAll(){
  }catch(error){
   errorCount++;for(const file of uploadedFiles){if(!uploadedUsed.has(file.id))await deleteDriveFile(file.id,file.token);}
   status('Penyimpanan terhenti: '+(error.message||error)+'. Baris yang sudah tersimpan tidak dihapus; periksa rekap sebelum mencoba ulang.',true);
- }finally{isBusy=false;if(saveButton)saveButton.disabled=false;}
+ }finally{isBusy=false;const currentSaveButton=$('v95ProblemWhatsAppSave');if(currentSaveButton)currentSaveButton.disabled=false;}
 }
 function renderResultStates(){
  render();
