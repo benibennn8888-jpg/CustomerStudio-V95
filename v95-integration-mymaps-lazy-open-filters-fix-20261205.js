@@ -5137,12 +5137,39 @@ init();
       than filtering by owner_id and accidentally hiding an existing pair
       written under a previous owner scope. Row-level security still applies.
     */
-    const result=await v95Client.from('customer_problem_proposals')
-      .select('id,customer_code,customer_label,proposed_da_code,proposed_da_name,problem_reason,other_reason,created_at,updated_at,photo_drive_file_id,photo_file_name')
-      .eq('customer_code',customerCode)
-      .order('created_at',{ascending:false}).limit(100);
-    if(result.error)throw new Error(result.error.message||'Gagal membaca riwayat usulan customer.');
-    return Array.isArray(result.data)?result.data:[];
+    const history=[];let offset=0;
+    for(;;){
+      const result=await v95Client.from('customer_problem_proposals')
+        .select('id,customer_code,customer_label,proposed_da_code,proposed_da_name,problem_reason,other_reason,created_at,updated_at,photo_drive_file_id,photo_file_name')
+        .eq('customer_code',customerCode)
+        .order('created_at',{ascending:false}).range(offset,offset+499);
+      if(result.error)throw new Error(result.error.message||'Gagal membaca riwayat usulan customer.');
+      const page=Array.isArray(result.data)?result.data:[];history.push(...page);offset+=page.length;
+      if(page.length<500)break;
+    }
+    return history;
+  }
+  function resolveProposalCategory(history,incomingCategory,additionalDaCodes){
+    if(typeof historyRules.resolveCustomerCategory==='function')return historyRules.resolveCustomerCategory(history,incomingCategory,additionalDaCodes);
+    const list=Array.isArray(history)?history.slice():[];
+    list.sort((a,b)=>(Date.parse(a&&a.created_at)||Infinity)-(Date.parse(b&&b.created_at)||Infinity));
+    const first=list.find(row=>String(row&&row.problem_reason||'').trim());
+    const existingCategory=first?String(first.problem_reason).trim():'';
+    const codes=new Set(list.map(row=>String(row&&row.proposed_da_code||'').trim().toUpperCase()).filter(Boolean));
+    (Array.isArray(additionalDaCodes)?additionalDaCodes:[additionalDaCodes]).forEach(code=>{const value=String(code||'').trim().toUpperCase();if(value)codes.add(value);});
+    let category=existingCategory||String(incomingCategory||'').trim();
+    if(category==='Tidak Potensi'||category==='Tidak Potensi Satu Divisi')category=codes.size>1?'Tidak Potensi':'Tidak Potensi Satu Divisi';
+    return {category,existingCategory,locked:!!existingCategory,daCount:codes.size};
+  }
+  function updateProposalCategoryFromHistory(){
+    const select=byId('v95ProblemReason');
+    if(!select)return null;
+    const daCode=String(byId('v95ProblemDA')&&byId('v95ProblemDA').value||'').trim();
+    const decision=resolveProposalCategory(proposalHistory,select.value,daCode?[daCode]:[]);
+    const available=Array.from(select.options||[]).some(option=>String(option.value||'')===decision.category);
+    if(decision.category&&available)select.value=decision.category;
+    select.disabled=!!decision.locked&&!!decision.category&&available;
+    return decision;
   }
   function ensureProposalHistoryPanel(){
     const selectedPanel=byId('v95ProblemSelected');
@@ -5198,6 +5225,7 @@ init();
     return da?historyRules.findDuplicate(proposalHistory,da):null;
   }
   function updateProposalDuplicateNotice(){
+    updateProposalCategoryFromHistory();
     const button=byId('v95ProblemSubmit');
     if(historyLoading||historyLoadError){
       if(button)button.disabled=true;
@@ -5250,7 +5278,7 @@ init();
     historyPhotoUrls=[];
   }
   function resetProposalDraft(){
-    const reason=byId('v95ProblemReason');if(reason)reason.value='';
+    const reason=byId('v95ProblemReason');if(reason){reason.value='';reason.disabled=false;}
     const other=byId('v95ProblemOtherReason');if(other)other.value='';
     const da=byId('v95ProblemDA');if(da)da.value='';
     const camera=byId('v95ProblemPhotoCamera');if(camera)camera.value='';
@@ -5425,6 +5453,8 @@ init();
         updateProposalDuplicateNotice();
         return;
       }
+      const categoryDecision=resolveProposalCategory(latestHistory,reason,[proposedDaCode]);
+      const resolvedReason=categoryDecision.category||reason;
       if(!selectedFile)throw new Error('Pilih foto toko terlebih dahulu.');
 
       // OAuth and Drive upload start only after the duplicate check passed.
@@ -5446,7 +5476,7 @@ init();
         customer_label:cleanLabel(selected),
         proposed_da_code:String(proposedDa.da_code),
         proposed_da_name:String(proposedDa.nama_da||''),
-        problem_reason:reason,
+        problem_reason:resolvedReason,
         other_reason:other||null,
         photo_drive_file_id:uploaded.id,
         photo_file_name:fileName,
@@ -5480,12 +5510,15 @@ init();
         throw new Error(result.error.message||'Gagal menyimpan data usulan.');
       }
       savedToCloud=true;uploaded=null;
-      byId('v95ProblemReason').value='';
+      let categorySyncWarning='';
+      const categorySync=await v95Client.from('customer_problem_proposals').update({problem_reason:resolvedReason}).eq('customer_code',code);
+      if(categorySync.error)categorySyncWarning=' Keterangan baru tersimpan, tetapi penyamaan keterangan pada riwayat lama gagal: '+(categorySync.error.message||'kesalahan database')+'.';
+      byId('v95ProblemReason').value='';byId('v95ProblemReason').disabled=false;
       byId('v95ProblemOtherReason').value='';
       setPhoto(null);
       byId('v95ProblemPhotoCamera').value='';
       byId('v95ProblemPhotoGallery').value='';
-      let refreshWarning='';
+      let refreshWarning=categorySyncWarning;
       try{
         proposalHistory=await fetchProposalHistory(code);
         historyLoadError='';
