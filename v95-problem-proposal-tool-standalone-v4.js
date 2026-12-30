@@ -506,8 +506,10 @@
       const photoButton=event.target.closest('[data-v95-problem-history-photo]');
       if(photoButton){event.preventDefault();loadProposalHistoryPhoto(photoButton);}
     });
-    byId('v95ProblemCategoryChoice')?.addEventListener('change',event=>{if(event.target.id==='v95ProblemCategoryChoiceSelect'){proposalCategoryChoice=event.target.value;updateProposalDuplicateNotice();}});
-    byId('v95ProblemReason')?.addEventListener('change',()=>{proposalCategoryChoice='';updateProposalDuplicateNotice();});
+    root.addEventListener('change',event=>{
+      if(event.target.id==='v95ProblemCategoryChoiceSelect'){proposalCategoryChoice=event.target.value;updateProposalDuplicateNotice();}
+      else if(event.target.id==='v95ProblemReason'){proposalCategoryChoice='';updateProposalDuplicateNotice();}
+    });
     byId('v95ProblemDA')?.addEventListener('change',updateProposalDuplicateNotice);
     byId('v95ProblemChangeCustomer')?.addEventListener('click',()=>{selectionSequence++;selected=null;proposalHistory=[];historyLoadError='';historyLoading=false;clearHistoryPhotoPreviews();resetProposalDraft();byId('v95ProblemSelected').hidden=true;byId('v95ProblemSearch').value='';byId('v95ProblemSearchResults').innerHTML='';byId('v95ProblemSearchInfo').textContent='Masukkan minimal 2 karakter untuk mencari customer.';byId('v95ProblemSearch').focus();});
     window.CDS_V95EnsureProblemReasonOptions?.();
